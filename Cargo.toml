@@ -1,0 +1,113 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/legato-model",
+    "crates/legato-plugin",
+    "crates/legato-innertube",
+    "crates/legato-ytm",
+    "crates/legato-audio",
+    "crates/legato-core",
+    "crates/legato-api",
+    "crates/legato-client",
+    "crates/legato-win",
+    "crates/legato-deadlock",
+    "crates/legato-extensions",
+    "crates/legato-daemon",
+    "crates/legato-gui",
+    "crates/legato-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+
+# All third-party versions below were verified to build on x86_64-pc-windows-gnu without a
+# C compiler (see docs/research/FINDINGS.md). Crates depend on them with `workspace = true`.
+[workspace.dependencies]
+# internal
+legato-model = { path = "crates/legato-model" }
+legato-plugin = { path = "crates/legato-plugin" }
+legato-innertube = { path = "crates/legato-innertube" }
+legato-ytm = { path = "crates/legato-ytm" }
+legato-audio = { path = "crates/legato-audio" }
+legato-core = { path = "crates/legato-core" }
+legato-api = { path = "crates/legato-api" }
+legato-client = { path = "crates/legato-client" }
+legato-win = { path = "crates/legato-win" }
+legato-deadlock = { path = "crates/legato-deadlock" }
+legato-extensions = { path = "crates/legato-extensions" }
+
+# plumbing
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+crossbeam-channel = "0.5.17"
+directories = "6.0.0"
+toml = "1.2.3"
+parking_lot = "0.13.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-appender = "0.2.5"
+fastrand = "2.5.0"
+base64 = "0.23.1"
+sha1_smol = "1.0.1"
+clap = { version = "4.6.10", features = ["derive"] }
+
+# network
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls", "gzip", "json"] }
+tiny_http = "0.12.0"
+
+# audio
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4"] }
+cpal = "0.18.2"
+rubato = "5.1.0"
+rtrb = "0.4.1"
+
+# gui
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+egui = "0.37.0"
+egui-phosphor = "0.14.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+
+# scripting
+rhai = { version = "1.27.0", features = ["sync", "serde"] }
+
+# windows
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Shell",
+    "Win32_UI_HiDpi",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Console",
+    "Win32_System_Com",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+] }
+
+[profile.dev]
+# Line tables only: much smaller target dir and faster links, still useful backtraces.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Optimize dependencies even in debug builds so decoding/resampling/egui stay smooth.
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+# Keep unwinding: extension panics are caught and isolated by the runner.
+panic = "unwind"

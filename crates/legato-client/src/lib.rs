@@ -1,0 +1,455 @@
+//! # legato-client
+//!
+//! Blocking, thread-safe client for the daemon's local HTTP API (see
+//! [`legato_model::api`] for the route table). Used by the GUI, the CLI and
+//! integration tests. `Client` is cheap to clone (shared connection pool).
+//!
+//! ```no_run
+//! let client = legato_client::Client::discover()?;
+//! client.toggle()?;
+//! for event in client.events()? {
+//!     println!("{:?}", event?);
+//! }
+//! # Ok::<(), legato_model::LegatoError>(())
+//! ```
+
+pub mod launch;
+pub mod sse;
+
+use legato_model::api::{
+    encode_component, Ack, ApiErrorBody, CreatedPlaylist, Health, LoginCookiesRequest, LoginHeadersRequest,
+    OAuthStartRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest, VolumeRequest,
+    API_PREFIX, TOKEN_QUERY_PARAM,
+};
+use legato_model::diagnostics::{Diagnostics, ExtensionStatus};
+use legato_model::paths::{AppPaths, RuntimeInfo};
+use legato_model::service::{AuthStatus, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef};
+use legato_model::*;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::time::Duration;
+
+pub use sse::{spawn_event_listener, ClientEvent, EventStream, ListenerHandle};
+
+/// Default timeout for regular (non-streaming) requests. Catalog calls go to
+/// YouTube through the daemon, so this must cover a slow upstream round trip.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+
+#[derive(Clone)]
+pub struct Client {
+    agent: ureq::Agent,
+    base: String,
+    token: String,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client").field("base", &self.base).finish_non_exhaustive()
+    }
+}
+
+fn transport_error(e: ureq::Error) -> LegatoError {
+    match e {
+        ureq::Error::Timeout(_) => LegatoError::network(format!("daemon request timed out: {e}")),
+        ureq::Error::ConnectionFailed | ureq::Error::Io(_) | ureq::Error::HostNotFound => {
+            LegatoError::network(format!("cannot reach the Legato daemon: {e}"))
+        }
+        other => LegatoError::network(other.to_string()),
+    }
+}
+
+impl Client {
+    /// `base_url` like `http://127.0.0.1:38411` (no trailing slash needed).
+    pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .timeout_connect(Some(Duration::from_secs(3)))
+            .max_idle_connections_per_host(4)
+            .user_agent(format!("legato-client/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        let mut base = base_url.into();
+        while base.ends_with('/') {
+            base.pop();
+        }
+        Self { agent, base, token: token.into() }
+    }
+
+    pub fn from_runtime(info: &RuntimeInfo) -> Self {
+        Self::new(info.base_url.clone(), info.token.clone())
+    }
+
+    /// Reads the runtime file of the running daemon (`LEGATO_HOME` aware) and
+    /// checks that it answers. Fails with `Network` if no daemon is running.
+    pub fn discover() -> Result<Self> {
+        let paths = AppPaths::discover()?;
+        Self::discover_in(&paths)
+    }
+
+    pub fn discover_in(paths: &AppPaths) -> Result<Self> {
+        let info = RuntimeInfo::read(&paths.runtime_file())
+            .map_err(|e| LegatoError::network(format!("Legato daemon not running (no runtime file: {e})")))?;
+        let client = Self::from_runtime(&info);
+        client.health()?;
+        Ok(client)
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// URL of the HTML overlay page (OBS browser source / second screen).
+    pub fn overlay_url(&self) -> String {
+        format!("{}/overlay?{TOKEN_QUERY_PARAM}={}", self.base, encode_component(&self.token))
+    }
+
+    /// URL of the HTML remote control page (phone / Steam overlay browser).
+    pub fn remote_url(&self) -> String {
+        format!("{}/remote?{TOKEN_QUERY_PARAM}={}", self.base, encode_component(&self.token))
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{API_PREFIX}{path}", self.base)
+    }
+
+    fn auth(&self) -> String {
+        format!("Bearer {}", self.token)
+    }
+
+    fn handle<T: DeserializeOwned>(mut resp: ureq::http::Response<ureq::Body>) -> Result<T> {
+        let status = resp.status().as_u16();
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| LegatoError::network(format!("reading daemon response: {e}")))?;
+        if (200..300).contains(&status) {
+            if body.is_empty() {
+                // Allow `()`/Option-like targets on 204.
+                return serde_json::from_slice(b"null").map_err(|e| LegatoError::parse(e.to_string()));
+            }
+            serde_json::from_slice(&body).map_err(|e| LegatoError::parse(format!("unexpected daemon response: {e}")))
+        } else {
+            match serde_json::from_slice::<ApiErrorBody>(&body) {
+                Ok(err) => Err(err.error),
+                Err(_) => Err(LegatoError::http(status, String::from_utf8_lossy(&body).chars().take(300).collect::<String>())),
+            }
+        }
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let resp = self.agent.get(self.url(path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
+        Self::handle(resp)
+    }
+
+    fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+        let resp = self
+            .agent
+            .post(self.url(path))
+            .header("Authorization", self.auth())
+            .send_json(body)
+            .map_err(transport_error)?;
+        Self::handle(resp)
+    }
+
+    fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let resp =
+            self.agent.post(self.url(path)).header("Authorization", self.auth()).send_empty().map_err(transport_error)?;
+        Self::handle(resp)
+    }
+
+    fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let resp = self.agent.delete(self.url(path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
+        Self::handle(resp)
+    }
+
+    fn ack(&self, ack: Ack) -> Result<()> {
+        if ack.ok { Ok(()) } else { Err(LegatoError::internal("daemon refused the request")) }
+    }
+
+    fn with_continuation(path: String, continuation: Option<&str>) -> String {
+        match continuation {
+            Some(c) => {
+                let sep = if path.contains('?') { '&' } else { '?' };
+                format!("{path}{sep}continuation={}", encode_component(c))
+            }
+            None => path,
+        }
+    }
+
+    // ---- status ------------------------------------------------------------
+
+    /// Unauthenticated liveness check.
+    pub fn health(&self) -> Result<Health> {
+        let resp = self
+            .agent
+            .get(self.url("/health"))
+            .config()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .build()
+            .call()
+            .map_err(transport_error)?;
+        Self::handle(resp)
+    }
+
+    pub fn state(&self) -> Result<PlayerSnapshot> {
+        self.get("/state")
+    }
+
+    pub fn queue(&self) -> Result<QueueSnapshot> {
+        self.get("/queue")
+    }
+
+    pub fn diagnostics(&self) -> Result<Diagnostics> {
+        self.get("/diagnostics")
+    }
+
+    pub fn extensions(&self) -> Result<Vec<ExtensionStatus>> {
+        self.get("/extensions")
+    }
+
+    // ---- commands ------------------------------------------------------------
+
+    pub fn command(&self, command: &Command) -> Result<()> {
+        let ack: Ack = self.post("/command", command)?;
+        self.ack(ack)
+    }
+
+    fn player(&self, action: &str) -> Result<()> {
+        let ack: Ack = self.post_empty(&format!("/player/{action}"))?;
+        self.ack(ack)
+    }
+
+    pub fn play(&self) -> Result<()> {
+        self.player("play")
+    }
+    pub fn pause(&self) -> Result<()> {
+        self.player("pause")
+    }
+    pub fn toggle(&self) -> Result<()> {
+        self.player("toggle")
+    }
+    pub fn next(&self) -> Result<()> {
+        self.player("next")
+    }
+    pub fn previous(&self) -> Result<()> {
+        self.player("previous")
+    }
+    pub fn stop(&self) -> Result<()> {
+        self.player("stop")
+    }
+
+    pub fn seek(&self, position_ms: u64) -> Result<()> {
+        let ack: Ack = self.post("/player/seek", &SeekRequest { position_ms: Some(position_ms), delta_ms: None })?;
+        self.ack(ack)
+    }
+
+    pub fn seek_by(&self, delta_ms: i64) -> Result<()> {
+        let ack: Ack = self.post("/player/seek", &SeekRequest { position_ms: None, delta_ms: Some(delta_ms) })?;
+        self.ack(ack)
+    }
+
+    pub fn set_volume(&self, volume: u8) -> Result<()> {
+        let ack: Ack = self.post("/player/volume", &VolumeRequest { volume: Some(volume.min(100)), ..Default::default() })?;
+        self.ack(ack)
+    }
+
+    pub fn change_volume(&self, delta: i8) -> Result<()> {
+        let ack: Ack = self.post("/player/volume", &VolumeRequest { delta: Some(delta), ..Default::default() })?;
+        self.ack(ack)
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        let ack: Ack = self.post("/player/volume", &VolumeRequest { muted: Some(muted), ..Default::default() })?;
+        self.ack(ack)
+    }
+
+    pub fn overlay(&self, action: OverlayAction) -> Result<()> {
+        let ack: Ack = self.post("/overlay", &action)?;
+        self.ack(ack)
+    }
+
+    pub fn shutdown(&self) -> Result<()> {
+        let ack: Ack = self.post_empty("/shutdown")?;
+        self.ack(ack)
+    }
+
+    // ---- catalog ---------------------------------------------------------------
+
+    pub fn search(&self, query: &str, filter: SearchFilter, continuation: Option<&str>) -> Result<SearchResults> {
+        let path = format!("/search?q={}&filter={}", encode_component(query), filter.as_str());
+        self.get(&Self::with_continuation(path, continuation))
+    }
+
+    pub fn suggestions(&self, input: &str) -> Result<Vec<SearchSuggestion>> {
+        self.get(&format!("/search/suggestions?q={}", encode_component(input)))
+    }
+
+    pub fn home(&self) -> Result<Vec<Shelf>> {
+        self.get("/home")
+    }
+
+    pub fn track(&self, id: &VideoId) -> Result<Track> {
+        self.get(&format!("/track/{}", encode_component(id.as_str())))
+    }
+
+    pub fn playlist(&self, id: &PlaylistId, continuation: Option<&str>) -> Result<Playlist> {
+        let path = format!("/playlist/{}", encode_component(id.as_str()));
+        self.get(&Self::with_continuation(path, continuation))
+    }
+
+    pub fn album(&self, id: &AlbumId) -> Result<Album> {
+        self.get(&format!("/album/{}", encode_component(id.as_str())))
+    }
+
+    pub fn artist(&self, id: &ArtistId) -> Result<Artist> {
+        self.get(&format!("/artist/{}", encode_component(id.as_str())))
+    }
+
+    pub fn radio(&self, id: &VideoId) -> Result<Vec<Track>> {
+        self.get(&format!("/radio/{}", encode_component(id.as_str())))
+    }
+
+    pub fn lyrics(&self, id: &VideoId) -> Result<Option<Lyrics>> {
+        self.get(&format!("/lyrics/{}", encode_component(id.as_str())))
+    }
+
+    // ---- library ---------------------------------------------------------------
+
+    pub fn library_playlists(&self, continuation: Option<&str>) -> Result<Page<PlaylistSummary>> {
+        self.get(&Self::with_continuation("/library/playlists".into(), continuation))
+    }
+
+    pub fn liked_songs(&self, continuation: Option<&str>) -> Result<Playlist> {
+        self.get(&Self::with_continuation("/library/liked".into(), continuation))
+    }
+
+    pub fn library_albums(&self, continuation: Option<&str>) -> Result<Page<AlbumSummary>> {
+        self.get(&Self::with_continuation("/library/albums".into(), continuation))
+    }
+
+    pub fn library_artists(&self, continuation: Option<&str>) -> Result<Page<ArtistSummary>> {
+        self.get(&Self::with_continuation("/library/artists".into(), continuation))
+    }
+
+    pub fn history(&self) -> Result<Vec<HistorySection>> {
+        self.get("/library/history")
+    }
+
+    pub fn rate(&self, video_id: &VideoId, rating: LikeStatus) -> Result<()> {
+        let ack: Ack = self.post("/rate", &RateRequest { video_id: video_id.clone(), rating })?;
+        self.ack(ack)
+    }
+
+    pub fn create_playlist(&self, request: &CreatePlaylist) -> Result<PlaylistId> {
+        let created: CreatedPlaylist = self.post("/playlists", request)?;
+        Ok(created.playlist_id)
+    }
+
+    pub fn add_to_playlist(&self, playlist: &PlaylistId, video_ids: &[VideoId]) -> Result<()> {
+        let ack: Ack = self.post(
+            &format!("/playlist/{}/add", encode_component(playlist.as_str())),
+            &PlaylistAddRequest { video_ids: video_ids.to_vec() },
+        )?;
+        self.ack(ack)
+    }
+
+    pub fn remove_from_playlist(&self, playlist: &PlaylistId, items: &[PlaylistItemRef]) -> Result<()> {
+        let ack: Ack = self.post(
+            &format!("/playlist/{}/remove", encode_component(playlist.as_str())),
+            &PlaylistRemoveRequest { items: items.to_vec() },
+        )?;
+        self.ack(ack)
+    }
+
+    pub fn delete_playlist(&self, playlist: &PlaylistId) -> Result<()> {
+        let ack: Ack = self.delete(&format!("/playlist/{}", encode_component(playlist.as_str())))?;
+        self.ack(ack)
+    }
+
+    /// Raw image bytes (JPEG/PNG/WebP) of a thumbnail, through the daemon's cache.
+    pub fn artwork(&self, url: &str, size: Option<u32>) -> Result<Vec<u8>> {
+        let mut path = format!("/artwork?url={}", encode_component(url));
+        if let Some(px) = size {
+            path.push_str(&format!("&size={px}"));
+        }
+        let mut resp =
+            self.agent.get(self.url(&path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
+        let status = resp.status().as_u16();
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| LegatoError::network(format!("reading artwork: {e}")))?;
+        if (200..300).contains(&status) {
+            Ok(bytes)
+        } else {
+            Err(serde_json::from_slice::<ApiErrorBody>(&bytes)
+                .map(|b| b.error)
+                .unwrap_or_else(|_| LegatoError::http(status, "artwork request failed")))
+        }
+    }
+
+    // ---- account ---------------------------------------------------------------
+
+    pub fn auth_status(&self) -> Result<AuthStatus> {
+        self.get("/auth")
+    }
+
+    pub fn login_headers(&self, raw_headers: &str) -> Result<AuthStatus> {
+        self.post("/auth/headers", &LoginHeadersRequest { headers: raw_headers.to_owned() })
+    }
+
+    pub fn login_cookies(&self, cookies_txt: &str) -> Result<AuthStatus> {
+        self.post("/auth/cookies", &LoginCookiesRequest { cookies: cookies_txt.to_owned() })
+    }
+
+    pub fn oauth_start(&self, client_id: &str, client_secret: &str) -> Result<DeviceCode> {
+        self.post(
+            "/auth/oauth/start",
+            &OAuthStartRequest { client_id: client_id.to_owned(), client_secret: client_secret.to_owned() },
+        )
+    }
+
+    pub fn oauth_poll(&self) -> Result<OAuthPoll> {
+        self.post_empty("/auth/oauth/poll")
+    }
+
+    pub fn auth_refresh(&self) -> Result<AuthStatus> {
+        self.post_empty("/auth/refresh")
+    }
+
+    pub fn logout(&self) -> Result<()> {
+        let ack: Ack = self.post_empty("/auth/logout")?;
+        self.ack(ack)
+    }
+
+    // ---- events ------------------------------------------------------------------
+
+    /// Opens the SSE event stream (blocking iterator; ends when the daemon closes it).
+    pub fn events(&self) -> Result<EventStream> {
+        let resp = self
+            .agent
+            .get(self.url("/events"))
+            .header("Authorization", self.auth())
+            .header("Accept", "text/event-stream")
+            .config()
+            .timeout_global(None)
+            .timeout_recv_body(None)
+            .build()
+            .call()
+            .map_err(transport_error)?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(Self::handle::<serde_json::Value>(resp).err().unwrap_or_else(|| LegatoError::http(status, "events")));
+        }
+        Ok(EventStream::new(resp.into_body().into_reader()))
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "legato-gui"
+description = "Legato desktop GUI (egui), a client of the daemon's local API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "legato"
+path = "src/main.rs"
+
+[dependencies]
+legato-model = { workspace = true }
+legato-client = { workspace = true }

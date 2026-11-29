@@ -1,0 +1,10 @@
+[package]
+name = "legato-audio"
+description = "Audio engine: disk-backed HTTP stream loader, symphonia decoding, resampling, cpal/null output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }

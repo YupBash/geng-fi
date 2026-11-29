@@ -1,0 +1,11 @@
+[package]
+name = "legato-api"
+description = "Local HTTP API server (REST + Server-Sent Events) and the web overlay/remote pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }
+legato-plugin = { workspace = true }

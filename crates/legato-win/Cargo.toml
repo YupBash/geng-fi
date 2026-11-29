@@ -1,0 +1,10 @@
+[package]
+name = "legato-win"
+description = "Windows desktop integration: global hotkeys, tray icon, GDI overlay, process watch, DPAPI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }

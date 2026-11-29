@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+*.pdb
+# Local runtime data when running in portable mode (LEGATO_HOME pointing inside the repo)
+/.legato-home/
+# Never commit credentials
+**/credentials*.json
+**/cookies*.txt
+**/headers*.txt

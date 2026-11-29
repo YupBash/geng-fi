@@ -1,0 +1,11 @@
+[package]
+name = "legato-deadlock"
+description = "Deadlock companion extension: safe game detection, game mode policies, overlay control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }
+legato-plugin = { workspace = true }

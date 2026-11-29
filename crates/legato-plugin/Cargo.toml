@@ -1,0 +1,14 @@
+[package]
+name = "legato-plugin"
+description = "Extension API for Legato: the Extension trait, the Host interface and test doubles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+parking_lot = { workspace = true }

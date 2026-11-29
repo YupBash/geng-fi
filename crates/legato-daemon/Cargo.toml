@@ -1,0 +1,14 @@
+[package]
+name = "legato-daemon"
+description = "Legato daemon (legatod): wires the engine, backends, API, extensions and desktop shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "legatod"
+path = "src/main.rs"
+
+[dependencies]
+legato-model = { workspace = true }

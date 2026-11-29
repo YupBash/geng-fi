@@ -1,0 +1,11 @@
+[package]
+name = "legato-core"
+description = "Player engine: queue, state machine, event bus, session persistence, extension host, artwork cache"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }
+legato-plugin = { workspace = true }

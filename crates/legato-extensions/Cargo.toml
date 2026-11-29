@@ -1,0 +1,11 @@
+[package]
+name = "legato-extensions"
+description = "Built-in extensions: now-playing files, command hooks, Rhai scripting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+legato-model = { workspace = true }
+legato-plugin = { workspace = true }
