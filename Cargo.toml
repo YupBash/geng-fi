@@ -42,8 +42,6 @@ gengfi-extensions = { path = "crates/gengfi-extensions" }
 # plumbing
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-thiserror = "2.0.21"
-anyhow = "1.0.105"
 crossbeam-channel = "0.5.17"
 directories = "6.0.0"
 toml = "1.2.3"
@@ -52,8 +50,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracing-appender = "0.2.5"
 fastrand = "2.5.0"
-base64 = "0.23.1"
 sha1_smol = "1.0.1"
+sha2 = "0.10.9"
 clap = { version = "4.6.10", features = ["derive"] }
 
 # network
@@ -71,7 +69,6 @@ rtrb = "0.4.1"
 # gui
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 egui = "0.37.0"
-egui-phosphor = "0.14.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 
 # scripting
@@ -96,6 +93,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Globalization",
     "Win32_Security",
     "Win32_System_Registry",
+    "Win32_System_Time",
     "Win32_Security_Cryptography",
 ] }
 

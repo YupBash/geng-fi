@@ -1,7 +1,7 @@
 //! Process-level helpers: single-instance guard, user locale, console attach,
 //! opening a URL in the default browser.
 
-pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale};
+pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale, utc_offset_minutes};
 
 #[cfg(windows)]
 mod imp {
@@ -61,6 +61,26 @@ mod imp {
         }
         let s = from_wide(&buf);
         (!s.is_empty()).then_some(s)
+    }
+
+    /// Current local UTC offset in minutes (e.g. 60 for CET, 120 for CEST),
+    /// daylight saving time included.
+    pub fn utc_offset_minutes() -> i32 {
+        use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+        const TIME_ZONE_ID_STANDARD: u32 = 1;
+        const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+        // SAFETY: TIME_ZONE_INFORMATION is plain data; the pointer is valid for the call.
+        let mut tzi: TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };
+        let id = unsafe { GetTimeZoneInformation(&mut tzi) };
+        let extra = match id {
+            TIME_ZONE_ID_DAYLIGHT => tzi.DaylightBias,
+            TIME_ZONE_ID_STANDARD => tzi.StandardBias,
+            _ => 0,
+        };
+        if id == u32::MAX {
+            return 0;
+        }
+        -(tzi.Bias + extra)
     }
 
     /// Attaches to the console of the parent process (so a GUI-subsystem binary
@@ -141,6 +161,11 @@ mod imp {
 
     pub fn attach_parent_console() -> bool {
         false
+    }
+
+    /// UTC offset is unknown off Windows (UTC is assumed).
+    pub fn utc_offset_minutes() -> i32 {
+        0
     }
 
     /// Opens `url` with `xdg-open` / `open`.

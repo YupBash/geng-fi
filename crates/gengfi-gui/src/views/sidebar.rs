@@ -132,6 +132,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
             item(ui, cx, Icon::History, "History", Route::History, current, compact);
             group(ui, None, compact);
             item(ui, cx, Icon::Queue, "Queue", Route::Queue, current, compact);
+            item(ui, cx, Icon::Stats, "Stats", Route::Stats, current, compact);
             group(ui, None, compact);
             item(ui, cx, Icon::Settings, "Settings", Route::Settings, current, compact);
             item(ui, cx, Icon::Extensions, "Extensions", Route::Extensions, current, compact);

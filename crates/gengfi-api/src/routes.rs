@@ -97,7 +97,9 @@ pub(crate) fn route(
                     match (body.position_ms, body.delta_ms) {
                         (Some(position_ms), _) => Command::Seek { position_ms },
                         (None, Some(delta_ms)) => Command::SeekBy { delta_ms },
-                        (None, None) => return Err(ApiError::bad_request("position_ms or delta_ms required")),
+                        (None, None) => {
+                            return Err(ApiError::bad_request("position_ms or delta_ms required"));
+                        }
                     }
                 }
                 "volume" => return volume(host, req.json()?),
@@ -256,6 +258,15 @@ pub(crate) fn route(
             ok(&d)
         }
         ["extensions"] => need(req, Get).and_then(|_| ok(&host.extensions())),
+        ["stats"] => {
+            need(req, Get)?;
+            let range = match req.query_param("range") {
+                Some(r) => gengfi_model::StatsRange::parse(r).ok_or_else(|| ApiError::bad_request("unknown range"))?,
+                None => gengfi_model::StatsRange::default(),
+            };
+            ok(&host.stats(range)?)
+        }
+        ["blocklist"] => need(req, Get).and_then(|_| ok(&host.blocklist()?)),
         ["ext", id, rest @ ..] => extension(host, req, id, rest),
         ["overlay"] => {
             need(req, Post)?;

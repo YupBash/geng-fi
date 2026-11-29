@@ -166,7 +166,10 @@ impl ExtensionHost {
         match tx.try_send(HttpCall { request, reply }) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
-                return Err(GengfiError::new(gengfi_model::ErrorKind::RateLimited, format!("extension {id:?} is busy")));
+                return Err(GengfiError::new(
+                    gengfi_model::ErrorKind::RateLimited,
+                    format!("extension {id:?} is busy"),
+                ));
             }
             Err(TrySendError::Disconnected(_)) => {
                 return Err(GengfiError::unavailable(format!("extension {id:?} stopped")));

@@ -42,6 +42,8 @@ pub enum Icon {
     Warning,
     Check,
     Menu,
+    Moon,
+    Stats,
 }
 
 impl Icon {
@@ -90,6 +92,8 @@ impl Icon {
             Icon::Warning => "\u{E783}",
             Icon::Check => "\u{E73E}",
             Icon::Menu => "\u{E700}",
+            Icon::Moon => "\u{E708}",
+            Icon::Stats => "\u{E9D2}",
         }
     }
 
@@ -133,6 +137,8 @@ impl Icon {
             Icon::Warning => "⚠",
             Icon::Check => "✔",
             Icon::Menu => "☰",
+            Icon::Moon => "☾",
+            Icon::Stats => "📊",
         }
     }
 }

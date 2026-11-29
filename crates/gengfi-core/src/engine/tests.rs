@@ -1,7 +1,7 @@
 use super::*;
 use crate::testing::{AudioCall, MockAudio, MockAudioControl, MockResolver, load_video_id};
 use gengfi_model::service::{AudioEvent, AudioState};
-use gengfi_model::{ErrorKind, LikeStatus, OriginKind, PlaybackStatus, RepeatMode, Track, VideoId};
+use gengfi_model::{BlockTarget, ErrorKind, LikeStatus, OriginKind, PlaybackStatus, RepeatMode, Track, VideoId};
 use gengfi_plugin::testing::{MockCatalog, sample_track};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -456,4 +456,95 @@ fn paused_load_does_not_autoplay() {
     assert!(l[1].autoplay, "jumping to an entry starts playback");
     r.audio.send(AudioEvent::StateChanged { key: 999, state: AudioState::Paused });
     wait_status(&r, PlaybackStatus::Playing);
+}
+
+#[test]
+fn shuffle_queue_command_reorders_upcoming() {
+    let r = rig("shufq");
+    let ids: Vec<String> = (0..12).map(|i| format!("v{i:02}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&refs), start_index: 0, origin_title: None }).unwrap();
+    wait_loads(&r, 1);
+    let before: Vec<String> = r.engine.queue().items.iter().map(|i| i.track.video_id.0.clone()).collect();
+    r.engine.dispatch(Command::ShuffleQueue).unwrap();
+    wait_for("queue reordered", || {
+        let now: Vec<String> = r.engine.queue().items.iter().map(|i| i.track.video_id.0.clone()).collect();
+        now != before
+    });
+    let after = r.engine.queue();
+    assert_eq!(after.items[0].track.video_id.as_str(), "v00", "current entry stays first");
+    assert_eq!(after.items.len(), 12);
+}
+
+#[test]
+fn blocking_current_track_skips_it_and_persists() {
+    let root = temp_root("block");
+    {
+        let r = rig_with("block", test_config(), Some(root.clone()));
+        r.engine
+            .dispatch(Command::PlayTracks { tracks: tracks(&["a", "b", "c"]), start_index: 0, origin_title: None })
+            .unwrap();
+        wait_loads(&r, 1);
+        let target = BlockTarget::Track { video_id: "a".into(), title: "Title a".into(), artist: String::new() };
+        r.engine.dispatch(Command::Block { target }).unwrap();
+        let loads = wait_loads(&r, 2);
+        assert_eq!(vid(&loads[1]), "b", "blocked current track is skipped");
+        assert_eq!(r.engine.snapshot().blocked_count, 1);
+        assert_eq!(r.engine.blocklist().tracks.len(), 1);
+        r.engine.shutdown();
+        std::mem::forget(r); // keep the directory for the second engine
+    }
+    let r = rig_with("block", test_config(), Some(root));
+    assert_eq!(r.engine.blocklist().tracks.len(), 1, "blocklist reloaded");
+    // A list containing the blocked track skips it (unless it is the explicit start).
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["x", "a", "y"]), start_index: 0, origin_title: None })
+        .unwrap();
+    wait_for("queue built", || r.engine.queue().items.len() == 2);
+}
+
+#[test]
+fn settings_persist_and_reach_audio() {
+    let root = temp_root("settings");
+    {
+        let r = rig_with("settings", test_config(), Some(root.clone()));
+        let mut s = r.engine.snapshot().settings;
+        assert!(s.gapless && s.skip_non_music);
+        s.crossfade_secs = 6.0;
+        s.equalizer = gengfi_model::Equalizer::from_preset("bass_boost");
+        r.engine.dispatch(Command::SetPlaybackSettings { settings: s }).unwrap();
+        wait_for("settings applied", || r.engine.snapshot().settings.crossfade_secs == 6.0);
+        r.engine.dispatch(Command::SetEqOverride { preset: Some("competitive".into()) }).unwrap();
+        wait_for("override applied", || r.engine.snapshot().eq_override.as_deref() == Some("competitive"));
+        assert!(r.engine.dispatch(Command::SetEqOverride { preset: Some("nope".into()) }).is_err());
+        r.engine.shutdown();
+        std::mem::forget(r);
+    }
+    let r = rig_with("settings", test_config(), Some(root));
+    let snap = r.engine.snapshot();
+    assert_eq!(snap.settings.crossfade_secs, 6.0, "settings reloaded");
+    assert_eq!(snap.settings.equalizer.preset, "bass_boost");
+    assert_eq!(snap.eq_override, None, "override is not persisted");
+}
+
+#[test]
+fn sleep_timer_end_of_track_pauses_on_next() {
+    let r = rig("sleep");
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["a", "b"]), start_index: 0, origin_title: None }).unwrap();
+    let first = wait_loads(&r, 1)[0].clone();
+    wait_status(&r, PlaybackStatus::Playing);
+    r.engine.dispatch(Command::SetSleepTimer { minutes: None, end_of_track: true }).unwrap();
+    wait_for("timer set", || r.engine.snapshot().sleep_timer.is_some());
+    r.audio.send(AudioEvent::EndOfTrack { key: first.key });
+    let loads = wait_loads(&r, 2);
+    assert_eq!(vid(&loads[1]), "b");
+    assert!(!loads[1].autoplay, "next track is loaded paused");
+    wait_status(&r, PlaybackStatus::Paused);
+    assert!(r.engine.snapshot().sleep_timer.is_none(), "timer consumed");
+    // Minutes timer can be set and cancelled.
+    r.engine.dispatch(Command::SetSleepTimer { minutes: Some(30), end_of_track: false }).unwrap();
+    wait_for("minutes timer", || r.engine.snapshot().sleep_timer.and_then(|t| t.ends_at_ms).is_some());
+    r.engine.dispatch(Command::SetSleepTimer { minutes: None, end_of_track: false }).unwrap();
+    wait_for("cancelled", || r.engine.snapshot().sleep_timer.is_none());
+    assert!(r.engine.dispatch(Command::SetSleepTimer { minutes: Some(5000), end_of_track: false }).is_err());
 }

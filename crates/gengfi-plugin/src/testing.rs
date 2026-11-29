@@ -124,7 +124,7 @@ impl Host for MockHost {
 
     fn subscribe(&self) -> EventReceiver {
         let (tx, rx) = crossbeam_channel::bounded(256);
-        let _ = tx.try_send(Event::Snapshot { snapshot: self.snapshot() });
+        let _ = tx.try_send(Event::Snapshot { snapshot: Box::new(self.snapshot()) });
         self.subscribers.lock().push(tx);
         rx
     }

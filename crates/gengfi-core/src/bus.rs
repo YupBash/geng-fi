@@ -73,7 +73,7 @@ impl EventBus {
         // Read the snapshot while holding the subscriber lock: an event published
         // concurrently is either reflected in the snapshot or delivered after it.
         let snapshot = self.snapshot.read().clone();
-        let _ = tx.try_send(Event::Snapshot { snapshot });
+        let _ = tx.try_send(Event::Snapshot { snapshot: Box::new(snapshot) });
         subs.push(Subscriber { tx, dropped: dropped.clone() });
         Subscription { receiver: rx, dropped }
     }

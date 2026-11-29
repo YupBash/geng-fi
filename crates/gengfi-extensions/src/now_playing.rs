@@ -381,7 +381,7 @@ mod tests {
         // Same state again: nothing rewritten.
         let before = mtime(&dir.join(TEXT_FILE));
         std::thread::sleep(std::time::Duration::from_millis(30));
-        ext.on_event(&ctx, &Event::Snapshot { snapshot: host.snapshot() });
+        ext.on_event(&ctx, &Event::Snapshot { snapshot: Box::new(host.snapshot()) });
         assert_eq!(mtime(&dir.join(TEXT_FILE)), before);
 
         ext.on_event(&ctx, &Event::StatusChanged { status: PlaybackStatus::Paused });

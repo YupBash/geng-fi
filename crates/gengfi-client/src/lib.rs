@@ -242,6 +242,16 @@ impl Client {
         self.get("/extensions")
     }
 
+    /// Local listening statistics.
+    pub fn stats(&self, range: gengfi_model::StatsRange) -> Result<gengfi_model::StatsReport> {
+        self.get(&format!("/stats?range={}", range.as_str()))
+    }
+
+    /// Blocked artists and tracks.
+    pub fn blocklist(&self) -> Result<gengfi_model::Blocklist> {
+        self.get("/blocklist")
+    }
+
     // ---- commands ------------------------------------------------------------
 
     pub fn command(&self, command: &Command) -> Result<()> {

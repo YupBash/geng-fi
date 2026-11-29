@@ -23,6 +23,8 @@ pub mod paths;
 pub mod player;
 pub mod search;
 pub mod service;
+pub mod settings;
+pub mod stats;
 pub mod stream;
 pub mod time;
 
@@ -33,6 +35,11 @@ pub use ids::{AlbumId, ArtistId, PlaylistId, VideoId};
 pub use media::*;
 pub use player::*;
 pub use search::*;
+pub use settings::{
+    AudioEffects, AutoplayMode, AutoplayTuning, BlockTarget, BlockedArtist, BlockedTrack, Blocklist, Equalizer,
+    PlaybackSettings, SleepTimer,
+};
+pub use stats::{ListenRecord, StatsRange, StatsReport};
 pub use stream::*;
 
 /// Version of the local HTTP API exposed by the daemon (bumped on breaking changes).

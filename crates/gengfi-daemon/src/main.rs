@@ -24,7 +24,7 @@ use crate::host::{DaemonHost, HostParts, ShutdownReason, ShutdownSignal};
 use clap::Parser;
 use gengfi_api::{ApiServer, ApiServerHandle};
 use gengfi_audio::{AudioEngine, OutputKind};
-use gengfi_core::{ArtworkCache, ArtworkConfig, Engine, ExtensionHost};
+use gengfi_core::{ArtworkCache, ArtworkConfig, Engine, ExtensionHost, StatsRecorder, StatsStore};
 use gengfi_model::paths::{AppPaths, HOME_ENV};
 use gengfi_model::service::{AccountService, AuthMethod};
 use gengfi_model::{Event, GengfiError, Result};
@@ -230,6 +230,9 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     tracing::info!(resolver = resolver.name(), "YouTube Music backend ready");
     let audio = SharedAudio::new(start_audio(&cfg)?);
     let engine = Engine::spawn(cfg.playback.clone(), ytm.clone(), resolver, Box::new(audio.clone()), paths.clone());
+    let stats = StatsStore::new(paths.data_dir.join("stats"));
+    let stats_thread =
+        StatsRecorder::new(stats.clone(), Arc::new(gengfi_win::utc_offset_minutes)).spawn(engine.subscribe());
     let artwork = Arc::new(ArtworkCache::new(paths.artwork_cache_dir(), ArtworkConfig::default()));
     let extensions = Arc::new(ExtensionHost::new());
     extensions.use_engine_events(&engine);
@@ -243,6 +246,7 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
         audio: Some(audio),
         shutdown,
         paths: paths.clone(),
+        stats,
     });
     extensions.start_all(host.clone() as Arc<dyn Host>);
     refresh_account(&ytm, &host);
@@ -261,6 +265,9 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     }
     extensions.stop_all();
     engine.shutdown();
+    if let Some(t) = stats_thread {
+        let _ = t.join();
+    }
     if let Some(api) = &api {
         api.shutdown();
     }

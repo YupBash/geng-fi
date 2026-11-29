@@ -307,6 +307,86 @@ pub fn event(e: &Event) -> String {
     }
 }
 
+/// Block targets in the order `blocklist` prints them (artists, then tracks).
+pub fn blocklist_targets(b: &gengfi_model::Blocklist) -> Vec<gengfi_model::BlockTarget> {
+    let artists =
+        b.artists.iter().map(|a| gengfi_model::BlockTarget::Artist { id: a.id.clone(), name: a.name.clone() });
+    let tracks = b.tracks.iter().map(|t| gengfi_model::BlockTarget::Track {
+        video_id: t.video_id.clone(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+    });
+    artists.chain(tracks).collect()
+}
+
+pub fn blocklist(b: &gengfi_model::Blocklist) -> String {
+    if b.is_empty() {
+        return "Nothing is blocked.".into();
+    }
+    let mut out = String::new();
+    let mut n = 0;
+    for a in &b.artists {
+        n += 1;
+        let _ = writeln!(out, "{n:>3}. artist  {}", a.name);
+    }
+    for t in &b.tracks {
+        n += 1;
+        let by = if t.artist.is_empty() { String::new() } else { format!(" — {}", t.artist) };
+        let _ = writeln!(out, "{n:>3}. track   {}{by}", t.title);
+    }
+    out.trim_end().to_owned()
+}
+
+fn hours_minutes(ms: u64) -> String {
+    let mins = ms / 60_000;
+    if mins >= 60 { format!("{} h {:02} min", mins / 60, mins % 60) } else { format!("{mins} min") }
+}
+
+pub fn stats(r: &gengfi_model::StatsReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{}: {} listened, {} plays, {} tracks, {} artists",
+        r.range.label(),
+        hours_minutes(r.total_played_ms),
+        r.plays,
+        r.distinct_tracks,
+        r.distinct_artists
+    );
+    if r.plays == 0 {
+        out.push_str("Nothing recorded yet: plays longer than 10 seconds are counted from now on.");
+        return out;
+    }
+    let _ = writeln!(
+        out,
+        "
+Top artists"
+    );
+    for (i, a) in r.top_artists.iter().take(10).enumerate() {
+        let _ = writeln!(out, "{:>3}. {}  ({}, {} plays)", i + 1, a.name, hours_minutes(a.played_ms), a.plays);
+    }
+    let _ = writeln!(
+        out,
+        "
+Top tracks"
+    );
+    for (i, t) in r.top_tracks.iter().take(10).enumerate() {
+        let _ = writeln!(out, "{:>3}. {} — {}  ({} plays)", i + 1, t.title, t.artist, t.plays);
+    }
+    if !r.by_game.is_empty() {
+        let _ = writeln!(
+            out,
+            "
+While gaming"
+        );
+        for g in &r.by_game {
+            let top = g.top_artist.as_deref().map(|a| format!(", mostly {a}")).unwrap_or_default();
+            let _ = writeln!(out, "  {}: {}{top}", g.game, hours_minutes(g.played_ms));
+        }
+    }
+    out.trim_end().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@
 
 use crate::audio::SharedAudio;
 use gengfi_api::ApiServerHandle;
-use gengfi_core::{ArtworkCache, EngineHandle, ExtensionHost};
+use gengfi_core::{ArtworkCache, EngineHandle, ExtensionHost, StatsStore};
 use gengfi_model::diagnostics::{CacheStats, Diagnostics, ExtensionStatus, ProcessStats};
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::{AccountService, Catalog};
@@ -56,6 +56,7 @@ pub struct DaemonHost {
     overlay: RwLock<Option<Arc<dyn OverlayControl>>>,
     shutdown: ShutdownSignal,
     paths: AppPaths,
+    stats: StatsStore,
     started: Instant,
 }
 
@@ -68,6 +69,7 @@ pub struct HostParts {
     pub audio: Option<SharedAudio>,
     pub shutdown: ShutdownSignal,
     pub paths: AppPaths,
+    pub stats: StatsStore,
 }
 
 impl DaemonHost {
@@ -82,6 +84,7 @@ impl DaemonHost {
             overlay: RwLock::new(None),
             shutdown: parts.shutdown,
             paths: parts.paths,
+            stats: parts.stats,
             started: Instant::now(),
         })
     }
@@ -192,6 +195,14 @@ impl Host for DaemonHost {
         self.extensions.statuses()
     }
 
+    fn stats(&self, range: gengfi_model::StatsRange) -> Result<gengfi_model::StatsReport> {
+        Ok(self.stats.report(range, gengfi_model::time::now_ms()))
+    }
+
+    fn blocklist(&self) -> Result<gengfi_model::Blocklist> {
+        Ok(self.engine.blocklist())
+    }
+
     fn extension_http(&self, extension_id: &str, request: ExtHttpRequest) -> Result<ExtHttpResponse> {
         self.extensions.http(extension_id, request)
     }
@@ -242,6 +253,7 @@ mod tests {
             audio: None,
             shutdown,
             paths: paths.clone(),
+            stats: gengfi_core::StatsStore::new(paths.data_dir.join("stats")),
         });
         (host, rx, paths)
     }

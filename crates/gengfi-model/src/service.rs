@@ -326,4 +326,9 @@ pub trait AudioBackend: Send {
     /// Receiver of audio events. Called once by the engine.
     fn events(&self) -> crossbeam_channel::Receiver<AudioEvent>;
     fn diagnostics(&self) -> AudioDiagnostics;
+    /// Applies crossfade/gapless/equalizer settings. Backends without effects
+    /// ignore it.
+    fn set_effects(&mut self, effects: crate::settings::AudioEffects) {
+        let _ = effects;
+    }
 }

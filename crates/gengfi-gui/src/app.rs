@@ -25,6 +25,7 @@ use crate::views::player_bar::{self, BarState, MiniAction};
 use crate::views::queue::QueueView;
 use crate::views::search::SearchPage;
 use crate::views::settings::{DaemonInfo, SettingsPage};
+use crate::views::stats::StatsPage;
 use crate::views::{Cx, Intent, ListKey, sidebar};
 use crate::widgets::toast::{ToastKind, Toasts};
 use crate::widgets::{self, buttons};
@@ -68,6 +69,7 @@ struct Pages {
     settings: SettingsPage,
     extensions: ExtensionsPage,
     diagnostics: DiagnosticsPage,
+    stats: StatsPage,
 }
 
 /// The eframe application.
@@ -235,6 +237,8 @@ impl GengfiApp {
                 }
             }
             Msg::Diagnostics(result) => self.pages.diagnostics.apply(result),
+            Msg::Stats { range, result } => self.pages.stats.apply(range, result),
+            Msg::Blocklist(result) => self.pages.settings.playback.apply_blocklist(result),
             Msg::Extensions(result) => self.pages.extensions.apply(result),
             Msg::Companion { saved, result } => match self.pages.extensions.apply_companion(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
@@ -264,6 +268,11 @@ impl GengfiApp {
             }
             Event::Error { error, .. } => self.toast(ToastKind::Error, error.message),
             Event::Notice { message } => self.toast(ToastKind::Info, message),
+            Event::SegmentSkipped { from_ms, to_ms, .. } => {
+                let secs = to_ms.saturating_sub(from_ms).div_ceil(1000);
+                self.toast(ToastKind::Info, format!("Skipped {secs} s of non-music"));
+            }
+            Event::BlocklistChanged { .. } => self.pages.settings.playback.invalidate_blocklist(),
             Event::Shutdown => self.go_offline("The Geng-fi service stopped. Click Retry to start it again."),
             _ => {}
         }
@@ -304,7 +313,11 @@ impl GengfiApp {
             Route::Playlist(id) => p.playlist.open(id, net),
             Route::Album(id) => p.album.open(id, net),
             Route::Artist(id) => p.artist.open(id, net),
-            Route::Settings => p.settings.refresh_auth(net),
+            Route::Settings => {
+                p.settings.refresh_auth(net);
+                p.settings.playback.invalidate_blocklist();
+            }
+            Route::Stats => p.stats.load(net),
             Route::Extensions => p.extensions.reload(net),
             Route::Diagnostics => p.diagnostics.reload(),
             Route::Search => p.search.request_focus(),
@@ -330,7 +343,11 @@ impl GengfiApp {
             Route::Artist(_) => p.artist.reload(net),
             Route::Queue => p.queue.invalidate(),
             Route::NowPlaying => {}
-            Route::Settings => p.settings.refresh_auth(net),
+            Route::Settings => {
+                p.settings.refresh_auth(net);
+                p.settings.playback.invalidate_blocklist();
+            }
+            Route::Stats => p.stats.load(net),
             Route::Extensions => p.extensions.reload(net),
             Route::Diagnostics => p.diagnostics.reload(),
         }
@@ -551,7 +568,9 @@ impl GengfiApp {
             return fixed;
         }
         debug_assert_eq!(self.prefs.accent, AccentMode::FromArtwork);
-        let Some(track) = self.player.current_track() else { return palette::GHOST };
+        let Some(track) = self.player.current_track() else {
+            return palette::GHOST;
+        };
         match self.art.accent(&track.thumbnails) {
             Some(found) => {
                 self.artwork_accent = found.unwrap_or(palette::GHOST);
@@ -713,6 +732,7 @@ impl GengfiApp {
                         Route::Album(_) => pages.album.show(ui, &mut cx),
                         Route::Artist(_) => pages.artist.show(ui, &mut cx),
                         Route::Settings => pages.settings.show(ui, &mut cx, daemon),
+                        Route::Stats => pages.stats.show(ui, &mut cx),
                         Route::Extensions => pages.extensions.show(ui, &mut cx, &daemon.overlay_url),
                         Route::Diagnostics => pages.diagnostics.show(ui, &mut cx, &gui),
                         Route::Queue => {}

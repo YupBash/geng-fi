@@ -12,11 +12,13 @@ pub mod extensions;
 pub mod home;
 pub mod library;
 pub mod now_playing;
+pub mod playback;
 pub mod player_bar;
 pub mod queue;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
+pub mod stats;
 
 use crate::artwork::ArtworkCache;
 use crate::nav::Route;

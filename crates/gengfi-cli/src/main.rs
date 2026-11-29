@@ -122,8 +122,33 @@ enum Cmd {
     Extensions,
     /// Follow the daemon's event stream (Ctrl+C to stop).
     Events,
+    /// Sleep timer: minutes (e.g. 30), "end" (end of the current track) or "off".
+    Sleep { when: String },
+    /// Shuffle the upcoming tracks once.
+    ShuffleQueue,
+    /// Never play the current track (or its artist) again.
+    Block {
+        #[arg(value_enum)]
+        what: BlockWhat,
+    },
+    /// List blocked artists and tracks.
+    Blocklist,
+    /// Unblock entry N of `blocklist`.
+    Unblock { number: usize },
+    /// Local listening statistics.
+    Stats {
+        /// week, month, year or all.
+        #[arg(long, default_value = "month")]
+        range: String,
+    },
     /// Stop the daemon (saves the session).
     Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum BlockWhat {
+    Track,
+    Artist,
 }
 
 #[derive(Debug, Subcommand)]
@@ -316,6 +341,58 @@ fn run(command: Cmd, out: &Out) -> Result<ExitCode> {
             out.show(&list, || format::extensions(&list))?;
         }
         Cmd::Events => events(out)?,
+        Cmd::Sleep { when } => {
+            let (minutes, end_of_track, msg) = match when.trim().to_ascii_lowercase().as_str() {
+                "off" | "cancel" | "0" => (None, false, "Sleep timer cancelled.".to_owned()),
+                "end" | "track" => (None, true, "Playback will pause at the end of this track.".to_owned()),
+                n => match n.parse::<u32>() {
+                    Ok(m) if m > 0 => (Some(m), false, format!("Playback will pause in {m} min.")),
+                    _ => {
+                        return Err(GengfiError::invalid("use a number of minutes, \"end\" or \"off\""));
+                    }
+                },
+            };
+            command_ok(out, Command::SetSleepTimer { minutes, end_of_track }, &msg)?
+        }
+        Cmd::ShuffleQueue => command_ok(out, Command::ShuffleQueue, "Shuffled the upcoming tracks.")?,
+        Cmd::Block { what } => {
+            let client = connect()?;
+            let current = client.state()?.current.ok_or_else(|| GengfiError::invalid("nothing is playing"))?;
+            let t = current.track;
+            let target = match what {
+                BlockWhat::Track => gengfi_model::BlockTarget::Track {
+                    video_id: t.video_id.clone(),
+                    title: t.title.clone(),
+                    artist: t.artist_line(),
+                },
+                BlockWhat::Artist => {
+                    let a = t.artists.first().ok_or_else(|| GengfiError::invalid("this track has no artist"))?;
+                    gengfi_model::BlockTarget::Artist { id: a.id.clone(), name: a.name.clone() }
+                }
+            };
+            client.command(&Command::Block { target })?;
+            out.show(&serde_json::json!({ "ok": true }), || "Blocked.".into())?;
+        }
+        Cmd::Blocklist => {
+            let list = connect()?.blocklist()?;
+            out.show(&list, || format::blocklist(&list))?;
+        }
+        Cmd::Unblock { number } => {
+            let client = connect()?;
+            let list = client.blocklist()?;
+            let target = format::blocklist_targets(&list)
+                .into_iter()
+                .nth(number.saturating_sub(1))
+                .ok_or_else(|| GengfiError::invalid("no such entry (see `blocklist`)"))?;
+            client.command(&Command::Unblock { target })?;
+            out.show(&serde_json::json!({ "ok": true }), || "Unblocked.".into())?;
+        }
+        Cmd::Stats { range } => {
+            let range = gengfi_model::StatsRange::parse(&range)
+                .ok_or_else(|| GengfiError::invalid("range must be week, month, year or all"))?;
+            let report = connect()?.stats(range)?;
+            out.show(&report, || format::stats(&report))?;
+        }
         Cmd::Shutdown => return shutdown(out),
     }
     Ok(ExitCode::SUCCESS)
@@ -408,8 +485,12 @@ fn auth(out: &Out, action: AuthCmd) -> Result<()> {
                 std::thread::sleep(interval);
                 match client.oauth_poll()? {
                     OAuthPoll::Pending => continue,
-                    OAuthPoll::Done { status } => return out.show(&status, || format::auth(&status)),
-                    OAuthPoll::Expired => return Err(GengfiError::auth("the code expired; run the command again")),
+                    OAuthPoll::Done { status } => {
+                        return out.show(&status, || format::auth(&status));
+                    }
+                    OAuthPoll::Expired => {
+                        return Err(GengfiError::auth("the code expired; run the command again"));
+                    }
                     OAuthPoll::Denied => return Err(GengfiError::auth("access was denied")),
                 }
             }

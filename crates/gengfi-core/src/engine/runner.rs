@@ -6,16 +6,18 @@ use super::{Msg, Shared};
 use crate::bus::EventBus;
 use crate::config::{EngineConfig, volume_to_gain};
 use crate::queue::{Queue, Step};
+use crate::segments::{self, Segment};
 use crate::session::Session;
+use crate::store;
 use crate::stream_cache::StreamCache;
 use crossbeam_channel::{Receiver, Sender, select};
 use gengfi_model::diagnostics::AudioDiagnostics;
 use gengfi_model::service::{AudioBackend, AudioEvent, AudioState, Catalog, StreamResolver};
 use gengfi_model::time::{now_ms, now_secs};
 use gengfi_model::{
-    AudioSource, Command, EnqueuePosition, ErrorKind, Event, GengfiError, LikeStatus, LoadRequest, OriginKind,
-    PlaybackStatus, PlayerSnapshot, QueueOrigin, RepeatMode, Result, StreamInfo, StreamPreferences, StreamSummary,
-    Track, VideoId,
+    AudioEffects, AudioSource, BlockTarget, Blocklist, Command, EnqueuePosition, Equalizer, ErrorKind, Event,
+    GengfiError, LikeStatus, LoadRequest, OriginKind, PlaybackSettings, PlaybackStatus, PlayerSnapshot, QueueOrigin,
+    RepeatMode, Result, SleepTimer, StreamInfo, StreamPreferences, StreamSummary, Track, TrackKind, VideoId,
 };
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -40,6 +42,14 @@ const POSITION_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 const AUTOPLAY_DEDUPE_WINDOW: usize = 50;
 /// Worker threads for blocking backend calls.
 const WORKER_THREADS: usize = 3;
+/// The sleep timer fades the volume out over this last stretch.
+const SLEEP_FADE: Duration = Duration::from_secs(10);
+/// Playback settings file (in the data directory).
+const SETTINGS_FILE: &str = "playback_settings.json";
+/// Blocklist file (in the data directory).
+const BLOCKLIST_FILE: &str = "blocklist.json";
+/// A segment is skipped only if more than this remains of it.
+const SEGMENT_MIN_REMAINING_MS: u64 = 400;
 
 /// What a stream resolution is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +65,7 @@ pub(crate) enum WorkResult {
     Autoplay { result: Result<Vec<Track>> },
     Rated { video_id: VideoId, rating: LikeStatus, result: Result<()> },
     Reported { video_id: VideoId, result: Result<()> },
+    Segments { item_id: u64, video_id: VideoId, result: Result<Vec<Segment>> },
     Panicked(String),
 }
 
@@ -73,6 +84,14 @@ struct Preloaded {
     key: u64,
 }
 
+/// Non-music segments of the current entry.
+struct SegmentState {
+    item_id: u64,
+    video_id: VideoId,
+    list: Vec<Segment>,
+    skipped: Vec<bool>,
+}
+
 /// Construction parameters of the engine thread.
 pub(crate) struct RunnerParts {
     pub config: EngineConfig,
@@ -80,6 +99,7 @@ pub(crate) struct RunnerParts {
     pub resolver: Arc<dyn StreamResolver>,
     pub audio: Box<dyn AudioBackend>,
     pub session_path: PathBuf,
+    pub data_dir: PathBuf,
     pub shared: Arc<Shared>,
     pub commands: Receiver<Msg>,
 }
@@ -122,11 +142,19 @@ pub(crate) struct Runner {
     dirty: bool,
     position_dirty: bool,
     last_save: Instant,
+
+    settings_path: PathBuf,
+    blocklist: Blocklist,
+    blocklist_path: PathBuf,
+    sleep_deadline: Option<Instant>,
+    sleep_fading: bool,
+    segments: Option<SegmentState>,
+    http: ureq::Agent,
 }
 
 impl Runner {
     pub(crate) fn new(parts: RunnerParts) -> Self {
-        let RunnerParts { config, catalog, resolver, audio, session_path, shared, commands } = parts;
+        let RunnerParts { config, catalog, resolver, audio, session_path, data_dir, shared, commands } = parts;
         let (results_tx, results): (Sender<WorkResult>, Receiver<WorkResult>) = crossbeam_channel::unbounded();
         let pool = WorkerPool::new(WORKER_THREADS, results_tx, WorkResult::Panicked);
         let snap =
@@ -169,10 +197,18 @@ impl Runner {
             dirty: false,
             position_dirty: false,
             last_save: now,
+            settings_path: data_dir.join(SETTINGS_FILE),
+            blocklist: Blocklist::default(),
+            blocklist_path: data_dir.join(BLOCKLIST_FILE),
+            sleep_deadline: None,
+            sleep_fading: false,
+            segments: None,
+            http: store::http_agent(Duration::from_secs(8)),
         };
         if runner.cfg.restore_session {
             runner.restore_session();
         }
+        runner.load_settings();
         runner.audio.set_volume(volume_to_gain(runner.snap.volume, runner.snap.muted));
         runner.refresh_queue_fields();
         runner.publish_snapshot();
@@ -358,6 +394,7 @@ impl Runner {
             Command::PlayTracks { tracks, start_index, origin_title } => {
                 let origin = origin_title.map(|t| QueueOrigin { kind: OriginKind::Manual, id: None, title: Some(t) });
                 self.tracks_request += 1; // supersede pending fetches
+                let (tracks, start_index) = self.filter_blocked(tracks, start_index);
                 self.queue.lock().replace(tracks, origin, start_index);
                 self.want_play = true;
                 self.after_queue_change();
@@ -406,6 +443,24 @@ impl Runner {
                 }
                 None => self.error_event(GengfiError::invalid("nothing is playing"), None),
             },
+            Command::ShuffleQueue => {
+                if self.queue.lock().shuffle_upcoming() {
+                    self.after_queue_change();
+                    self.notice("Queue shuffled");
+                }
+            }
+            Command::SetSleepTimer { minutes, end_of_track } => self.set_sleep_timer(minutes, end_of_track),
+            Command::Block { target } => self.block(target),
+            Command::Unblock { target } => self.unblock(target),
+            Command::SetPlaybackSettings { settings } => self.set_settings(settings),
+            Command::SetEqOverride { preset } => {
+                if self.snap.eq_override != preset {
+                    self.snap.eq_override = preset;
+                    self.apply_effects();
+                    let settings = self.snap.settings.clone();
+                    self.emit(Event::SettingsChanged { settings });
+                }
+            }
             // Routed by the daemon; Shutdown is handled by the handle.
             Command::Overlay(_) | Command::ShowWindow | Command::Shutdown => {}
         }
@@ -454,6 +509,7 @@ impl Runner {
         self.pending_resolve = None;
         self.skip_at = None;
         self.advance_after_autoplay = false;
+        self.segments = None;
         self.snap.position_ms = 0;
         self.snap.stream = None;
         self.set_status(PlaybackStatus::Stopped);
@@ -547,7 +603,9 @@ impl Runner {
     }
 
     fn remove(&mut self, item_id: u64) {
-        let Some(outcome) = self.queue.lock().remove(item_id) else { return };
+        let Some(outcome) = self.queue.lock().remove(item_id) else {
+            return;
+        };
         self.after_queue_change();
         if !outcome.was_current {
             return;
@@ -630,6 +688,7 @@ impl Runner {
         self.dirty = true;
         self.set_status(if self.want_play { PlaybackStatus::Loading } else { PlaybackStatus::Paused });
         self.emit_position(true);
+        self.request_segments(item.id, &item.track);
         match self.stream_cache.get(&item.track.video_id, now_secs()) {
             Some(stream) => self.load_stream(item.id, stream, start_ms),
             None => self.request_resolve(item.id, item.track.video_id, Purpose::Play { start_ms }),
@@ -798,6 +857,7 @@ impl Runner {
                 self.snap.position_ms = position_ms;
                 self.position_dirty = true;
                 self.emit_position(false);
+                self.check_segments();
             }
             AudioEvent::EndOfTrack { key } if self.is_current_key(key) => self.on_end_of_track(),
             AudioEvent::Error { key, error, position_ms } if self.is_current_key(key) => {
@@ -811,6 +871,20 @@ impl Runner {
     fn on_end_of_track(&mut self) {
         self.load = None;
         let target = self.queue.lock().advance(Step::Next, self.snap.repeat);
+        if self.snap.sleep_timer.is_some_and(|t| t.end_of_track) {
+            // Sleep "at the end of this track": queue the next one, paused.
+            self.want_play = false;
+            self.clear_sleep_timer();
+            self.notice("Sleep timer: playback paused");
+            match target {
+                Some(_) => {
+                    self.after_queue_change();
+                    self.start_current(0);
+                }
+                None => self.stop(),
+            }
+            return;
+        }
         match target {
             Some(_) => {
                 self.after_queue_change();
@@ -865,6 +939,16 @@ impl Runner {
                     tracing::debug!("history report for {video_id} failed: {e}");
                 }
             }
+            WorkResult::Segments { item_id, video_id, result } => match result {
+                Ok(list) if !list.is_empty() && self.snap.current.as_ref().map(|c| c.id) == Some(item_id) => {
+                    tracing::debug!("{} non-music segment(s) for {video_id}", list.len());
+                    let skipped = vec![false; list.len()];
+                    self.segments = Some(SegmentState { item_id, video_id, list, skipped });
+                    self.check_segments();
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!("segment lookup for {video_id} failed: {e}"),
+            },
             WorkResult::Panicked(msg) => {
                 tracing::error!("worker job panicked: {msg}");
                 self.error_event(GengfiError::internal(format!("background task failed: {msg}")), None);
@@ -900,6 +984,13 @@ impl Runner {
 
     fn play_loaded(&mut self, loaded: LoadedTracks) {
         let LoadedTracks { tracks, origin, start_index, shuffle } = loaded;
+        let keep = if shuffle && start_index == 0 { usize::MAX } else { start_index };
+        let (tracks, start_index) = self.filter_blocked(tracks, keep);
+        if tracks.is_empty() {
+            self.notice("Every track here is blocked");
+            return;
+        }
+        let start_index = if keep == usize::MAX { 0 } else { start_index };
         let n = tracks.len();
         let start = if shuffle && start_index == 0 { fastrand::usize(..n) } else { start_index };
         let shuffle_changed = {
@@ -918,6 +1009,8 @@ impl Runner {
 
     fn on_autoplay(&mut self, result: Result<Vec<Track>>) {
         self.autoplay_inflight = false;
+        let blocklist = self.blocklist.clone();
+        let songs_only = self.snap.settings.autoplay.songs_only;
         let added = match result {
             Ok(tracks) => {
                 let honor_flag = fetch::has_available(&tracks);
@@ -928,6 +1021,8 @@ impl Runner {
                     .filter(|t| {
                         (t.available || !honor_flag) && !t.video_id.is_empty() && seen.insert(t.video_id.clone())
                     })
+                    .filter(|t| !blocklist.blocks(t))
+                    .filter(|t| !songs_only || t.kind != TrackKind::MusicVideo)
                     .collect();
                 let origin = QueueOrigin { kind: OriginKind::Autoplay, id: None, title: Some("Autoplay".into()) };
                 q.enqueue(fresh, Some(origin), EnqueuePosition::End).len()
@@ -967,7 +1062,10 @@ impl Runner {
             self.skip_after_error();
         }
 
+        self.tick_sleep_timer();
+
         if self.snap.status == PlaybackStatus::Playing {
+            self.check_segments();
             self.played += dt;
             if let Some(load) = &self.load {
                 let st = self.audio.status();
@@ -1009,7 +1107,9 @@ impl Runner {
     }
 
     fn maybe_prefetch(&mut self) {
-        let Some(duration) = self.snap.duration_ms else { return };
+        let Some(duration) = self.snap.duration_ms else {
+            return;
+        };
         let remaining = duration.saturating_sub(self.snap.position_ms);
         if remaining > self.cfg.prefetch_secs.saturating_mul(1000) || self.load.is_none() {
             return;
@@ -1037,6 +1137,223 @@ impl Runner {
                 }
             }
         }
+    }
+
+    // ---- sleep timer -----------------------------------------------------------------
+
+    fn set_sleep_timer(&mut self, minutes: Option<u32>, end_of_track: bool) {
+        self.restore_fade();
+        let timer = match (minutes.filter(|m| *m > 0), end_of_track) {
+            (Some(m), _) => {
+                let dur = Duration::from_secs(u64::from(m) * 60);
+                self.sleep_deadline = Some(Instant::now() + dur);
+                Some(SleepTimer { ends_at_ms: Some(now_ms() + dur.as_millis() as u64), end_of_track: false })
+            }
+            (None, true) => {
+                self.sleep_deadline = None;
+                Some(SleepTimer { ends_at_ms: None, end_of_track: true })
+            }
+            (None, false) => {
+                self.sleep_deadline = None;
+                None
+            }
+        };
+        if self.snap.sleep_timer != timer {
+            self.snap.sleep_timer = timer;
+            self.emit(Event::SleepTimerChanged { timer });
+        }
+    }
+
+    fn clear_sleep_timer(&mut self) {
+        self.set_sleep_timer(None, false);
+    }
+
+    /// Undoes the sleep fade-out (restores the user's volume).
+    fn restore_fade(&mut self) {
+        if std::mem::take(&mut self.sleep_fading) {
+            self.audio.set_volume(volume_to_gain(self.snap.volume, self.snap.muted));
+        }
+    }
+
+    fn tick_sleep_timer(&mut self) {
+        let Some(deadline) = self.sleep_deadline else {
+            return;
+        };
+        let now = Instant::now();
+        if now >= deadline {
+            self.pause();
+            self.clear_sleep_timer();
+            self.notice("Sleep timer: playback paused");
+            return;
+        }
+        let remaining = deadline - now;
+        if remaining <= SLEEP_FADE && self.want_play {
+            let f = remaining.as_secs_f32() / SLEEP_FADE.as_secs_f32();
+            self.audio.set_volume(volume_to_gain(self.snap.volume, self.snap.muted) * f.clamp(0.0, 1.0));
+            self.sleep_fading = true;
+        }
+    }
+
+    // ---- blocklist -------------------------------------------------------------------
+
+    /// Removes blocked tracks, except the one at `keep` (an explicit choice).
+    /// Returns the remaining tracks and the new index of `keep`.
+    fn filter_blocked(&self, tracks: Vec<Track>, keep: usize) -> (Vec<Track>, usize) {
+        if self.blocklist.is_empty() {
+            return (tracks, keep);
+        }
+        let mut new_keep = 0;
+        let mut out = Vec::with_capacity(tracks.len());
+        for (i, t) in tracks.into_iter().enumerate() {
+            if i == keep {
+                new_keep = out.len();
+                out.push(t);
+            } else if !self.blocklist.blocks(&t) {
+                out.push(t);
+            }
+        }
+        (out, new_keep)
+    }
+
+    fn blocklist_changed(&mut self) {
+        if let Err(e) = store::save_json(&self.blocklist_path, &self.blocklist) {
+            tracing::warn!("cannot save the blocklist: {e}");
+        }
+        *self.shared.blocklist.lock() = self.blocklist.clone();
+        self.snap.blocked_count = self.blocklist.len();
+        let (artists, tracks) = (self.blocklist.artists.len(), self.blocklist.tracks.len());
+        self.emit(Event::BlocklistChanged { artists, tracks });
+    }
+
+    fn block(&mut self, target: BlockTarget) {
+        let label = match &target {
+            BlockTarget::Artist { name, .. } => name.clone(),
+            BlockTarget::Track { title, .. } => title.clone(),
+        };
+        if !self.blocklist.add(target) {
+            return;
+        }
+        self.blocklist_changed();
+        // Drop blocked upcoming entries; skip the current one if it is blocked.
+        let (upcoming, current_blocked) = {
+            let q = self.queue.lock();
+            let order = q.order();
+            let start = q.current_index().map_or(0, |i| i + 1).min(order.len());
+            let ids: Vec<u64> = order[start..]
+                .iter()
+                .copied()
+                .filter(|id| q.get(*id).is_some_and(|i| self.blocklist.blocks(&i.track)))
+                .collect();
+            (ids, q.current().is_some_and(|i| self.blocklist.blocks(&i.track)))
+        };
+        if !upcoming.is_empty() {
+            {
+                let mut q = self.queue.lock();
+                for id in &upcoming {
+                    q.remove(*id);
+                }
+            }
+            self.after_queue_change();
+        }
+        self.notice(format!("Blocked {label}"));
+        if current_blocked {
+            self.next();
+        }
+    }
+
+    fn unblock(&mut self, target: BlockTarget) {
+        if self.blocklist.remove(&target) {
+            self.blocklist_changed();
+        }
+    }
+
+    // ---- settings ---------------------------------------------------------------------
+
+    fn load_settings(&mut self) {
+        let defaults = PlaybackSettings { normalize: self.cfg.normalize, ..PlaybackSettings::default() };
+        let settings = store::load_json::<PlaybackSettings>(&self.settings_path).unwrap_or(defaults).sanitized();
+        self.blocklist = store::load_json::<Blocklist>(&self.blocklist_path).unwrap_or_default();
+        *self.shared.blocklist.lock() = self.blocklist.clone();
+        self.snap.blocked_count = self.blocklist.len();
+        self.install_settings(settings);
+    }
+
+    /// Applies `settings` to the engine, queue and audio backend.
+    fn install_settings(&mut self, settings: PlaybackSettings) {
+        self.cfg.normalize = settings.normalize;
+        self.queue.lock().set_spread_artists(settings.spread_artists);
+        self.snap.settings = settings;
+        self.apply_effects();
+    }
+
+    fn set_settings(&mut self, settings: PlaybackSettings) {
+        let settings = settings.sanitized();
+        if settings == self.snap.settings {
+            return;
+        }
+        let skip_turned_off = self.snap.settings.skip_non_music && !settings.skip_non_music;
+        if let Err(e) = store::save_json(&self.settings_path, &settings) {
+            tracing::warn!("cannot save the playback settings: {e}");
+        }
+        self.install_settings(settings.clone());
+        if skip_turned_off {
+            self.segments = None;
+        }
+        self.emit(Event::SettingsChanged { settings });
+    }
+
+    /// Effects the audio backend should apply now.
+    fn effects(&self) -> AudioEffects {
+        let equalizer = match &self.snap.eq_override {
+            Some(preset) => {
+                Equalizer { preamp_db: self.snap.settings.equalizer.preamp_db, ..Equalizer::from_preset(preset) }
+            }
+            None => self.snap.settings.equalizer.clone(),
+        };
+        AudioEffects { crossfade_ms: self.snap.settings.crossfade_ms(), gapless: self.snap.settings.gapless, equalizer }
+    }
+
+    fn apply_effects(&mut self) {
+        let fx = self.effects();
+        self.audio.set_effects(fx);
+    }
+
+    // ---- non-music segments ------------------------------------------------------------
+
+    fn request_segments(&mut self, item_id: u64, track: &Track) {
+        self.segments = None;
+        // Official audio ("songs") has no off-topic parts: only look up videos.
+        if !self.snap.settings.skip_non_music || track.kind == TrackKind::Song || track.video_id.is_empty() {
+            return;
+        }
+        let agent = self.http.clone();
+        let video_id = track.video_id.clone();
+        self.pool.submit(Box::new(move || {
+            let result = segments::fetch(&agent, &video_id);
+            WorkResult::Segments { item_id, video_id, result }
+        }));
+    }
+
+    fn check_segments(&mut self) {
+        let Some(seg) = self.segments.as_mut() else {
+            return;
+        };
+        if self.load.as_ref().map(|l| l.item_id) != Some(seg.item_id) {
+            return;
+        }
+        let pos = self.snap.position_ms;
+        let hit = seg
+            .list
+            .iter()
+            .enumerate()
+            .find(|(i, s)| !seg.skipped[*i] && pos >= s.start_ms && pos + SEGMENT_MIN_REMAINING_MS < s.end_ms)
+            .map(|(i, s)| (i, *s));
+        let Some((i, s)) = hit else { return };
+        seg.skipped[i] = true;
+        let video_id = seg.video_id.clone();
+        tracing::info!("skipping non-music segment {}-{} ms of {video_id}", s.start_ms, s.end_ms);
+        self.seek(s.end_ms);
+        self.emit(Event::SegmentSkipped { video_id, from_ms: pos, to_ms: s.end_ms });
     }
 
     // ---- session -------------------------------------------------------------------

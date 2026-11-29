@@ -94,6 +94,11 @@ pub enum Msg {
         result: Result<()>,
     },
     Diagnostics(Result<Diagnostics>),
+    Stats {
+        range: gengfi_model::StatsRange,
+        result: Result<gengfi_model::StatsReport>,
+    },
+    Blocklist(Result<gengfi_model::Blocklist>),
     Extensions(Result<Vec<ExtensionStatus>>),
     /// Game companion settings (`saved` = answer to a save).
     Companion {

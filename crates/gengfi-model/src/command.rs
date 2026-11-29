@@ -6,6 +6,7 @@
 use crate::ids::{AlbumId, ArtistId, PlaylistId, VideoId};
 use crate::media::{LikeStatus, Track};
 use crate::player::RepeatMode;
+use crate::settings::{BlockTarget, PlaybackSettings};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -136,6 +137,36 @@ pub enum Command {
     PlayQueueItem {
         item_id: u64,
     },
+    /// Shuffle the upcoming entries once (the current track keeps playing).
+    ShuffleQueue,
+
+    // ---- sleep timer, blocklist, settings ---------------------------------
+    /// Pause after `minutes`, or at the end of the current track. Both unset
+    /// cancels the timer.
+    SetSleepTimer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+        #[serde(default)]
+        end_of_track: bool,
+    },
+    /// Never play this artist/track again in radio, autoplay and collections.
+    /// Blocking the current track (or its artist) also skips it.
+    Block {
+        target: BlockTarget,
+    },
+    Unblock {
+        target: BlockTarget,
+    },
+    /// Replace the playback settings (crossfade, equalizer, autoplay tuning...).
+    SetPlaybackSettings {
+        settings: PlaybackSettings,
+    },
+    /// Temporary equalizer preset (e.g. while a game runs); `None` restores the
+    /// user's equalizer. Not persisted.
+    SetEqOverride {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<String>,
+    },
 
     // ---- library ---------------------------------------------------------
     /// Rate a track (`None` = the current track).
@@ -187,6 +218,12 @@ impl Command {
             Command::MoveInQueue { .. } => "move_in_queue",
             Command::ClearQueue { .. } => "clear_queue",
             Command::PlayQueueItem { .. } => "play_queue_item",
+            Command::ShuffleQueue => "shuffle_queue",
+            Command::SetSleepTimer { .. } => "set_sleep_timer",
+            Command::Block { .. } => "block",
+            Command::Unblock { .. } => "unblock",
+            Command::SetPlaybackSettings { .. } => "set_playback_settings",
+            Command::SetEqOverride { .. } => "set_eq_override",
             Command::Rate { .. } => "rate",
             Command::ToggleLikeCurrent => "toggle_like_current",
             Command::Overlay(_) => "overlay",
@@ -213,6 +250,10 @@ impl Command {
             "toggle_shuffle" | "shuffle" => Command::ToggleShuffle,
             "cycle_repeat" | "repeat" => Command::CycleRepeat,
             "toggle_like" | "like" => Command::ToggleLikeCurrent,
+            "shuffle_queue" => Command::ShuffleQueue,
+            "sleep_timer_30" => Command::SetSleepTimer { minutes: Some(30), end_of_track: false },
+            "sleep_timer_end_of_track" => Command::SetSleepTimer { minutes: None, end_of_track: true },
+            "sleep_timer_cancel" => Command::SetSleepTimer { minutes: None, end_of_track: false },
             "overlay_toggle" => Command::Overlay(OverlayAction::Toggle),
             "overlay_show" => Command::Overlay(OverlayAction::Show),
             "overlay_hide" => Command::Overlay(OverlayAction::Hide),
@@ -240,6 +281,10 @@ impl Command {
         "toggle_shuffle",
         "cycle_repeat",
         "toggle_like",
+        "shuffle_queue",
+        "sleep_timer_30",
+        "sleep_timer_end_of_track",
+        "sleep_timer_cancel",
         "overlay_toggle",
         "overlay_show",
         "overlay_hide",

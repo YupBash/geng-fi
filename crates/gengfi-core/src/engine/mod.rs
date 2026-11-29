@@ -24,7 +24,7 @@ use crossbeam_channel::{Receiver, Sender, TrySendError};
 use gengfi_model::diagnostics::AudioDiagnostics;
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::{AudioBackend, Catalog, StreamResolver};
-use gengfi_model::{Command, Event, GengfiError, PlayerSnapshot, QueueSnapshot, Result};
+use gengfi_model::{Blocklist, Command, Event, GengfiError, PlayerSnapshot, QueueSnapshot, Result};
 use parking_lot::{Mutex, RwLock};
 use runner::{Runner, RunnerParts};
 use std::sync::Arc;
@@ -47,6 +47,8 @@ pub(crate) struct Shared {
     pub queue: Arc<Mutex<Queue>>,
     pub bus: Arc<EventBus>,
     pub audio_diagnostics: Mutex<AudioDiagnostics>,
+    /// Copy of the engine's blocklist (read by API handlers).
+    pub blocklist: Mutex<Blocklist>,
 }
 
 struct Inner {
@@ -76,6 +78,7 @@ impl Engine {
             snapshot,
             queue: Arc::new(Mutex::new(Queue::new(config.max_queue_len))),
             audio_diagnostics: Mutex::new(AudioDiagnostics::default()),
+            blocklist: Mutex::new(Blocklist::default()),
         });
         let (tx, rx): (Sender<Msg>, Receiver<Msg>) = crossbeam_channel::bounded(COMMAND_CAPACITY);
         let parts = RunnerParts {
@@ -84,6 +87,7 @@ impl Engine {
             resolver,
             audio,
             session_path: paths.session_file(),
+            data_dir: paths.data_dir.clone(),
             shared: shared.clone(),
             commands: rx,
         };
@@ -174,13 +178,25 @@ impl EngineHandle {
                     return invalid("track without video id");
                 }
             }
-            Command::PlayPlaylist { playlist_id, .. } if playlist_id.is_empty() => return invalid("empty playlist id"),
-            Command::PlayAlbum { album_id, .. } if album_id.is_empty() => return invalid("empty album id"),
-            Command::PlayArtist { artist_id, .. } if artist_id.is_empty() => return invalid("empty artist id"),
+            Command::PlayPlaylist { playlist_id, .. } if playlist_id.is_empty() => {
+                return invalid("empty playlist id");
+            }
+            Command::PlayAlbum { album_id, .. } if album_id.is_empty() => {
+                return invalid("empty album id");
+            }
+            Command::PlayArtist { artist_id, .. } if artist_id.is_empty() => {
+                return invalid("empty artist id");
+            }
             Command::PlayVideo { video_id } | Command::StartRadio { video_id } if video_id.is_empty() => {
                 return invalid("empty video id");
             }
             Command::Rate { video_id: Some(id), .. } if id.is_empty() => return invalid("empty video id"),
+            Command::SetSleepTimer { minutes: Some(m), .. } if *m > 24 * 60 => {
+                return invalid("sleep timer longer than 24 hours");
+            }
+            Command::SetEqOverride { preset: Some(p) } if gengfi_model::settings::eq_preset(p).is_none() => {
+                return invalid("unknown equalizer preset");
+            }
             Command::RemoveFromQueue { item_id }
             | Command::MoveInQueue { item_id, .. }
             | Command::PlayQueueItem { item_id }
@@ -227,6 +243,11 @@ impl EngineHandle {
     /// The event bus (subscriber count, drop statistics).
     pub fn bus(&self) -> &EventBus {
         &self.inner.shared.bus
+    }
+
+    /// Blocked artists and tracks.
+    pub fn blocklist(&self) -> Blocklist {
+        self.inner.shared.blocklist.lock().clone()
     }
 
     /// Audio diagnostics, refreshed by the engine about once per second.

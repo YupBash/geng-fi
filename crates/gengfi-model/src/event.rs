@@ -9,6 +9,7 @@ use crate::media::LikeStatus;
 use crate::player::{PlaybackStatus, PlayerSnapshot, QueueItem, RepeatMode, StreamSummary};
 use crate::search::SearchFilter;
 use crate::service::AuthStatus;
+use crate::settings::{PlaybackSettings, SleepTimer};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 pub enum Event {
     /// Full state; sent first to every new subscriber and after large changes.
     Snapshot {
-        snapshot: PlayerSnapshot,
+        snapshot: Box<PlayerSnapshot>,
     },
     /// The current track changed (`item == None` when the queue ended / stopped).
     TrackChanged {
@@ -87,6 +88,26 @@ pub enum Event {
         game: String,
         running: bool,
     },
+    /// The sleep timer was set, fired or cancelled (`None`).
+    SleepTimerChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timer: Option<SleepTimer>,
+    },
+    /// The blocklist changed.
+    BlocklistChanged {
+        artists: usize,
+        tracks: usize,
+    },
+    /// Playback settings changed (also visible in the snapshot).
+    SettingsChanged {
+        settings: PlaybackSettings,
+    },
+    /// A non-music segment of the current video was skipped.
+    SegmentSkipped {
+        video_id: VideoId,
+        from_ms: u64,
+        to_ms: u64,
+    },
     /// Custom event published by an extension.
     Extension {
         extension: String,
@@ -117,6 +138,10 @@ impl Event {
             Event::Notice { .. } => "notice",
             Event::OverlayChanged { .. } => "overlay_changed",
             Event::GameState { .. } => "game_state",
+            Event::SleepTimerChanged { .. } => "sleep_timer_changed",
+            Event::BlocklistChanged { .. } => "blocklist_changed",
+            Event::SettingsChanged { .. } => "settings_changed",
+            Event::SegmentSkipped { .. } => "segment_skipped",
             Event::Extension { .. } => "extension",
             Event::Shutdown => "shutdown",
         }
@@ -143,6 +168,10 @@ impl Event {
         "notice",
         "overlay_changed",
         "game_state",
+        "sleep_timer_changed",
+        "blocklist_changed",
+        "settings_changed",
+        "segment_skipped",
         "extension",
         "shutdown",
     ];

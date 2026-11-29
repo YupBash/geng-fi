@@ -54,6 +54,8 @@
 //! | POST | `/api/v1/auth/logout` | – | [`Ack`] |
 //! | GET | `/api/v1/diagnostics` | – | [`crate::diagnostics::Diagnostics`] |
 //! | GET | `/api/v1/extensions` | – | `Vec<ExtensionStatus>` |
+//! | GET | `/api/v1/stats?range=` (week, month, year, all) | – | `StatsReport` (local listening statistics) |
+//! | GET | `/api/v1/blocklist` | – | `Blocklist` |
 //! | any | `/api/v1/ext/{extension_id}/{rest...}` | raw | forwarded to the extension's HTTP hook |
 //! | POST | `/api/v1/overlay` | [`crate::OverlayAction`] | [`Ack`] |
 //! | POST | `/api/v1/shutdown` | – | [`Ack`] |

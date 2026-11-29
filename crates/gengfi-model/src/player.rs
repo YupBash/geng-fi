@@ -1,6 +1,7 @@
 //! Player state as seen by clients and extensions.
 
 use crate::media::Track;
+use crate::settings::{PlaybackSettings, SleepTimer};
 use crate::stream::AudioCodec;
 use serde::{Deserialize, Serialize};
 
@@ -128,6 +129,18 @@ pub struct PlayerSnapshot {
     /// Last playback error message, cleared when playback resumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Active sleep timer, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_timer: Option<SleepTimer>,
+    /// Current playback settings.
+    #[serde(default)]
+    pub settings: PlaybackSettings,
+    /// Temporary equalizer preset in effect (e.g. set by the game companion).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq_override: Option<String>,
+    /// Number of blocked artists + tracks.
+    #[serde(default)]
+    pub blocked_count: usize,
     /// Unix time (ms) at which this snapshot was taken.
     pub captured_at_ms: u64,
 }

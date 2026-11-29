@@ -121,6 +121,14 @@ pub trait Host: Send + Sync {
     fn open_url(&self, _url: &str) -> Result<()> {
         Err(gengfi_model::GengfiError::unsupported("opening URLs is not supported by this host"))
     }
+    /// Local listening statistics for `range`.
+    fn stats(&self, _range: gengfi_model::StatsRange) -> Result<gengfi_model::StatsReport> {
+        Err(gengfi_model::GengfiError::unsupported("listening statistics are not available"))
+    }
+    /// Blocked artists and tracks.
+    fn blocklist(&self) -> Result<gengfi_model::Blocklist> {
+        Err(gengfi_model::GengfiError::unsupported("the blocklist is not available"))
+    }
 }
 
 /// Image payload returned by [`Host::artwork`].

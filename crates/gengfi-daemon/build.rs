@@ -34,6 +34,7 @@ const IMPORTS: &[(&str, &[&str])] = &[
             "GetCurrentThreadId",
             "GetLastError",
             "GetLocalTime",
+            "GetTimeZoneInformation",
             "GetModuleHandleA",
             "GetModuleHandleW",
             "GetProcAddress",

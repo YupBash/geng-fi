@@ -83,6 +83,8 @@ pub struct SettingsPage {
     busy: bool,
     /// "Custom logo…" text field (`None` until first shown: then filled from the prefs).
     logo_input: Option<String>,
+    /// Playback, equalizer, autoplay and blocklist cards.
+    pub playback: crate::views::playback::PlaybackCards,
 }
 
 /// Reads a cookies.txt file with a size limit.
@@ -265,7 +267,9 @@ impl SettingsPage {
     }
 
     fn poll_oauth(&mut self, ui: &Ui, net: &Net) {
-        let Some(device) = &self.oauth.device else { return };
+        let Some(device) = &self.oauth.device else {
+            return;
+        };
         let now = Instant::now();
         let expired = self
             .oauth
@@ -294,6 +298,8 @@ impl SettingsPage {
         ui.add_space(theme::GAP);
         let logo_input = self.logo_input.get_or_insert_with(|| cx.prefs.logo_path.clone().unwrap_or_default());
         appearance_card(ui, cx, logo_input);
+        ui.add_space(theme::GAP);
+        self.playback.show(ui, cx);
         ui.add_space(theme::GAP);
         self.account_card(ui, cx);
         ui.add_space(theme::GAP);

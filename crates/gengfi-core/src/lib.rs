@@ -18,7 +18,10 @@ pub mod config;
 pub mod engine;
 pub mod extensions;
 pub mod queue;
+pub mod segments;
 pub mod session;
+pub mod stats;
+pub mod store;
 pub mod stream_cache;
 pub mod testing;
 
@@ -28,3 +31,4 @@ pub use config::EngineConfig;
 pub use engine::{Engine, EngineHandle};
 pub use extensions::ExtensionHost;
 pub use queue::Queue;
+pub use stats::{Recorder as StatsRecorder, StatsStore};

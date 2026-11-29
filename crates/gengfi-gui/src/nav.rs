@@ -21,6 +21,7 @@ pub enum Route {
     Album(AlbumId),
     Artist(ArtistId),
     Settings,
+    Stats,
     Extensions,
     Diagnostics,
 }
@@ -42,6 +43,7 @@ impl Route {
             Route::Album(_) => "Album",
             Route::Artist(_) => "Artist",
             Route::Settings => "Settings",
+            Route::Stats => "Stats",
             Route::Extensions => "Extensions",
             Route::Diagnostics => "Diagnostics",
         }

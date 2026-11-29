@@ -63,7 +63,7 @@ impl PlayerState {
         match event {
             Event::Snapshot { snapshot } => {
                 let queue_changed = snapshot.queue_version != s.queue_version;
-                *s = snapshot.clone();
+                *s = (**snapshot).clone();
                 return queue_changed;
             }
             Event::TrackChanged { item, index } => {
@@ -118,6 +118,9 @@ impl PlayerState {
             Event::Error { error, video_id } if video_id.is_none() || video_id.as_ref() == self.current_video() => {
                 self.snapshot.error = Some(error.message.clone());
             }
+            Event::SleepTimerChanged { timer } => self.snapshot.sleep_timer = *timer,
+            Event::SettingsChanged { settings } => self.snapshot.settings = settings.clone(),
+            Event::BlocklistChanged { artists, tracks } => self.snapshot.blocked_count = artists + tracks,
             _ => {}
         }
         false
@@ -194,7 +197,7 @@ mod tests {
         let mut p = PlayerState::default();
         let snap =
             PlayerSnapshot { status: PlaybackStatus::Paused, queue_version: 3, volume: 50, ..Default::default() };
-        assert!(p.apply(&Event::Snapshot { snapshot: snap }, 0));
+        assert!(p.apply(&Event::Snapshot { snapshot: Box::new(snap) }, 0));
         p.apply(&Event::TrackChanged { item: Some(item("abc")), index: Some(0) }, 1_000);
         assert_eq!(p.snapshot.duration_ms, Some(200_000));
         p.apply(&Event::StatusChanged { status: PlaybackStatus::Playing }, 1_000);

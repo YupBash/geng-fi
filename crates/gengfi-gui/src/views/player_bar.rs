@@ -176,6 +176,10 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
     if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, "Queue (Ctrl+Q)").clicked() {
         cx.emit(Intent::ToggleQueuePanel);
     }
+    let sleep = cx.player.snapshot.sleep_timer;
+    let tip = sleep_tooltip(sleep, cx.now_ms);
+    let moon = buttons::icon_toggle(ui, Icon::Moon, 14.0, sleep.is_some(), &tip);
+    egui::Popup::menu(&moon).show(|ui| sleep_menu(ui, cx, sleep.is_some()));
     ui.add_space(8.0);
     volume(ui, cx, state, 96.0);
     ui.add_space(8.0);
@@ -292,4 +296,55 @@ pub enum MiniAction {
     None,
     Exit,
     ToggleOnTop,
+}
+
+/// Tooltip of the sleep timer button.
+fn sleep_tooltip(timer: Option<gengfi_model::SleepTimer>, now_ms: u64) -> String {
+    match timer {
+        Some(t) if t.end_of_track => "Sleep timer: pauses at the end of this track".into(),
+        Some(t) => match t.ends_at_ms {
+            Some(end) => {
+                let mins = end.saturating_sub(now_ms).div_ceil(60_000);
+                format!("Sleep timer: pauses in {mins} min")
+            }
+            None => "Sleep timer".into(),
+        },
+        None => "Sleep timer".into(),
+    }
+}
+
+/// The sleep timer menu.
+fn sleep_menu(ui: &mut Ui, cx: &mut Cx<'_>, active: bool) {
+    ui.label(egui::RichText::new("Pause playback").color(crate::theme::palette::text_dim()));
+    for (label, minutes) in
+        [("In 15 minutes", 15), ("In 30 minutes", 30), ("In 45 minutes", 45), ("In 1 hour", 60), ("In 2 hours", 120)]
+    {
+        if ui.button(label).clicked() {
+            cx.command(Command::SetSleepTimer { minutes: Some(minutes), end_of_track: false });
+        }
+    }
+    if ui.button("At the end of this track").clicked() {
+        cx.command(Command::SetSleepTimer { minutes: None, end_of_track: true });
+    }
+    if active {
+        ui.separator();
+        if ui.button("Turn off the sleep timer").clicked() {
+            cx.command(Command::SetSleepTimer { minutes: None, end_of_track: false });
+        }
+    }
+}
+
+#[cfg(test)]
+mod sleep_tests {
+    use super::sleep_tooltip;
+    use gengfi_model::SleepTimer;
+
+    #[test]
+    fn sleep_tooltips() {
+        assert_eq!(sleep_tooltip(None, 0), "Sleep timer");
+        let t = SleepTimer { ends_at_ms: Some(10 * 60_000 + 1), end_of_track: false };
+        assert_eq!(sleep_tooltip(Some(t), 0), "Sleep timer: pauses in 11 min");
+        let e = SleepTimer { ends_at_ms: None, end_of_track: true };
+        assert!(sleep_tooltip(Some(e), 0).contains("end of this track"));
+    }
 }

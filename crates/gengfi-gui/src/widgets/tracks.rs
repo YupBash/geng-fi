@@ -59,7 +59,9 @@ fn play_row(cx: &mut Cx<'_>, tracks: &[Track], index: usize, context: PlayContex
 
 /// The actions menu of a track (right click or "more" button).
 pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, context: PlayContext<'_>) {
-    let Some(track) = tracks.get(index) else { return };
+    let Some(track) = tracks.get(index) else {
+        return;
+    };
     if ui.button("Play").clicked() {
         play_row(cx, tracks, index, context);
     }
@@ -92,6 +94,30 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
     ui.separator();
     if ui.button("Copy link").clicked() {
         cx.emit(Intent::Copy(format!("https://music.youtube.com/watch?v={}", track.video_id)));
+    }
+    ui.separator();
+    block_menu_items(ui, cx, track);
+}
+
+/// "Don't play this track / artist" entries (track menus, queue, player bar).
+pub fn block_menu_items(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
+    if ui.button("Don't play this track").on_hover_text("Skipped in radio, autoplay and collections").clicked() {
+        cx.command(Command::Block {
+            target: gengfi_model::BlockTarget::Track {
+                video_id: track.video_id.clone(),
+                title: track.title.clone(),
+                artist: track.artist_line(),
+            },
+        });
+        ui.close();
+    }
+    if let Some(artist) = track.artists.first()
+        && ui.button(format!("Don't play {}", format::ellipsize(&artist.name, 28))).clicked()
+    {
+        cx.command(Command::Block {
+            target: gengfi_model::BlockTarget::Artist { id: artist.id.clone(), name: artist.name.clone() },
+        });
+        ui.close();
     }
 }
 

@@ -69,6 +69,12 @@ impl QueueView {
                 {
                     cx.command(Command::SetAutoplay { enabled: !autoplay });
                 }
+                let can_shuffle = self.data.ready().is_some_and(|q| q.items.len() > 2);
+                let shuffle =
+                    ui.add_enabled_ui(can_shuffle, |ui| buttons::pill_button(ui, None, "Shuffle", false)).inner;
+                if shuffle.on_hover_text("Shuffle the upcoming tracks once").clicked() {
+                    cx.command(Command::ShuffleQueue);
+                }
             });
         });
         let Some(queue) = self.data.ready() else {
@@ -108,7 +114,9 @@ impl QueueView {
             count,
             |ui, range| {
                 for index in range {
-                    let Some(item) = items.get(index) else { continue };
+                    let Some(item) = items.get(index) else {
+                        continue;
+                    };
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(ui.available_width(), ROW - 2.0), Sense::click());
                     let is_current = current_id == Some(item.id);
@@ -210,6 +218,8 @@ impl QueueView {
                         if ui.button("Start radio").clicked() {
                             cx.command(Command::StartRadio { video_id: item.track.video_id.clone() });
                         }
+                        ui.separator();
+                        crate::widgets::tracks::block_menu_items(ui, cx, &item.track);
                     });
                 }
             },

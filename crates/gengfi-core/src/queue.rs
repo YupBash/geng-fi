@@ -55,6 +55,8 @@ pub struct Queue {
     version: u64,
     max_len: usize,
     rng: fastrand::Rng,
+    /// Shuffles avoid the same artist twice in a row when possible.
+    spread_artists: bool,
 }
 
 impl Queue {
@@ -78,6 +80,7 @@ impl Queue {
             version: 0,
             max_len: max_len.max(1),
             rng,
+            spread_artists: true,
         }
     }
 
@@ -322,9 +325,76 @@ impl Queue {
         self.target(Step::Next, repeat).and_then(|id| self.items.get(&id))
     }
 
+    /// Whether shuffles spread artists apart.
+    pub fn set_spread_artists(&mut self, spread: bool) {
+        self.spread_artists = spread;
+    }
+
+    /// Lower-cased key of an entry's main artist (empty when unknown).
+    fn artist_key(&self, id: u64) -> String {
+        self.items
+            .get(&id)
+            .and_then(|i| i.track.artists.first())
+            .map(|a| match &a.id {
+                Some(aid) => aid.as_str().to_owned(),
+                None => a.name.trim().to_lowercase(),
+            })
+            .unwrap_or_default()
+    }
+
+    /// Reorders `ids` (already shuffled) so that consecutive entries have
+    /// different artists whenever another artist is available further on.
+    /// `previous` is the artist key of the entry played right before `ids[0]`.
+    fn spread(&self, ids: &mut [u64], previous: Option<String>) {
+        let keys: Vec<String> = ids.iter().map(|&id| self.artist_key(id)).collect();
+        let mut order: Vec<usize> = (0..ids.len()).collect();
+        let mut prev = previous.unwrap_or_default();
+        for i in 0..order.len() {
+            let key = &keys[order[i]];
+            if !key.is_empty()
+                && *key == prev
+                && let Some(j) = (i + 1..order.len()).find(|&j| keys[order[j]] != prev)
+            {
+                order.swap(i, j);
+            }
+            prev = keys[order[i]].clone();
+        }
+        let original: Vec<u64> = ids.to_vec();
+        for (slot, idx) in ids.iter_mut().zip(order) {
+            *slot = original[idx];
+        }
+    }
+
+    /// Shuffles the entries after the current one in the playback order, once
+    /// (shuffle mode is unchanged). Returns `true` if anything moved.
+    pub fn shuffle_upcoming(&mut self) -> bool {
+        let start = self.current_index().map_or(0, |i| i + 1);
+        if self.order().len().saturating_sub(start) < 2 {
+            return false;
+        }
+        let mut tail: Vec<u64> = self.order()[start..].to_vec();
+        self.rng.shuffle(&mut tail);
+        if self.spread_artists {
+            let prev = self.current.map(|c| self.artist_key(c));
+            self.spread(&mut tail, prev);
+        }
+        let active = match self.shuffled.as_mut() {
+            Some(v) => v,
+            None => &mut self.original,
+        };
+        active.truncate(start);
+        active.extend(tail);
+        self.bump();
+        true
+    }
+
     fn build_shuffle(&mut self) -> Vec<u64> {
         let mut rest: Vec<u64> = self.original.iter().copied().filter(|&x| Some(x) != self.current).collect();
         self.rng.shuffle(&mut rest);
+        if self.spread_artists {
+            let prev = self.current.map(|c| self.artist_key(c));
+            self.spread(&mut rest, prev);
+        }
         let mut out = Vec::with_capacity(self.original.len());
         if let Some(cur) = self.current.filter(|c| self.items.contains_key(c)) {
             out.push(cur);
@@ -663,5 +733,53 @@ mod tests {
         idx.sort_unstable();
         idx.dedup();
         assert_eq!(idx.len(), 5);
+    }
+
+    fn artist_track(id: &str, artist: &str) -> Track {
+        Track {
+            video_id: id.into(),
+            title: id.into(),
+            artists: vec![gengfi_model::ArtistRef { name: artist.into(), id: None }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn shuffle_upcoming_keeps_current_and_spreads_artists() {
+        let mut q = Queue::with_seed(100, 7);
+        let mut tracks = Vec::new();
+        for i in 0..6 {
+            tracks.push(artist_track(&format!("a{i}"), "A"));
+            tracks.push(artist_track(&format!("b{i}"), "B"));
+        }
+        q.replace(tracks, None, 2);
+        let cur = q.current_id();
+        let before: Vec<u64> = q.order().to_vec();
+        assert!(q.shuffle_upcoming());
+        assert_eq!(q.current_id(), cur);
+        assert_eq!(q.current_index(), Some(2), "current entry stays in place");
+        assert_eq!(&q.order()[..3], &before[..3], "played entries untouched");
+        let mut sorted = q.order().to_vec();
+        sorted.sort_unstable();
+        let mut expected = before.clone();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected, "same entries");
+        let keys: Vec<String> = q.order()[2..].iter().map(|&id| q.artist_key(id)).collect();
+        assert!(keys.windows(2).all(|w| w[0] != w[1]), "artists alternate: {keys:?}");
+    }
+
+    #[test]
+    fn shuffle_mode_spreads_artists() {
+        let mut q = Queue::with_seed(100, 3);
+        let mut tracks = Vec::new();
+        for i in 0..5 {
+            tracks.push(artist_track(&format!("a{i}"), "A"));
+            tracks.push(artist_track(&format!("b{i}"), "B"));
+        }
+        q.replace(tracks, None, 0);
+        q.set_shuffle(true);
+        let keys: Vec<String> = q.order().iter().map(|&id| q.artist_key(id)).collect();
+        assert!(keys.windows(2).all(|w| w[0] != w[1]), "{keys:?}");
+        assert!(!Queue::with_seed(10, 1).shuffle_upcoming(), "empty queue");
     }
 }
