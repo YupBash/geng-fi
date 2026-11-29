@@ -65,7 +65,7 @@ impl Iterator for EventStream {
 pub enum ClientEvent {
     /// (Re)connected; a `Event::Snapshot` follows immediately.
     Connected,
-    Event(Event),
+    Event(Box<Event>),
     /// Connection lost or refused; the listener retries with backoff.
     Disconnected(String),
 }
@@ -119,10 +119,10 @@ where
                             }
                             match item {
                                 Ok(Event::Shutdown) => {
-                                    on_event(ClientEvent::Event(Event::Shutdown));
+                                    on_event(ClientEvent::Event(Box::new(Event::Shutdown)));
                                     break;
                                 }
-                                Ok(ev) => on_event(ClientEvent::Event(ev)),
+                                Ok(ev) => on_event(ClientEvent::Event(Box::new(ev))),
                                 Err(e) => {
                                     on_event(ClientEvent::Disconnected(e.message));
                                     break;

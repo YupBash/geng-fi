@@ -1,0 +1,324 @@
+//! Track tables: artwork or number, title, clickable artists and album, like,
+//! duration and an actions menu. Off-screen rows only reserve space, so long
+//! lists stay cheap. Supports keyboard selection (Up/Down/Enter).
+
+use crate::format;
+use crate::nav::Route;
+use crate::theme::{self, Icon, palette};
+use crate::views::{Cx, Intent, ListKey, PlayContext, enqueue_command, play_command};
+use crate::widgets::{art, common};
+use egui::{Align, CornerRadius, CursorIcon, Layout, Popup, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use legato_model::{Command, EnqueuePosition, LikeStatus, Track};
+
+/// Row height in points.
+pub const ROW_HEIGHT: f32 = 56.0;
+
+/// Presentation options of a track table.
+#[derive(Clone, Copy, Debug)]
+pub struct TrackListOpts<'a> {
+    pub context: PlayContext<'a>,
+    /// Show the position number instead of the artwork (album pages).
+    pub numbered: bool,
+    /// Show the album column when there is room.
+    pub show_album: bool,
+    /// Receives keyboard navigation for the page.
+    pub primary: bool,
+}
+
+impl<'a> TrackListOpts<'a> {
+    /// Default options for `context` (artwork, album column, primary).
+    pub fn new(context: PlayContext<'a>) -> Self {
+        Self { context, numbered: false, show_album: true, primary: true }
+    }
+}
+
+/// Applies a keyboard navigation key to a selection over `len` rows.
+/// Returns the new selection and whether the selected row should be played.
+pub fn apply_list_key(selected: Option<usize>, len: usize, key: ListKey) -> (Option<usize>, bool) {
+    if len == 0 {
+        return (None, false);
+    }
+    match key {
+        ListKey::Down => (Some(selected.map_or(0, |i| (i + 1).min(len - 1))), false),
+        ListKey::Up => (Some(selected.map_or(0, |i| i.saturating_sub(1))), false),
+        ListKey::Activate => match selected {
+            Some(i) if i < len => (Some(i), true),
+            _ => (selected, false),
+        },
+    }
+}
+
+fn play_row(cx: &mut Cx<'_>, tracks: &[Track], index: usize, context: PlayContext<'_>) {
+    if let Some(cmd) = play_command(context, tracks, index) {
+        cx.command(cmd);
+    }
+}
+
+/// The actions menu of a track (right click or "more" button).
+pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, context: PlayContext<'_>) {
+    let Some(track) = tracks.get(index) else { return };
+    if ui.button("Play").clicked() {
+        play_row(cx, tracks, index, context);
+    }
+    if ui.button("Play next").clicked() {
+        cx.command(enqueue_command(track, EnqueuePosition::Next));
+    }
+    if ui.button("Add to queue").clicked() {
+        cx.command(enqueue_command(track, EnqueuePosition::End));
+    }
+    if ui.button("Start radio").clicked() {
+        cx.command(Command::StartRadio { video_id: track.video_id.clone() });
+    }
+    ui.separator();
+    let liked = cx.likes.status_of(track) == LikeStatus::Like;
+    if ui.button(if liked { "Remove from liked songs" } else { "Add to liked songs" }).clicked() {
+        cx.emit(Intent::ToggleLike(Box::new(track.clone())));
+    }
+    if let Some((id, name)) = track.album.as_ref().and_then(|a| a.id.as_ref().map(|id| (id, &a.name)))
+        && ui.button(format!("Go to album: {}", format::ellipsize(name, 28))).clicked()
+    {
+        cx.navigate(Route::Album(id.clone()));
+    }
+    for artist in track.artists.iter().filter(|a| a.id.is_some()).take(4) {
+        if let Some(id) = &artist.id
+            && ui.button(format!("Go to artist: {}", format::ellipsize(&artist.name, 28))).clicked()
+        {
+            cx.navigate(Route::Artist(id.clone()));
+        }
+    }
+    ui.separator();
+    if ui.button("Copy link").clicked() {
+        cx.emit(Intent::Copy(format!("https://music.youtube.com/watch?v={}", track.video_id)));
+    }
+}
+
+/// Draws a track table. `selected` is the page's keyboard selection.
+pub fn track_list(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], opts: TrackListOpts<'_>, selected: &mut Option<usize>) {
+    let mut scroll_to_selection = false;
+    if opts.primary
+        && let Some(key) = cx.list_key.take()
+    {
+        let (sel, play) = apply_list_key(*selected, tracks.len(), key);
+        *selected = sel;
+        scroll_to_selection = true;
+        if play && let Some(i) = sel {
+            play_row(cx, tracks, i, opts.context);
+        }
+    }
+    let width = ui.available_width();
+    let old_spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for (index, track) in tracks.iter().enumerate() {
+        let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+        let is_selected = *selected == Some(index);
+        if is_selected && scroll_to_selection {
+            response.scroll_to_me(None);
+        }
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        row(ui, cx, tracks, index, track, rect, &response, is_selected, opts);
+        if response.clicked() {
+            *selected = Some(index);
+        }
+        if response.double_clicked() {
+            play_row(cx, tracks, index, opts.context);
+        }
+        response.context_menu(|ui| track_menu(ui, cx, tracks, index, opts.context));
+    }
+    ui.spacing_mut().item_spacing.y = old_spacing;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    tracks: &[Track],
+    index: usize,
+    track: &Track,
+    rect: Rect,
+    response: &egui::Response,
+    is_selected: bool,
+    opts: TrackListOpts<'_>,
+) {
+    let hovered = response.hovered() || response.contains_pointer();
+    let current = cx.is_current(&track.video_id);
+    let painter = ui.painter().clone();
+    if is_selected {
+        painter.rect_filled(rect, CornerRadius::same(8), palette::SURFACE_ACTIVE);
+    } else if hovered {
+        painter.rect_filled(rect, CornerRadius::same(8), palette::SURFACE_HOVER);
+    }
+    let dim = !track.available;
+    let title_color = if current {
+        palette::ACCENT
+    } else if dim {
+        palette::TEXT_FAINT
+    } else {
+        palette::TEXT
+    };
+
+    // Leading cell: number or artwork, with a play affordance on hover.
+    let lead = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - 20.0), vec2(40.0, 40.0));
+    let lead_response = ui.interact(lead, response.id.with("lead"), Sense::click());
+    if opts.numbered {
+        if hovered {
+            common::paint_icon(ui, lead.center(), Icon::Play, 15.0, palette::TEXT);
+        } else if current {
+            common::paint_icon(ui, lead.center(), Icon::Volume, 15.0, palette::ACCENT);
+        } else {
+            painter.text(lead.center(), egui::Align2::CENTER_CENTER, (index + 1).to_string(), theme::regular(14.0), palette::TEXT_DIM);
+        }
+    } else {
+        art::paint(ui, cx.art, lead, &track.thumbnails, theme::RADIUS_SMALL, &track.title);
+        if hovered || current {
+            painter.rect_filled(lead, CornerRadius::same(theme::RADIUS_SMALL), egui::Color32::from_black_alpha(130));
+            let icon = if current && !hovered { Icon::Volume } else { Icon::Play };
+            common::paint_icon(ui, lead.center(), icon, 15.0, if current { palette::ACCENT } else { palette::TEXT });
+        }
+    }
+    if lead_response.clicked() {
+        play_row(cx, tracks, index, opts.context);
+    }
+    lead_response.on_hover_cursor(CursorIcon::PointingHand);
+
+    // Right side: more, duration, like.
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(32.0, 32.0));
+    let duration_right = more_rect.left() - 8.0;
+    let like_rect = Rect::from_center_size(pos2(duration_right - 70.0, rect.center().y), vec2(32.0, 32.0));
+    let duration = format::duration(track.duration_ms);
+    painter.text(
+        pos2(duration_right, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        duration,
+        theme::regular(13.0),
+        palette::TEXT_DIM,
+    );
+
+    let liked = cx.likes.status_of(track) == LikeStatus::Like;
+    let like_response = ui.interact(like_rect, response.id.with("like"), Sense::click());
+    if hovered || liked {
+        let (icon, color) = if liked {
+            (Icon::HeartFilled, palette::ACCENT)
+        } else if like_response.hovered() {
+            (Icon::Heart, palette::TEXT)
+        } else {
+            (Icon::Heart, palette::TEXT_DIM)
+        };
+        common::paint_icon(ui, like_rect.center(), icon, 15.0, color);
+    }
+    if like_response.clicked() {
+        cx.emit(Intent::ToggleLike(Box::new(track.clone())));
+    }
+    like_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if liked { "Unlike" } else { "Like" });
+
+    let more_response = ui.interact(more_rect, response.id.with("more"), Sense::click());
+    if hovered || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&more_response)) {
+        let color = if more_response.hovered() { palette::TEXT } else { palette::TEXT_DIM };
+        common::paint_icon(ui, more_rect.center(), Icon::More, 16.0, color);
+    }
+    Popup::menu(&more_response).show(|ui| {
+        ui.set_min_width(220.0);
+        track_menu(ui, cx, tracks, index, opts.context);
+    });
+
+    // Text columns.
+    let text_left = lead.right() + 14.0;
+    let text_right = like_rect.left() - 10.0;
+    let show_album = opts.show_album && rect.width() > 720.0 && track.album.is_some();
+    let album_width = if show_album { ((text_right - text_left) * 0.34).min(300.0) } else { 0.0 };
+    let main_width = (text_right - text_left - album_width - if show_album { 16.0 } else { 0.0 }).max(40.0);
+
+    let title_rect = common::paint_elided(
+        ui,
+        pos2(text_left, rect.center().y - 10.0),
+        &track.title,
+        theme::strong(14.0),
+        title_color,
+        main_width,
+    );
+    if track.explicit {
+        let badge = Rect::from_min_size(pos2(title_rect.right() + 6.0, title_rect.center().y - 7.0), vec2(14.0, 14.0));
+        if badge.right() < text_left + main_width {
+            painter.rect_filled(badge, CornerRadius::same(3), palette::TEXT_FAINT);
+            painter.text(badge.center(), egui::Align2::CENTER_CENTER, "E", theme::strong(9.5), palette::BG);
+        }
+    }
+
+    // Artists line: each artist with an id is a link.
+    let line_rect = Rect::from_min_size(pos2(text_left, rect.center().y + 1.0), vec2(main_width, 20.0));
+    artist_links(ui, cx, track, line_rect, response.id.with("artists"));
+
+    if show_album && let Some(album) = &track.album {
+        let album_rect = Rect::from_min_size(pos2(text_right - album_width, rect.center().y - 10.0), vec2(album_width, 20.0));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(album_rect).layout(Layout::left_to_right(Align::Center)));
+        child.set_clip_rect(album_rect.intersect(ui.clip_rect()));
+        let text = RichText::new(&album.name).font(theme::regular(13.5)).color(palette::TEXT_DIM);
+        match &album.id {
+            Some(id) => {
+                let r = child.add(egui::Label::new(text).truncate().sense(Sense::click()));
+                if r.clicked() {
+                    cx.navigate(Route::Album(id.clone()));
+                }
+                r.on_hover_cursor(CursorIcon::PointingHand);
+            }
+            None => {
+                child.add(egui::Label::new(text).truncate());
+            }
+        }
+    }
+}
+
+/// Paints the comma-separated artist names of `track` in `rect`, linking the
+/// ones that have an id to their artist page.
+pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id: egui::Id) {
+    let font = theme::regular(13.0);
+    if track.artists.is_empty() {
+        let sub = format::track_subtitle(track);
+        common::paint_elided(ui, pos2(rect.left(), rect.center().y), &sub, font, palette::TEXT_DIM, rect.width());
+        return;
+    }
+    let mut child = ui.new_child(
+        UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)).id_salt(id),
+    );
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing.x = 0.0;
+    for (i, artist) in track.artists.iter().enumerate() {
+        if i > 0 {
+            child.label(RichText::new(", ").font(font.clone()).color(palette::TEXT_DIM));
+        }
+        let text = RichText::new(&artist.name).font(font.clone()).color(palette::TEXT_DIM);
+        match &artist.id {
+            Some(artist_id) => {
+                let r = child.add(egui::Label::new(text).sense(Sense::click()));
+                if r.hovered() {
+                    child.painter().hline(r.rect.x_range(), r.rect.bottom() - 1.0, egui::Stroke::new(1.0, palette::TEXT_DIM));
+                }
+                if r.clicked() {
+                    cx.navigate(Route::Artist(artist_id.clone()));
+                }
+                r.on_hover_cursor(CursorIcon::PointingHand);
+            }
+            None => {
+                child.label(text);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_selection() {
+        assert_eq!(apply_list_key(None, 0, ListKey::Down), (None, false));
+        assert_eq!(apply_list_key(None, 3, ListKey::Down), (Some(0), false));
+        assert_eq!(apply_list_key(Some(2), 3, ListKey::Down), (Some(2), false));
+        assert_eq!(apply_list_key(Some(0), 3, ListKey::Up), (Some(0), false));
+        assert_eq!(apply_list_key(Some(2), 3, ListKey::Up), (Some(1), false));
+        assert_eq!(apply_list_key(Some(1), 3, ListKey::Activate), (Some(1), true));
+        assert_eq!(apply_list_key(None, 3, ListKey::Activate), (None, false));
+        assert_eq!(apply_list_key(Some(7), 3, ListKey::Activate), (Some(7), false));
+    }
+}

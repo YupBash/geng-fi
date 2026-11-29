@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Legato overlay</title>
+<style>
+  /*
+   * Legato now-playing overlay for OBS browser sources and second screens.
+   * Query parameters:
+   *   token=...                 daemon API token (required)
+   *   theme=card|compact|bar    layout (default card)
+   *   scale=1.0                 size multiplier (0.5 - 4)
+   *   accent=ff3d5a             accent colour (hex, without #)
+   *   hide_paused=1             fade out while paused or stopped
+   *   align=left|right          card/compact alignment (default left)
+   */
+  :root {
+    --accent: #ff3d5a;
+    --scale: 1;
+    --fg: #f5f5f7;
+    --fg-dim: rgba(245, 245, 247, 0.68);
+    --card: rgba(18, 18, 22, 0.78);
+    --card-edge: rgba(255, 255, 255, 0.08);
+    --track: rgba(255, 255, 255, 0.16);
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    overflow: hidden;
+    font-family: var(--font);
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+  }
+  body { font-size: calc(16px * var(--scale)); padding: 0.75em; }
+  body.align-right { display: flex; justify-content: flex-end; }
+
+  .player {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    color: var(--fg);
+    transition: opacity 0.45s ease, transform 0.45s ease;
+  }
+  .player.hidden { opacity: 0; transform: translateY(0.4em); pointer-events: none; }
+
+  .art {
+    position: relative;
+    flex: none;
+    overflow: hidden;
+    background: linear-gradient(135deg, #2a2a33, #15151a);
+  }
+  .art img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.35s ease;
+  }
+  .art img.ready { opacity: 1; }
+  .art .note {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: rgba(255, 255, 255, 0.28);
+  }
+  .art .note svg { width: 42%; height: 42%; }
+
+  .meta { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+  .line { overflow: hidden; white-space: nowrap; position: relative; }
+  .line span { display: inline-block; padding-right: 2em; }
+  .line.scroll span { animation: marquee var(--marquee-time, 12s) linear infinite; }
+  @keyframes marquee {
+    0%, 12% { transform: translateX(0); }
+    88%, 100% { transform: translateX(var(--marquee-shift, 0)); }
+  }
+  .title { font-weight: 650; letter-spacing: -0.01em; }
+  .artists { color: var(--fg-dim); }
+
+  .progress { display: flex; align-items: center; gap: 0.6em; }
+  .bar { position: relative; flex: 1; height: 0.25em; border-radius: 1em; background: var(--track); overflow: hidden; }
+  .fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 0;
+    border-radius: inherit;
+    background: var(--accent);
+    box-shadow: 0 0 0.6em color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .time { font-size: 0.72em; color: var(--fg-dim); font-variant-numeric: tabular-nums; min-width: 2.6em; }
+  .time.total { text-align: right; }
+
+  .state { flex: none; display: flex; align-items: center; gap: 0.45em; color: var(--fg-dim); }
+  .state svg { width: 1em; height: 1em; display: block; }
+  .heart { color: var(--accent); display: none; }
+  .liked .heart { display: block; }
+  .eq { display: flex; align-items: flex-end; gap: 0.12em; height: 0.9em; }
+  .eq i { width: 0.18em; background: var(--accent); border-radius: 0.1em; height: 30%; }
+  .playing .eq i { animation: eq 0.9s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: -0.3s !important; }
+  .eq i:nth-child(3) { animation-delay: -0.6s !important; }
+  @keyframes eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+  .pause-icon { display: none; }
+  .paused .pause-icon { display: block; }
+  .paused .eq { display: none; }
+
+  /* ---- theme: card -------------------------------------------------- */
+  .theme-card .player {
+    width: 26em;
+    max-width: calc(100vw - 1.5em);
+    padding: 0.85em;
+    border-radius: 1.1em;
+    background: var(--card);
+    border: 1px solid var(--card-edge);
+    box-shadow: 0 0.8em 2.4em rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .theme-card .backdrop {
+    position: absolute;
+    inset: -30%;
+    z-index: -1;
+    background-size: cover;
+    background-position: center;
+    filter: blur(2.4em) saturate(1.4);
+    opacity: 0.32;
+    transition: background-image 0.6s ease;
+  }
+  .theme-card .art { width: 5.5em; height: 5.5em; border-radius: 0.7em; box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4); }
+  .theme-card .title { font-size: 1.08em; }
+  .theme-card .artists { font-size: 0.88em; margin-top: 0.1em; }
+  .theme-card .progress { margin-top: 0.65em; }
+  .theme-card .state { position: absolute; top: 0.85em; right: 0.9em; }
+  .theme-card .meta { padding-right: 2.6em; }
+  .theme-card .progress { margin-right: -2.6em; }
+
+  /* ---- theme: compact ----------------------------------------------- */
+  .theme-compact .player {
+    width: 20em;
+    max-width: calc(100vw - 1.5em);
+    padding: 0.45em 0.8em 0.45em 0.45em;
+    gap: 0.7em;
+    border-radius: 0.8em;
+    background: var(--card);
+    border: 1px solid var(--card-edge);
+    overflow: hidden;
+  }
+  .theme-compact .backdrop { display: none; }
+  .theme-compact .art { width: 2.8em; height: 2.8em; border-radius: 0.5em; }
+  .theme-compact .title { font-size: 0.9em; }
+  .theme-compact .artists { font-size: 0.76em; }
+  .theme-compact .progress { position: absolute; left: 0; right: 0; bottom: 0; }
+  .theme-compact .bar { height: 0.16em; border-radius: 0; background: transparent; }
+  .theme-compact .time { display: none; }
+
+  /* ---- theme: bar --------------------------------------------------- */
+  body.theme-bar { padding: 0; }
+  .theme-bar .player {
+    width: 100vw;
+    padding: 0.4em 1em 0.55em 0.4em;
+    gap: 0.75em;
+    background: linear-gradient(90deg, rgba(14, 14, 18, 0.88), rgba(14, 14, 18, 0.6));
+    border-bottom: 1px solid var(--card-edge);
+  }
+  .theme-bar .backdrop { display: none; }
+  .theme-bar .art { width: 2.4em; height: 2.4em; border-radius: 0.35em; }
+  .theme-bar .meta { flex-direction: row; align-items: baseline; gap: 0.6em; }
+  .theme-bar .title { font-size: 0.95em; flex: 0 1 auto; max-width: 55%; }
+  .theme-bar .artists { font-size: 0.85em; flex: 1 1 auto; }
+  .theme-bar .artists::before { content: "\2014\00a0"; color: var(--fg-dim); }
+  .theme-bar .progress { position: absolute; left: 0; right: 0; bottom: 0; }
+  .theme-bar .bar { height: 0.18em; border-radius: 0; background: rgba(255, 255, 255, 0.08); }
+  .theme-bar .time { display: none; }
+
+  .notice {
+    display: none;
+    font-size: 0.8em;
+    padding: 0.5em 0.8em;
+    border-radius: 0.6em;
+    background: rgba(18, 18, 22, 0.8);
+    color: var(--fg-dim);
+    width: max-content;
+  }
+  .notice.show { display: block; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .line.scroll span, .playing .eq i { animation: none; }
+    .player { transition: none; }
+  }
+</style>
+</head>
+<body class="theme-card">
+<div class="notice" id="notice"></div>
+<div class="player hidden" id="player" aria-live="polite">
+  <div class="backdrop" id="backdrop"></div>
+  <div class="art">
+    <div class="note"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg></div>
+    <img id="art" alt="">
+  </div>
+  <div class="meta">
+    <div class="line title" id="title"><span></span></div>
+    <div class="line artists" id="artists"><span></span></div>
+    <div class="progress">
+      <span class="time" id="pos">0:00</span>
+      <div class="bar"><div class="fill" id="fill"></div></div>
+      <span class="time total" id="dur">0:00</span>
+    </div>
+  </div>
+  <div class="state" id="state">
+    <svg class="heart" viewBox="0 0 24 24" fill="currentColor" aria-label="Liked"><path d="M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5A5.5 5.5 0 0 1 7.5 3c1.74 0 3.41.81 4.5 2.09A6 6 0 0 1 16.5 3 5.5 5.5 0 0 1 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+    <div class="eq" aria-hidden="true"><i></i><i></i><i></i></div>
+    <svg class="pause-icon" viewBox="0 0 24 24" fill="currentColor" aria-label="Paused"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+  </div>
+</div>
+<script>
+(() => {
+  "use strict";
+  const params = new URLSearchParams(location.search);
+  const token = params.get("token") || "";
+  const theme = ["card", "compact", "bar"].includes(params.get("theme")) ? params.get("theme") : "card";
+  const hidePaused = ["1", "true", "yes"].includes((params.get("hide_paused") || "").toLowerCase());
+  const scale = Math.min(4, Math.max(0.5, parseFloat(params.get("scale")) || 1));
+  const accent = (params.get("accent") || "").replace(/^#/, "");
+
+  const root = document.documentElement;
+  root.style.setProperty("--scale", String(scale));
+  if (/^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(accent)) root.style.setProperty("--accent", "#" + accent);
+  document.body.className = "theme-" + theme + (params.get("align") === "right" ? " align-right" : "");
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    player: $("player"), art: $("art"), backdrop: $("backdrop"), title: $("title"), artists: $("artists"),
+    pos: $("pos"), dur: $("dur"), fill: $("fill"), notice: $("notice"),
+  };
+
+  const state = { status: "stopped", item: null, positionMs: 0, durationMs: null, anchor: performance.now() };
+  let artKey = "";
+
+  const q = (path) => "/api/v1" + path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+
+  function fmt(ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return "0:00";
+    const s = Math.floor(ms / 1000);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+    return h > 0 ? h + ":" + String(m).padStart(2, "0") + ":" + sec : m + ":" + sec;
+  }
+
+  function notice(text) {
+    el.notice.textContent = text || "";
+    el.notice.classList.toggle("show", !!text);
+  }
+
+  function pickThumb(thumbs, px) {
+    if (!Array.isArray(thumbs) || thumbs.length === 0) return null;
+    const sorted = thumbs.slice().sort((a, b) => (a.width || 0) - (b.width || 0));
+    return sorted.find((t) => (t.width || 0) >= px) || sorted[sorted.length - 1];
+  }
+
+  function setLine(node, text) {
+    const span = node.firstElementChild;
+    if (span.textContent === text) return;
+    span.textContent = text;
+    node.classList.remove("scroll");
+    requestAnimationFrame(() => {
+      const overflow = span.scrollWidth - node.clientWidth;
+      if (overflow > 4) {
+        node.style.setProperty("--marquee-shift", -(overflow + 16) + "px");
+        node.style.setProperty("--marquee-time", Math.max(8, overflow / 25) + "s");
+        node.classList.add("scroll");
+      }
+    });
+  }
+
+  function currentPosition() {
+    let pos = state.positionMs;
+    if (state.status === "playing") pos += performance.now() - state.anchor;
+    const dur = state.durationMs;
+    return dur ? Math.min(pos, dur) : pos;
+  }
+
+  function renderTrack() {
+    const track = state.item && state.item.track;
+    if (!track) {
+      setLine(el.title, "");
+      setLine(el.artists, "");
+      el.art.classList.remove("ready");
+      el.art.removeAttribute("src");
+      el.backdrop.style.backgroundImage = "";
+      artKey = "";
+      return;
+    }
+    setLine(el.title, track.title || "");
+    setLine(el.artists, (track.artists || []).map((a) => a.name).join(", "));
+    el.player.classList.toggle("liked", track.like_status === "like");
+    const px = Math.round((theme === "card" ? 88 : 46) * scale * (window.devicePixelRatio || 1));
+    const thumb = pickThumb(track.thumbnails, px);
+    const key = thumb ? thumb.url : "";
+    if (key !== artKey) {
+      artKey = key;
+      el.art.classList.remove("ready");
+      if (thumb) {
+        const src = q("/artwork?url=" + encodeURIComponent(thumb.url) + "&size=" + Math.min(1024, Math.max(64, px)));
+        el.art.onload = () => el.art.classList.add("ready");
+        el.art.onerror = () => el.art.classList.remove("ready");
+        el.art.src = src;
+        el.backdrop.style.backgroundImage = theme === "card" ? 'url("' + src + '")' : "";
+      } else {
+        el.art.removeAttribute("src");
+        el.backdrop.style.backgroundImage = "";
+      }
+    }
+  }
+
+  function renderStatus() {
+    const playing = state.status === "playing" || state.status === "buffering" || state.status === "loading";
+    el.player.classList.toggle("playing", playing);
+    el.player.classList.toggle("paused", state.status === "paused");
+    const hasTrack = !!(state.item && state.item.track);
+    const hide = !hasTrack || state.status === "stopped" || (hidePaused && state.status === "paused");
+    el.player.classList.toggle("hidden", hide);
+  }
+
+  function tick() {
+    const pos = currentPosition();
+    const dur = state.durationMs || (state.item && state.item.track && state.item.track.duration_ms) || 0;
+    el.pos.textContent = fmt(pos);
+    el.dur.textContent = fmt(dur);
+    el.fill.style.width = dur > 0 ? Math.min(100, (pos / dur) * 100).toFixed(2) + "%" : "0%";
+  }
+
+  function applySnapshot(s) {
+    if (!s) return;
+    state.status = s.status || "stopped";
+    state.item = s.current || null;
+    state.positionMs = s.position_ms || 0;
+    state.durationMs = s.duration_ms != null ? s.duration_ms : null;
+    state.anchor = performance.now();
+    renderTrack();
+    renderStatus();
+    tick();
+  }
+
+  function onEvent(ev) {
+    switch (ev.type) {
+      case "snapshot":
+        applySnapshot(ev.snapshot);
+        break;
+      case "track_changed": {
+        const sameTrack = state.item && ev.item && state.item.track.video_id === ev.item.track.video_id;
+        state.item = ev.item || null;
+        if (!sameTrack) {
+          state.positionMs = 0;
+          state.durationMs = ev.item ? ev.item.track.duration_ms || null : null;
+          state.anchor = performance.now();
+        }
+        renderTrack();
+        renderStatus();
+        break;
+      }
+      case "status_changed":
+        state.positionMs = currentPosition();
+        state.anchor = performance.now();
+        state.status = ev.status;
+        renderStatus();
+        break;
+      case "position":
+        state.positionMs = ev.position_ms || 0;
+        if (ev.duration_ms != null) state.durationMs = ev.duration_ms;
+        state.anchor = performance.now();
+        break;
+      case "like_changed":
+        if (state.item && state.item.track.video_id === ev.video_id) {
+          state.item.track.like_status = ev.status;
+          el.player.classList.toggle("liked", ev.status === "like");
+        }
+        break;
+      case "shutdown":
+        state.status = "stopped";
+        renderStatus();
+        break;
+    }
+    tick();
+  }
+
+  // ---- connection with automatic reconnection -------------------------
+  let source = null;
+  let retryMs = 1000;
+  let retryTimer = 0;
+  const EVENTS = ["snapshot", "track_changed", "status_changed", "position", "like_changed", "shutdown"];
+
+  async function refreshState() {
+    try {
+      const res = await fetch(q("/state"), { cache: "no-store" });
+      if (res.status === 401) { notice("Legato overlay: invalid token"); return false; }
+      if (!res.ok) return false;
+      applySnapshot(await res.json());
+      notice("");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function scheduleReconnect() {
+    if (source) { source.close(); source = null; }
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 15000);
+  }
+
+  function connect() {
+    retryTimer = 0;
+    if (!token) { notice("Legato overlay: add ?token=... to the URL"); return; }
+    refreshState();
+    source = new EventSource(q("/events"));
+    source.onopen = () => { retryMs = 1000; notice(""); };
+    source.onerror = () => {
+      // EventSource retries by itself while CONNECTING; take over once it gives up.
+      if (!source || source.readyState === EventSource.CLOSED) scheduleReconnect();
+    };
+    const handler = (e) => {
+      try { onEvent(JSON.parse(e.data)); } catch (_) { /* ignore malformed events */ }
+    };
+    EVENTS.forEach((name) => source.addEventListener(name, handler));
+    source.onmessage = handler;
+  }
+
+  // Detect silent stalls (sleep/resume, proxy timeouts): the server pings every 15 s.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshState(); });
+  setInterval(() => {
+    const dead = source ? source.readyState === EventSource.CLOSED : !retryTimer;
+    if (dead && token) scheduleReconnect();
+  }, 20000);
+
+  setInterval(tick, 250);
+  connect();
+})();
+</script>
+</body>
+</html>

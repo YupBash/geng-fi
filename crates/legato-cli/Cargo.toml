@@ -13,3 +13,6 @@ path = "src/main.rs"
 [dependencies]
 legato-model = { workspace = true }
 legato-client = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,182 @@
+//! Background networking: every daemon call runs on a small worker pool and
+//! reports back to the UI thread through [`Msg`]s (the UI never blocks).
+//!
+//! Two lanes are used: a single-threaded *control* lane for player commands
+//! (so volume/seek/transport requests are applied in order) and a 3-thread
+//! *fetch* lane for catalog/library/diagnostics requests.
+
+use crossbeam_channel::{Receiver, Sender, TrySendError};
+use legato_client::{Client, ClientEvent};
+use legato_model::diagnostics::{Diagnostics, ExtensionStatus};
+use legato_model::paths::AppPaths;
+use legato_model::service::{AuthStatus, DeviceCode, OAuthPoll};
+use legato_model::{
+    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Command, HistorySection, Lyrics, Page, Playlist,
+    PlaylistId, PlaylistSummary, QueueSnapshot, Result, SearchFilter, SearchResults, SearchSuggestion, Shelf,
+    VideoId,
+};
+use parking_lot::RwLock;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The connected client, shared with worker threads (`None` until connected).
+pub type ClientSlot = Arc<RwLock<Option<Client>>>;
+
+/// How long to wait for a freshly started daemon to answer.
+const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(15);
+const FETCH_WORKERS: usize = 3;
+const FETCH_QUEUE: usize = 128;
+const CONTROL_QUEUE: usize = 64;
+const RESULT_QUEUE: usize = 512;
+const WORKER_STACK: usize = 512 * 1024;
+
+/// Results delivered to the UI thread.
+#[derive(Debug)]
+pub enum Msg {
+    Connected(Client),
+    ConnectFailed(String),
+    Event(ClientEvent),
+    /// A background request failed; shown as a toast.
+    Failure(String),
+    Home(Result<Vec<Shelf>>),
+    Search { query: String, filter: SearchFilter, append: bool, result: Result<SearchResults> },
+    Suggestions { input: String, result: Result<Vec<SearchSuggestion>> },
+    Playlist { id: PlaylistId, append: bool, result: Result<Playlist> },
+    Album { id: AlbumId, result: Result<Album> },
+    Artist { id: ArtistId, result: Result<Artist> },
+    LibraryPlaylists { append: bool, result: Result<Page<PlaylistSummary>> },
+    Liked { append: bool, result: Result<Playlist> },
+    LibraryAlbums { append: bool, result: Result<Page<AlbumSummary>> },
+    LibraryArtists { append: bool, result: Result<Page<ArtistSummary>> },
+    History(Result<Vec<HistorySection>>),
+    Queue(Result<QueueSnapshot>),
+    Lyrics { video_id: VideoId, result: Result<Option<Lyrics>> },
+    Auth(Result<AuthStatus>),
+    OAuthStarted(Result<DeviceCode>),
+    OAuthPolled(Result<OAuthPoll>),
+    Diagnostics(Result<Diagnostics>),
+    Extensions(Result<Vec<ExtensionStatus>>),
+}
+
+type Job = Box<dyn FnOnce(&Client) -> Option<Msg> + Send>;
+
+/// Handle to the worker pool; owned by the app.
+pub struct Net {
+    slot: ClientSlot,
+    control: Sender<Job>,
+    fetch: Sender<Job>,
+    results_tx: Sender<Msg>,
+    results: Receiver<Msg>,
+    ctx: egui::Context,
+}
+
+impl Net {
+    /// Spawns the worker threads. `ctx` is used to wake the UI when results arrive.
+    pub fn new(ctx: egui::Context) -> Self {
+        let slot: ClientSlot = Arc::new(RwLock::new(None));
+        let (results_tx, results) = crossbeam_channel::bounded(RESULT_QUEUE);
+        let (control, control_rx) = crossbeam_channel::bounded::<Job>(CONTROL_QUEUE);
+        let (fetch, fetch_rx) = crossbeam_channel::bounded::<Job>(FETCH_QUEUE);
+        spawn_worker("legato-gui-control", control_rx, slot.clone(), results_tx.clone(), ctx.clone());
+        for i in 0..FETCH_WORKERS {
+            spawn_worker(&format!("legato-gui-fetch-{i}"), fetch_rx.clone(), slot.clone(), results_tx.clone(), ctx.clone());
+        }
+        Self { slot, control, fetch, results_tx, results, ctx }
+    }
+
+    /// The shared client slot (for the artwork loader).
+    pub fn slot(&self) -> ClientSlot {
+        self.slot.clone()
+    }
+
+    /// Installs (or replaces) the connected client.
+    pub fn set_client(&self, client: Option<Client>) {
+        *self.slot.write() = client;
+    }
+
+    /// Next pending result, if any (non-blocking).
+    pub fn try_recv(&self) -> Option<Msg> {
+        self.results.try_recv().ok()
+    }
+
+    /// A sender for producers outside the pool (event listener).
+    pub fn sender(&self) -> Sender<Msg> {
+        self.results_tx.clone()
+    }
+
+    /// Finds or starts the daemon on a background thread; answers with
+    /// [`Msg::Connected`] or [`Msg::ConnectFailed`].
+    pub fn connect(&self) {
+        let tx = self.results_tx.clone();
+        let ctx = self.ctx.clone();
+        let spawned = std::thread::Builder::new().name("legato-gui-connect".into()).stack_size(WORKER_STACK).spawn(
+            move || {
+                let msg = match AppPaths::discover()
+                    .and_then(|paths| legato_client::launch::ensure_daemon(&paths, DAEMON_START_TIMEOUT))
+                {
+                    Ok(client) => Msg::Connected(client),
+                    Err(e) => Msg::ConnectFailed(e.message),
+                };
+                let _ = tx.send(msg);
+                ctx.request_repaint();
+            },
+        );
+        if let Err(e) = spawned {
+            let _ = self.results_tx.try_send(Msg::ConnectFailed(format!("cannot start a thread: {e}")));
+        }
+    }
+
+    fn submit(&self, lane: &Sender<Job>, job: Job) {
+        match lane.try_send(job) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                let _ = self.results_tx.try_send(Msg::Failure("Too many pending requests, try again".into()));
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                let _ = self.results_tx.try_send(Msg::Failure("Background workers stopped".into()));
+            }
+        }
+    }
+
+    /// Runs a catalog/library request on the fetch lane.
+    pub fn fetch(&self, f: impl FnOnce(&Client) -> Msg + Send + 'static) {
+        self.submit(&self.fetch, Box::new(move |c| Some(f(c))));
+    }
+
+    /// Sends a player command on the ordered control lane; failures become toasts.
+    pub fn command(&self, command: Command) {
+        self.submit(
+            &self.control,
+            Box::new(move |c| c.command(&command).err().map(|e| Msg::Failure(e.message))),
+        );
+    }
+}
+
+fn spawn_worker(name: &str, jobs: Receiver<Job>, slot: ClientSlot, results: Sender<Msg>, ctx: egui::Context) {
+    let spawned = std::thread::Builder::new().name(name.to_owned()).stack_size(WORKER_STACK).spawn(move || {
+        // Exits when the `Net` (and thus every job sender) is dropped.
+        while let Ok(job) = jobs.recv() {
+            let client = slot.read().clone();
+            let msg = match client {
+                Some(client) => job(&client),
+                None => Some(Msg::Failure("Not connected to the Legato daemon".into())),
+            };
+            if let Some(msg) = msg {
+                if results.send(msg).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        let _ = results_try_report(&e);
+    }
+}
+
+/// Thread creation failures are extremely unlikely; they are only logged to stderr
+/// (the pool keeps working with fewer threads).
+fn results_try_report(e: &std::io::Error) -> std::io::Result<()> {
+    use std::io::Write;
+    writeln!(std::io::stderr(), "legato: cannot spawn a worker thread: {e}")
+}

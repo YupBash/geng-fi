@@ -9,3 +9,7 @@ license.workspace = true
 [dependencies]
 legato-model = { workspace = true }
 legato-plugin = { workspace = true }
+legato-win = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }

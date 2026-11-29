@@ -13,3 +13,11 @@ path = "src/main.rs"
 [dependencies]
 legato-model = { workspace = true }
 legato-client = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+image = { workspace = true }
+crossbeam-channel = { workspace = true }
+parking_lot = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

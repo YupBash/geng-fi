@@ -1,3 +1,34 @@
-//! Windows desktop integration: global hotkeys, tray icon, GDI overlay, process watch, DPAPI
+//! # legato-win — Windows desktop integration
 //!
-//! (Implementation in progress.)
+//! * [`hotkey`] — global hotkeys (`RegisterHotKey`, no keyboard hooks),
+//! * [`tray`] — notification-area icon with a context menu,
+//! * [`overlay`] — an anti-cheat-safe, click-through, top-most mini player
+//!   window owned by our own process (layered window + GDI/DIB painting),
+//! * [`process`] — running process names (game detection) and memory stats,
+//! * [`dpapi`] — per-user secret encryption,
+//! * [`misc`] — single-instance mutex, user locale, console attach.
+//!
+//! Everything that touches Win32 is behind `cfg(windows)`; other platforms get
+//! portable no-op or `Unsupported` stubs with the same API, so dependent crates
+//! compile everywhere.
+//!
+//! None of these features inject into, read from, or hook other processes.
+
+pub mod dpapi;
+pub mod hotkey;
+pub mod misc;
+pub mod overlay;
+pub mod process;
+pub mod tray;
+#[cfg(windows)]
+mod ffi;
+mod sync;
+mod util;
+
+pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
+pub use misc::{SingleInstance, attach_parent_console, user_locale};
+pub use overlay::{
+    Artwork, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, render_overlay,
+};
+pub use process::{current_process_stats, process_stats, running_process_names};
+pub use tray::{Tray, TrayAction};
