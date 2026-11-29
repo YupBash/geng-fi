@@ -58,7 +58,9 @@ pub struct Hotkey {
 
 impl fmt::Display for Hotkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (flag, name) in [(Modifiers::CTRL, "Ctrl"), (Modifiers::SHIFT, "Shift"), (Modifiers::ALT, "Alt"), (Modifiers::WIN, "Win")] {
+        for (flag, name) in
+            [(Modifiers::CTRL, "Ctrl"), (Modifiers::SHIFT, "Shift"), (Modifiers::ALT, "Alt"), (Modifiers::WIN, "Win")]
+        {
             if self.modifiers.contains(flag) {
                 write!(f, "{name}+")?;
             }
@@ -135,15 +137,15 @@ const NAMED_KEYS: &[KeyDef] = &[
 ];
 
 const LETTERS: [&str; 26] = [
-    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y",
-    "Z",
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W",
+    "X", "Y", "Z",
 ];
 const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const NUMPAD: [&str; 10] =
     ["Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9"];
 const FKEYS: [&str; 24] = [
-    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19",
-    "F20", "F21", "F22", "F23", "F24",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17",
+    "F18", "F19", "F20", "F21", "F22", "F23", "F24",
 ];
 
 /// Resolves a key token (already lower-cased) to (canonical name, vk, class).
@@ -278,13 +280,15 @@ pub use imp::HotkeyService;
 #[cfg(windows)]
 mod imp {
     use super::{Hotkey, HotkeyFailure, validate_bindings};
-    use gengfi_model::{GengfiError, Result};
+    use crate::ffi::GetCurrentThreadId;
     use crate::sync::Mutex;
+    use gengfi_model::{GengfiError, Result};
     use std::sync::Arc;
     use std::thread::JoinHandle;
-    use crate::ffi::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_HOTKEY, WM_QUIT, WM_USER};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_HOTKEY, WM_QUIT, WM_USER,
+    };
 
     /// Running hotkey registration thread. Dropping it stops it.
     pub struct HotkeyService {
@@ -299,7 +303,10 @@ mod imp {
         /// calls `on_action(action)` from that thread whenever one is pressed.
         /// Invalid or unavailable combos are reported by [`HotkeyService::failures`];
         /// only a thread-creation failure is an error.
-        pub fn start(bindings: Vec<(String, String)>, on_action: impl Fn(String) + Send + 'static) -> Result<HotkeyService> {
+        pub fn start(
+            bindings: Vec<(String, String)>,
+            on_action: impl Fn(String) + Send + 'static,
+        ) -> Result<HotkeyService> {
             let (valid, parse_failures) = validate_bindings(&bindings);
             let failures = Arc::new(Mutex::new(parse_failures));
             let registered = Arc::new(Mutex::new(Vec::new()));
@@ -403,7 +410,10 @@ mod imp {
     }
 
     impl HotkeyService {
-        pub fn start(bindings: Vec<(String, String)>, _on_action: impl Fn(String) + Send + 'static) -> Result<HotkeyService> {
+        pub fn start(
+            bindings: Vec<(String, String)>,
+            _on_action: impl Fn(String) + Send + 'static,
+        ) -> Result<HotkeyService> {
             let (valid, mut failures) = validate_bindings(&bindings);
             failures.extend(valid.into_iter().map(|(action, hk)| HotkeyFailure {
                 action,

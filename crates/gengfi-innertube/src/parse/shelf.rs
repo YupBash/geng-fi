@@ -24,10 +24,7 @@ impl ShelfData<'_> {
 }
 
 fn title_target(title: Option<&Value>) -> Option<Target<'_>> {
-    arr(title?, &["runs"])
-        .first()
-        .and_then(|r| r.get("navigationEndpoint"))
-        .and_then(target)
+    arr(title?, &["runs"]).first().and_then(|r| r.get("navigationEndpoint")).and_then(target)
 }
 
 /// Recognizes a shelf section (`{"<shelf renderer>": {...}}`).
@@ -37,28 +34,13 @@ pub(crate) fn shelf_data(section: &Value) -> Option<ShelfData<'_>> {
     let (header, title_v, subtitle_v, items_key) = match key.as_str() {
         "musicCarouselShelfRenderer" => {
             let h = get(r, &["header", "musicCarouselShelfBasicHeaderRenderer"]);
-            (
-                h,
-                h.and_then(|h| h.get("title")),
-                h.and_then(|h| h.get("strapline")),
-                "contents",
-            )
+            (h, h.and_then(|h| h.get("title")), h.and_then(|h| h.get("strapline")), "contents")
         }
         "musicImmersiveCarouselShelfRenderer" => {
-            let h = get(
-                r,
-                &["header", "musicImmersiveCarouselShelfBasicHeaderRenderer"],
-            );
-            (
-                h,
-                h.and_then(|h| h.get("title")),
-                h.and_then(|h| h.get("subtitle")),
-                "contents",
-            )
+            let h = get(r, &["header", "musicImmersiveCarouselShelfBasicHeaderRenderer"]);
+            (h, h.and_then(|h| h.get("title")), h.and_then(|h| h.get("subtitle")), "contents")
         }
-        "musicShelfRenderer" | "musicPlaylistShelfRenderer" => {
-            (None, r.get("title"), r.get("subtitle"), "contents")
-        }
+        "musicShelfRenderer" | "musicPlaylistShelfRenderer" => (None, r.get("title"), r.get("subtitle"), "contents"),
         "gridRenderer" => {
             let h = get(r, &["header", "gridHeaderRenderer"]);
             (h, h.and_then(|h| h.get("title")), None, "items")
@@ -67,14 +49,7 @@ pub(crate) fn shelf_data(section: &Value) -> Option<ShelfData<'_>> {
     };
     let more = title_target(title_v)
         .or_else(|| {
-            header
-                .and_then(|h| {
-                    get(
-                        h,
-                        &["moreContentButton", "buttonRenderer", "navigationEndpoint"],
-                    )
-                })
-                .and_then(target)
+            header.and_then(|h| get(h, &["moreContentButton", "buttonRenderer", "navigationEndpoint"])).and_then(target)
         })
         .or_else(|| r.get("bottomEndpoint").and_then(target));
     Some(ShelfData {

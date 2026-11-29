@@ -192,7 +192,8 @@ mod tests {
     #[test]
     fn events_patch_the_snapshot() {
         let mut p = PlayerState::default();
-        let snap = PlayerSnapshot { status: PlaybackStatus::Paused, queue_version: 3, volume: 50, ..Default::default() };
+        let snap =
+            PlayerSnapshot { status: PlaybackStatus::Paused, queue_version: 3, volume: 50, ..Default::default() };
         assert!(p.apply(&Event::Snapshot { snapshot: snap }, 0));
         p.apply(&Event::TrackChanged { item: Some(item("abc")), index: Some(0) }, 1_000);
         assert_eq!(p.snapshot.duration_ms, Some(200_000));

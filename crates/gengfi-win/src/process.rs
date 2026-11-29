@@ -70,10 +70,13 @@ mod imp_fullscreen {
 #[cfg(windows)]
 mod imp {
     use super::ProcessEntry;
+    use crate::ffi::{
+        CURRENT_PROCESS, CreateToolhelp32Snapshot, K32GetProcessMemoryInfo, OpenProcess, Process32FirstW,
+        Process32NextW,
+    };
     use crate::util::{OwnedHandle, from_wide, last_error};
     use gengfi_model::diagnostics::ProcessStats;
     use gengfi_model::{GengfiError, Result};
-    use crate::ffi::{CURRENT_PROCESS, CreateToolhelp32Snapshot, K32GetProcessMemoryInfo, OpenProcess, Process32FirstW, Process32NextW};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{PROCESSENTRY32W, TH32CS_SNAPPROCESS};
     use windows_sys::Win32::System::ProcessStatus::{PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
     use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
@@ -121,7 +124,8 @@ mod imp {
             };
             let mut counters: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
             counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-            if K32GetProcessMemoryInfo(handle, (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(), counters.cb) == 0 {
+            if K32GetProcessMemoryInfo(handle, (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(), counters.cb) == 0
+            {
                 return Err(last_error("GetProcessMemoryInfo"));
             }
             (counters.WorkingSetSize as u64, counters.PeakWorkingSetSize as u64, counters.PrivateUsage as u64)
@@ -131,7 +135,13 @@ mod imp {
             .find(|p| p.pid == pid)
             .map(|p| p.threads)
             .ok_or_else(|| GengfiError::not_found(format!("process {pid}")))?;
-        Ok(ProcessStats { pid, working_set_bytes: working, peak_working_set_bytes: peak, private_bytes: private, thread_count })
+        Ok(ProcessStats {
+            pid,
+            working_set_bytes: working,
+            peak_working_set_bytes: peak,
+            private_bytes: private,
+            thread_count,
+        })
     }
 }
 

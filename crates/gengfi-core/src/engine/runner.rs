@@ -129,11 +129,8 @@ impl Runner {
         let RunnerParts { config, catalog, resolver, audio, session_path, shared, commands } = parts;
         let (results_tx, results): (Sender<WorkResult>, Receiver<WorkResult>) = crossbeam_channel::unbounded();
         let pool = WorkerPool::new(WORKER_THREADS, results_tx, WorkResult::Panicked);
-        let snap = PlayerSnapshot {
-            volume: config.default_volume.min(100),
-            autoplay: config.autoplay,
-            ..Default::default()
-        };
+        let snap =
+            PlayerSnapshot { volume: config.default_volume.min(100), autoplay: config.autoplay, ..Default::default() };
         let now = Instant::now();
         let mut runner = Self {
             stream_cache: StreamCache::new(config.stream_cache_entries, config.stream_url_margin_secs),
@@ -400,8 +397,11 @@ impl Runner {
             }
             Command::ToggleLikeCurrent => match self.snap.current.as_ref().map(|c| c.track.clone()) {
                 Some(track) => {
-                    let rating =
-                        if track.like_status == Some(LikeStatus::Like) { LikeStatus::Indifferent } else { LikeStatus::Like };
+                    let rating = if track.like_status == Some(LikeStatus::Like) {
+                        LikeStatus::Indifferent
+                    } else {
+                        LikeStatus::Like
+                    };
                     self.rate(track.video_id, rating)
                 }
                 None => self.error_event(GengfiError::invalid("nothing is playing"), None),
@@ -659,7 +659,11 @@ impl Runner {
             bitrate: stream.bitrate,
             sample_rate: stream.sample_rate,
             channels: stream.channels,
-            resolver: if stream.resolver.is_empty() { self.resolver.name().to_owned() } else { stream.resolver.clone() },
+            resolver: if stream.resolver.is_empty() {
+                self.resolver.name().to_owned()
+            } else {
+                stream.resolver.clone()
+            },
             gain_db,
             cached: false,
         }
@@ -692,7 +696,13 @@ impl Runner {
     fn preload(&mut self, item_id: u64, stream: StreamInfo) {
         let key = self.alloc_key();
         let gain_db = self.cfg.normalization_gain_db(stream.loudness_db);
-        self.audio.preload(LoadRequest { key, source: AudioSource::Stream(stream), start_ms: 0, autoplay: true, gain_db });
+        self.audio.preload(LoadRequest {
+            key,
+            source: AudioSource::Stream(stream),
+            start_ms: 0,
+            autoplay: true,
+            gain_db,
+        });
         self.preloaded = Some(Preloaded { item_id, key });
     }
 
@@ -915,7 +925,9 @@ impl Runner {
                 let mut seen: HashSet<VideoId> = q.recent_video_ids(AUTOPLAY_DEDUPE_WINDOW).into_iter().collect();
                 let fresh: Vec<Track> = tracks
                     .into_iter()
-                    .filter(|t| (t.available || !honor_flag) && !t.video_id.is_empty() && seen.insert(t.video_id.clone()))
+                    .filter(|t| {
+                        (t.available || !honor_flag) && !t.video_id.is_empty() && seen.insert(t.video_id.clone())
+                    })
                     .collect();
                 let origin = QueueOrigin { kind: OriginKind::Autoplay, id: None, title: Some("Autoplay".into()) };
                 q.enqueue(fresh, Some(origin), EnqueuePosition::End).len()
@@ -976,7 +988,8 @@ impl Runner {
         }
 
         let since_save = now.saturating_duration_since(self.last_save);
-        if (self.dirty && since_save >= SAVE_DEBOUNCE) || (self.position_dirty && since_save >= POSITION_SAVE_INTERVAL) {
+        if (self.dirty && since_save >= SAVE_DEBOUNCE) || (self.position_dirty && since_save >= POSITION_SAVE_INTERVAL)
+        {
             self.save_session();
         }
     }

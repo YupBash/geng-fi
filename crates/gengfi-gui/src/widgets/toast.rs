@@ -86,7 +86,9 @@ impl Toasts {
                         ui.horizontal(|ui| {
                             let icon = if toast.kind == ToastKind::Error { Icon::Warning } else { Icon::Info };
                             ui.label(egui::RichText::new(icon.glyph()).font(theme::icon_font(13.0)).color(accent));
-                            let text = egui::RichText::new(&toast.text).font(theme::regular(theme::size::SECONDARY + 0.5)).color(palette::text());
+                            let text = egui::RichText::new(&toast.text)
+                                .font(theme::regular(theme::size::SECONDARY + 0.5))
+                                .color(palette::text());
                             ui.add(egui::Label::new(text).wrap());
                         });
                     })

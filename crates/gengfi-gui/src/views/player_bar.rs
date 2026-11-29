@@ -87,7 +87,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool
 /// Artwork, title and artists of the current track.
 fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     let Some(track) = cx.player.current_track().cloned() else {
-        common::paint_elided(ui, pos2(rect.left(), rect.center().y), "Nothing playing", theme::regular(theme::size::SECONDARY), palette::text_faint(), rect.width());
+        common::paint_elided(
+            ui,
+            pos2(rect.left(), rect.center().y),
+            "Nothing playing",
+            theme::regular(theme::size::SECONDARY),
+            palette::text_faint(),
+            rect.width(),
+        );
         return;
     };
     let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - ART / 2.0), vec2(ART, ART));
@@ -100,8 +107,19 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     let text_w = (rect.right() - text_left).max(20.0);
     let title_rect = Rect::from_min_size(pos2(text_left, rect.center().y - 20.0), vec2(text_w, 20.0));
     let title_response = ui.interact(title_rect, ui.scope_id().with("bar-title"), Sense::click());
-    let title_color = if title_response.hovered() { palette::text() } else { crate::color::lerp(palette::text_dim(), palette::text(), 0.92) };
-    let title = common::paint_elided(ui, pos2(text_left, rect.center().y - 9.0), &track.title, theme::strong(theme::size::BODY), title_color, text_w);
+    let title_color = if title_response.hovered() {
+        palette::text()
+    } else {
+        crate::color::lerp(palette::text_dim(), palette::text(), 0.92)
+    };
+    let title = common::paint_elided(
+        ui,
+        pos2(text_left, rect.center().y - 9.0),
+        &track.title,
+        theme::strong(theme::size::BODY),
+        title_color,
+        text_w,
+    );
     if title_response.hovered() {
         ui.painter().hline(title.x_range(), title.bottom(), egui::Stroke::new(1.0, palette::text()));
     }
@@ -164,7 +182,9 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
     if let Some(track) = cx.player.current_track().cloned() {
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
-        if buttons::icon_toggle(ui, icon, 15.0, false, if liked { "Unlike (Ctrl+L)" } else { "Like (Ctrl+L)" }).clicked() {
+        if buttons::icon_toggle(ui, icon, 15.0, false, if liked { "Unlike (Ctrl+L)" } else { "Like (Ctrl+L)" })
+            .clicked()
+        {
             cx.emit(Intent::ToggleLike(Box::new(track)));
         }
     }
@@ -206,7 +226,8 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniActio
     let mut action = MiniAction::None;
     let full = ui.max_rect().shrink2(vec2(12.0, 10.0));
     let strip_h = 22.0;
-    let strip = Rect::from_min_max(pos2(full.left() - 4.0, full.bottom() - strip_h), pos2(full.right() + 4.0, full.bottom()));
+    let strip =
+        Rect::from_min_max(pos2(full.left() - 4.0, full.bottom() - strip_h), pos2(full.right() + 4.0, full.bottom()));
     let rect = Rect::from_min_max(full.min, pos2(full.right(), strip.top() - 4.0));
     let art_side = rect.height().clamp(40.0, 96.0);
     let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - art_side / 2.0), vec2(art_side, art_side));
@@ -225,7 +246,11 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniActio
     }
     let right = Rect::from_min_max(pos2(art_rect.right() + 12.0, rect.top()), rect.max);
     // Header buttons (top-right).
-    let mut header = child(ui, Rect::from_min_size(pos2(right.right() - 64.0, right.top() - 2.0), vec2(64.0, 26.0)), Layout::right_to_left(Align::Center));
+    let mut header = child(
+        ui,
+        Rect::from_min_size(pos2(right.right() - 64.0, right.top() - 2.0), vec2(64.0, 26.0)),
+        Layout::right_to_left(Align::Center),
+    );
     header.spacing_mut().item_spacing.x = 2.0;
     if buttons::icon_button(&mut header, Icon::Expand, 12.0, "Back to the full window (Ctrl+M)").clicked() {
         action = MiniAction::Exit;
@@ -238,8 +263,22 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniActio
         Some(t) => (t.title.clone(), format::track_subtitle(t)),
         None => ("Nothing playing".to_owned(), String::new()),
     };
-    common::paint_elided(ui, pos2(right.left(), right.top() + 10.0), &title, theme::strong(theme::size::BODY - 1.0), palette::text(), text_w);
-    common::paint_elided(ui, pos2(right.left(), right.top() + 29.0), &artists, theme::regular(theme::size::SECONDARY - 0.5), palette::text_dim(), right.width());
+    common::paint_elided(
+        ui,
+        pos2(right.left(), right.top() + 10.0),
+        &title,
+        theme::strong(theme::size::BODY - 1.0),
+        palette::text(),
+        text_w,
+    );
+    common::paint_elided(
+        ui,
+        pos2(right.left(), right.top() + 29.0),
+        &artists,
+        theme::regular(theme::size::SECONDARY - 0.5),
+        palette::text_dim(),
+        right.width(),
+    );
     let controls = Rect::from_min_max(pos2(right.left() - 6.0, right.top() + 40.0), right.max);
     let mut c = child(ui, controls, Layout::left_to_right(Align::Center));
     transport(&mut c, cx, false);

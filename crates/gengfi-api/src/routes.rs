@@ -7,9 +7,7 @@ use gengfi_model::api::{
     is_allowed_open_url,
 };
 use gengfi_model::service::{BrowserLoginPhase, BrowserLoginState, CreatePlaylist, OAuthPoll};
-use gengfi_model::{
-    AlbumId, ArtistId, Command, Event, OverlayAction, PlaylistId, SearchFilter, VideoId,
-};
+use gengfi_model::{AlbumId, ArtistId, Command, Event, OverlayAction, PlaylistId, SearchFilter, VideoId};
 use gengfi_plugin::{ExtHttpRequest, Host};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -237,7 +235,9 @@ pub(crate) fn route(
             let body: OpenUrlRequest = req.json()?;
             let url = body.url.trim();
             if !is_allowed_open_url(url) {
-                return Err(ApiError::bad_request("only https://music.youtube.com and https://accounts.google.com URLs can be opened"));
+                return Err(ApiError::bad_request(
+                    "only https://music.youtube.com and https://accounts.google.com URLs can be opened",
+                ));
             }
             host.open_url(url)?;
             ack()
@@ -323,4 +323,3 @@ fn extension(host: &Arc<dyn Host>, req: &ApiRequest, id: &str, rest: &[&str]) ->
     }
     Ok(Routed::Reply(reply))
 }
-

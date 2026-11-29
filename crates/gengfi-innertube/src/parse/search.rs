@@ -19,33 +19,17 @@ impl SectionBuilder {
     /// Adds loose items (one `itemSectionRenderer` per result in the current layout),
     /// grouping them into one section per locale-independent kind.
     fn push_loose(&mut self, parsed: Parsed, filter: SearchFilter) {
-        let kind = if filter == SearchFilter::All {
-            parsed.class.search_filter()
-        } else {
-            filter
-        };
-        match self
-            .out
-            .iter_mut()
-            .find(|s| s.kind == Some(kind) && s.title.is_empty())
-        {
+        let kind = if filter == SearchFilter::All { parsed.class.search_filter() } else { filter };
+        match self.out.iter_mut().find(|s| s.kind == Some(kind) && s.title.is_empty()) {
             Some(s) => s.items.push(parsed.item),
-            None => self.out.push(SearchSection {
-                title: String::new(),
-                kind: Some(kind),
-                items: vec![parsed.item],
-            }),
+            None => self.out.push(SearchSection { title: String::new(), kind: Some(kind), items: vec![parsed.item] }),
         }
     }
 
     fn finish(mut self) -> Vec<SearchSection> {
         for s in &mut self.out {
             if s.title.is_empty() {
-                s.title = s
-                    .kind
-                    .map(SearchFilter::label)
-                    .unwrap_or_default()
-                    .to_owned();
+                s.title = s.kind.map(SearchFilter::label).unwrap_or_default().to_owned();
             }
         }
         self.out.retain(|s| !s.items.is_empty());
@@ -88,32 +72,18 @@ pub fn search(v: &Value, query: &str, filter: SearchFilter) -> Result<SearchResu
     if filter == SearchFilter::YoutubeVideos {
         return youtube_search(v, query);
     }
-    let mut out = SearchResults {
-        query: query.to_owned(),
-        filter,
-        ..Default::default()
-    };
+    let mut out = SearchResults { query: query.to_owned(), filter, ..Default::default() };
     let ctx = search_ctx(filter);
     let section_kind = (filter != SearchFilter::All).then_some(filter);
 
     // Continuation page: a bare shelf continuation.
     if let Some(shelf) = get(v, &["continuationContents", "musicShelfContinuation"]) {
         let items = arr(shelf, &["contents"]);
-        let parsed: Vec<MediaItem> = parse_items(items, ctx)
-            .into_iter()
-            .map(|p| p.item)
-            .collect();
+        let parsed: Vec<MediaItem> = parse_items(items, ctx).into_iter().map(|p| p.item).collect();
         out.continuation = shelf_continuation(shelf, items);
         if !parsed.is_empty() {
-            let title = section_kind
-                .map(SearchFilter::label)
-                .unwrap_or_default()
-                .to_owned();
-            out.sections.push(SearchSection {
-                title,
-                kind: section_kind,
-                items: parsed,
-            });
+            let title = section_kind.map(SearchFilter::label).unwrap_or_default().to_owned();
+            out.sections.push(SearchSection { title, kind: section_kind, items: parsed });
         }
         return Ok(out);
     }
@@ -140,10 +110,7 @@ pub fn search(v: &Value, query: &str, filter: SearchFilter) -> Result<SearchResu
                 out.top_result = parse_item(section, ctx).map(|p| p.item);
             }
             let card_artist = match &out.top_result {
-                Some(MediaItem::Artist(a)) => Some(ArtistRef {
-                    name: a.name.clone(),
-                    id: Some(a.id.clone()),
-                }),
+                Some(MediaItem::Artist(a)) => Some(ArtistRef { name: a.name.clone(), id: Some(a.id.clone()) }),
                 _ => None,
             };
             let items: Vec<MediaItem> = parse_items(arr(card, &["contents"]), ItemCtx::LABELLED)
@@ -159,11 +126,7 @@ pub fn search(v: &Value, query: &str, filter: SearchFilter) -> Result<SearchResu
                 .collect();
             if !items.is_empty() {
                 let title = text_at(card, &["title"]).unwrap_or_default();
-                builder.out.push(SearchSection {
-                    title,
-                    kind: None,
-                    items,
-                });
+                builder.out.push(SearchSection { title, kind: None, items });
             }
         } else if let Some(shelf) = section.get("musicShelfRenderer") {
             let items = arr(shelf, &["contents"]);
@@ -175,11 +138,8 @@ pub fn search(v: &Value, query: &str, filter: SearchFilter) -> Result<SearchResu
             }
             if !parsed.is_empty() {
                 let items = parsed.into_iter().map(|p| p.item).collect();
-                let title = if title.is_empty() {
-                    kind.map(SearchFilter::label).unwrap_or_default().to_owned()
-                } else {
-                    title
-                };
+                let title =
+                    if title.is_empty() { kind.map(SearchFilter::label).unwrap_or_default().to_owned() } else { title };
                 builder.out.push(SearchSection { title, kind, items });
             }
         } else if let Some(isr) = section.get("itemSectionRenderer") {
@@ -202,27 +162,15 @@ pub fn search(v: &Value, query: &str, filter: SearchFilter) -> Result<SearchResu
 /// items → one section of tracks of kind `Video`. Handles the first page and the
 /// `appendContinuationItemsAction` continuation pages.
 pub fn youtube_search(v: &Value, query: &str) -> Result<SearchResults> {
-    let mut out = SearchResults {
-        query: query.to_owned(),
-        filter: SearchFilter::YoutubeVideos,
-        ..Default::default()
-    };
+    let mut out = SearchResults { query: query.to_owned(), filter: SearchFilter::YoutubeVideos, ..Default::default() };
     let top: Vec<&Value> = if let Some(items) = appended_items(v) {
         items
-    } else if let Some(list) = get(
-        v,
-        &[
-            "contents",
-            "twoColumnSearchResultsRenderer",
-            "primaryContents",
-            "sectionListRenderer",
-        ],
-    ) {
+    } else if let Some(list) =
+        get(v, &["contents", "twoColumnSearchResultsRenderer", "primaryContents", "sectionListRenderer"])
+    {
         arr(list, &["contents"]).iter().collect()
     } else {
-        return Err(GengfiError::parse(
-            "youtube search: response has no contents",
-        ));
+        return Err(GengfiError::parse("youtube search: response has no contents"));
     };
 
     let mut tracks = Vec::new();
@@ -278,18 +226,10 @@ pub fn suggestions(v: &Value) -> Result<Vec<SearchSuggestion>> {
                 let text = string_at(r, &["navigationEndpoint", "searchEndpoint", "query"])
                     .or_else(|| text_at(r, &["suggestion"]));
                 if let Some(text) = text {
-                    out.push(SearchSuggestion {
-                        text,
-                        from_history,
-                        item: None,
-                    });
+                    out.push(SearchSuggestion { text, from_history, item: None });
                 }
             } else if let Some(p) = parse_item(c, ItemCtx::LABELLED) {
-                out.push(SearchSuggestion {
-                    text: p.item.title().to_owned(),
-                    from_history: false,
-                    item: Some(p.item),
-                });
+                out.push(SearchSuggestion { text: p.item.title().to_owned(), from_history: false, item: Some(p.item) });
             }
         }
     }

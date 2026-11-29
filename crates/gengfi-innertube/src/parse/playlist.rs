@@ -19,10 +19,7 @@ fn headers(v: &Value) -> (Option<&Value>, Option<&Value>) {
             get(e, &["header", "musicResponsiveHeaderRenderer"])
                 .or_else(|| get(e, &["header", "musicDetailHeaderRenderer"]))
         })
-        .or_else(|| {
-            secs.iter()
-                .find_map(|s| s.get("musicResponsiveHeaderRenderer"))
-        })
+        .or_else(|| secs.iter().find_map(|s| s.get("musicResponsiveHeaderRenderer")))
         .or_else(|| get(v, &["header", "musicDetailHeaderRenderer"]))
         .or_else(|| get(v, &["header", "musicResponsiveHeaderRenderer"]));
     (header, editable)
@@ -42,25 +39,18 @@ fn author(h: &Value) -> Option<ArtistRef> {
     if let Some(stack) = get(h, &["facepile", "avatarStackViewModel"])
         && let Some(name) = text_at(stack, &["text"])
     {
-        let id = get(stack, &["rendererContext", "commandContext", "onTap"])
-            .and_then(target)
-            .and_then(|t| match t {
-                Target::Browse { id, .. } => Some(ArtistId::new(artist_id(id))),
-                _ => None,
-            });
+        let id = get(stack, &["rendererContext", "commandContext", "onTap"]).and_then(target).and_then(|t| match t {
+            Target::Browse { id, .. } => Some(ArtistId::new(artist_id(id))),
+            _ => None,
+        });
         return Some(ArtistRef { name, id });
     }
     for key in ["straplineTextOne", "subtitle"] {
         let r = h.get(key).map(runs).unwrap_or_default();
         let linked = r.iter().find_map(|run| match run.target() {
-            Some(Target::Browse {
-                id,
-                kind: BrowseKind::Artist | BrowseKind::Profile,
-                ..
-            }) => Some(ArtistRef {
-                name: run.text.trim().to_owned(),
-                id: Some(ArtistId::new(artist_id(id))),
-            }),
+            Some(Target::Browse { id, kind: BrowseKind::Artist | BrowseKind::Profile, .. }) => {
+                Some(ArtistRef { name: run.text.trim().to_owned(), id: Some(ArtistId::new(artist_id(id))) })
+            }
             _ => None,
         });
         if linked.is_some() {
@@ -99,10 +89,7 @@ fn appended_page(items: &[&Value]) -> (Vec<Track>, Option<String>) {
 
 /// Playlist first page (header + tracks) or continuation page (tracks only).
 pub fn playlist(v: &Value, id: &PlaylistId) -> Result<Playlist> {
-    let mut out = Playlist {
-        id: PlaylistId::from_browse_id(id.as_str()),
-        ..Default::default()
-    };
+    let mut out = Playlist { id: PlaylistId::from_browse_id(id.as_str()), ..Default::default() };
 
     for key in ["musicPlaylistShelfContinuation", "musicShelfContinuation"] {
         if let Some(c) = get(v, &["continuationContents", key]) {
@@ -116,10 +103,9 @@ pub fn playlist(v: &Value, id: &PlaylistId) -> Result<Playlist> {
     }
 
     let (header, editable) = headers(v);
-    let shelf = sections(v).into_iter().find_map(|s| {
-        s.get("musicPlaylistShelfRenderer")
-            .or_else(|| s.get("musicShelfRenderer"))
-    });
+    let shelf = sections(v)
+        .into_iter()
+        .find_map(|s| s.get("musicPlaylistShelfRenderer").or_else(|| s.get("musicShelfRenderer")));
     if header.is_none() && shelf.is_none() {
         return Err(GengfiError::parse("playlist: no header and no track list"));
     }
@@ -133,20 +119,14 @@ pub fn playlist(v: &Value, id: &PlaylistId) -> Result<Playlist> {
         let second = h.get("secondSubtitle").map(runs).unwrap_or_default();
         let g = groups(&second);
         let count_idx = if g.len() >= 3 { 1 } else { 0 };
-        out.track_count = g
-            .get(count_idx)
-            .and_then(|x| leading_number(&group_text(x)));
+        out.track_count = g.get(count_idx).and_then(|x| leading_number(&group_text(x)));
         if g.len() >= 2 {
             out.duration_text = g.last().map(|x| group_text(x));
         }
     }
     if let Some(e) = editable {
         out.editable = true;
-        out.privacy = str_at(
-            e,
-            &["editHeader", "musicPlaylistEditHeaderRenderer", "privacy"],
-        )
-        .and_then(privacy);
+        out.privacy = str_at(e, &["editHeader", "musicPlaylistEditHeaderRenderer", "privacy"]).and_then(privacy);
     }
     if let Some(shelf) = shelf {
         (out.tracks, out.continuation) = track_page(arr(shelf, &["contents"]), shelf);
@@ -174,19 +154,13 @@ mod tests {
         assert!(p.editable);
         assert_eq!(p.privacy, Some(Privacy::Unlisted));
         assert_eq!(p.author.unwrap().name, "Me");
-        assert_eq!(
-            (p.track_count, p.duration_text.as_deref()),
-            (Some(12), Some("40 minutes"))
-        );
+        assert_eq!((p.track_count, p.duration_text.as_deref()), (Some(12), Some("40 minutes")));
     }
 
     #[test]
     fn invalid_shapes() {
         assert!(playlist(&json!({}), &PlaylistId::new("x")).is_err());
-        let p = playlist(
-            &json!({"onResponseReceivedActions": []}),
-            &PlaylistId::new("x"),
-        );
+        let p = playlist(&json!({"onResponseReceivedActions": []}), &PlaylistId::new("x"));
         assert!(p.is_err());
     }
 }

@@ -225,7 +225,8 @@ mod tests {
     }
 
     fn host(tag: &str) -> (Arc<DaemonHost>, crossbeam_channel::Receiver<ShutdownReason>, AppPaths) {
-        let paths = AppPaths::portable(std::env::temp_dir().join(format!("geng-fi-service-host-{tag}-{}", std::process::id())));
+        let paths =
+            AppPaths::portable(std::env::temp_dir().join(format!("geng-fi-service-host-{tag}-{}", std::process::id())));
         paths.ensure().unwrap();
         let cfg = YtmConfig { use_ytdlp: YtDlpMode::Never, ..Default::default() };
         let ytm = YtMusic::new(cfg, &paths, Box::new(FileSecretStore::new(paths.credentials_file()))).unwrap();

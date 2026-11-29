@@ -28,13 +28,8 @@ impl AudioCache {
     pub fn new(dir: impl Into<PathBuf>, max_bytes: u64) -> io::Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
-        let cache = Self {
-            dir,
-            max_bytes,
-            hits: AtomicU64::new(0),
-            misses: AtomicU64::new(0),
-            evict_lock: Mutex::new(()),
-        };
+        let cache =
+            Self { dir, max_bytes, hits: AtomicU64::new(0), misses: AtomicU64::new(0), evict_lock: Mutex::new(()) };
         cache.evict(None)?;
         Ok(cache)
     }
@@ -157,11 +152,8 @@ impl AudioCache {
 
 /// Keeps `[A-Za-z0-9_-]`, replaces anything else with `_`.
 pub(crate) fn sanitize(s: &str) -> String {
-    let out: String = s
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .take(128)
-        .collect();
+    let out: String =
+        s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(128).collect();
     if out.is_empty() { "_".into() } else { out }
 }
 

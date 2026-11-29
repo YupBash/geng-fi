@@ -5,9 +5,9 @@ pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale};
 
 #[cfg(windows)]
 mod imp {
+    use crate::ffi::{AttachConsole, CreateMutexW, GetUserDefaultLocaleName, last_error_code};
     use crate::util::{OwnedHandle, from_wide, last_error, wide};
     use gengfi_model::{GengfiError, Result};
-    use crate::ffi::{AttachConsole, CreateMutexW, GetUserDefaultLocaleName, last_error_code};
     use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
     use windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS;
 
@@ -73,7 +73,9 @@ mod imp {
     /// `ShellExecuteW` (no shell / `cmd` parsing involved), on a short-lived
     /// thread with its own COM apartment as the Shell requires.
     pub fn open_url(url: &str) -> Result<()> {
-        use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+        use windows_sys::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::from(0)) {
@@ -104,7 +106,11 @@ mod imp {
             .join()
             .map_err(|_| GengfiError::internal("the open-url thread panicked"))?;
         // ShellExecuteW returns a value > 32 on success.
-        if code > 32 { Ok(()) } else { Err(GengfiError::io(format!("cannot open the URL (ShellExecute error {code})"))) }
+        if code > 32 {
+            Ok(())
+        } else {
+            Err(GengfiError::io(format!("cannot open the URL (ShellExecute error {code})")))
+        }
     }
 }
 

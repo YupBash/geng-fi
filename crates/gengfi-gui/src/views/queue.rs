@@ -64,7 +64,9 @@ impl QueueView {
                 if clear.on_hover_text("Remove everything except the current track").clicked() {
                     cx.command(Command::ClearQueue { keep_current: true });
                 }
-                if buttons::icon_toggle(ui, Icon::Radio, 14.0, autoplay, "Autoplay similar tracks when the queue ends").clicked() {
+                if buttons::icon_toggle(ui, Icon::Radio, 14.0, autoplay, "Autoplay similar tracks when the queue ends")
+                    .clicked()
+                {
                     cx.command(Command::SetAutoplay { enabled: !autoplay });
                 }
             });
@@ -81,7 +83,13 @@ impl QueueView {
             return;
         };
         if queue.items.is_empty() {
-            if common::empty_state_action(ui, Icon::Queue, "The queue is empty", "Play something or add tracks with \"Add to queue\".", "Search for music") {
+            if common::empty_state_action(
+                ui,
+                Icon::Queue,
+                "The queue is empty",
+                "Play something or add tracks with \"Add to queue\".",
+                "Search for music",
+            ) {
                 cx.navigate(crate::nav::Route::Search);
             }
             return;
@@ -101,16 +109,25 @@ impl QueueView {
             |ui, range| {
                 for index in range {
                     let Some(item) = items.get(index) else { continue };
-                    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW - 2.0), Sense::click());
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), ROW - 2.0), Sense::click());
                     let is_current = current_id == Some(item.id);
                     let dragging = egui::DragAndDrop::has_payload_of_type::<DragItem>(ui.ctx());
                     let hovered = response.hovered() || (response.contains_pointer() && !dragging);
                     // Hairline-separated rows; fills only in the Dark theme.
                     let p = palette::current();
                     if !p.is_true_black() && (is_current || hovered) {
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), if is_current { p.active } else { p.hover });
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(8),
+                            if is_current { p.active } else { p.hover },
+                        );
                     }
-                    ui.painter().hline(rect.shrink2(vec2(4.0, 0.0)).x_range(), rect.bottom() + 0.5, Stroke::new(1.0, p.hairline));
+                    ui.painter().hline(
+                        rect.shrink2(vec2(4.0, 0.0)).x_range(),
+                        rect.bottom() + 0.5,
+                        Stroke::new(1.0, p.hairline),
+                    );
                     if let Some(drag) = response.dnd_release_payload::<DragItem>() {
                         if drag.0 != item.id {
                             cx.command(Command::MoveInQueue { item_id: drag.0, to_index: index });
@@ -130,7 +147,8 @@ impl QueueView {
                     }
                     grip_response.on_hover_and_drag_cursor(CursorIcon::Grab);
 
-                    let art_rect = Rect::from_min_size(pos2(grip.right() + 2.0, rect.center().y - 20.0), vec2(40.0, 40.0));
+                    let art_rect =
+                        Rect::from_min_size(pos2(grip.right() + 2.0, rect.center().y - 20.0), vec2(40.0, 40.0));
                     art::paint(ui, cx.art, art_rect, &item.track.thumbnails, 4, &item.track.title);
                     if is_current {
                         ui.painter().rect_filled(art_rect, CornerRadius::same(4), egui::Color32::from_black_alpha(150));
@@ -148,14 +166,22 @@ impl QueueView {
                     } else {
                         crate::color::lerp(p.text_dim, p.text, 0.85)
                     };
-                    common::paint_elided(ui, pos2(text_left, rect.center().y - 9.0), &item.track.title, theme::regular(14.0), color, text_w);
+                    common::paint_elided(
+                        ui,
+                        pos2(text_left, rect.center().y - 9.0),
+                        &item.track.title,
+                        theme::regular(14.0),
+                        color,
+                        text_w,
+                    );
                     let sub = crate::format::track_subtitle(&item.track);
                     let caption = theme::regular(theme::size::CAPTION + 0.5);
                     common::paint_elided(ui, pos2(text_left, rect.center().y + 9.0), &sub, caption, p.text_dim, text_w);
 
                     if buttons_w > 0.0 {
                         let bar = Rect::from_min_max(pos2(rect.right() - buttons_w, rect.top()), rect.max);
-                        let mut child = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
+                        let mut child =
+                            ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
                         child.spacing_mut().item_spacing.x = 0.0;
                         if buttons::icon_button(&mut child, Icon::Close, 11.0, "Remove").clicked() {
                             cx.command(Command::RemoveFromQueue { item_id: item.id });

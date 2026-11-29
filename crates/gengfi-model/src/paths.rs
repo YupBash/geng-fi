@@ -179,8 +179,16 @@ mod tests {
         let root = std::env::temp_dir().join(format!("gengfi-paths-test-{}", std::process::id()));
         let paths = AppPaths::portable(root.clone());
         paths.ensure().unwrap();
-        assert!(paths.config_file().ends_with("config/config.toml") || paths.config_file().ends_with("config\\config.toml"));
-        let info = RuntimeInfo { pid: 1, base_url: "http://127.0.0.1:1".into(), port: 1, token: "t".into(), ..Default::default() };
+        assert!(
+            paths.config_file().ends_with("config/config.toml") || paths.config_file().ends_with("config\\config.toml")
+        );
+        let info = RuntimeInfo {
+            pid: 1,
+            base_url: "http://127.0.0.1:1".into(),
+            port: 1,
+            token: "t".into(),
+            ..Default::default()
+        };
         info.write(&paths.runtime_file()).unwrap();
         assert_eq!(RuntimeInfo::read(&paths.runtime_file()).unwrap(), info);
         // Overwrite works.

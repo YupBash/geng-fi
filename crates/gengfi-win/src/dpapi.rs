@@ -10,9 +10,9 @@ pub fn is_supported() -> bool {
 
 #[cfg(windows)]
 mod imp {
+    use crate::ffi::LocalFree;
     use crate::util::last_error;
     use gengfi_model::{GengfiError, Result};
-    use crate::ffi::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };

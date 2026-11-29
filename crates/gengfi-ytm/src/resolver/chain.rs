@@ -58,11 +58,7 @@ impl StreamResolver for ChainResolver {
         } else {
             errors.last().map(|(_, e)| e.kind).unwrap_or(ErrorKind::Unavailable)
         };
-        let message = errors
-            .iter()
-            .map(|(name, e)| format!("{name}: {}", e.message))
-            .collect::<Vec<_>>()
-            .join("; ");
+        let message = errors.iter().map(|(name, e)| format!("{name}: {}", e.message)).collect::<Vec<_>>().join("; ");
         Err(GengfiError::new(kind, message))
     }
 }
@@ -116,6 +112,9 @@ mod tests {
         assert_eq!(e.kind, ErrorKind::NotFound);
         assert_eq!(*next.calls.lock(), 0);
         let empty = ChainResolver::new(Vec::new());
-        assert_eq!(empty.resolve(&VideoId::new("x"), &StreamPreferences::default()).unwrap_err().kind, ErrorKind::Unsupported);
+        assert_eq!(
+            empty.resolve(&VideoId::new("x"), &StreamPreferences::default()).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
     }
 }

@@ -49,12 +49,8 @@ impl BrowserCredentials {
     /// Builds credentials from a `Cookie` header, rejecting cookies without
     /// `SAPISID` / `__Secure-3PAPISID` (not a signed-in session).
     pub fn from_cookie(cookie: impl Into<String>) -> Result<Self> {
-        let creds = Self {
-            cookie: cookie.into().trim().to_owned(),
-            authuser: "0".to_owned(),
-            page_id: None,
-            user_agent: None,
-        };
+        let creds =
+            Self { cookie: cookie.into().trim().to_owned(), authuser: "0".to_owned(), page_id: None, user_agent: None };
         creds.validate()?;
         Ok(creds)
     }
@@ -162,10 +158,8 @@ mod tests {
 
     #[test]
     fn cookie_lookup_and_headers() {
-        let c = BrowserCredentials::from_cookie(
-            "HSID=x; SAPISID=abc; __Secure-3PAPISID=def; __Secure-1PAPISID=ghi",
-        )
-        .unwrap();
+        let c = BrowserCredentials::from_cookie("HSID=x; SAPISID=abc; __Secure-3PAPISID=def; __Secure-1PAPISID=ghi")
+            .unwrap();
         assert_eq!(c.sapisid(), Some("abc"));
         let h = c.headers(sapisid::MUSIC_ORIGIN, 1);
         let auth = &h.iter().find(|(k, _)| k == "Authorization").unwrap().1;

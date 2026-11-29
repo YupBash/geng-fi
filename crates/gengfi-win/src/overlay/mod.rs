@@ -120,7 +120,11 @@ impl OverlayModel {
     /// Builds a model from a player snapshot at `now_ms` (unix ms, used to
     /// extrapolate the position).
     pub fn from_snapshot(snapshot: &PlayerSnapshot, now_ms: u64, artwork: Option<Arc<Artwork>>) -> OverlayModel {
-        let mut m = OverlayModel { position_ms: snapshot.position_at(now_ms), duration_ms: snapshot.duration_ms, ..Default::default() };
+        let mut m = OverlayModel {
+            position_ms: snapshot.position_at(now_ms),
+            duration_ms: snapshot.duration_ms,
+            ..Default::default()
+        };
         m.playing = snapshot.status == PlaybackStatus::Playing;
         if let Some(item) = &snapshot.current {
             m.title = item.track.title.clone();
@@ -170,7 +174,10 @@ pub enum OverlayPosition {
     BottomLeft,
     BottomRight,
     /// Logical (96-dpi) pixels from the monitor's top-left corner.
-    Custom { x: i32, y: i32 },
+    Custom {
+        x: i32,
+        y: i32,
+    },
 }
 
 /// Overlay settings (`[overlay]` in config.toml).
@@ -304,7 +311,8 @@ mod tests {
 
     #[test]
     fn config_serde_defaults() {
-        let c: OverlayConfig = serde_json::from_str(r#"{"position":{"anchor":"custom","x":10,"y":20},"opacity":2.0}"#).unwrap();
+        let c: OverlayConfig =
+            serde_json::from_str(r#"{"position":{"anchor":"custom","x":10,"y":20},"opacity":2.0}"#).unwrap();
         assert_eq!(c.position, OverlayPosition::Custom { x: 10, y: 20 });
         assert_eq!(c.width, 360);
         assert_eq!(c.alpha_byte(), 255);

@@ -21,8 +21,8 @@ pub mod cache;
 pub mod catalog;
 pub mod config;
 pub mod resolver;
-pub mod transport;
 mod sync;
+pub mod transport;
 mod util;
 
 pub use auth::{BrowserCredentials, FileSecretStore, SecretStore, StoredCredentials};
@@ -30,14 +30,14 @@ pub use config::{YtDlpMode, YtmConfig};
 pub use resolver::{ChainResolver, NativeResolver, PlayerClientSpec, YtDlpResolver};
 pub use transport::{InnerTubeClient, SessionState};
 
+use crate::sync::{Mutex, RwLock};
 use account::AuthState;
 use cache::TtlCache;
 use catalog::Cached;
+use gengfi_model::Result;
 use gengfi_model::diagnostics::NetworkStats;
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::StreamResolver;
-use gengfi_model::Result;
-use crate::sync::{Mutex, RwLock};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -61,9 +61,7 @@ pub struct YtMusic {
 
 impl std::fmt::Debug for YtMusic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("YtMusic")
-            .field("method", &self.auth.read().status.method)
-            .finish_non_exhaustive()
+        f.debug_struct("YtMusic").field("method", &self.auth.read().status.method).finish_non_exhaustive()
     }
 }
 
@@ -111,9 +109,7 @@ impl YtMusic {
             .config
             .stream_clients
             .iter()
-            .map(|spec| {
-                Arc::new(NativeResolver::new(self.transport.clone(), spec.clone())) as Arc<dyn StreamResolver>
-            })
+            .map(|spec| Arc::new(NativeResolver::new(self.transport.clone(), spec.clone())) as Arc<dyn StreamResolver>)
             .collect();
         let exe = resolver::locate_ytdlp(self.config.ytdlp_path.as_deref());
         let include = match self.config.use_ytdlp {

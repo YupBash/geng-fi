@@ -57,7 +57,11 @@ pub struct Preset {
 
 impl Preset {
     pub fn to_game(self) -> GameDef {
-        GameDef { name: self.name.into(), processes: self.processes.iter().map(|p| (*p).to_owned()).collect(), enabled: true }
+        GameDef {
+            name: self.name.into(),
+            processes: self.processes.iter().map(|p| (*p).to_owned()).collect(),
+            enabled: true,
+        }
     }
 }
 
@@ -140,14 +144,20 @@ impl GameDef {
 
     /// Whether one of `running` (lower-cased exe names) belongs to this game.
     pub fn matches(&self, running: &[String]) -> bool {
-        self.processes.iter().map(|p| normalize_exe(p)).any(|p| !p.is_empty() && running.iter().any(|r| normalize_exe(r) == p))
+        self.processes
+            .iter()
+            .map(|p| normalize_exe(p))
+            .any(|p| !p.is_empty() && running.iter().any(|r| normalize_exe(r) == p))
     }
 }
 
 /// Lower-cases and appends `.exe` when no extension is given.
 pub fn normalize_exe(name: &str) -> String {
     let n = name.trim().to_lowercase();
-    if n.is_empty() || n.ends_with(".exe") || n.rsplit_once('.').is_some_and(|(_, ext)| ext.len() <= 4 && !ext.contains(' ')) {
+    if n.is_empty()
+        || n.ends_with(".exe")
+        || n.rsplit_once('.').is_some_and(|(_, ext)| ext.len() <= 4 && !ext.contains(' '))
+    {
         n
     } else {
         format!("{n}.exe")
@@ -316,7 +326,10 @@ mod tests {
         assert!(g.matches(&["robloxplayerbeta.exe".into()]));
         assert!(!g.matches(&["roblox.exe".into()]));
         assert!(GameDef::deadlock().matches(&["DEADLOCK.EXE".into()]));
-        assert!(!GameDef { name: "x".into(), processes: vec![" ".into()], enabled: true }.matches(&[".exe".into(), String::new()]));
+        assert!(
+            !GameDef { name: "x".into(), processes: vec![" ".into()], enabled: true }
+                .matches(&[".exe".into(), String::new()])
+        );
         assert_eq!(normalize_exe("League of Legends"), "league of legends.exe");
         assert_eq!(normalize_exe("r5apex_dx12"), "r5apex_dx12.exe");
     }
@@ -338,7 +351,10 @@ mod tests {
     fn json_merge_overrides_the_toml_table() {
         let mut base = serde_json::json!({"poll_secs": 5, "on_start": {"duck_percent": 30, "show_overlay": true}});
         merge_json(&mut base, &serde_json::json!({"on_start": {"duck_percent": 50}, "detect_fullscreen": true}));
-        assert_eq!(base, serde_json::json!({"poll_secs": 5, "on_start": {"duck_percent": 50, "show_overlay": true}, "detect_fullscreen": true}));
+        assert_eq!(
+            base,
+            serde_json::json!({"poll_secs": 5, "on_start": {"duck_percent": 50, "show_overlay": true}, "detect_fullscreen": true})
+        );
         let mut null = serde_json::Value::Null;
         merge_json(&mut null, &serde_json::json!({"a": 1}));
         assert_eq!(null, serde_json::json!({"a": 1}));

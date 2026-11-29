@@ -11,7 +11,9 @@ use crate::views::{Cx, Intent, PlayContext, open_media};
 use crate::widgets::card::{self, CardData};
 use crate::widgets::tracks::{TrackListOpts, track_list};
 use crate::widgets::{art, buttons, common};
-use egui::{Area, CornerRadius, CursorIcon, Frame, Id, Key, Margin, Modifiers, Order, Rect, RichText, Sense, Stroke, Ui, vec2};
+use egui::{
+    Area, CornerRadius, CursorIcon, Frame, Id, Key, Margin, Modifiers, Order, Rect, RichText, Sense, Stroke, Ui, vec2,
+};
 use gengfi_model::{MediaItem, SearchFilter, SearchResults, SearchSuggestion, Track};
 use std::time::{Duration, Instant};
 
@@ -70,7 +72,12 @@ pub struct ResultsView {
 impl ResultsView {
     /// Splits sections into track tables and card groups.
     pub fn build(results: SearchResults) -> Self {
-        let mut view = Self { top: results.top_result, continuation: results.continuation, corrected: results.corrected_query, blocks: Vec::new() };
+        let mut view = Self {
+            top: results.top_result,
+            continuation: results.continuation,
+            corrected: results.corrected_query,
+            blocks: Vec::new(),
+        };
         view.extend(results.sections.into_iter().map(|s| (s.title, s.items)));
         view
     }
@@ -82,7 +89,10 @@ impl ResultsView {
             }
             let all_tracks = items.iter().all(|i| matches!(i, MediaItem::Track(_)));
             let block = if all_tracks {
-                let tracks = items.into_iter().filter_map(|i| if let MediaItem::Track(t) = i { Some(t) } else { None }).collect();
+                let tracks = items
+                    .into_iter()
+                    .filter_map(|i| if let MediaItem::Track(t) = i { Some(t) } else { None })
+                    .collect();
                 Block::Tracks { title, tracks }
             } else {
                 Block::Cards { title, items }
@@ -307,7 +317,8 @@ impl SearchPage {
         }
 
         // Hairline at rest, the accent focus ring while typing.
-        let stroke = if focused { Stroke::new(1.0, palette::accent()) } else { Stroke::new(1.0, palette::hairline_strong()) };
+        let stroke =
+            if focused { Stroke::new(1.0, palette::accent()) } else { Stroke::new(1.0, palette::hairline_strong()) };
         let frame = Frame::new()
             .fill(palette::field())
             .stroke(stroke)
@@ -376,10 +387,10 @@ impl SearchPage {
             ui.ctx().request_repaint_after(wait);
         }
 
-        let pointer_over_popup = self
-            .popup_rect
-            .is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))));
-        let show = self.suggest_open && !self.suggestions.is_empty() && !trimmed.is_empty() && (focused || pointer_over_popup);
+        let pointer_over_popup =
+            self.popup_rect.is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))));
+        let show =
+            self.suggest_open && !self.suggestions.is_empty() && !trimmed.is_empty() && (focused || pointer_over_popup);
         if !show {
             self.popup_rect = None;
             return;
@@ -408,20 +419,48 @@ impl SearchPage {
                                 Some(item) => {
                                     let art_rect = Rect::from_center_size(icon_center, vec2(30.0, 30.0));
                                     let round = matches!(item, MediaItem::Artist(_));
-                                    art::paint(ui, cx.art, art_rect, item.thumbnails(), if round { 15 } else { 4 }, item.title());
+                                    art::paint(
+                                        ui,
+                                        cx.art,
+                                        art_rect,
+                                        item.thumbnails(),
+                                        if round { 15 } else { 4 },
+                                        item.title(),
+                                    );
                                     let kind = match item {
                                         MediaItem::Track(t) => format::track_subtitle(t),
                                         MediaItem::Album(a) => format::album_subtitle(a),
                                         MediaItem::Artist(_) => "Artist".to_owned(),
                                         MediaItem::Playlist(_) => "Playlist".to_owned(),
                                     };
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y - 8.0), &s.text, theme::strong(theme::size::SECONDARY), palette::text(), rect.width() - 52.0);
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y + 9.0), &kind, theme::regular(theme::size::SECONDARY - 0.5), palette::text_dim(), rect.width() - 52.0);
+                                    common::paint_elided(
+                                        ui,
+                                        egui::pos2(text_x, rect.center().y - 8.0),
+                                        &s.text,
+                                        theme::strong(theme::size::SECONDARY),
+                                        palette::text(),
+                                        rect.width() - 52.0,
+                                    );
+                                    common::paint_elided(
+                                        ui,
+                                        egui::pos2(text_x, rect.center().y + 9.0),
+                                        &kind,
+                                        theme::regular(theme::size::SECONDARY - 0.5),
+                                        palette::text_dim(),
+                                        rect.width() - 52.0,
+                                    );
                                 }
                                 None => {
                                     let icon = if s.from_history { Icon::History } else { Icon::Search };
                                     common::paint_icon(ui, icon_center, icon, 13.0, palette::text_dim());
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y), &s.text, theme::regular(14.0), palette::text(), rect.width() - 52.0);
+                                    common::paint_elided(
+                                        ui,
+                                        egui::pos2(text_x, rect.center().y),
+                                        &s.text,
+                                        theme::regular(14.0),
+                                        palette::text(),
+                                        rect.width() - 52.0,
+                                    );
                                 }
                             }
                             if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -455,7 +494,12 @@ impl SearchPage {
         ui.add_space(theme::GAP);
 
         if self.submitted.is_none() {
-            common::empty_state(ui, Icon::Search, "Find something to play", "Type in the search box above (Ctrl+F or /) and press Enter.");
+            common::empty_state(
+                ui,
+                Icon::Search,
+                "Find something to play",
+                "Type in the search box above (Ctrl+F or /) and press Enter.",
+            );
             return;
         }
         let view = match &self.results {
@@ -518,26 +562,37 @@ impl SearchPage {
 fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
     let data = CardData::from_item(item);
     common::card_frame().show(ui, |ui| {
-            ui.set_max_width(560.0);
-            ui.horizontal(|ui| {
-                let round = matches!(item, MediaItem::Artist(_));
-                art::square(ui, cx.art, item.thumbnails(), 112.0, if round { 56 } else { theme::RADIUS_ART }, item.title(), Sense::hover());
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.add_space(10.0);
-                    ui.add(egui::Label::new(RichText::new(item.title()).font(theme::display(theme::size::SECTION + 4.0))).truncate());
-                    ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
-                            crate::views::play_media(cx, item, false);
-                        }
-                        if !matches!(item, MediaItem::Track(_)) && buttons::pill_button(ui, None, "Open", false).clicked() {
-                            open_media(cx, item);
-                        }
-                    });
+        ui.set_max_width(560.0);
+        ui.horizontal(|ui| {
+            let round = matches!(item, MediaItem::Artist(_));
+            art::square(
+                ui,
+                cx.art,
+                item.thumbnails(),
+                112.0,
+                if round { 56 } else { theme::RADIUS_ART },
+                item.title(),
+                Sense::hover(),
+            );
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.add_space(10.0);
+                ui.add(
+                    egui::Label::new(RichText::new(item.title()).font(theme::display(theme::size::SECTION + 4.0)))
+                        .truncate(),
+                );
+                ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
+                        crate::views::play_media(cx, item, false);
+                    }
+                    if !matches!(item, MediaItem::Track(_)) && buttons::pill_button(ui, None, "Open", false).clicked() {
+                        open_media(cx, item);
+                    }
                 });
             });
+        });
     });
     ui.add_space(8.0);
 }
@@ -554,14 +609,18 @@ mod tests {
     #[test]
     fn stale_responses_are_ignored() {
         let mut page = SearchPage { submitted: Some("new".into()), results: Loadable::Loading, ..Default::default() };
-        let stale = SearchResults { sections: vec![SearchSection { title: "Songs".into(), kind: None, items: vec![track("x")] }], ..Default::default() };
+        let stale = SearchResults {
+            sections: vec![SearchSection { title: "Songs".into(), kind: None, items: vec![track("x")] }],
+            ..Default::default()
+        };
         assert!(page.apply_results("old".into(), SearchFilter::All, false, Ok(stale.clone())).is_none());
         assert!(matches!(page.results, Loadable::Loading));
         page.apply_results("new".into(), SearchFilter::Songs, false, Ok(stale.clone()));
         assert!(matches!(page.results, Loadable::Loading), "other filter");
         page.apply_results("new".into(), SearchFilter::All, false, Ok(stale));
         assert!(page.results.ready().is_some_and(|v| v.len() == 1));
-        let err = page.apply_results("new".into(), SearchFilter::All, true, Err(gengfi_model::GengfiError::network("x")));
+        let err =
+            page.apply_results("new".into(), SearchFilter::All, true, Err(gengfi_model::GengfiError::network("x")));
         assert_eq!(err.as_deref(), Some("x"));
         page.apply_suggestions("other".into(), Ok(vec![SearchSuggestion::default()]));
         assert!(page.suggestions.is_empty(), "suggestions for an old input are dropped");
@@ -572,7 +631,11 @@ mod tests {
         let results = SearchResults {
             query: "q".into(),
             sections: vec![
-                SearchSection { title: "Songs".into(), kind: Some(SearchFilter::Songs), items: vec![track("a"), track("b")] },
+                SearchSection {
+                    title: "Songs".into(),
+                    kind: Some(SearchFilter::Songs),
+                    items: vec![track("a"), track("b")],
+                },
                 SearchSection {
                     title: "Albums".into(),
                     kind: Some(SearchFilter::Albums),

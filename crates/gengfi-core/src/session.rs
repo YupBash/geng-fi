@@ -59,7 +59,10 @@ impl Session {
         let bytes = std::fs::read(path)?;
         let session: Session = serde_json::from_slice(&bytes)?;
         if session.version > SESSION_VERSION {
-            return Err(GengfiError::unsupported(format!("session format v{} is newer than supported", session.version)));
+            return Err(GengfiError::unsupported(format!(
+                "session format v{} is newer than supported",
+                session.version
+            )));
         }
         Ok(Some(session))
     }

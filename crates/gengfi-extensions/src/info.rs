@@ -69,7 +69,9 @@ impl NowInfo {
                 }
                 info
             }
-            Event::StatusChanged { status } => NowInfo { status: status_name(*status), ..NowInfo::from_snapshot(snapshot) },
+            Event::StatusChanged { status } => {
+                NowInfo { status: status_name(*status), ..NowInfo::from_snapshot(snapshot) }
+            }
             Event::VolumeChanged { volume, muted } => {
                 NowInfo { volume: *volume, muted: *muted, ..NowInfo::from_snapshot(snapshot) }
             }
@@ -268,10 +270,8 @@ mod tests {
         assert_eq!(stopped.volume, 40);
         let paused = NowInfo::from_event(&snap, &Event::StatusChanged { status: PlaybackStatus::Paused });
         assert_eq!(paused.status, "paused");
-        let liked = NowInfo::from_event(
-            &snap,
-            &Event::LikeChanged { video_id: "vid1".into(), status: LikeStatus::Like },
-        );
+        let liked =
+            NowInfo::from_event(&snap, &Event::LikeChanged { video_id: "vid1".into(), status: LikeStatus::Like });
         assert!(liked.liked);
         let item = QueueItem { id: 2, track: sample_track("vid2", "Other", "B"), origin: None };
         let next = NowInfo::from_event(&snap, &Event::TrackChanged { item: Some(item), index: Some(1) });

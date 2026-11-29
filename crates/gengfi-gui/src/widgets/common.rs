@@ -120,7 +120,13 @@ pub fn load_more(ui: &mut Ui, loading: bool) -> bool {
 /// Key/value line used by Settings and Diagnostics.
 pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(key).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim())).truncate());
+        ui.add_sized(
+            vec2(170.0, 20.0),
+            egui::Label::new(
+                RichText::new(key).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()),
+            )
+            .truncate(),
+        );
         ui.add(egui::Label::new(RichText::new(value).color(palette::text())).truncate());
     });
 }

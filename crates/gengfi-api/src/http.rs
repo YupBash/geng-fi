@@ -67,7 +67,14 @@ impl ApiRequest {
             None => (url, ""),
         };
         let segments = path.split('/').filter(|s| !s.is_empty()).map(decode_path_segment).collect();
-        Self { method: Some(method), path: path.to_owned(), segments, query: parse_query(query), headers, body: Vec::new() }
+        Self {
+            method: Some(method),
+            path: path.to_owned(),
+            segments,
+            query: parse_query(query),
+            headers,
+            body: Vec::new(),
+        }
     }
 
     pub fn method(&self) -> Method {
@@ -89,7 +96,8 @@ impl ApiRequest {
 
     /// Deserializes the JSON body (400 on malformed input).
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, ApiError> {
-        serde_json::from_slice(&self.body).map_err(|e| ApiError::from(GengfiError::invalid(format!("invalid JSON body: {e}"))))
+        serde_json::from_slice(&self.body)
+            .map_err(|e| ApiError::from(GengfiError::invalid(format!("invalid JSON body: {e}"))))
     }
 }
 
@@ -162,7 +170,8 @@ pub struct Reply {
 impl Reply {
     /// `200` JSON response.
     pub fn json<T: Serialize>(value: &T) -> Result<Reply, ApiError> {
-        let body = serde_json::to_vec(value).map_err(|e| ApiError::from(GengfiError::internal(format!("serialization: {e}"))))?;
+        let body = serde_json::to_vec(value)
+            .map_err(|e| ApiError::from(GengfiError::internal(format!("serialization: {e}"))))?;
         Ok(Reply { status: 200, content_type: "application/json".into(), headers: Vec::new(), body })
     }
 

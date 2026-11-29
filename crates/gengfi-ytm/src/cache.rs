@@ -55,11 +55,7 @@ impl<V: Clone> TtlCache<V> {
             let ttl = self.ttl;
             self.entries.retain(|_, (at, _)| now.saturating_duration_since(*at) < ttl);
             if self.entries.len() >= self.max_entries
-                && let Some(oldest) = self
-                    .entries
-                    .iter()
-                    .min_by_key(|(_, (at, _))| *at)
-                    .map(|(k, _)| k.clone())
+                && let Some(oldest) = self.entries.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone())
             {
                 self.entries.remove(&oldest);
             }

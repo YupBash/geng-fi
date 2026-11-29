@@ -164,11 +164,7 @@ impl Track {
     /// "Artist — Title" for compact displays (tray, overlay, now-playing files).
     pub fn display_line(&self) -> String {
         let artists = self.artist_line();
-        if artists.is_empty() {
-            self.title.clone()
-        } else {
-            format!("{artists} — {}", self.title)
-        }
+        if artists.is_empty() { self.title.clone() } else { format!("{artists} — {}", self.title) }
     }
 
     pub fn thumbnail(&self, target_px: u32) -> Option<&Thumbnail> {

@@ -87,7 +87,10 @@ fn default_true() -> bool {
 impl HookDef {
     fn matches(&self, event: &Event) -> bool {
         let name = event.name();
-        self.event.split(',').map(str::trim).any(|e| e == name || (e == "*" && !matches!(name, "position" | "snapshot")))
+        self.event
+            .split(',')
+            .map(str::trim)
+            .any(|e| e == name || (e == "*" && !matches!(name, "position" | "snapshot")))
     }
 
     fn validate(&self, index: usize) -> Result<()> {
@@ -271,8 +274,7 @@ impl Extension for Hooks {
         for (i, def) in config.hooks.iter().enumerate() {
             def.validate(i)?;
         }
-        self.hooks =
-            config.hooks.into_iter().map(|def| HookState { def, last_run: None, pending: None }).collect();
+        self.hooks = config.hooks.into_iter().map(|def| HookState { def, last_run: None, pending: None }).collect();
         self.runner = Some(Runner::new(config.max_concurrent));
         Ok(())
     }
@@ -389,7 +391,8 @@ mod tests {
         ext.flush_pending_at(t0 + Duration::from_secs(61));
         assert_eq!(ext.stats().spawned, 2, "pending run replayed");
         assert_eq!(ext.stats().failed, 0);
-        let status = ext.on_http(&ctx, &ExtHttpRequest { method: "GET".into(), path: "/status".into(), ..Default::default() });
+        let status =
+            ext.on_http(&ctx, &ExtHttpRequest { method: "GET".into(), path: "/status".into(), ..Default::default() });
         assert_eq!(status.map(|r| r.status), Some(200));
         ext.stop(&ctx);
     }

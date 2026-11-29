@@ -54,7 +54,10 @@ fn real_m4a() {
     assert!((secs - 201.6).abs() < 0.5, "audio length {secs}");
 
     // Seek to 60 s on a fresh loader (sparse download: jumps ahead).
-    let server2 = TestServer::start(std::fs::read(&path).unwrap(), ServerOptions { slow: Some(Duration::from_millis(2)), ..Default::default() });
+    let server2 = TestServer::start(
+        std::fs::read(&path).unwrap(),
+        ServerOptions { slow: Some(Duration::from_millis(2)), ..Default::default() },
+    );
     let info2 = stream_info("realm4a2", server2.url("x.m4a"), Container::Mp4, Some(len));
     let loader2 = StreamLoader::open(&info2, &cfg).unwrap();
     let mut dec2 = Decoder::open(Box::new(loader2.reader().unwrap()), Some("m4a")).unwrap();

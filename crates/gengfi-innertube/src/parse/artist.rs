@@ -48,11 +48,7 @@ fn dominant(items: &[Parsed]) -> Option<ItemClass> {
 /// decided from the browse params (protobuf field 1 = 2 / 1), not the localized title.
 fn is_singles_shelf(d: &ShelfData<'_>) -> Option<bool> {
     match d.more? {
-        Target::Browse {
-            kind: BrowseKind::Discography,
-            params: Some(p),
-            ..
-        } => {
+        Target::Browse { kind: BrowseKind::Discography, params: Some(p), .. } => {
             if p.starts_with("ggMIegYIAh") {
                 Some(true)
             } else if p.starts_with("ggMIegYIAR") {
@@ -88,13 +84,7 @@ pub fn artist(v: &Value, id: &ArtistId) -> Result<Artist> {
     if header.is_none() && secs.is_empty() {
         return Err(GengfiError::parse("artist: no header and no sections"));
     }
-    let mut out = Artist {
-        summary: ArtistSummary {
-            id: id.clone(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut out = Artist { summary: ArtistSummary { id: id.clone(), ..Default::default() }, ..Default::default() };
 
     if let Some(h) = header {
         out.summary.name = text_at(h, &["title"]).unwrap_or_default();
@@ -105,26 +95,8 @@ pub fn artist(v: &Value, id: &ArtistId) -> Result<Artist> {
             .or_else(|| h.get("thumbnail").map(thumbnails))
             .unwrap_or_default();
         out.summary.subtitle = text_at(h, &["monthlyListenerCount"])
-            .or_else(|| {
-                text_at(
-                    h,
-                    &[
-                        "subscriptionButton",
-                        "subscribeButtonRenderer",
-                        "longSubscriberCountText",
-                    ],
-                )
-            })
-            .or_else(|| {
-                text_at(
-                    h,
-                    &[
-                        "subscriptionButton",
-                        "subscribeButtonRenderer",
-                        "subscriberCountText",
-                    ],
-                )
-            });
+            .or_else(|| text_at(h, &["subscriptionButton", "subscribeButtonRenderer", "longSubscriberCountText"]))
+            .or_else(|| text_at(h, &["subscriptionButton", "subscribeButtonRenderer", "subscriberCountText"]));
         out.description = header_description(h);
         out.radio_playlist_id = button_playlist(h, "startRadioButton");
         out.shuffle_playlist_id = button_playlist(h, "playButton");
@@ -149,14 +121,8 @@ pub fn artist(v: &Value, id: &ArtistId) -> Result<Artist> {
         }
         if is_list_shelf && out.top_songs.is_empty() {
             out.songs_playlist_id = match d.more {
-                Some(Target::Browse {
-                    id,
-                    kind: BrowseKind::Playlist,
-                    ..
-                }) => Some(playlist_id(id)),
-                Some(Target::WatchPlaylist { playlist_id }) => {
-                    Some(PlaylistId::from_browse_id(playlist_id))
-                }
+                Some(Target::Browse { id, kind: BrowseKind::Playlist, .. }) => Some(playlist_id(id)),
+                Some(Target::WatchPlaylist { playlist_id }) => Some(PlaylistId::from_browse_id(playlist_id)),
                 _ => None,
             };
             out.top_songs = tracks_of(parsed).collect();
@@ -166,11 +132,8 @@ pub fn artist(v: &Value, id: &ArtistId) -> Result<Artist> {
             Some(ItemClass::Album) => {
                 let singles = is_singles_shelf(&d).unwrap_or(album_shelves > 0);
                 album_shelves += 1;
-                let (target, kind) = if singles {
-                    (&mut out.singles, AlbumKind::Single)
-                } else {
-                    (&mut out.albums, AlbumKind::Album)
-                };
+                let (target, kind) =
+                    if singles { (&mut out.singles, AlbumKind::Single) } else { (&mut out.albums, AlbumKind::Album) };
                 target.extend(albums_of(parsed).map(|mut a| {
                     if a.kind == AlbumKind::Unknown {
                         a.kind = kind;
@@ -183,11 +146,10 @@ pub fn artist(v: &Value, id: &ArtistId) -> Result<Artist> {
                 out.videos = tracks_of(parsed).collect();
             }
             Some(ItemClass::Artist) => {
-                out.related
-                    .extend(parsed.into_iter().filter_map(|p| match p.item {
-                        MediaItem::Artist(a) => Some(a),
-                        _ => None,
-                    }));
+                out.related.extend(parsed.into_iter().filter_map(|p| match p.item {
+                    MediaItem::Artist(a) => Some(a),
+                    _ => None,
+                }));
             }
             _ => {}
         }
@@ -202,10 +164,7 @@ fn fill_page_artist(out: &mut Artist, id: &ArtistId) {
         return;
     }
     let channel = id.as_str().strip_prefix("MPAD").unwrap_or(id.as_str());
-    let me = ArtistRef {
-        name: out.summary.name.clone(),
-        id: Some(ArtistId::new(channel)),
-    };
+    let me = ArtistRef { name: out.summary.name.clone(), id: Some(ArtistId::new(channel)) };
     for a in out.albums.iter_mut().chain(out.singles.iter_mut()) {
         if a.artists.is_empty() {
             a.artists.push(me.clone());

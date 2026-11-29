@@ -165,8 +165,12 @@ impl ExtensionHost {
         let (reply, answer) = crossbeam_channel::bounded(1);
         match tx.try_send(HttpCall { request, reply }) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(GengfiError::new(gengfi_model::ErrorKind::RateLimited, format!("extension {id:?} is busy"))),
-            Err(TrySendError::Disconnected(_)) => return Err(GengfiError::unavailable(format!("extension {id:?} stopped"))),
+            Err(TrySendError::Full(_)) => {
+                return Err(GengfiError::new(gengfi_model::ErrorKind::RateLimited, format!("extension {id:?} is busy")));
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                return Err(GengfiError::unavailable(format!("extension {id:?} stopped")));
+            }
         }
         match answer.recv_timeout(HTTP_TIMEOUT) {
             Ok(Some(resp)) => Ok(resp),
@@ -324,7 +328,14 @@ mod tests {
 
     impl TestExt {
         fn new(id: &'static str, probe: &Probe) -> Self {
-            Self { id, probe: probe.clone(), tick: None, panic_on_notice: false, fail_start: false, slow_first_event: false }
+            Self {
+                id,
+                probe: probe.clone(),
+                tick: None,
+                panic_on_notice: false,
+                fail_start: false,
+                slow_first_event: false,
+            }
         }
     }
 
@@ -355,7 +366,9 @@ mod tests {
         }
         fn on_http(&mut self, _ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
             match req.path.as_str() {
-                "/echo" => Some(ExtHttpResponse::json(&serde_json::json!({ "method": req.method, "q": req.query_param("q") }))),
+                "/echo" => {
+                    Some(ExtHttpResponse::json(&serde_json::json!({ "method": req.method, "q": req.query_param("q") })))
+                }
                 "/panic" => panic!("http boom"),
                 _ => None,
             }
@@ -408,14 +421,22 @@ mod tests {
         host.register(Box::new(TestExt::new("web", &probe)), serde_json::Value::Null, true).unwrap();
         host.start_all(mock);
         wait_for("running", || state_of(&host, "web").state == ExtensionState::Running);
-        let req = ExtHttpRequest { method: "GET".into(), path: "/echo".into(), query: vec![("q".into(), "x".into())], ..Default::default() };
+        let req = ExtHttpRequest {
+            method: "GET".into(),
+            path: "/echo".into(),
+            query: vec![("q".into(), "x".into())],
+            ..Default::default()
+        };
         let resp = host.http("web", req).unwrap();
         assert_eq!(resp.status, 200);
         let v: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(v["q"], "x");
         let resp = host.http("web", ExtHttpRequest { path: "/nope".into(), ..Default::default() }).unwrap();
         assert_eq!(resp.status, 404);
-        assert_eq!(host.http("missing", ExtHttpRequest::default()).unwrap_err().kind, gengfi_model::ErrorKind::NotFound);
+        assert_eq!(
+            host.http("missing", ExtHttpRequest::default()).unwrap_err().kind,
+            gengfi_model::ErrorKind::NotFound
+        );
         // A panicking handler answers 500 and marks the extension failed.
         let resp = host.http("web", ExtHttpRequest { path: "/panic".into(), ..Default::default() }).unwrap();
         assert_eq!(resp.status, 500);
@@ -437,8 +458,12 @@ mod tests {
         failing.fail_start = true;
         host.register(Box::new(failing), serde_json::Value::Null, true).unwrap();
         host.register(Box::new(TestExt::new("off", &Probe::default())), serde_json::Value::Null, false).unwrap();
-        assert!(host.register(Box::new(TestExt::new("good", &Probe::default())), serde_json::Value::Null, true).is_err());
-        assert!(host.register(Box::new(TestExt::new("Bad Id", &Probe::default())), serde_json::Value::Null, true).is_err());
+        assert!(
+            host.register(Box::new(TestExt::new("good", &Probe::default())), serde_json::Value::Null, true).is_err()
+        );
+        assert!(
+            host.register(Box::new(TestExt::new("Bad Id", &Probe::default())), serde_json::Value::Null, true).is_err()
+        );
         host.start_all(mock.clone());
         wait_for("good running", || state_of(&host, "good").state == ExtensionState::Running);
         wait_for("bad running", || state_of(&host, "bad").state == ExtensionState::Running);

@@ -27,9 +27,7 @@ impl PlayerFailure {
     /// Converts into the error returned to the caller.
     pub fn into_error(self) -> GengfiError {
         match self {
-            PlayerFailure::BotCheck(reason) => {
-                GengfiError::unavailable(format!("YouTube bot check: {reason}"))
-            }
+            PlayerFailure::BotCheck(reason) => GengfiError::unavailable(format!("YouTube bot check: {reason}")),
             PlayerFailure::Error(e) => e,
         }
     }
@@ -63,27 +61,22 @@ fn num_u64(v: &Value, key: &str) -> Option<u64> {
 fn reason_of(ps: &Value) -> String {
     s(ps, "reason")
         .map(str::to_owned)
-        .or_else(|| {
-            ps.pointer("/errorScreen/playerErrorMessageRenderer/reason")
-                .and_then(gengfi_innertube::nav::text)
-        })
+        .or_else(|| ps.pointer("/errorScreen/playerErrorMessageRenderer/reason").and_then(gengfi_innertube::nav::text))
         .unwrap_or_else(|| "no reason given".to_owned())
 }
 
 /// Maps `playabilityStatus` to `Ok(())` (playable) or a failure.
 pub fn check_playability(v: &Value) -> Result<(), PlayerFailure> {
-    let ps = v
-        .get("playabilityStatus")
-        .ok_or_else(|| GengfiError::parse("player response has no playabilityStatus"))?;
+    let ps =
+        v.get("playabilityStatus").ok_or_else(|| GengfiError::parse("player response has no playabilityStatus"))?;
     let status = s(ps, "status").unwrap_or("");
     let reason = reason_of(ps);
     match status {
         "OK" => Ok(()),
         "LOGIN_REQUIRED" => {
             let lower = reason.to_lowercase();
-            let age = ["your age", "age-restricted", "age restricted", "inappropriate"]
-                .iter()
-                .any(|k| lower.contains(k));
+            let age =
+                ["your age", "age-restricted", "age restricted", "inappropriate"].iter().any(|k| lower.contains(k));
             if ps.get("desktopLegacyAgeGateReason").is_some() || age {
                 Err(GengfiError::unavailable(AGE_RESTRICTED).into())
             } else if lower.contains("bot") {
@@ -118,11 +111,7 @@ fn is_he_aac(itag: u32, mime: &str) -> bool {
 /// 140 for AAC, then the highest bitrate under `max_bitrate`. HE-AAC (itag 139) is
 /// never selected; Opus only when listed in `prefs.codecs`.
 fn select<'a>(formats: &'a [Value], prefs: &StreamPreferences) -> Result<Candidate<'a>, GengfiError> {
-    let wanted: Vec<AudioCodec> = if prefs.codecs.is_empty() {
-        vec![AudioCodec::Aac]
-    } else {
-        prefs.codecs.clone()
-    };
+    let wanted: Vec<AudioCodec> = if prefs.codecs.is_empty() { vec![AudioCodec::Aac] } else { prefs.codecs.clone() };
     let mut ciphered = 0usize;
     let mut candidates: Vec<Candidate<'a>> = Vec::new();
     for f in formats {
@@ -168,10 +157,7 @@ fn select<'a>(formats: &'a [Value], prefs: &StreamPreferences) -> Result<Candida
             if fits { u32::MAX - c.bitrate } else { c.bitrate },
         )
     };
-    candidates
-        .into_iter()
-        .min_by_key(rank)
-        .ok_or_else(|| GengfiError::unavailable("no compatible audio format"))
+    candidates.into_iter().min_by_key(rank).ok_or_else(|| GengfiError::unavailable("no compatible audio format"))
 }
 
 /// Parses a `player` response into a [`StreamInfo`].
@@ -184,22 +170,14 @@ pub fn parse_player_response(
     let sd = v
         .get("streamingData")
         .ok_or_else(|| GengfiError::unavailable("playable but no streamingData (live or DRM?)"))?;
-    let formats = sd
-        .get("adaptiveFormats")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let formats = sd.get("adaptiveFormats").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let c = select(formats, prefs)?;
     let f = c.format;
     let url = s(f, "url").unwrap_or_default().to_owned();
     let mime = s(f, "mimeType").unwrap_or_default().to_owned();
-    let content_length =
-        num_u64(f, "contentLength").or_else(|| query_param(&url, "clen").and_then(|v| v.parse().ok()));
-    let duration_ms = num_u64(f, "approxDurationMs").or_else(|| {
-        v.get("videoDetails")
-            .and_then(|d| num_u64(d, "lengthSeconds"))
-            .map(|secs| secs * 1000)
-    });
+    let content_length = num_u64(f, "contentLength").or_else(|| query_param(&url, "clen").and_then(|v| v.parse().ok()));
+    let duration_ms = num_u64(f, "approxDurationMs")
+        .or_else(|| v.get("videoDetails").and_then(|d| num_u64(d, "lengthSeconds")).map(|secs| secs * 1000));
     let loudness_db = f
         .get("loudnessDb")
         .and_then(Value::as_f64)
@@ -244,8 +222,12 @@ mod tests {
     #[test]
     fn visionos_ok_selects_itag_140() {
         let id = VideoId::new("J7p4bzqLvCw");
-        let s = parse_player_response(&fixture("player_visionos_J7p4bzqLvCw.json"), &StreamPreferences::default(), ctx(&id))
-            .unwrap();
+        let s = parse_player_response(
+            &fixture("player_visionos_J7p4bzqLvCw.json"),
+            &StreamPreferences::default(),
+            ctx(&id),
+        )
+        .unwrap();
         assert_eq!(s.itag, Some(140));
         assert_eq!(s.codec, AudioCodec::Aac);
         assert_eq!(s.container, Container::Mp4);
@@ -264,8 +246,12 @@ mod tests {
     #[test]
     fn ios_producer_ok_uses_player_config_loudness() {
         let id = VideoId::new("J7p4bzqLvCw");
-        let s = parse_player_response(&fixture("player_ios_producer_J7p4bzqLvCw.json"), &StreamPreferences::default(), ctx(&id))
-            .unwrap();
+        let s = parse_player_response(
+            &fixture("player_ios_producer_J7p4bzqLvCw.json"),
+            &StreamPreferences::default(),
+            ctx(&id),
+        )
+        .unwrap();
         assert_eq!(s.itag, Some(140));
         assert_eq!(s.loudness_db, Some(7.29));
     }
@@ -289,16 +275,24 @@ mod tests {
     #[test]
     fn age_restricted() {
         let id = VideoId::new("HtVdAasjOgU");
-        let err = parse_player_response(&fixture("player_visionos_HtVdAasjOgU.json"), &StreamPreferences::default(), ctx(&id))
-            .unwrap_err();
+        let err = parse_player_response(
+            &fixture("player_visionos_HtVdAasjOgU.json"),
+            &StreamPreferences::default(),
+            ctx(&id),
+        )
+        .unwrap_err();
         assert_eq!(err, PlayerFailure::Error(GengfiError::unavailable(AGE_RESTRICTED)));
     }
 
     #[test]
     fn bot_check_without_visitor_data() {
         let id = VideoId::new("J7p4bzqLvCw");
-        let err = parse_player_response(&fixture("player_visionos_novd_J7p4bzqLvCw.json"), &StreamPreferences::default(), ctx(&id))
-            .unwrap_err();
+        let err = parse_player_response(
+            &fixture("player_visionos_novd_J7p4bzqLvCw.json"),
+            &StreamPreferences::default(),
+            ctx(&id),
+        )
+        .unwrap_err();
         assert!(matches!(err, PlayerFailure::BotCheck(_)), "{err:?}");
         assert_eq!(err.into_error().kind, ErrorKind::Unavailable);
     }
@@ -306,9 +300,13 @@ mod tests {
     #[test]
     fn unplayable_and_errors() {
         let id = VideoId::new("J7p4bzqLvCw");
-        let err = parse_player_response(&fixture("player_web_music_J7p4bzqLvCw.json"), &StreamPreferences::default(), ctx(&id))
-            .unwrap_err()
-            .into_error();
+        let err = parse_player_response(
+            &fixture("player_web_music_J7p4bzqLvCw.json"),
+            &StreamPreferences::default(),
+            ctx(&id),
+        )
+        .unwrap_err()
+        .into_error();
         assert_eq!(err.kind, ErrorKind::Unavailable);
         assert!(err.message.contains("reloaded"));
         let v = serde_json::json!({"playabilityStatus": {"status": "ERROR", "reason": "Video unavailable"}});

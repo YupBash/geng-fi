@@ -50,7 +50,12 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
             ui.add_space(24.0);
             common::caption(ui, h.kind);
             ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(h.title).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text())).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(h.title).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text()),
+                )
+                .wrap(),
+            );
             ui.add_space(6.0);
             if !h.artists.is_empty() {
                 ui.horizontal_wrapped(|ui| {
@@ -61,12 +66,18 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
                         }
                         match &a.id {
                             Some(id) => {
-                                if buttons::text_link(ui, &a.name, theme::strong(theme::size::BODY), palette::text()).clicked() {
+                                if buttons::text_link(ui, &a.name, theme::strong(theme::size::BODY), palette::text())
+                                    .clicked()
+                                {
                                     cx.navigate(Route::Artist(id.clone()));
                                 }
                             }
                             None => {
-                                ui.label(RichText::new(&a.name).font(theme::strong(theme::size::BODY)).color(palette::text()));
+                                ui.label(
+                                    RichText::new(&a.name)
+                                        .font(theme::strong(theme::size::BODY))
+                                        .color(palette::text()),
+                                );
                             }
                         }
                     }
@@ -78,7 +89,9 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
             }
             if let Some(d) = h.description.filter(|d| !d.trim().is_empty()) {
                 ui.add_space(4.0);
-                let text = RichText::new(format::ellipsize(d.trim(), 280)).font(theme::regular(theme::size::SECONDARY)).color(palette::text_faint());
+                let text = RichText::new(format::ellipsize(d.trim(), 280))
+                    .font(theme::regular(theme::size::SECONDARY))
+                    .color(palette::text_faint());
                 ui.add(egui::Label::new(text).wrap());
             }
             ui.add_space(16.0);
@@ -242,7 +255,12 @@ pub fn playlist_body(
         _ => {}
     }
     if playlist.tracks.is_empty() {
-        common::empty_state(ui, Icon::Playlist, "This playlist is empty", "Add songs to it on YouTube Music, then press F5 to refresh.");
+        common::empty_state(
+            ui,
+            Icon::Playlist,
+            "This playlist is empty",
+            "Add songs to it on YouTube Music, then press F5 to refresh.",
+        );
         return false;
     }
     track_list(ui, cx, &playlist.tracks, TrackListOpts::new(PlayContext::Playlist(&playlist.id)), selected);

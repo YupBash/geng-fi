@@ -84,8 +84,7 @@ impl YtmConfig {
     /// Explicit `gl` value, or `None` for `"auto"`.
     pub fn explicit_region(&self) -> Option<String> {
         let r = self.region.trim();
-        (!r.is_empty() && !r.eq_ignore_ascii_case("auto") && r.len() <= 3)
-            .then(|| r.to_ascii_uppercase())
+        (!r.is_empty() && !r.eq_ignore_ascii_case("auto") && r.len() <= 3).then(|| r.to_ascii_uppercase())
     }
 }
 
@@ -167,8 +166,7 @@ mod tests {
         assert_eq!(c.stream_clients[0].client_name, "VISIONOS");
         assert_eq!(c.use_ytdlp, YtDlpMode::Auto);
         assert!(c.explicit_region().is_none());
-        let c: YtmConfig =
-            serde_json::from_str(r#"{"language":"de","region":"be","use_ytdlp":"never"}"#).unwrap();
+        let c: YtmConfig = serde_json::from_str(r#"{"language":"de","region":"be","use_ytdlp":"never"}"#).unwrap();
         assert_eq!(c.effective_language(), "de");
         assert_eq!(c.explicit_region().as_deref(), Some("BE"));
         assert_eq!(c.use_ytdlp, YtDlpMode::Never);

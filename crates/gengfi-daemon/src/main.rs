@@ -11,12 +11,12 @@ mod audio;
 mod config;
 mod host;
 mod logging;
+#[cfg(test)]
+mod pecheck;
 mod runtime;
 mod secrets;
 mod shell;
 mod signals;
-#[cfg(test)]
-mod pecheck;
 
 use crate::audio::SharedAudio;
 use crate::config::{Config, ExtensionsConfig};
@@ -36,7 +36,11 @@ use std::sync::Arc;
 
 /// Command-line options of geng-fi-service.
 #[derive(Debug, Parser)]
-#[command(name = "geng-fi-service", version, about = "Geng-fi daemon (music player lightweight): YouTube Music playback engine, local API and desktop integration")]
+#[command(
+    name = "geng-fi-service",
+    version,
+    about = "Geng-fi daemon (music player lightweight): YouTube Music playback engine, local API and desktop integration"
+)]
 struct Args {
     /// Portable mode: keep config, data, cache and logs below DIR (sets GENGFI_HOME).
     #[arg(long, value_name = "DIR")]
@@ -175,15 +179,13 @@ fn refresh_account(ytm: &Arc<YtMusic>, host: &Arc<DaemonHost>) {
         return;
     }
     let (ytm, host) = (ytm.clone(), Arc::downgrade(host));
-    let spawned = std::thread::Builder::new().name("gengfi-auth-refresh".into()).spawn(move || {
-        match ytm.refresh() {
-            Ok(status) => {
-                if let Some(h) = host.upgrade() {
-                    h.emit(Event::AuthChanged { status });
-                }
+    let spawned = std::thread::Builder::new().name("gengfi-auth-refresh".into()).spawn(move || match ytm.refresh() {
+        Ok(status) => {
+            if let Some(h) = host.upgrade() {
+                h.emit(Event::AuthChanged { status });
             }
-            Err(e) => tracing::warn!("stored credentials could not be validated: {e}"),
         }
+        Err(e) => tracing::warn!("stored credentials could not be validated: {e}"),
     });
     if let Err(e) = spawned {
         tracing::warn!("cannot spawn the account refresh thread: {e}");
@@ -246,7 +248,11 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     refresh_account(&ytm, &host);
     let api = start_api(&cfg, &host, paths);
     let desktop = if args.no_desktop { None } else { Some(shell::Desktop::start(&host, &cfg)) };
-    tracing::info!(api = api.as_ref().map(|a| a.base_url().to_owned()), desktop = !args.no_desktop, "geng-fi-service ready");
+    tracing::info!(
+        api = api.as_ref().map(|a| a.base_url().to_owned()),
+        desktop = !args.no_desktop,
+        "geng-fi-service ready"
+    );
 
     let reason = shutdown_rx.recv().unwrap_or(ShutdownReason::Signal);
     tracing::info!(?reason, "shutting down");
@@ -269,7 +275,14 @@ mod tests {
     #[test]
     fn cli_flags_parse() {
         let a = Args::try_parse_from([
-            "geng-fi-service", "--home", "x", "--port", "0", "--null-audio", "--no-desktop", "--console",
+            "geng-fi-service",
+            "--home",
+            "x",
+            "--port",
+            "0",
+            "--null-audio",
+            "--no-desktop",
+            "--console",
         ])
         .unwrap();
         assert_eq!(a.port, Some(0));
@@ -296,7 +309,12 @@ mod tests {
         register_extensions(&host, &ExtensionsConfig::default());
         let statuses = host.statuses();
         let ids: Vec<&str> = statuses.iter().map(|s| s.id.as_str()).collect();
-        assert!(ids.contains(&"game-companion") && ids.contains(&"now-playing") && ids.contains(&"scripts") && ids.contains(&"hooks"));
+        assert!(
+            ids.contains(&"game-companion")
+                && ids.contains(&"now-playing")
+                && ids.contains(&"scripts")
+                && ids.contains(&"hooks")
+        );
         let hooks = statuses.iter().find(|s| s.id == "hooks").unwrap();
         assert_eq!(hooks.state, gengfi_model::diagnostics::ExtensionState::Disabled);
     }

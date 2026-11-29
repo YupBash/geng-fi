@@ -85,11 +85,8 @@ impl LoaderContext {
             return StreamLoader::from_complete_file(path, true);
         }
         let n = next_temp_id();
-        let path = self
-            .temp_dir
-            .join(format!("{}-{}-{n}.part", cache::sanitize(&key), std::process::id()));
-        fs::File::create(&path)
-            .map_err(|e| GengfiError::io(format!("cannot create {}: {e}", path.display())))?;
+        let path = self.temp_dir.join(format!("{}-{}-{n}.part", cache::sanitize(&key), std::process::id()));
+        fs::File::create(&path).map_err(|e| GengfiError::io(format!("cannot create {}: {e}", path.display())))?;
         let total = info.content_length.filter(|&l| l > 0);
         let shared = Arc::new(Shared::new(path, total, false));
         let job = download::Job {
@@ -249,9 +246,8 @@ impl StreamLoader {
     }
 
     fn from_complete_file(path: PathBuf, cached: bool) -> Result<Self> {
-        let len = fs::metadata(&path)
-            .map_err(|e| GengfiError::io(format!("cannot open {}: {e}", path.display())))?
-            .len();
+        let len =
+            fs::metadata(&path).map_err(|e| GengfiError::io(format!("cannot open {}: {e}", path.display())))?.len();
         let shared = Shared::new(path, Some(len), true);
         {
             let mut st = shared.state.lock();

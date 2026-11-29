@@ -166,11 +166,12 @@ mod tests {
 
     fn image(pixels: impl Fn(usize) -> [u8; 3]) -> Vec<u8> {
         let n = (ACCENT_SAMPLE * ACCENT_SAMPLE) as usize;
-        (0..n).flat_map(|i| {
-            let [r, g, b] = pixels(i);
-            [r, g, b, 255]
-        })
-        .collect()
+        (0..n)
+            .flat_map(|i| {
+                let [r, g, b] = pixels(i);
+                [r, g, b, 255]
+            })
+            .collect()
     }
 
     #[test]

@@ -20,9 +20,7 @@ fn header(v: &Value) -> Option<&Value> {
 fn audio_playlist_id(h: &Value) -> Option<PlaylistId> {
     arr(h, &["buttons"])
         .iter()
-        .find_map(|b| {
-            get(b, &["musicPlayButtonRenderer", "playNavigationEndpoint"]).and_then(target)
-        })
+        .find_map(|b| get(b, &["musicPlayButtonRenderer", "playNavigationEndpoint"]).and_then(target))
         .and_then(|t| match t {
             Target::WatchPlaylist { playlist_id } => Some(playlist_id),
             Target::Watch { playlist_id, .. } => playlist_id,
@@ -39,11 +37,7 @@ fn find_playlist_id(v: &Value, depth: usize) -> Option<&str> {
     }
     match v {
         Value::Object(map) => {
-            if let Some(id) = map
-                .get("playlistId")
-                .and_then(Value::as_str)
-                .filter(|s| s.starts_with("OLAK5uy_"))
-            {
+            if let Some(id) = map.get("playlistId").and_then(Value::as_str).filter(|s| s.starts_with("OLAK5uy_")) {
                 return Some(id);
             }
             map.values().find_map(|x| find_playlist_id(x, depth - 1))
@@ -55,34 +49,19 @@ fn find_playlist_id(v: &Value, depth: usize) -> Option<&str> {
 
 /// Description text of a header (`description.musicDescriptionShelfRenderer` or plain text).
 pub(crate) fn header_description(h: &Value) -> Option<String> {
-    get(
-        h,
-        &[
-            "description",
-            "musicDescriptionShelfRenderer",
-            "description",
-        ],
-    )
-    .and_then(text_of)
-    .or_else(|| h.get("description").and_then(text_of))
+    get(h, &["description", "musicDescriptionShelfRenderer", "description"])
+        .and_then(text_of)
+        .or_else(|| h.get("description").and_then(text_of))
 }
 
 /// Album page: header (title, artists, year, kind, playlist id, counts) + tracks.
 pub fn album(v: &Value, id: &AlbumId) -> Result<Album> {
     let header = header(v);
-    let shelf = sections(v)
-        .into_iter()
-        .find_map(|s| s.get("musicShelfRenderer"));
+    let shelf = sections(v).into_iter().find_map(|s| s.get("musicShelfRenderer"));
     let Some(h) = header.or(shelf) else {
         return Err(GengfiError::parse("album: no header and no track list"));
     };
-    let mut out = Album {
-        summary: AlbumSummary {
-            id: id.clone(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut out = Album { summary: AlbumSummary { id: id.clone(), ..Default::default() }, ..Default::default() };
     let s = &mut out.summary;
 
     if header.is_some() {
@@ -94,16 +73,9 @@ pub fn album(v: &Value, id: &AlbumId) -> Result<Album> {
         for (gi, g) in groups(&subtitle).iter().enumerate() {
             let text = group_text(g);
             for r in g {
-                if let Some(Target::Browse {
-                    id,
-                    kind: BrowseKind::Artist | BrowseKind::Profile,
-                    ..
-                }) = r.target()
-                {
-                    s.artists.push(ArtistRef {
-                        name: r.text.trim().to_owned(),
-                        id: Some(ArtistId::new(artist_id(id))),
-                    });
+                if let Some(Target::Browse { id, kind: BrowseKind::Artist | BrowseKind::Profile, .. }) = r.target() {
+                    s.artists
+                        .push(ArtistRef { name: r.text.trim().to_owned(), id: Some(ArtistId::new(artist_id(id))) });
                 }
             }
             if gi == 0
@@ -121,10 +93,9 @@ pub fn album(v: &Value, id: &AlbumId) -> Result<Album> {
             s.artists = strap_runs
                 .iter()
                 .filter_map(|r| match r.target() {
-                    Some(Target::Browse { id, .. }) => Some(ArtistRef {
-                        name: r.text.trim().to_owned(),
-                        id: Some(ArtistId::new(artist_id(id))),
-                    }),
+                    Some(Target::Browse { id, .. }) => {
+                        Some(ArtistRef { name: r.text.trim().to_owned(), id: Some(ArtistId::new(artist_id(id))) })
+                    }
                     _ => None,
                 })
                 .collect();
@@ -149,10 +120,7 @@ pub fn album(v: &Value, id: &AlbumId) -> Result<Album> {
     let summary = &out.summary;
     for t in &mut out.tracks {
         if t.album.is_none() {
-            t.album = Some(AlbumRef {
-                name: summary.title.clone(),
-                id: Some(summary.id.clone()),
-            });
+            t.album = Some(AlbumRef { name: summary.title.clone(), id: Some(summary.id.clone()) });
         }
         if t.artists.is_empty() {
             t.artists.clone_from(&summary.artists);
@@ -187,13 +155,7 @@ mod tests {
         assert_eq!(a.summary.kind, AlbumKind::Album);
         assert_eq!(a.summary.year.as_deref(), Some("2001"));
         assert_eq!(a.summary.artists[0].id.as_ref().unwrap().as_str(), "UCx");
-        assert_eq!(
-            a.summary.playlist_id.as_ref().unwrap().as_str(),
-            "OLAK5uy_abc"
-        );
-        assert_eq!(
-            (a.track_count, a.duration_text.as_deref()),
-            (Some(14), Some("1 hour"))
-        );
+        assert_eq!(a.summary.playlist_id.as_ref().unwrap().as_str(), "OLAK5uy_abc");
+        assert_eq!((a.track_count, a.duration_text.as_deref()), (Some(14), Some("1 hour")));
     }
 }

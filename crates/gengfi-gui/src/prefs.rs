@@ -150,7 +150,9 @@ mod tests {
 
     #[test]
     fn partial_files_keep_valid_fields() {
-        let p = GuiPrefs::parse("theme = \"dark\"\naccent = \"neon\"\ncompact_sidebar = 3\nwindow_size = [1000.0, 700.0]\n");
+        let p = GuiPrefs::parse(
+            "theme = \"dark\"\naccent = \"neon\"\ncompact_sidebar = 3\nwindow_size = [1000.0, 700.0]\n",
+        );
         assert_eq!(p.theme, ThemeKind::Dark);
         assert_eq!(p.accent, AccentMode::Ghost, "unknown accent falls back to Ghost");
         assert!(!p.compact_sidebar);
@@ -161,26 +163,58 @@ mod tests {
     fn migration_from_older_files() {
         // A gui.toml written before the Ghost accent and the custom logo existed:
         // no accent key means the user never chose one, so Ghost applies.
-        let p = GuiPrefs::parse("theme = \"dark\"
+        let p = GuiPrefs::parse(
+            "theme = \"dark\"
 compact_sidebar = true
 mini_on_top = false
-");
+",
+        );
         assert_eq!(p.accent, AccentMode::Ghost);
         assert_eq!(p.logo_path, None);
         assert!(p.compact_sidebar && !p.mini_on_top);
         // Explicit choices are kept.
-        assert_eq!(GuiPrefs::parse("accent = \"rose\"
-").accent, AccentMode::Rose);
-        assert_eq!(GuiPrefs::parse("accent = \"brass\"
-").accent, AccentMode::Brass);
-        assert_eq!(GuiPrefs::parse("accent = \"from-artwork\"
-").accent, AccentMode::FromArtwork);
+        assert_eq!(
+            GuiPrefs::parse(
+                "accent = \"rose\"
+"
+            )
+            .accent,
+            AccentMode::Rose
+        );
+        assert_eq!(
+            GuiPrefs::parse(
+                "accent = \"brass\"
+"
+            )
+            .accent,
+            AccentMode::Brass
+        );
+        assert_eq!(
+            GuiPrefs::parse(
+                "accent = \"from-artwork\"
+"
+            )
+            .accent,
+            AccentMode::FromArtwork
+        );
         // Blank logo paths mean "no custom logo".
-        assert_eq!(GuiPrefs::parse("logo_path = \"   \"
-").logo_path, None);
-        assert_eq!(GuiPrefs::parse("logo_path = 5
+        assert_eq!(
+            GuiPrefs::parse(
+                "logo_path = \"   \"
+"
+            )
+            .logo_path,
+            None
+        );
+        assert_eq!(
+            GuiPrefs::parse(
+                "logo_path = 5
 theme = \"dark\"
-").theme, ThemeKind::Dark);
+"
+            )
+            .theme,
+            ThemeKind::Dark
+        );
     }
 
     #[test]

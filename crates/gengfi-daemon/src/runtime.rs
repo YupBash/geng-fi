@@ -101,7 +101,8 @@ pub fn gui_exe() -> Option<PathBuf> {
 /// Launches the GUI detached (no console window). The GUI connects to this
 /// daemon through the runtime file.
 pub fn launch_gui() -> Result<u32> {
-    let exe = gui_exe().ok_or_else(|| GengfiError::not_found(format!("{GUI_EXE} not found next to geng-fi-service")))?;
+    let exe =
+        gui_exe().ok_or_else(|| GengfiError::not_found(format!("{GUI_EXE} not found next to geng-fi-service")))?;
     let mut cmd = std::process::Command::new(&exe);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]

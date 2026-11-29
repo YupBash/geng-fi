@@ -87,7 +87,12 @@ impl Script {
             return script;
         }
         script.consts = Arc::new(
-            script.scope.iter().filter(|(_, constant, _)| *constant).map(|(name, _, value)| (name.into(), value)).collect(),
+            script
+                .scope
+                .iter()
+                .filter(|(_, constant, _)| *constant)
+                .map(|(name, _, value)| (name.into(), value))
+                .collect(),
         );
         script.ast = Some(ast);
         tracing::info!("scripts: loaded {} ({} functions)", script.path.display(), script.handlers.len());

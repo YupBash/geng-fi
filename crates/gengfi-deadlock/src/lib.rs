@@ -256,7 +256,12 @@ impl GameCompanion {
             config: &self.config,
             presets: PRESETS
                 .iter()
-                .map(|p| PresetView { id: p.id, name: p.name, processes: p.processes, enabled: self.config.preset_enabled(p.id) })
+                .map(|p| PresetView {
+                    id: p.id,
+                    name: p.name,
+                    processes: p.processes,
+                    enabled: self.config.preset_enabled(p.id),
+                })
                 .collect(),
             running: self.active.as_ref().map(|a| a.game.as_str()),
             overridden: self.overridden,
@@ -406,7 +411,10 @@ mod tests {
         let procs = Arc::new(Mutex::new(vec!["explorer.exe".to_string()]));
         let fullscreen = Arc::new(Mutex::new(false));
         let (p, fs) = (procs.clone(), fullscreen.clone());
-        let ext = GameCompanion::with_probes(Box::new(move || p.lock().unwrap().clone()), Box::new(move || *fs.lock().unwrap()));
+        let ext = GameCompanion::with_probes(
+            Box::new(move || p.lock().unwrap().clone()),
+            Box::new(move || *fs.lock().unwrap()),
+        );
         Fixture { host, ctx, procs, fullscreen, ext, events }
     }
 
@@ -488,7 +496,8 @@ mod tests {
         }));
         {
             let mut s = f.host.snapshot.lock();
-            s.current = Some(gengfi_model::QueueItem { id: 1, track: sample_track("aaaaaaaaaaa", "T", "A"), origin: None });
+            s.current =
+                Some(gengfi_model::QueueItem { id: 1, track: sample_track("aaaaaaaaaaa", "T", "A"), origin: None });
             s.status = PlaybackStatus::Paused;
         }
         f.ext.start(&f.ctx).unwrap();
@@ -548,7 +557,12 @@ mod tests {
     }
 
     fn http(f: &mut Fixture, method: &str, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
-        let req = ExtHttpRequest { method: method.into(), path: path.into(), body: serde_json::to_vec(&body).unwrap(), ..Default::default() };
+        let req = ExtHttpRequest {
+            method: method.into(),
+            path: path.into(),
+            body: serde_json::to_vec(&body).unwrap(),
+            ..Default::default()
+        };
         let resp = f.ext.on_http(&f.ctx, &req).expect("route exists");
         (resp.status, serde_json::from_slice(&resp.body).unwrap())
     }
@@ -580,12 +594,18 @@ mod tests {
         *f.fullscreen.lock().unwrap() = true;
         f.ext.on_tick(&f.ctx);
         assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), true)]);
-        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show)]);
+        assert_eq!(
+            f.host.take_commands(),
+            vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show)]
+        );
         // A known game wins over the generic label.
         f.ext.config.detect_known_games = true;
         f.set_procs(&["cs2.exe"]);
         f.ext.on_tick(&f.ctx);
-        assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), false), ("Counter-Strike 2".to_string(), true)]);
+        assert_eq!(
+            f.game_events(),
+            vec![(FULLSCREEN_LABEL.to_string(), false), ("Counter-Strike 2".to_string(), true)]
+        );
         f.set_procs(&[]);
         *f.fullscreen.lock().unwrap() = false;
         f.ext.on_tick(&f.ctx);

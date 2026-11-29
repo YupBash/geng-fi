@@ -80,7 +80,8 @@ fn health_needs_no_token_but_everything_else_does() {
     assert_eq!(err.kind, ErrorKind::Auth);
     let (status, _, _) = raw(server.port(), "GET", "/api/v1/state", &local(server.port()), "", b"");
     assert_eq!(status, 401);
-    let (status, _, _) = raw(server.port(), "GET", &format!("/api/v1/state?token={TOKEN}"), &local(server.port()), "", b"");
+    let (status, _, _) =
+        raw(server.port(), "GET", &format!("/api/v1/state?token={TOKEN}"), &local(server.port()), "", b"");
     assert_eq!(status, 200);
     assert!(client.state().is_ok());
     server.shutdown();
@@ -127,7 +128,8 @@ fn commands_are_dispatched() {
     );
     assert_eq!(client.state().unwrap().volume, 30);
     // Invalid bodies are rejected with 400.
-    let (status, _, body) = raw(server.port(), "POST", "/api/v1/command", &local(server.port()), &auth(), b"{\"type\":\"nope\"}");
+    let (status, _, body) =
+        raw(server.port(), "POST", "/api/v1/command", &local(server.port()), &auth(), b"{\"type\":\"nope\"}");
     assert_eq!(status, 400);
     let err: gengfi_model::api::ApiErrorBody = serde_json::from_slice(&body).unwrap();
     assert_eq!(err.error.kind, ErrorKind::InvalidInput);
@@ -143,7 +145,9 @@ fn catalog_state_and_queue_json() {
     assert_eq!(results.query, "daft punk");
     assert_eq!(results.filter, SearchFilter::Songs);
     assert_eq!(results.item_count(), 2);
-    let performed = events.try_iter().any(|e| matches!(e, Event::SearchPerformed { ref query, result_count: 2, .. } if query == "daft punk"));
+    let performed = events
+        .try_iter()
+        .any(|e| matches!(e, Event::SearchPerformed { ref query, result_count: 2, .. } if query == "daft punk"));
     assert!(performed);
     assert_eq!(client.suggestions("daft").unwrap()[0].text, "daft live");
     assert_eq!(client.home().unwrap().len(), 1);
@@ -275,7 +279,8 @@ fn extension_requests_are_forwarded() {
     let (host, server, _client) = start();
     *host.ext_http_response.lock() = Some(ExtHttpResponse::json(&serde_json::json!({ "hello": "world" })));
     let path = format!("/api/v1/ext/now-playing/status/a%20b?x=1&token={TOKEN}");
-    let (status, head, body) = raw(server.port(), "POST", &path, &local(server.port()), "X-Custom: yes\r\n", b"payload");
+    let (status, head, body) =
+        raw(server.port(), "POST", &path, &local(server.port()), "X-Custom: yes\r\n", b"payload");
     assert_eq!(status, 200, "{head}");
     assert!(head.to_lowercase().contains("content-type: application/json"));
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -308,7 +313,8 @@ fn artwork_bytes_and_content_type() {
     assert!(head.contains("content-type: image/png"));
     assert!(head.contains("max-age="));
     assert_eq!(head.matches("cache-control").count(), 1);
-    let (status, _, _) = raw(server.port(), "GET", "/api/v1/artwork?size=abc&url=x", &local(server.port()), &auth(), b"");
+    let (status, _, _) =
+        raw(server.port(), "GET", "/api/v1/artwork?size=abc&url=x", &local(server.port()), &auth(), b"");
     assert_eq!(status, 400);
     server.shutdown();
 }

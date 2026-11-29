@@ -16,10 +16,7 @@ const EMPTY: &[Value] = &[];
 
 /// Array at `path`, or an empty slice.
 pub(crate) fn arr<'a>(v: &'a Value, path: &[&str]) -> &'a [Value] {
-    get(v, path)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(EMPTY)
+    get(v, path).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(EMPTY)
 }
 
 /// Trimmed, non-empty text of the text object at `path`.
@@ -59,19 +56,13 @@ impl<'a> Run<'a> {
 /// Runs of a text object (`simpleText` becomes a single run).
 pub(crate) fn runs(v: &Value) -> Vec<Run<'_>> {
     if let Some(s) = v.get("simpleText").and_then(Value::as_str) {
-        return vec![Run {
-            text: s,
-            endpoint: None,
-        }];
+        return vec![Run { text: s, endpoint: None }];
     }
     arr(v, &["runs"])
         .iter()
         .filter_map(|r| {
             let text = r.get("text")?.as_str()?;
-            Some(Run {
-                text,
-                endpoint: r.get("navigationEndpoint"),
-            })
+            Some(Run { text, endpoint: r.get("navigationEndpoint") })
         })
         .collect()
 }
@@ -98,10 +89,7 @@ pub(crate) fn groups<'a>(runs: &[Run<'a>]) -> Vec<Vec<Run<'a>>> {
 }
 
 fn push_group<'a>(out: &mut Vec<Vec<Run<'a>>>, group: Vec<Run<'a>>) {
-    if group
-        .iter()
-        .any(|r| r.endpoint.is_some() || !r.text.trim().is_empty())
-    {
+    if group.iter().any(|r| r.endpoint.is_some() || !r.text.trim().is_empty()) {
         out.push(group);
     }
 }
@@ -143,19 +131,9 @@ pub(crate) enum BrowseKind {
 /// Decoded navigation endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target<'a> {
-    Watch {
-        video_id: &'a str,
-        playlist_id: Option<&'a str>,
-        video_type: Option<&'a str>,
-    },
-    WatchPlaylist {
-        playlist_id: &'a str,
-    },
-    Browse {
-        id: &'a str,
-        kind: BrowseKind,
-        params: Option<&'a str>,
-    },
+    Watch { video_id: &'a str, playlist_id: Option<&'a str>, video_type: Option<&'a str> },
+    WatchPlaylist { playlist_id: &'a str },
+    Browse { id: &'a str, kind: BrowseKind, params: Option<&'a str> },
 }
 
 /// Decodes a navigation endpoint / command (also unwraps view-model `innertubeCommand`
@@ -175,19 +153,9 @@ pub(crate) fn target(ep: &Value) -> Option<Target<'_>> {
     }
     if let Some(b) = ep.get("browseEndpoint") {
         let id = b.get("browseId")?.as_str().filter(|s| !s.is_empty())?;
-        let page_type = str_at(
-            b,
-            &[
-                "browseEndpointContextSupportedConfigs",
-                "browseEndpointContextMusicConfig",
-                "pageType",
-            ],
-        );
-        return Some(Target::Browse {
-            id,
-            kind: browse_kind(id, page_type),
-            params: str_at(b, &["params"]),
-        });
+        let page_type =
+            str_at(b, &["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"]);
+        return Some(Target::Browse { id, kind: browse_kind(id, page_type), params: str_at(b, &["params"]) });
     }
     for wrapper in ["innertubeCommand", "onTap", "command"] {
         if let Some(inner) = ep.get(wrapper) {
@@ -199,14 +167,7 @@ pub(crate) fn target(ep: &Value) -> Option<Target<'_>> {
 
 /// `musicVideoType` of a `watchEndpoint`.
 pub(crate) fn watch_video_type(watch: &Value) -> Option<&str> {
-    str_at(
-        watch,
-        &[
-            "watchEndpointMusicSupportedConfigs",
-            "watchEndpointMusicConfig",
-            "musicVideoType",
-        ],
-    )
+    str_at(watch, &["watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"])
 }
 
 /// Classifies a browse id by `pageType`, falling back to well-known id prefixes.
@@ -235,19 +196,12 @@ pub(crate) fn browse_kind(id: &str, page_type: Option<&str>) -> BrowseKind {
         ("UC", BrowseKind::Artist),
         ("FE", BrowseKind::Other),
     ];
-    PREFIXES
-        .iter()
-        .find(|(p, _)| id.starts_with(p))
-        .map(|(_, k)| *k)
-        .unwrap_or(BrowseKind::Other)
+    PREFIXES.iter().find(|(p, _)| id.starts_with(p)).map(|(_, k)| *k).unwrap_or(BrowseKind::Other)
 }
 
 /// Artist channel id from an artist browse id (library pages prefix it with `MPLA`).
 pub(crate) fn artist_id(browse_id: &str) -> &str {
-    browse_id
-        .strip_prefix("MPLA")
-        .filter(|s| s.starts_with("UC"))
-        .unwrap_or(browse_id)
+    browse_id.strip_prefix("MPLA").filter(|s| s.starts_with("UC")).unwrap_or(browse_id)
 }
 
 /// Playlist id from a playlist (`VL…`) or podcast (`MPSP…`) browse id.
@@ -277,22 +231,9 @@ pub(crate) fn thumbnails(v: &Value) -> Vec<Thumbnail> {
     list.iter()
         .filter_map(|t| {
             let url = t.get("url")?.as_str().filter(|u| !u.is_empty())?;
-            let dim = |k: &str| {
-                t.get(k)
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-                    .unwrap_or(0)
-            };
-            let url = if url.starts_with("//") {
-                format!("https:{url}")
-            } else {
-                url.to_owned()
-            };
-            Some(Thumbnail {
-                url,
-                width: dim("width"),
-                height: dim("height"),
-            })
+            let dim = |k: &str| t.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+            let url = if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() };
+            Some(Thumbnail { url, width: dim("width"), height: dim("height") })
         })
         .take(MAX_THUMBNAILS)
         .collect()
@@ -300,14 +241,11 @@ pub(crate) fn thumbnails(v: &Value) -> Vec<Thumbnail> {
 
 /// `true` if `badges` / `subtitleBadges` (or `subtitleBadge`) contain the explicit badge.
 pub(crate) fn has_explicit_badge(v: &Value) -> bool {
-    ["badges", "subtitleBadges", "subtitleBadge"]
-        .iter()
-        .any(|k| {
-            arr(v, &[k]).iter().any(|b| {
-                str_at(b, &["musicInlineBadgeRenderer", "icon", "iconType"])
-                    == Some("MUSIC_EXPLICIT_BADGE")
-            })
-        })
+    ["badges", "subtitleBadges", "subtitleBadge"].iter().any(|k| {
+        arr(v, &[k])
+            .iter()
+            .any(|b| str_at(b, &["musicInlineBadgeRenderer", "icon", "iconType"]) == Some("MUSIC_EXPLICIT_BADGE"))
+    })
 }
 
 /// `likeStatus` of the like button in an item menu.
@@ -325,27 +263,15 @@ pub(crate) fn menu_like_status(v: &Value) -> Option<LikeStatus> {
 /// Token of `continuations[0].nextContinuationData` / `nextRadioContinuationData`.
 pub(crate) fn next_continuation(v: &Value) -> Option<String> {
     arr(v, &["continuations"]).iter().find_map(|c| {
-        ["nextContinuationData", "nextRadioContinuationData"]
-            .iter()
-            .find_map(|k| string_at(c, &[k, "continuation"]))
+        ["nextContinuationData", "nextRadioContinuationData"].iter().find_map(|k| string_at(c, &[k, "continuation"]))
     })
 }
 
 /// Token of a `continuationItemRenderer` item (endpoint or button command form).
 pub(crate) fn continuation_item_token(item: &Value) -> Option<String> {
     let r = item.get("continuationItemRenderer")?;
-    string_at(r, &["continuationEndpoint", "continuationCommand", "token"]).or_else(|| {
-        string_at(
-            r,
-            &[
-                "button",
-                "buttonRenderer",
-                "command",
-                "continuationCommand",
-                "token",
-            ],
-        )
-    })
+    string_at(r, &["continuationEndpoint", "continuationCommand", "token"])
+        .or_else(|| string_at(r, &["button", "buttonRenderer", "command", "continuationCommand", "token"]))
 }
 
 /// Continuation token of a shelf: `continuations[]` or a trailing `continuationItemRenderer`.
@@ -358,19 +284,10 @@ pub(crate) fn shelf_continuation(shelf: &Value, items: &[Value]) -> Option<Strin
 pub(crate) fn appended_items(v: &Value) -> Option<Vec<&Value>> {
     let mut found = false;
     let mut out = Vec::new();
-    for key in [
-        "onResponseReceivedActions",
-        "onResponseReceivedCommands",
-        "onResponseReceivedEndpoints",
-    ] {
+    for key in ["onResponseReceivedActions", "onResponseReceivedCommands", "onResponseReceivedEndpoints"] {
         for action in arr(v, &[key]) {
-            for kind in [
-                "appendContinuationItemsAction",
-                "reloadContinuationItemsCommand",
-            ] {
-                if let Some(items) =
-                    get(action, &[kind, "continuationItems"]).and_then(Value::as_array)
-                {
+            for kind in ["appendContinuationItemsAction", "reloadContinuationItemsCommand"] {
+                if let Some(items) = get(action, &[kind, "continuationItems"]).and_then(Value::as_array) {
                     found = true;
                     out.extend(items.iter());
                 }
@@ -398,38 +315,13 @@ pub(crate) fn sections(v: &Value) -> Vec<&Value> {
             "content",
             "sectionListRenderer",
         ],
-        &[
-            "contents",
-            "twoColumnBrowseResultsRenderer",
-            "tabs",
-            "0",
-            "tabRenderer",
-            "content",
-            "sectionListRenderer",
-        ],
-        &[
-            "contents",
-            "twoColumnBrowseResultsRenderer",
-            "secondaryContents",
-            "sectionListRenderer",
-        ],
-        &[
-            "contents",
-            "tabbedSearchResultsRenderer",
-            "tabs",
-            "0",
-            "tabRenderer",
-            "content",
-            "sectionListRenderer",
-        ],
+        &["contents", "twoColumnBrowseResultsRenderer", "tabs", "0", "tabRenderer", "content", "sectionListRenderer"],
+        &["contents", "twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"],
+        &["contents", "tabbedSearchResultsRenderer", "tabs", "0", "tabRenderer", "content", "sectionListRenderer"],
         &["contents", "sectionListRenderer"],
         &["continuationContents", "sectionListContinuation"],
     ];
-    PATHS
-        .iter()
-        .filter_map(|p| get(v, p))
-        .flat_map(|sl| arr(sl, &["contents"]).iter())
-        .collect()
+    PATHS.iter().filter_map(|p| get(v, p)).flat_map(|sl| arr(sl, &["contents"]).iter()).collect()
 }
 
 /// The section-list renderers themselves (for their own `continuations`).
@@ -444,12 +336,7 @@ pub(crate) fn section_lists(v: &Value) -> Vec<&Value> {
             "content",
             "sectionListRenderer",
         ],
-        &[
-            "contents",
-            "twoColumnBrowseResultsRenderer",
-            "secondaryContents",
-            "sectionListRenderer",
-        ],
+        &["contents", "twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"],
         &["contents", "sectionListRenderer"],
         &["continuationContents", "sectionListContinuation"],
     ];
@@ -458,15 +345,9 @@ pub(crate) fn section_lists(v: &Value) -> Vec<&Value> {
 
 /// `true` if the response has any of the top-level payload keys parsers look at.
 pub(crate) fn has_payload(v: &Value) -> bool {
-    [
-        "contents",
-        "continuationContents",
-        "onResponseReceivedActions",
-        "onResponseReceivedCommands",
-        "header",
-    ]
-    .iter()
-    .any(|k| v.get(k).is_some())
+    ["contents", "continuationContents", "onResponseReceivedActions", "onResponseReceivedCommands", "header"]
+        .iter()
+        .any(|k| v.get(k).is_some())
 }
 
 // ---------------------------------------------------------------------------
@@ -525,28 +406,13 @@ mod tests {
         assert!(is_unlinked(&g[0]));
         assert!(!is_unlinked(&g[1]));
         assert_eq!(group_text(&g[1]), "Daft Punk & B");
-        assert!(matches!(
-            g[1][0].target(),
-            Some(Target::Browse {
-                kind: BrowseKind::Artist,
-                ..
-            })
-        ));
-        assert!(matches!(
-            g[1][2].target(),
-            Some(Target::Browse {
-                kind: BrowseKind::Album,
-                ..
-            })
-        ));
+        assert!(matches!(g[1][0].target(), Some(Target::Browse { kind: BrowseKind::Artist, .. })));
+        assert!(matches!(g[1][2].target(), Some(Target::Browse { kind: BrowseKind::Album, .. })));
     }
 
     #[test]
     fn browse_kinds() {
-        assert_eq!(
-            browse_kind("UCx", Some("MUSIC_PAGE_TYPE_USER_CHANNEL")),
-            BrowseKind::Profile
-        );
+        assert_eq!(browse_kind("UCx", Some("MUSIC_PAGE_TYPE_USER_CHANNEL")), BrowseKind::Profile);
         assert_eq!(browse_kind("UCx", None), BrowseKind::Artist);
         assert_eq!(browse_kind("VLPL1", None), BrowseKind::Playlist);
         assert_eq!(browse_kind("MPSPPL1", None), BrowseKind::Podcast);

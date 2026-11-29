@@ -38,11 +38,8 @@ pub(crate) fn paint(pix: &mut Pixmap, text: &mut TextRenderer, model: &OverlayMo
     }
 
     // Texts.
-    let (title, artists) = if model.has_track() {
-        (model.title.as_str(), model.artists.as_str())
-    } else {
-        ("Nothing playing", "Geng-fi")
-    };
+    let (title, artists) =
+        if model.has_track() { (model.title.as_str(), model.artists.as_str()) } else { ("Nothing playing", "Geng-fi") };
     text.draw(pix, title, l.title, TextStyle { px: l.title_px, bold: true, color: FG, align: Align::Left });
     text.draw(pix, artists, l.artists, TextStyle { px: l.artists_px, bold: false, color: MUTED, align: Align::Left });
 
@@ -73,7 +70,9 @@ pub(crate) fn paint(pix: &mut Pixmap, text: &mut TextRenderer, model: &OverlayMo
 
     // Transport glyphs: dim status indicators when click-through, buttons when interactive.
     let glyph = if model.interactive { FG } else { FG.fade(0.55) };
-    for (rect, button) in [(l.prev, OverlayButton::Previous), (l.play, OverlayButton::PlayPause), (l.next, OverlayButton::Next)] {
+    for (rect, button) in
+        [(l.prev, OverlayButton::Previous), (l.play, OverlayButton::PlayPause), (l.next, OverlayButton::Next)]
+    {
         let (cx, cy) = rect.center();
         if model.interactive && model.hovered == Some(button) {
             pix.fill_circle(cx, cy, rect.w / 2.0 + 2.0 * s, Rgba::new(255, 255, 255, 34));
@@ -81,7 +80,8 @@ pub(crate) fn paint(pix: &mut Pixmap, text: &mut TextRenderer, model: &OverlayMo
         if button == OverlayButton::PlayPause && model.interactive {
             pix.fill_circle(cx, cy, rect.w / 2.0, Rgba::new(255, 255, 255, 235));
         }
-        let color = if button == OverlayButton::PlayPause && model.interactive { Rgba::new(18, 18, 24, 255) } else { glyph };
+        let color =
+            if button == OverlayButton::PlayPause && model.interactive { Rgba::new(18, 18, 24, 255) } else { glyph };
         match button {
             OverlayButton::Previous => draw_skip(pix, rect, false, glyph),
             OverlayButton::Next => draw_skip(pix, rect, true, glyph),
@@ -123,5 +123,13 @@ fn draw_note(pix: &mut Pixmap, r: Rect, color: Rgba) {
     let u = r.w * 0.1;
     pix.fill_circle(cx - u * 0.6, cy + u * 1.3, u * 1.05, color);
     pix.fill_rounded_rect(Rect::new(cx + u * 0.25, cy - u * 2.0, u * 0.42, u * 3.3), u * 0.2, color);
-    pix.fill_convex(&[(cx + u * 0.25, cy - u * 2.0), (cx + u * 1.9, cy - u * 1.2), (cx + u * 1.9, cy - u * 0.5), (cx + u * 0.25, cy - u * 1.2)], color);
+    pix.fill_convex(
+        &[
+            (cx + u * 0.25, cy - u * 2.0),
+            (cx + u * 1.9, cy - u * 1.2),
+            (cx + u * 1.9, cy - u * 0.5),
+            (cx + u * 0.25, cy - u * 1.2),
+        ],
+        color,
+    );
 }

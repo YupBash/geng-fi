@@ -51,7 +51,8 @@ fn unknown_length_and_no_range_server() {
 #[test]
 fn random_seeks_while_downloading() {
     let data = random_bytes(2_000_000, 3);
-    let server = TestServer::start(data.clone(), ServerOptions { slow: Some(Duration::from_millis(3)), ..Default::default() });
+    let server =
+        TestServer::start(data.clone(), ServerOptions { slow: Some(Duration::from_millis(3)), ..Default::default() });
     let info = stream_info("seeks", server.url("a"), Container::Mp4, Some(data.len() as u64));
     let loader = StreamLoader::open(&info, &config(None, 0)).unwrap();
     let mut reader = loader.reader().unwrap();

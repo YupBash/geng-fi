@@ -36,7 +36,8 @@ fn rig_with(name: &str, config: EngineConfig, root: Option<PathBuf>) -> Rig {
     let (audio, control) = MockAudio::new(true);
     let resolver = MockResolver::new();
     let catalog = Arc::new(MockCatalog::default());
-    let engine = Engine::spawn(config, catalog.clone(), resolver.clone(), Box::new(audio), AppPaths::portable(root.clone()));
+    let engine =
+        Engine::spawn(config, catalog.clone(), resolver.clone(), Box::new(audio), AppPaths::portable(root.clone()));
     Rig { engine, audio: control, resolver, catalog, root }
 }
 
@@ -79,7 +80,13 @@ fn play_tracks_loads_resolved_stream() {
     let r = rig("play");
     let events = r.engine.subscribe();
     assert!(matches!(events.recv_timeout(Duration::from_secs(1)), Ok(Event::Snapshot { .. })));
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 1, origin_title: Some("Mix".into()) }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks {
+            tracks: tracks(&["v1", "v2", "v3"]),
+            start_index: 1,
+            origin_title: Some("Mix".into()),
+        })
+        .unwrap();
     let loads = wait_loads(&r, 1);
     assert_eq!(vid(&loads[0]), "v2");
     assert!(loads[0].autoplay);
@@ -107,9 +114,13 @@ fn play_tracks_loads_resolved_stream() {
 #[test]
 fn dispatch_validates_synchronously() {
     let r = rig("validate");
-    let err = r.engine.dispatch(Command::PlayTracks { tracks: Vec::new(), start_index: 0, origin_title: None }).unwrap_err();
+    let err =
+        r.engine.dispatch(Command::PlayTracks { tracks: Vec::new(), start_index: 0, origin_title: None }).unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidInput);
-    let err = r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["a"]), start_index: 3, origin_title: None }).unwrap_err();
+    let err = r
+        .engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["a"]), start_index: 3, origin_title: None })
+        .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidInput);
     assert_eq!(r.engine.dispatch(Command::RemoveFromQueue { item_id: 42 }).unwrap_err().kind, ErrorKind::NotFound);
     assert_eq!(r.engine.dispatch(Command::ToggleLikeCurrent).unwrap_err().kind, ErrorKind::InvalidInput);
@@ -123,7 +134,9 @@ fn dispatch_validates_synchronously() {
 #[test]
 fn end_of_track_advances_and_stops_at_end() {
     let r = rig("eot");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
     let first = wait_loads(&r, 1).remove(0);
     r.audio.send(AudioEvent::EndOfTrack { key: first.key });
     let loads = wait_loads(&r, 2);
@@ -141,7 +154,9 @@ fn end_of_track_advances_and_stops_at_end() {
 fn repeat_one_and_all() {
     let r = rig("repeat");
     r.engine.dispatch(Command::SetRepeat { mode: RepeatMode::One }).unwrap();
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
     let l = wait_loads(&r, 1);
     r.audio.send(AudioEvent::EndOfTrack { key: l[0].key });
     let l = wait_loads(&r, 2);
@@ -181,7 +196,9 @@ fn shuffle_keeps_current_first() {
 #[test]
 fn expired_stream_is_re_resolved_at_position() {
     let r = rig("expired");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
     let l = wait_loads(&r, 1);
     wait_status(&r, PlaybackStatus::Playing);
     r.audio.send(AudioEvent::Error {
@@ -201,10 +218,13 @@ fn failing_tracks_are_skipped_then_playback_stops() {
     let r = rig("errors");
     r.resolver.fail("bad1");
     let events = r.engine.subscribe();
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["bad1", "good"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["bad1", "good"]), start_index: 0, origin_title: None })
+        .unwrap();
     let l = wait_loads(&r, 1);
     assert_eq!(vid(&l[0]), "good", "skipped after the failure");
-    let got_error = events.try_iter().any(|e| matches!(e, Event::Error { video_id: Some(ref v), .. } if v.as_str() == "bad1"));
+    let got_error =
+        events.try_iter().any(|e| matches!(e, Event::Error { video_id: Some(ref v), .. } if v.as_str() == "bad1"));
     assert!(got_error);
 
     // Three failures in a row stop playback.
@@ -212,7 +232,9 @@ fn failing_tracks_are_skipped_then_playback_stops() {
     for id in ["x1", "x2", "x3", "x4"] {
         r2.resolver.fail(id);
     }
-    r2.engine.dispatch(Command::PlayTracks { tracks: tracks(&["x1", "x2", "x3", "x4"]), start_index: 0, origin_title: None }).unwrap();
+    r2.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["x1", "x2", "x3", "x4"]), start_index: 0, origin_title: None })
+        .unwrap();
     wait_for("three attempts", || r2.resolver.total_calls() >= 3);
     wait_status(&r2, PlaybackStatus::Stopped);
     std::thread::sleep(Duration::from_millis(1800));
@@ -223,7 +245,9 @@ fn failing_tracks_are_skipped_then_playback_stops() {
 #[test]
 fn audio_errors_skip_to_next() {
     let r = rig("audio-error");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
     let l = wait_loads(&r, 1);
     r.audio.send(AudioEvent::Error { key: l[0].key, error: GengfiError::audio("decoder failure"), position_ms: 0 });
     let l = wait_loads(&r, 2);
@@ -235,7 +259,13 @@ fn autoplay_appends_radio_without_duplicates() {
     let cfg = EngineConfig { autoplay: true, ..test_config() };
     let r = rig_with("autoplay", cfg, None);
     // MockCatalog::radio returns aaaaaaaaaaa + bbbbbbbbbbb; "aaaaaaaaaaa" is already queued.
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["aaaaaaaaaaa", "ccccccccccc"]), start_index: 1, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks {
+            tracks: tracks(&["aaaaaaaaaaa", "ccccccccccc"]),
+            start_index: 1,
+            origin_title: None,
+        })
+        .unwrap();
     let l = wait_loads(&r, 1);
     r.audio.send(AudioEvent::EndOfTrack { key: l[0].key });
     let l = wait_loads(&r, 2);
@@ -263,7 +293,9 @@ fn volume_curve_and_mute() {
 #[test]
 fn previous_restarts_or_goes_back() {
     let r = rig("previous");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 1, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 1, origin_title: None })
+        .unwrap();
     let l = wait_loads(&r, 1);
     r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 10_000 });
     wait_for("position", || r.engine.snapshot().position_ms == 10_000);
@@ -298,7 +330,9 @@ fn pause_play_and_seek() {
 #[test]
 fn prefetch_preloads_next_and_reuses_key() {
     let r = rig("prefetch");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
     let l = wait_loads(&r, 1);
     wait_status(&r, PlaybackStatus::Playing);
     r.audio.set_position(180_000); // 20 s left of 200 s
@@ -315,9 +349,13 @@ fn prefetch_preloads_next_and_reuses_key() {
 #[test]
 fn queue_commands() {
     let r = rig("queue");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None })
+        .unwrap();
     wait_loads(&r, 1);
-    r.engine.dispatch(Command::Enqueue { tracks: tracks(&["n1"]), position: gengfi_model::EnqueuePosition::Next }).unwrap();
+    r.engine
+        .dispatch(Command::Enqueue { tracks: tracks(&["n1"]), position: gengfi_model::EnqueuePosition::Next })
+        .unwrap();
     wait_for("enqueued", || r.engine.queue().items.len() == 4);
     let q = r.engine.queue();
     assert_eq!(q.items[1].track.video_id.as_str(), "n1");
@@ -377,7 +415,9 @@ fn session_roundtrip() {
         let r = rig_with("session", cfg.clone(), Some(root.clone()));
         r.engine.dispatch(Command::SetVolume { volume: 33 }).unwrap();
         r.engine.dispatch(Command::SetRepeat { mode: RepeatMode::All }).unwrap();
-        r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 1, origin_title: None }).unwrap();
+        r.engine
+            .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 1, origin_title: None })
+            .unwrap();
         let l = wait_loads(&r, 1);
         r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 5_000 });
         wait_for("position", || r.engine.snapshot().position_ms == 5_000);
@@ -405,7 +445,9 @@ fn session_roundtrip() {
 #[test]
 fn paused_load_does_not_autoplay() {
     let r = rig("paused-load");
-    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
     wait_status(&r, PlaybackStatus::Playing);
     r.engine.dispatch(Command::Pause).unwrap();
     wait_status(&r, PlaybackStatus::Paused);

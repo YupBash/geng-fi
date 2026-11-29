@@ -68,7 +68,8 @@ impl PlayerClientSpec {
             client_name: "IOS_PRODUCER".into(),
             client_version: "0.147.945".into(),
             client_id: 92,
-            user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)".into(),
+            user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                .into(),
             device_make: Some("Apple".into()),
             device_model: Some("iPhone16,2".into()),
             os_name: Some("iPhone".into()),
@@ -166,9 +167,10 @@ impl StreamResolver for NativeResolver {
     }
 
     fn resolve(&self, id: &VideoId, prefs: &StreamPreferences) -> Result<StreamInfo> {
-        let visitor = self.client.visitor_data().ok_or_else(|| {
-            GengfiError::unavailable("no YouTube visitor data (session bootstrap failed)")
-        })?;
+        let visitor = self
+            .client
+            .visitor_data()
+            .ok_or_else(|| GengfiError::unavailable("no YouTube visitor data (session bootstrap failed)"))?;
         match self.attempt(id, prefs, &visitor) {
             Ok(s) => Ok(s),
             Err(PlayerFailure::BotCheck(reason)) => {
@@ -176,9 +178,10 @@ impl StreamResolver for NativeResolver {
                 if !self.client.refresh_session() {
                     return Err(PlayerFailure::BotCheck(reason).into_error());
                 }
-                let visitor = self.client.visitor_data().ok_or_else(|| {
-                    GengfiError::unavailable("no YouTube visitor data after refresh")
-                })?;
+                let visitor = self
+                    .client
+                    .visitor_data()
+                    .ok_or_else(|| GengfiError::unavailable("no YouTube visitor data after refresh"))?;
                 self.attempt(id, prefs, &visitor).map_err(PlayerFailure::into_error)
             }
             Err(e) => Err(e.into_error()),

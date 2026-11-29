@@ -96,7 +96,12 @@ mod tests {
     #[test]
     fn buttons_are_hit_and_disjoint() {
         let l = Layout::compute(360, 100, 1.0);
-        for (r, b) in [(l.prev, OverlayButton::Previous), (l.play, OverlayButton::PlayPause), (l.next, OverlayButton::Next), (l.like, OverlayButton::Like)] {
+        for (r, b) in [
+            (l.prev, OverlayButton::Previous),
+            (l.play, OverlayButton::PlayPause),
+            (l.next, OverlayButton::Next),
+            (l.like, OverlayButton::Like),
+        ] {
             let (cx, cy) = r.center();
             assert_eq!(l.hit(cx, cy), Some(b));
         }

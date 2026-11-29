@@ -112,7 +112,13 @@ pub(crate) fn playlist_tracks(catalog: &dyn Catalog, id: &PlaylistId, max_len: u
 fn track_or_stub(catalog: &dyn Catalog, id: &VideoId) -> Track {
     catalog.track(id).unwrap_or_else(|e| {
         tracing::warn!("track metadata for {id} unavailable: {e}");
-        Track { video_id: id.clone(), title: id.0.clone(), kind: TrackKind::Unknown, available: true, ..Default::default() }
+        Track {
+            video_id: id.clone(),
+            title: id.0.clone(),
+            kind: TrackKind::Unknown,
+            available: true,
+            ..Default::default()
+        }
     })
 }
 
@@ -159,16 +165,16 @@ mod tests {
 
     #[test]
     fn filter_remaps_start_index() {
-        let mut tracks: Vec<Track> = (0..5)
-            .map(|i| Track { available: true, ..sample_track(&format!("v{i}"), "t", "a") })
-            .collect();
+        let mut tracks: Vec<Track> =
+            (0..5).map(|i| Track { available: true, ..sample_track(&format!("v{i}"), "t", "a") }).collect();
         tracks[1].available = false;
         tracks[2].available = false;
         let loaded = LoadedTracks { tracks, origin: QueueOrigin::default(), start_index: 1, shuffle: false };
         let out = filter_playable(loaded, 100);
         assert_eq!(out.tracks.len(), 3);
         assert_eq!(out.tracks[out.start_index].video_id.as_str(), "v3");
-        let loaded = LoadedTracks { tracks: out.tracks, origin: QueueOrigin::default(), start_index: 99, shuffle: false };
+        let loaded =
+            LoadedTracks { tracks: out.tracks, origin: QueueOrigin::default(), start_index: 99, shuffle: false };
         assert_eq!(filter_playable(loaded, 2).start_index, 1);
     }
 

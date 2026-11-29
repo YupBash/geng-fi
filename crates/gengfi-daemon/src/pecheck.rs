@@ -5,7 +5,8 @@
 /// Names of "orphan" imports in a PE32+ image (empty when the table is sound).
 pub fn orphan_imports(image: &[u8]) -> Result<Vec<String>, String> {
     let u16_at = |o: usize| image.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or("truncated");
-    let u32_at = |o: usize| image.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or("truncated");
+    let u32_at =
+        |o: usize| image.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or("truncated");
     let u64_at = |o: usize| {
         image.get(o..o + 8).and_then(|b| <[u8; 8]>::try_from(b).ok()).map(u64::from_le_bytes).ok_or("truncated")
     };

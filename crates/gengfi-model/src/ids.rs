@@ -73,11 +73,7 @@ impl PlaylistId {
 
     /// Browse id for this playlist (`VL` + id), as used by the `browse` endpoint.
     pub fn browse_id(&self) -> String {
-        if self.0.starts_with("VL") {
-            self.0.clone()
-        } else {
-            format!("VL{}", self.0)
-        }
+        if self.0.starts_with("VL") { self.0.clone() } else { format!("VL{}", self.0) }
     }
 
     /// Accepts either a raw playlist id or a `VL`-prefixed browse id.
@@ -93,11 +89,7 @@ impl PlaylistId {
 impl VideoId {
     /// Cheap structural validation (11 chars of `[A-Za-z0-9_-]`).
     pub fn looks_valid(&self) -> bool {
-        self.0.len() == 11
-            && self
-                .0
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        self.0.len() == 11 && self.0.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     }
 
     /// Extracts a video id from a bare id or a YouTube / YouTube Music URL
@@ -115,10 +107,8 @@ impl VideoId {
         } else {
             s
         };
-        let id: String = candidate
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
+        let id: String =
+            candidate.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
         let id = VideoId(id);
         id.looks_valid().then_some(id)
     }

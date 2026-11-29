@@ -63,8 +63,11 @@ impl Control {
     ) -> Result<Self> {
         let output = create_output(&config, render.clone());
         let format = output.format();
-        let producer =
-            render.install_ring(format.sample_rate, render_channels(usize::from(format.channels)), config.buffer_ms_clamped());
+        let producer = render.install_ring(
+            format.sample_rate,
+            render_channels(usize::from(format.channels)),
+            config.buffer_ms_clamped(),
+        );
         {
             let mut diag = shared.diag.lock();
             diag.device = output.device_name();

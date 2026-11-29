@@ -40,7 +40,9 @@ mod imp {
     use windows_sys::Win32::Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
     };
-    use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext};
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -87,7 +89,10 @@ mod imp {
         /// called from that thread for button clicks, drags and state changes.
         ///
         /// Opens a real window: never call this from tests.
-        pub fn start(config: OverlayConfig, on_event: impl Fn(OverlayEvent) + Send + 'static) -> Result<OverlayService> {
+        pub fn start(
+            config: OverlayConfig,
+            on_event: impl Fn(OverlayEvent) + Send + 'static,
+        ) -> Result<OverlayService> {
             let (tx, rx) = crossbeam_channel::bounded::<Msg>(QUEUE);
             let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<isize>>(1);
             let shared = Arc::new(Shared::default());
@@ -225,7 +230,12 @@ mod imp {
     }
 
     fn monitors() -> Vec<Monitor> {
-        unsafe extern "system" fn collect(hmon: HMONITOR, _dc: HDC, _r: *mut RECT, data: LPARAM) -> windows_sys::core::BOOL {
+        unsafe extern "system" fn collect(
+            hmon: HMONITOR,
+            _dc: HDC,
+            _r: *mut RECT,
+            data: LPARAM,
+        ) -> windows_sys::core::BOOL {
             // SAFETY: `data` is the &mut Vec passed below, alive for the whole enumeration.
             unsafe {
                 let out = &mut *(data as *mut Vec<(bool, Monitor)>);
@@ -233,7 +243,8 @@ mod imp {
                 mi.cbSize = size_of::<MONITORINFO>() as u32;
                 if GetMonitorInfoW(hmon, &mut mi) != 0 {
                     let (mut dx, mut dy) = (96u32, 96u32);
-                    let dpi = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) >= 0 { dx.max(48) } else { 96 };
+                    let dpi =
+                        if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) >= 0 { dx.max(48) } else { 96 };
                     out.push((
                         mi.dwFlags & MONITORINFOF_PRIMARY != 0,
                         Monitor { area: mi.rcWork, full: mi.rcMonitor, dpi_scale: dpi as f32 / 96.0 },
@@ -273,7 +284,10 @@ mod imp {
             OverlayPosition::Custom { x, y } => {
                 let px = area.left + (x as f32 * mon.dpi_scale).round() as i32;
                 let py = area.top + (y as f32 * mon.dpi_scale).round() as i32;
-                (px.clamp(area.left, (area.right - wi).max(area.left)), py.clamp(area.top, (area.bottom - hi).max(area.top)))
+                (
+                    px.clamp(area.left, (area.right - wi).max(area.left)),
+                    py.clamp(area.top, (area.bottom - hi).max(area.top)),
+                )
             }
         };
         st.monitor = idx;
@@ -342,7 +356,15 @@ mod imp {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             let ex = if on { ex & !WS_EX_TRANSPARENT } else { ex | WS_EX_TRANSPARENT };
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
-            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
         }
         apply_visibility(hwnd, st);
         st.emit_state();
@@ -424,7 +446,10 @@ mod imp {
         st.pos = (r.left, r.top);
         let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         let mons = monitors();
-        let Some((idx, mon)) = mons.iter().enumerate().find(|(_, m)| cx >= m.full.left && cx < m.full.right && cy >= m.full.top && cy < m.full.bottom)
+        let Some((idx, mon)) = mons
+            .iter()
+            .enumerate()
+            .find(|(_, m)| cx >= m.full.left && cx < m.full.right && cy >= m.full.top && cy < m.full.bottom)
         else {
             return;
         };
@@ -575,7 +600,12 @@ mod imp {
                     let (x, y) = lparam_point(lparam);
                     let hovered = Layout::compute(st.size.0, st.size.1, st.scale).hit(x as f32, y as f32);
                     if !st.tracking_mouse {
-                        let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
                         st.tracking_mouse = TrackMouseEvent(&mut tme) != 0;
                     }
                     if hovered != st.hovered {
@@ -628,8 +658,8 @@ mod imp {
 mod imp {
     use super::{EventCallback, Msg};
     use crate::overlay::{OverlayConfig, OverlayEvent, OverlayModel};
-    use gengfi_model::Result;
     use crate::sync::Mutex;
+    use gengfi_model::Result;
 
     /// Portable stub: tracks state, shows nothing.
     pub struct OverlayService {
@@ -638,7 +668,10 @@ mod imp {
     }
 
     impl OverlayService {
-        pub fn start(_config: OverlayConfig, on_event: impl Fn(OverlayEvent) + Send + 'static) -> Result<OverlayService> {
+        pub fn start(
+            _config: OverlayConfig,
+            on_event: impl Fn(OverlayEvent) + Send + 'static,
+        ) -> Result<OverlayService> {
             Ok(OverlayService { state: Mutex::new((false, false)), on_event: Box::new(on_event) })
         }
         fn apply(&self, msg: Msg) {

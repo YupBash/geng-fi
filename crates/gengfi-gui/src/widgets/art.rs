@@ -32,7 +32,15 @@ pub fn paint(ui: &Ui, art: &mut ArtworkCache, rect: Rect, thumbnails: &[Thumbnai
 }
 
 /// Allocates and paints an artwork square of `side` points.
-pub fn square(ui: &mut Ui, art: &mut ArtworkCache, thumbnails: &[Thumbnail], side: f32, radius: u8, seed: &str, sense: Sense) -> Response {
+pub fn square(
+    ui: &mut Ui,
+    art: &mut ArtworkCache,
+    thumbnails: &[Thumbnail],
+    side: f32,
+    radius: u8,
+    seed: &str,
+    sense: Sense,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
     paint(ui, art, rect, thumbnails, radius, seed);
     response

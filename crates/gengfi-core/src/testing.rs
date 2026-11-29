@@ -84,7 +84,13 @@ impl AudioBackend for MockAudio {
         self.record(AudioCall::Load(request));
         {
             let mut s = self.state.lock();
-            s.status = AudioStatus { key: Some(key), state: AudioState::Loading, position_ms: start, duration_ms: duration, ..Default::default() };
+            s.status = AudioStatus {
+                key: Some(key),
+                state: AudioState::Loading,
+                position_ms: start,
+                duration_ms: duration,
+                ..Default::default()
+            };
         }
         if self.auto_events {
             let _ = self.tx.send(AudioEvent::Loaded { key, duration_ms: duration });

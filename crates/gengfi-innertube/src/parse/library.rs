@@ -14,10 +14,7 @@ use serde_json::Value;
 /// (grids / list shelves, possibly wrapped in `itemSectionRenderer`) and the
 /// `gridContinuation` / `musicShelfContinuation` / appended-items continuation pages.
 fn library_items(v: &Value, ctx: ItemCtx) -> Result<(Vec<Parsed>, Option<String>)> {
-    for (key, items_key) in [
-        ("gridContinuation", "items"),
-        ("musicShelfContinuation", "contents"),
-    ] {
+    for (key, items_key) in [("gridContinuation", "items"), ("musicShelfContinuation", "contents")] {
         if let Some(c) = get(v, &["continuationContents", key]) {
             let items = arr(c, &[items_key]);
             return Ok((parse_items(items, ctx), shelf_continuation(c, items)));
@@ -34,11 +31,7 @@ fn library_items(v: &Value, ctx: ItemCtx) -> Result<(Vec<Parsed>, Option<String>
     let mut continuation = None;
     for sec in sections(v) {
         let nested = arr(sec, &["itemSectionRenderer", "contents"]);
-        let candidates: Vec<&Value> = if nested.is_empty() {
-            vec![sec]
-        } else {
-            nested.iter().collect()
-        };
+        let candidates: Vec<&Value> = if nested.is_empty() { vec![sec] } else { nested.iter().collect() };
         for c in candidates {
             if let Some(d) = shelf_data(c) {
                 if continuation.is_none() {
@@ -64,10 +57,7 @@ pub fn library_playlists(v: &Value) -> Result<Page<PlaylistSummary>> {
             _ => None,
         })
         .collect();
-    Ok(Page {
-        items,
-        continuation,
-    })
+    Ok(Page { items, continuation })
 }
 
 /// Library albums grid.
@@ -80,10 +70,7 @@ pub fn library_albums(v: &Value) -> Result<Page<AlbumSummary>> {
             _ => None,
         })
         .collect();
-    Ok(Page {
-        items,
-        continuation,
-    })
+    Ok(Page { items, continuation })
 }
 
 /// Library artists list (`MPLAUC…` browse ids are normalized to `UC…`).
@@ -96,10 +83,7 @@ pub fn library_artists(v: &Value) -> Result<Page<ArtistSummary>> {
             _ => None,
         })
         .collect();
-    Ok(Page {
-        items,
-        continuation,
-    })
+    Ok(Page { items, continuation })
 }
 
 /// History: one `musicShelfRenderer` per period ("Today", "Yesterday", ...).
@@ -121,30 +105,19 @@ pub fn history(v: &Value) -> Result<Vec<HistorySection>> {
 /// Channel id of the "Your channel" entry of the account menu, if any.
 fn menu_channel_id(menu: &Value) -> Option<String> {
     arr(menu, &["sections"]).iter().find_map(|s| {
-        arr(s, &["multiPageMenuSectionRenderer", "items"])
-            .iter()
-            .find_map(|i| {
-                str_at(
-                    i,
-                    &[
-                        "compactLinkRenderer",
-                        "navigationEndpoint",
-                        "browseEndpoint",
-                        "browseId",
-                    ],
-                )
+        arr(s, &["multiPageMenuSectionRenderer", "items"]).iter().find_map(|i| {
+            str_at(i, &["compactLinkRenderer", "navigationEndpoint", "browseEndpoint", "browseId"])
                 .filter(|id| id.starts_with("UC"))
                 .map(str::to_owned)
-            })
+        })
     })
 }
 
 /// `account/account_menu` → account (None when signed out). The email address is
 /// never read.
 pub fn account(v: &Value) -> Result<Option<AccountInfo>> {
-    let Some(menu) = arr(v, &["actions"])
-        .iter()
-        .find_map(|a| get(a, &["openPopupAction", "popup", "multiPageMenuRenderer"]))
+    let Some(menu) =
+        arr(v, &["actions"]).iter().find_map(|a| get(a, &["openPopupAction", "popup", "multiPageMenuRenderer"]))
     else {
         return Ok(None);
     };
@@ -188,11 +161,7 @@ mod tests {
         }}}}]});
         let a = account(&v).unwrap().unwrap();
         assert_eq!(
-            (
-                a.name.as_str(),
-                a.handle.as_deref(),
-                a.channel_id.as_deref()
-            ),
+            (a.name.as_str(), a.handle.as_deref(), a.channel_id.as_deref()),
             ("Jane", Some("@jane"), Some("UCjane"))
         );
         assert_eq!(a.photo.len(), 1);
@@ -201,12 +170,7 @@ mod tests {
 
     #[test]
     fn created() {
-        assert_eq!(
-            created_playlist(&json!({"playlistId": "PLnew"}))
-                .unwrap()
-                .as_str(),
-            "PLnew"
-        );
+        assert_eq!(created_playlist(&json!({"playlistId": "PLnew"})).unwrap().as_str(), "PLnew");
         assert!(created_playlist(&json!({})).is_err());
     }
 }

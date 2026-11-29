@@ -26,7 +26,9 @@ pub enum OverlayAction {
     Hide,
     Toggle,
     /// Interactive = accepts mouse input (buttons, dragging). Otherwise click-through.
-    SetInteractive { interactive: bool },
+    SetInteractive {
+        interactive: bool,
+    },
     ToggleInteractive,
 }
 
@@ -41,20 +43,36 @@ pub enum Command {
     Next,
     /// Restarts the current track if more than a few seconds in, else goes back.
     Previous,
-    Seek { position_ms: u64 },
-    SeekBy { delta_ms: i64 },
+    Seek {
+        position_ms: u64,
+    },
+    SeekBy {
+        delta_ms: i64,
+    },
 
     // ---- volume & modes --------------------------------------------------
     /// 0..=100 perceptual volume.
-    SetVolume { volume: u8 },
-    ChangeVolume { delta: i8 },
-    SetMuted { muted: bool },
+    SetVolume {
+        volume: u8,
+    },
+    ChangeVolume {
+        delta: i8,
+    },
+    SetMuted {
+        muted: bool,
+    },
     ToggleMute,
-    SetShuffle { enabled: bool },
+    SetShuffle {
+        enabled: bool,
+    },
     ToggleShuffle,
-    SetRepeat { mode: RepeatMode },
+    SetRepeat {
+        mode: RepeatMode,
+    },
     CycleRepeat,
-    SetAutoplay { enabled: bool },
+    SetAutoplay {
+        enabled: bool,
+    },
 
     // ---- starting playback ----------------------------------------------
     /// Replace the queue with `tracks` and start at `start_index`.
@@ -88,9 +106,13 @@ pub enum Command {
         shuffle: bool,
     },
     /// Play a single video id (metadata fetched by the daemon).
-    PlayVideo { video_id: VideoId },
+    PlayVideo {
+        video_id: VideoId,
+    },
     /// Start a radio (endless recommendations) seeded by a track.
-    StartRadio { video_id: VideoId },
+    StartRadio {
+        video_id: VideoId,
+    },
 
     // ---- queue -----------------------------------------------------------
     Enqueue {
@@ -98,15 +120,22 @@ pub enum Command {
         #[serde(default)]
         position: EnqueuePosition,
     },
-    RemoveFromQueue { item_id: u64 },
-    MoveInQueue { item_id: u64, to_index: usize },
+    RemoveFromQueue {
+        item_id: u64,
+    },
+    MoveInQueue {
+        item_id: u64,
+        to_index: usize,
+    },
     /// Clear the queue (optionally keeping the current track playing).
     ClearQueue {
         #[serde(default)]
         keep_current: bool,
     },
     /// Jump to a queue entry.
-    PlayQueueItem { item_id: u64 },
+    PlayQueueItem {
+        item_id: u64,
+    },
 
     // ---- library ---------------------------------------------------------
     /// Rate a track (`None` = the current track).

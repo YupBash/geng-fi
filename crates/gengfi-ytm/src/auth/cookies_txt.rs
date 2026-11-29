@@ -51,15 +51,9 @@ pub fn parse_cookies_txt(input: &str, now_secs: u64) -> Result<String> {
         }
     }
     if cookies.is_empty() {
-        return Err(GengfiError::invalid(
-            "no valid youtube.com cookies found in the cookies.txt export",
-        ));
+        return Err(GengfiError::invalid("no valid youtube.com cookies found in the cookies.txt export"));
     }
-    Ok(cookies
-        .iter()
-        .map(|(n, v)| format!("{n}={v}"))
-        .collect::<Vec<_>>()
-        .join("; "))
+    Ok(cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "))
 }
 
 /// Serializes a `Cookie` header into a Netscape cookies.txt file for `.youtube.com`

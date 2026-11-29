@@ -4,7 +4,9 @@
 //! a hairline. Only primary buttons are filled (with the accent).
 
 use crate::theme::{self, Icon, palette};
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Pos2, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, Pos2, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
 
 /// Round, frameless icon button.
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, tooltip: &str) -> Response {
@@ -81,7 +83,11 @@ pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
             ui.painter().add(Shape::convex_polygon(quad.to_vec(), palette::on_accent(), Stroke::NONE));
         }
     }
-    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if playing { "Pause (Space)" } else { "Play (Space)" })
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if playing {
+        "Pause (Space)"
+    } else {
+        "Play (Space)"
+    })
 }
 
 /// Pill-shaped button with an optional leading icon. `primary` uses the accent fill.
@@ -94,7 +100,14 @@ pub fn big_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
     pill_button_sized(ui, icon, label, true, 16.0, 46.0)
 }
 
-fn pill_button_sized(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool, font_size: f32, height: f32) -> Response {
+fn pill_button_sized(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    primary: bool,
+    font_size: f32,
+    height: f32,
+) -> Response {
     let font = theme::strong(font_size);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
     let icon_w = if icon.is_some() { font_size * 1.5 } else { 0.0 };
@@ -109,13 +122,27 @@ fn pill_button_sized(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool
             (true, false) => (p.accent, p.on_accent, Stroke::NONE),
             (true, true) => (p.accent_hover, p.on_accent, Stroke::NONE),
             (false, false) => (Color32::TRANSPARENT, p.text, Stroke::new(1.0, p.hairline_strong)),
-            (false, true) => (if p.is_true_black() { Color32::TRANSPARENT } else { p.hover }, p.text, Stroke::new(1.0, p.text_dim)),
+            (false, true) => {
+                (if p.is_true_black() { Color32::TRANSPARENT } else { p.hover }, p.text, Stroke::new(1.0, p.text_dim))
+            }
         };
-        let (fill, fg) = if enabled { (fill, fg) } else if primary { (p.hairline_strong, p.text_faint) } else { (fill, p.text_faint) };
+        let (fill, fg) = if enabled {
+            (fill, fg)
+        } else if primary {
+            (p.hairline_strong, p.text_faint)
+        } else {
+            (fill, p.text_faint)
+        };
         ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
         let mut x = rect.left() + pad;
         if let Some(icon) = icon {
-            ui.painter().text(pos2(x + font_size * 0.5, rect.center().y), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(font_size), fg);
+            ui.painter().text(
+                pos2(x + font_size * 0.5, rect.center().y),
+                Align2::CENTER_CENTER,
+                icon.glyph(),
+                theme::icon_font(font_size),
+                fg,
+            );
             x += icon_w;
         }
         ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
@@ -125,7 +152,11 @@ fn pill_button_sized(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool
 
 /// Pill-shaped filter chip ("Songs", "Albums", ...). Selected = inverted.
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(theme::size::SECONDARY + 0.5), Color32::PLACEHOLDER);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::regular(theme::size::SECONDARY + 0.5),
+        Color32::PLACEHOLDER,
+    );
     let size = vec2(galley.size().x + 28.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
@@ -151,7 +182,11 @@ pub fn switch(ui: &mut Ui, on: bool) -> Response {
     if ui.is_rect_visible(rect) {
         let p = palette::current();
         let track = crate::color::lerp(Color32::TRANSPARENT, p.accent, t);
-        let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, if response.hovered() { p.text_dim } else { p.hairline_strong }) };
+        let stroke = if on {
+            Stroke::NONE
+        } else {
+            Stroke::new(1.0, if response.hovered() { p.text_dim } else { p.hairline_strong })
+        };
         ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), track, stroke, StrokeKind::Inside);
         let r = rect.height() / 2.0 - 4.0;
         let x = egui::lerp(rect.left() + 4.0 + r..=rect.right() - 4.0 - r, t);

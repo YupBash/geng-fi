@@ -53,7 +53,11 @@ pub fn thin_slider(ui: &mut Ui, id_salt: &str, value: f32, width: f32) -> (Optio
         let y = rect.center().y;
         let x = rect.left() + rect.width() * shown;
         let painter = ui.painter();
-        painter.hline(rect.left()..=rect.right(), y, Stroke::new(if active { 2.0 } else { 1.0 }, palette::hairline_strong()));
+        painter.hline(
+            rect.left()..=rect.right(),
+            y,
+            Stroke::new(if active { 2.0 } else { 1.0 }, palette::hairline_strong()),
+        );
         let fill = if active { palette::accent() } else { palette::text_dim() };
         painter.hline(rect.left()..=x, y, Stroke::new(2.0, fill));
         if active {

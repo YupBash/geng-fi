@@ -64,7 +64,8 @@ pub enum AccentMode {
 
 impl AccentMode {
     /// The fixed swatches, in display order.
-    pub const SWATCHES: [AccentMode; 5] = [AccentMode::Ghost, AccentMode::Brass, AccentMode::Ice, AccentMode::Rose, AccentMode::Mint];
+    pub const SWATCHES: [AccentMode; 5] =
+        [AccentMode::Ghost, AccentMode::Brass, AccentMode::Ice, AccentMode::Rose, AccentMode::Mint];
 
     pub fn label(self) -> &'static str {
         match self {

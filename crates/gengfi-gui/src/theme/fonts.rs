@@ -79,7 +79,8 @@ pub fn definitions() -> (FontDefinitions, FontReport) {
     let mut display: Vec<String> = Vec::new();
     if is_font(BRICOLAGE) {
         let blob: Blob = Arc::new(BRICOLAGE);
-        defs.font_data.insert("bricolage".into(), instance(&blob, &[(b"wght", 640.0), (b"opsz", 28.0), (b"wdth", 100.0)]));
+        defs.font_data
+            .insert("bricolage".into(), instance(&blob, &[(b"wght", 640.0), (b"opsz", 28.0), (b"wdth", 100.0)]));
         display.push("bricolage".into());
         report.display_font = Some("Bricolage Grotesque".into());
     }
@@ -136,8 +137,15 @@ pub fn fallback_font_file(c: char) -> Option<&'static str> {
     Some(match u32::from(c) {
         0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF => "malgun.ttf",
         0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => "YuGothM.ttc",
-        0x2E80..=0x2FDF | 0x3000..=0x303F | 0x3100..=0x312F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE4F | 0xFF00..=0xFF65 | 0x20000..=0x2FA1F => "msyh.ttc",
+        0x2E80..=0x2FDF
+        | 0x3000..=0x303F
+        | 0x3100..=0x312F
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF65
+        | 0x20000..=0x2FA1F => "msyh.ttc",
         0x0900..=0x0DFF => "Nirmala.ttc",
         0x0E00..=0x0EFF => "LeelawUI.ttf",
         0x0590..=0x06FF | 0x0750..=0x077F | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF => "segoeui.ttf",
@@ -161,14 +169,15 @@ impl egui::FontProvider for SystemFallback {
             .loaded
             .lock()
             .entry(file)
-            .or_insert_with(|| {
-                read_font(file).filter(|b| b.len() <= 32 * 1024 * 1024).map(|b| -> Blob { Arc::new(b) })
-            })
+            .or_insert_with(|| read_font(file).filter(|b| b.len() <= 32 * 1024 * 1024).map(|b| -> Blob { Arc::new(b) }))
             .clone()?;
         Some(egui::FontInsert {
             name: format!("system:{file}"),
             data: FontData::from_blob(blob, 0),
-            families: vec![egui::InsertFontFamily { family: request.family.clone(), priority: egui::FontPriority::Lowest }],
+            families: vec![egui::InsertFontFamily {
+                family: request.family.clone(),
+                priority: egui::FontPriority::Lowest,
+            }],
         })
     }
 }

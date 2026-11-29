@@ -57,13 +57,23 @@ impl NowPlayingPage {
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let Some(track) = cx.player.current_track().cloned() else {
-            if common::empty_state_action(ui, Icon::Music, "Nothing is playing", "Pick something from Home or Search.", "Search for music") {
+            if common::empty_state_action(
+                ui,
+                Icon::Music,
+                "Nothing is playing",
+                "Pick something from Home or Search.",
+                "Search for music",
+            ) {
                 cx.navigate(crate::nav::Route::Search);
             }
             return;
         };
         let wide = ui.available_width() > 860.0;
-        let art_side = if wide { (ui.available_width() * 0.4).clamp(260.0, 420.0) } else { ui.available_width().clamp(200.0, 420.0) };
+        let art_side = if wide {
+            (ui.available_width() * 0.4).clamp(260.0, 420.0)
+        } else {
+            ui.available_width().clamp(200.0, 420.0)
+        };
         let layout = if wide { Layout::left_to_right(Align::Min) } else { Layout::top_down(Align::Min) };
         ui.add_space(12.0);
         ui.with_layout(layout, |ui| {
@@ -71,22 +81,37 @@ impl NowPlayingPage {
                 ui.set_width(art_side);
                 art::square(ui, cx.art, &track.thumbnails, art_side, theme::RADIUS_ART, &track.title, Sense::hover());
                 ui.add_space(20.0);
-                ui.add(egui::Label::new(RichText::new(&track.title).font(theme::display(theme::size::PAGE_TITLE))).wrap());
+                ui.add(
+                    egui::Label::new(RichText::new(&track.title).font(theme::display(theme::size::PAGE_TITLE))).wrap(),
+                );
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for (i, a) in track.artists.iter().enumerate() {
                         if i > 0 {
-                            ui.label(RichText::new(", ").font(theme::regular(theme::size::BODY)).color(palette::text_dim()));
+                            ui.label(
+                                RichText::new(", ").font(theme::regular(theme::size::BODY)).color(palette::text_dim()),
+                            );
                         }
                         match &a.id {
                             Some(id) => {
-                                if buttons::text_link(ui, &a.name, theme::regular(theme::size::BODY), palette::text_dim()).clicked() {
+                                if buttons::text_link(
+                                    ui,
+                                    &a.name,
+                                    theme::regular(theme::size::BODY),
+                                    palette::text_dim(),
+                                )
+                                .clicked()
+                                {
                                     cx.navigate(Route::Artist(id.clone()));
                                 }
                             }
                             None => {
-                                ui.label(RichText::new(&a.name).font(theme::regular(theme::size::BODY)).color(palette::text_dim()));
+                                ui.label(
+                                    RichText::new(&a.name)
+                                        .font(theme::regular(theme::size::BODY))
+                                        .color(palette::text_dim()),
+                                );
                             }
                         }
                     }
@@ -94,7 +119,14 @@ impl NowPlayingPage {
                 if let Some(album) = &track.album {
                     match &album.id {
                         Some(id) => {
-                            if buttons::text_link(ui, &album.name, theme::regular(theme::size::SECONDARY), palette::text_faint()).clicked() {
+                            if buttons::text_link(
+                                ui,
+                                &album.name,
+                                theme::regular(theme::size::SECONDARY),
+                                palette::text_faint(),
+                            )
+                            .clicked()
+                            {
                                 cx.navigate(Route::Album(id.clone()));
                             }
                         }
@@ -162,7 +194,10 @@ impl NowPlayingPage {
             }
             Loadable::Ready(Some(lyrics)) => {
                 ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-                let rich = RichText::new(&lyrics.text).font(theme::regular(LYRICS_SIZE)).color(palette::text()).line_height(Some(LYRICS_LINE));
+                let rich = RichText::new(&lyrics.text)
+                    .font(theme::regular(LYRICS_SIZE))
+                    .color(palette::text())
+                    .line_height(Some(LYRICS_LINE));
                 ui.add(egui::Label::new(rich).wrap());
                 source(ui, lyrics);
             }

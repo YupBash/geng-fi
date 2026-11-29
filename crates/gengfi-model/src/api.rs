@@ -150,7 +150,9 @@ pub const OPEN_URL_ALLOWED_ORIGINS: &[&str] = &["https://music.youtube.com", "ht
 /// `true` for an `https://music.youtube.com` / `https://accounts.google.com` URL
 /// without whitespace, quotes or control characters.
 pub fn is_allowed_open_url(url: &str) -> bool {
-    if url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>' | '^' | '`')) {
+    if url.len() > 2048
+        || url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>' | '^' | '`'))
+    {
         return false;
     }
     OPEN_URL_ALLOWED_ORIGINS.iter().any(|origin| match url.strip_prefix(origin) {
@@ -262,6 +264,9 @@ mod tests {
     #[test]
     fn query_parsing() {
         let q = parse_query("?q=daft%20punk&filter=songs&flag");
-        assert_eq!(q, vec![("q".into(), "daft punk".into()), ("filter".into(), "songs".into()), ("flag".into(), String::new())]);
+        assert_eq!(
+            q,
+            vec![("q".into(), "daft punk".into()), ("filter".into(), "songs".into()), ("flag".into(), String::new())]
+        );
     }
 }

@@ -40,23 +40,11 @@ fn search(name: &str, filter: SearchFilter) -> SearchResults {
 }
 
 fn tracks_of(items: &[MediaItem]) -> Vec<&Track> {
-    items
-        .iter()
-        .filter_map(|i| {
-            if let MediaItem::Track(t) = i {
-                Some(t)
-            } else {
-                None
-            }
-        })
-        .collect()
+    items.iter().filter_map(|i| if let MediaItem::Track(t) = i { Some(t) } else { None }).collect()
 }
 
 fn section(r: &SearchResults, kind: SearchFilter) -> &SearchSection {
-    r.sections
-        .iter()
-        .find(|s| s.kind == Some(kind))
-        .unwrap_or_else(|| panic!("no {kind:?} section"))
+    r.sections.iter().find(|s| s.kind == Some(kind)).unwrap_or_else(|| panic!("no {kind:?} section"))
 }
 
 fn assert_track_ok(t: &Track) {
@@ -76,12 +64,7 @@ fn assert_track_ok(t: &Track) {
 }
 
 fn single_section(r: &SearchResults, kind: SearchFilter) -> &SearchSection {
-    assert_eq!(
-        r.sections.len(),
-        1,
-        "{:?}",
-        r.sections.iter().map(|s| &s.title).collect::<Vec<_>>()
-    );
+    assert_eq!(r.sections.len(), 1, "{:?}", r.sections.iter().map(|s| &s.title).collect::<Vec<_>>());
     let s = &r.sections[0];
     assert_eq!(s.kind, Some(kind));
     s
@@ -96,9 +79,7 @@ fn search_all_has_top_result_and_typed_sections() {
     let r = search("search_all", SearchFilter::All);
     assert_eq!(r.query, "daft punk");
     assert!(r.continuation.is_none());
-    let Some(MediaItem::Artist(top)) = &r.top_result else {
-        panic!("top result should be the artist")
-    };
+    let Some(MediaItem::Artist(top)) = &r.top_result else { panic!("top result should be the artist") };
     assert_eq!(top.name, "Daft Punk");
     assert!(top.id.as_str().starts_with("UC"));
     assert!(!top.thumbnails.is_empty());
@@ -122,15 +103,8 @@ fn search_all_has_top_result_and_typed_sections() {
     for t in &songs {
         assert_track_ok(t);
         assert_eq!(t.kind, TrackKind::Song);
-        assert!(
-            t.artists.iter().any(|a| a.id.is_some()),
-            "{} has no linked artist",
-            t.title
-        );
-        assert!(
-            t.artists.iter().all(|a| a.name != "Song"),
-            "type label leaked into artists"
-        );
+        assert!(t.artists.iter().any(|a| a.id.is_some()), "{} has no linked artist", t.title);
+        assert!(t.artists.iter().all(|a| a.name != "Song"), "type label leaked into artists");
     }
     for t in tracks_of(&section(&r, SearchFilter::Videos).items) {
         assert_track_ok(t);
@@ -140,31 +114,19 @@ fn search_all_has_top_result_and_typed_sections() {
         assert_eq!(t.kind, TrackKind::Episode);
     }
     for item in &section(&r, SearchFilter::Albums).items {
-        let MediaItem::Album(a) = item else {
-            panic!("album section holds {item:?}")
-        };
+        let MediaItem::Album(a) = item else { panic!("album section holds {item:?}") };
         assert!(a.id.as_str().starts_with("MPREb_"));
         assert!(a.year.as_deref().is_some_and(|y| y.len() == 4));
-        assert!(
-            a.playlist_id
-                .as_ref()
-                .is_some_and(|p| p.as_str().starts_with("OLAK5uy_"))
-        );
+        assert!(a.playlist_id.as_ref().is_some_and(|p| p.as_str().starts_with("OLAK5uy_")));
         assert_eq!(a.artists[0].name, "Daft Punk");
     }
     for item in &section(&r, SearchFilter::FeaturedPlaylists).items {
-        let MediaItem::Playlist(p) = item else {
-            panic!()
-        };
+        let MediaItem::Playlist(p) = item else { panic!() };
         assert!(p.id.as_str().starts_with("RDCLAK5uy_"));
         assert_eq!(p.author.as_deref(), Some("YouTube Music"));
     }
     // The top-result card lists the artist's songs (with durations and the artist filled in).
-    let card = r
-        .sections
-        .iter()
-        .find(|s| s.kind.is_none())
-        .expect("card section");
+    let card = r.sections.iter().find(|s| s.kind.is_none()).expect("card section");
     for t in tracks_of(&card.items) {
         assert!(t.duration_ms.is_some());
         assert_eq!(t.artists[0].id.as_ref(), Some(&top.id));
@@ -186,10 +148,7 @@ fn search_all_fr_parses_to_the_same_structure() {
     }
     for t in tracks_of(&section(&fr, SearchFilter::Songs).items) {
         assert_track_ok(t);
-        assert!(
-            t.artists.iter().all(|a| a.name != "Titre"),
-            "French type label leaked"
-        );
+        assert!(t.artists.iter().all(|a| a.name != "Titre"), "French type label leaked");
         assert!(t.artists.iter().any(|a| a.id.is_some()));
     }
     for item in &section(&fr, SearchFilter::Albums).items {
@@ -208,18 +167,11 @@ fn search_songs_first_page_and_continuation() {
         for t in tracks_of(&s.items) {
             assert_track_ok(t);
             assert!(t.duration_ms.is_some(), "{}", t.title);
-            assert!(
-                t.album.as_ref().is_some_and(|a| a.id.is_some()),
-                "{}",
-                t.title
-            );
+            assert!(t.album.as_ref().is_some_and(|a| a.id.is_some()), "{}", t.title);
             assert!(!t.artists.is_empty());
             assert!(!t.thumbnails.is_empty());
         }
-        assert!(
-            r.continuation.as_deref().is_some_and(|c| c.len() > 20),
-            "{name}"
-        );
+        assert!(r.continuation.as_deref().is_some_and(|c| c.len() > 20), "{name}");
     }
     let r = search("search_songs", SearchFilter::Songs);
     let first = tracks_of(&r.sections[0].items)[0];
@@ -247,20 +199,14 @@ fn search_albums() {
     let s = single_section(&r, SearchFilter::Albums);
     assert_eq!(s.items.len(), 20);
     for item in &s.items {
-        let MediaItem::Album(a) = item else {
-            panic!("{item:?}")
-        };
+        let MediaItem::Album(a) = item else { panic!("{item:?}") };
         assert!(a.id.as_str().starts_with("MPREb_"));
         assert!(!a.title.is_empty());
         assert!(!a.artists.is_empty());
         assert!(a.year.is_some(), "{}", a.title);
         assert!(a.artists.iter().all(|x| x.name != "Album"));
     }
-    assert!(
-        s.items
-            .iter()
-            .any(|i| matches!(i, MediaItem::Album(a) if a.explicit))
-    );
+    assert!(s.items.iter().any(|i| matches!(i, MediaItem::Album(a) if a.explicit)));
     assert!(r.continuation.is_some());
 }
 
@@ -270,9 +216,7 @@ fn search_artists() {
     let s = single_section(&r, SearchFilter::Artists);
     assert!(s.items.len() >= 10);
     for item in &s.items {
-        let MediaItem::Artist(a) = item else {
-            panic!("{item:?}")
-        };
+        let MediaItem::Artist(a) = item else { panic!("{item:?}") };
         assert!(a.id.as_str().starts_with("UC"));
         assert!(!a.name.is_empty());
         assert!(a.subtitle.is_some());
@@ -285,9 +229,7 @@ fn search_playlists() {
     let s = single_section(&r, SearchFilter::CommunityPlaylists);
     assert_eq!(s.items.len(), 20);
     for item in &s.items {
-        let MediaItem::Playlist(p) = item else {
-            panic!("{item:?}")
-        };
+        let MediaItem::Playlist(p) = item else { panic!("{item:?}") };
         assert!(!p.id.as_str().starts_with("VL") && !p.id.is_empty());
         assert!(!p.title.is_empty());
         assert!(p.author.is_some());
@@ -308,16 +250,10 @@ fn youtube_search_videos() {
         assert!(!t.thumbnails.is_empty());
     }
     assert!(tracks.iter().filter(|t| t.duration_ms.is_some()).count() >= tracks.len() - 1);
-    assert!(
-        tracks.iter().any(|t| t.duration_ms > Some(3_600_000)),
-        "full concert parsed as h:mm:ss"
-    );
+    assert!(tracks.iter().any(|t| t.duration_ms > Some(3_600_000)), "full concert parsed as h:mm:ss");
     assert!(r.continuation.is_some());
     // Same through the generic search entry point.
-    assert_eq!(
-        parse::search(&load("yt_search"), "daft punk", SearchFilter::YoutubeVideos).unwrap(),
-        r
-    );
+    assert_eq!(parse::search(&load("yt_search"), "daft punk", SearchFilter::YoutubeVideos).unwrap(), r);
 }
 
 #[test]
@@ -326,17 +262,9 @@ fn suggestions_text_and_rich_items() {
     let plain: Vec<_> = s.iter().filter(|x| x.item.is_none()).collect();
     let rich: Vec<_> = s.iter().filter(|x| x.item.is_some()).collect();
     assert!(plain.len() >= 5);
-    assert!(
-        plain
-            .iter()
-            .all(|x| x.text.starts_with("daft punk") && !x.from_history)
-    );
+    assert!(plain.iter().all(|x| x.text.starts_with("daft punk") && !x.from_history));
     assert!(rich.len() >= 4);
-    assert!(
-        rich.iter().any(
-            |x| matches!(&x.item, Some(MediaItem::Artist(a)) if a.id.as_str().starts_with("UC"))
-        )
-    );
+    assert!(rich.iter().any(|x| matches!(&x.item, Some(MediaItem::Artist(a)) if a.id.as_str().starts_with("UC"))));
     for x in rich {
         if let Some(MediaItem::Track(t)) = &x.item {
             assert_track_ok(t);
@@ -359,18 +287,8 @@ fn album_page() {
     assert_eq!(a.summary.year.as_deref(), Some("2013"));
     assert_eq!(a.summary.kind, AlbumKind::Album);
     assert_eq!(a.summary.artists[0].name, "Daft Punk");
-    assert!(
-        a.summary.artists[0]
-            .id
-            .as_ref()
-            .is_some_and(|i| i.as_str().starts_with("UC"))
-    );
-    assert!(
-        a.summary
-            .playlist_id
-            .as_ref()
-            .is_some_and(|p| p.as_str().starts_with("OLAK5uy_"))
-    );
+    assert!(a.summary.artists[0].id.as_ref().is_some_and(|i| i.as_str().starts_with("UC")));
+    assert!(a.summary.playlist_id.as_ref().is_some_and(|p| p.as_str().starts_with("OLAK5uy_")));
     assert!(a.summary.thumbnails.len() >= 3);
     assert!(a.description.as_deref().is_some_and(|d| d.len() > 100));
     assert_eq!(a.track_count, Some(13));
@@ -398,72 +316,33 @@ fn artist_page() {
     assert!(a.description.as_deref().is_some_and(|d| d.len() > 100));
     assert_eq!(a.top_songs.len(), 5);
     a.top_songs.iter().for_each(assert_track_ok);
-    assert!(
-        a.songs_playlist_id
-            .as_ref()
-            .is_some_and(|p| p.as_str().starts_with("OLAK5uy_"))
-    );
+    assert!(a.songs_playlist_id.as_ref().is_some_and(|p| p.as_str().starts_with("OLAK5uy_")));
     assert!(a.albums.len() >= 5);
     assert!(a.singles.len() >= 5);
-    assert!(
-        a.albums
-            .iter()
-            .all(|x| x.id.as_str().starts_with("MPREb_") && x.year.is_some())
-    );
+    assert!(a.albums.iter().all(|x| x.id.as_str().starts_with("MPREb_") && x.year.is_some()));
     assert!(a.singles.iter().all(|x| x.kind != AlbumKind::Album));
-    assert!(
-        a.albums
-            .iter()
-            .all(|x| x.artists.first().and_then(|r| r.id.as_ref()) == Some(&id))
-    );
+    assert!(a.albums.iter().all(|x| x.artists.first().and_then(|r| r.id.as_ref()) == Some(&id)));
     assert!(!a.videos.is_empty());
     a.videos.iter().for_each(assert_track_ok);
     assert!(a.related.len() >= 5);
-    assert!(
-        a.related
-            .iter()
-            .all(|r| r.id.as_str().starts_with("UC") && r.id != id)
-    );
-    assert!(
-        a.radio_playlist_id
-            .as_ref()
-            .is_some_and(|p| p.as_str().starts_with("RD"))
-    );
-    assert!(
-        a.shuffle_playlist_id
-            .as_ref()
-            .is_some_and(|p| p.as_str().starts_with("RD"))
-    );
+    assert!(a.related.iter().all(|r| r.id.as_str().starts_with("UC") && r.id != id));
+    assert!(a.radio_playlist_id.as_ref().is_some_and(|p| p.as_str().starts_with("RD")));
+    assert!(a.shuffle_playlist_id.as_ref().is_some_and(|p| p.as_str().starts_with("RD")));
     assert_ne!(a.radio_playlist_id, a.shuffle_playlist_id);
 }
 
 #[test]
 fn artist_discography_grid() {
-    let a = parse::artist(
-        &load("artist_albums"),
-        &ArtistId::new("MPADUCRr1xG_2WIDs18a6cIiCxeA"),
-    )
-    .unwrap();
+    let a = parse::artist(&load("artist_albums"), &ArtistId::new("MPADUCRr1xG_2WIDs18a6cIiCxeA")).unwrap();
     assert_eq!(a.summary.name, "Daft Punk");
     assert_eq!(a.albums.len(), 11);
-    assert!(
-        a.albums
-            .iter()
-            .all(|x| x.id.as_str().starts_with("MPREb_") && x.year.is_some())
-    );
-    assert_eq!(
-        a.albums[0].artists[0].id.as_ref().map(ArtistId::as_str),
-        Some("UCRr1xG_2WIDs18a6cIiCxeA")
-    );
+    assert!(a.albums.iter().all(|x| x.id.as_str().starts_with("MPREb_") && x.year.is_some()));
+    assert_eq!(a.albums[0].artists[0].id.as_ref().map(ArtistId::as_str), Some("UCRr1xG_2WIDs18a6cIiCxeA"));
 }
 
 #[test]
 fn user_channel_page() {
-    let a = parse::artist(
-        &load("user_channel"),
-        &ArtistId::new("UCF4_HJNY5D0vAA2ju_gWc8w"),
-    )
-    .unwrap();
+    let a = parse::artist(&load("user_channel"), &ArtistId::new("UCF4_HJNY5D0vAA2ju_gWc8w")).unwrap();
     assert_eq!(a.summary.name, "GotWub");
     assert!(!a.summary.thumbnails.is_empty());
     assert_eq!(a.videos.len(), 10);
@@ -492,22 +371,15 @@ fn playlist_first_page() {
         assert!(t.set_video_id.is_some());
         assert!(t.duration_ms.is_some());
     }
-    assert_eq!(
-        p.tracks.iter().filter(|t| !t.available).count(),
-        1,
-        "one greyed-out item"
-    );
+    assert_eq!(p.tracks.iter().filter(|t| !t.available).count(), 1, "one greyed-out item");
     assert!(p.tracks.iter().filter(|t| t.album.is_some()).count() > 50);
     assert!(p.continuation.as_deref().is_some_and(|c| c.len() > 20));
 }
 
 #[test]
 fn playlist_continuation_page() {
-    let p = parse::playlist(
-        &load("playlist_continuation"),
-        &PlaylistId::new("VLPL-hvaaoSDXQKUScT-amoPP3cqzEQ607m_"),
-    )
-    .unwrap();
+    let p = parse::playlist(&load("playlist_continuation"), &PlaylistId::new("VLPL-hvaaoSDXQKUScT-amoPP3cqzEQ607m_"))
+        .unwrap();
     assert_eq!(p.id.as_str(), "PL-hvaaoSDXQKUScT-amoPP3cqzEQ607m_");
     assert!(p.title.is_empty(), "continuation pages carry no header");
     assert_eq!(p.tracks.len(), 43);
@@ -526,16 +398,8 @@ fn next_first_page() {
         assert!(!t.artists.is_empty());
     }
     assert_eq!(n.tracks[0].video_id.as_str(), "4D7u5KF7SP8");
-    assert!(
-        n.lyrics_browse_id
-            .as_deref()
-            .is_some_and(|b| b.starts_with("MPLYt"))
-    );
-    assert!(
-        n.related_browse_id
-            .as_deref()
-            .is_some_and(|b| b.starts_with("MPTRt"))
-    );
+    assert!(n.lyrics_browse_id.as_deref().is_some_and(|b| b.starts_with("MPLYt")));
+    assert!(n.related_browse_id.as_deref().is_some_and(|b| b.starts_with("MPTRt")));
     assert!(n.continuation.is_some());
 }
 
@@ -561,11 +425,7 @@ fn lyrics_page() {
 fn home_pages() {
     let (shelves, cont) = parse::home(&load("home")).unwrap();
     assert!(shelves.len() >= 3);
-    assert!(
-        shelves
-            .iter()
-            .all(|s| !s.title.is_empty() && !s.items.is_empty())
-    );
+    assert!(shelves.iter().all(|s| !s.title.is_empty() && !s.items.is_empty()));
     assert!(cont.is_some());
     let quick_picks = tracks_of(&shelves[0].items);
     assert!(quick_picks.len() >= 10);
@@ -573,11 +433,7 @@ fn home_pages() {
 
     let (more, cont2) = parse::home(&load("home_continuation")).unwrap();
     assert!(!more.is_empty());
-    assert!(
-        more.iter()
-            .flat_map(|s| &s.items)
-            .all(|i| !i.title().is_empty())
-    );
+    assert!(more.iter().flat_map(|s| &s.items).all(|i| !i.title().is_empty()));
     assert!(cont2.is_some());
 }
 
@@ -590,11 +446,7 @@ fn fragment_items(fixture: &Value, shelf_key: &str, items_key: &str) -> Vec<Valu
     fn walk(v: &Value, shelf_key: &str, items_key: &str) -> Option<Vec<Value>> {
         match v {
             Value::Object(m) => {
-                if let Some(items) = m
-                    .get(shelf_key)
-                    .and_then(|s| s.get(items_key))
-                    .and_then(Value::as_array)
-                {
+                if let Some(items) = m.get(shelf_key).and_then(|s| s.get(items_key)).and_then(Value::as_array) {
                     return Some(items.clone());
                 }
                 m.values().find_map(|x| walk(x, shelf_key, items_key))
@@ -620,11 +472,7 @@ fn library_albums_grid() {
     );
     let page = parse::library_albums(&v).unwrap();
     assert_eq!(page.items.len(), n);
-    assert!(
-        page.items
-            .iter()
-            .all(|a| a.id.as_str().starts_with("MPREb_"))
-    );
+    assert!(page.items.iter().all(|a| a.id.as_str().starts_with("MPREb_")));
     assert_eq!(page.continuation.as_deref(), Some("NEXT"));
 
     let cont = json!({"continuationContents": {"gridContinuation": {"items": fragment_items(&load("artist_albums"), "gridRenderer", "items")}}});
@@ -651,16 +499,10 @@ fn library_playlists_grid() {
     let mut tiles = Vec::new();
     two_row_items(&load("home"), &mut tiles);
     assert!(tiles.len() >= 10);
-    let v = single_column(
-        json!([{"itemSectionRenderer": {"contents": [{"gridRenderer": {"items": tiles}}]}}]),
-    );
+    let v = single_column(json!([{"itemSectionRenderer": {"contents": [{"gridRenderer": {"items": tiles}}]}}]));
     let page = parse::library_playlists(&v).unwrap();
     assert!(page.items.len() >= 10);
-    assert!(
-        page.items
-            .iter()
-            .all(|p| !p.id.is_empty() && !p.id.as_str().starts_with("VL") && !p.title.is_empty())
-    );
+    assert!(page.items.iter().all(|p| !p.id.is_empty() && !p.id.as_str().starts_with("VL") && !p.title.is_empty()));
     assert!(page.continuation.is_none());
 }
 
@@ -668,9 +510,7 @@ fn library_playlists_grid() {
 fn library_artists_list() {
     let mut items = fragment_items(&load("search_artists"), "musicShelfRenderer", "contents");
     // Library artist entries link to `MPLAUC…` library pages.
-    if let Some(ep) =
-        items[0].pointer_mut("/musicResponsiveListItemRenderer/navigationEndpoint/browseEndpoint")
-    {
+    if let Some(ep) = items[0].pointer_mut("/musicResponsiveListItemRenderer/navigationEndpoint/browseEndpoint") {
         ep["browseId"] = json!("MPLAUCRr1xG_2WIDs18a6cIiCxeA");
         ep["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"] =
             json!("MUSIC_PAGE_TYPE_LIBRARY_ARTIST");
@@ -769,9 +609,6 @@ fn every_parser_survives_every_fixture() {
     for name in FIXTURES {
         let v = load(name);
         run_all_parsers(&v);
-        assert!(
-            parse::response_error(&v).is_none(),
-            "{name} is not an error payload"
-        );
+        assert!(parse::response_error(&v).is_none(), "{name} is not an error payload");
     }
 }

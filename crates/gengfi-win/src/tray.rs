@@ -49,8 +49,14 @@ pub enum TrayAction {
 
 impl TrayAction {
     /// All actions in menu order.
-    pub const ALL: [TrayAction; 6] =
-        [TrayAction::Show, TrayAction::PlayPause, TrayAction::Next, TrayAction::Previous, TrayAction::ToggleOverlay, TrayAction::Quit];
+    pub const ALL: [TrayAction; 6] = [
+        TrayAction::Show,
+        TrayAction::PlayPause,
+        TrayAction::Next,
+        TrayAction::Previous,
+        TrayAction::ToggleOverlay,
+        TrayAction::Quit,
+    ];
 
     /// Menu label.
     pub fn label(self) -> &'static str {
@@ -104,14 +110,16 @@ pub use imp::Tray;
 #[cfg(windows)]
 mod imp {
     use super::{TrayAction, clamp_tooltip};
+    use crate::sync::Mutex;
     use crate::util::window::{attach_state, drop_state, guard, instance, register_class, state};
     use crate::util::{copy_wide, wide};
     use gengfi_model::{GengfiError, Result};
-    use crate::sync::Mutex;
     use std::sync::Arc;
     use std::thread::JoinHandle;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-    use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW};
+    use windows_sys::Win32::UI::Shell::{
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     const CLASS: &str = "GengfiTrayWindow";
@@ -146,7 +154,9 @@ mod imp {
                 .name("gengfi-tray".into())
                 .spawn(move || run(Box::new(on_menu), tip, tx))
                 .map_err(|e| GengfiError::internal(format!("cannot spawn tray thread: {e}")))?;
-            let hwnd = rx.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| GengfiError::internal("tray thread did not start"))??;
+            let hwnd = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .map_err(|_| GengfiError::internal("tray thread did not start"))??;
             Ok(Tray { hwnd, thread: Some(thread), tooltip })
         }
 
@@ -203,7 +213,11 @@ mod imp {
         }
     }
 
-    fn run(on_menu: Box<dyn Fn(TrayAction) + Send>, tooltip: Arc<Mutex<String>>, ready: crossbeam_channel::Sender<Result<isize>>) {
+    fn run(
+        on_menu: Box<dyn Fn(TrayAction) + Send>,
+        tooltip: Arc<Mutex<String>>,
+        ready: crossbeam_channel::Sender<Result<isize>>,
+    ) {
         let class = wide(CLASS);
         if let Err(e) = register_class(&class, Some(wndproc)) {
             let _ = ready.send(Err(e));
@@ -218,7 +232,8 @@ mod imp {
             if icon.is_null() {
                 let want = u32::try_from(GetSystemMetrics(SM_CXSMICON)).unwrap_or(16).max(16);
                 if let Some(png) = super::ico_entry(super::APP_ICO, want) {
-                    icon = CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, 0, 0, LR_DEFAULTCOLOR);
+                    icon =
+                        CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, 0, 0, LR_DEFAULTCOLOR);
                 }
             }
             if icon.is_null() {
@@ -283,7 +298,15 @@ mod imp {
             let mut pt = POINT { x: 0, y: 0 };
             GetCursorPos(&mut pt);
             SetForegroundWindow(hwnd);
-            let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, std::ptr::null());
+            let id = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                hwnd,
+                std::ptr::null(),
+            );
             PostMessageW(hwnd, WM_NULL, 0, 0);
             DestroyMenu(menu);
             TrayAction::from_menu_id(id as usize)

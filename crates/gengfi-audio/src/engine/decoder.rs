@@ -268,10 +268,8 @@ impl DecoderThread {
         let cancel = Arc::new(AtomicUsize::new(0));
         let (tx, rx) = crossbeam_channel::bounded(1);
         let (ctx, flag) = (self.ctx.clone(), cancel.clone());
-        let spawned = std::thread::Builder::new()
-            .name("gengfi-audio-pre".into())
-            .stack_size(PRELOAD_STACK)
-            .spawn(move || {
+        let spawned =
+            std::thread::Builder::new().name("gengfi-audio-pre".into()).stack_size(PRELOAD_STACK).spawn(move || {
                 let _ = tx.send(Prepared::open(request, &ctx, flag));
             });
         match spawned {

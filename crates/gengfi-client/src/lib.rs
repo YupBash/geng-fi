@@ -17,19 +17,19 @@ pub mod launch;
 pub mod sse;
 
 use gengfi_model::api::{
-    encode_component, Ack, ApiErrorBody, CreatedPlaylist, Health, LoginCookiesRequest, LoginHeadersRequest,
-    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest, VolumeRequest,
-    API_PREFIX, TOKEN_QUERY_PARAM,
+    API_PREFIX, Ack, ApiErrorBody, CreatedPlaylist, Health, LoginCookiesRequest, LoginHeadersRequest,
+    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest,
+    TOKEN_QUERY_PARAM, VolumeRequest, encode_component,
 };
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
 use gengfi_model::paths::{AppPaths, RuntimeInfo};
 use gengfi_model::service::{AuthStatus, BrowserLoginState, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef};
 use gengfi_model::*;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::time::Duration;
 
-pub use sse::{spawn_event_listener, ClientEvent, EventStream, ListenerHandle};
+pub use sse::{ClientEvent, EventStream, ListenerHandle, spawn_event_listener};
 
 /// Default timeout for regular (non-streaming) requests. Catalog calls go to
 /// YouTube through the daemon, so this must cover a slow upstream round trip.
@@ -138,13 +138,16 @@ impl Client {
         } else {
             match serde_json::from_slice::<ApiErrorBody>(&body) {
                 Ok(err) => Err(err.error),
-                Err(_) => Err(GengfiError::http(status, String::from_utf8_lossy(&body).chars().take(300).collect::<String>())),
+                Err(_) => {
+                    Err(GengfiError::http(status, String::from_utf8_lossy(&body).chars().take(300).collect::<String>()))
+                }
             }
         }
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let resp = self.agent.get(self.url(path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
+        let resp =
+            self.agent.get(self.url(path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
         Self::handle(resp)
     }
 
@@ -159,8 +162,12 @@ impl Client {
     }
 
     fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
-        let resp =
-            self.agent.put(self.url(path)).header("Authorization", self.auth()).send_json(body).map_err(transport_error)?;
+        let resp = self
+            .agent
+            .put(self.url(path))
+            .header("Authorization", self.auth())
+            .send_json(body)
+            .map_err(transport_error)?;
         Self::handle(resp)
     }
 
@@ -175,13 +182,18 @@ impl Client {
     }
 
     fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let resp =
-            self.agent.post(self.url(path)).header("Authorization", self.auth()).send_empty().map_err(transport_error)?;
+        let resp = self
+            .agent
+            .post(self.url(path))
+            .header("Authorization", self.auth())
+            .send_empty()
+            .map_err(transport_error)?;
         Self::handle(resp)
     }
 
     fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let resp = self.agent.delete(self.url(path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
+        let resp =
+            self.agent.delete(self.url(path)).header("Authorization", self.auth()).call().map_err(transport_error)?;
         Self::handle(resp)
     }
 
@@ -272,7 +284,8 @@ impl Client {
     }
 
     pub fn set_volume(&self, volume: u8) -> Result<()> {
-        let ack: Ack = self.post("/player/volume", &VolumeRequest { volume: Some(volume.min(100)), ..Default::default() })?;
+        let ack: Ack =
+            self.post("/player/volume", &VolumeRequest { volume: Some(volume.min(100)), ..Default::default() })?;
         self.ack(ack)
     }
 
@@ -492,7 +505,9 @@ impl Client {
             .map_err(transport_error)?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(Self::handle::<serde_json::Value>(resp).err().unwrap_or_else(|| GengfiError::http(status, "events")));
+            return Err(Self::handle::<serde_json::Value>(resp)
+                .err()
+                .unwrap_or_else(|| GengfiError::http(status, "events")));
         }
         Ok(EventStream::new(resp.into_body().into_reader()))
     }

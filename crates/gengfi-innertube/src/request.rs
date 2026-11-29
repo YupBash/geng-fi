@@ -35,13 +35,7 @@ pub struct RequestSpec {
 
 impl RequestSpec {
     fn music(endpoint: &'static str, body: Value) -> Self {
-        Self {
-            host: ApiHost::Music,
-            endpoint,
-            body,
-            query: Vec::new(),
-            requires_auth: false,
-        }
+        Self { host: ApiHost::Music, endpoint, body, query: Vec::new(), requires_auth: false }
     }
 
     fn authed(mut self) -> Self {
@@ -124,13 +118,7 @@ pub fn youtube_search(query: &str, continuation: Option<&str>) -> RequestSpec {
         Some(tok) => json!({ "continuation": tok }),
         None => json!({ "query": query }),
     };
-    RequestSpec {
-        host: ApiHost::Youtube,
-        endpoint: "search",
-        body,
-        query: Vec::new(),
-        requires_auth: false,
-    }
+    RequestSpec { host: ApiHost::Youtube, endpoint: "search", body, query: Vec::new(), requires_auth: false }
 }
 
 /// Autocomplete suggestions for a partial query.
@@ -167,25 +155,14 @@ pub fn artist(id: &ArtistId) -> RequestSpec {
 /// Parse the response with [`crate::parse::artist`]: the grid items land in `albums`.
 pub fn artist_discography(id: &ArtistId, singles: bool) -> RequestSpec {
     let channel = id.as_str().strip_prefix("MPAD").unwrap_or(id.as_str());
-    let params = if singles {
-        ARTIST_SINGLES_PARAMS
-    } else {
-        ARTIST_ALBUMS_PARAMS
-    };
-    RequestSpec::music(
-        "browse",
-        json!({ "browseId": format!("MPAD{channel}"), "params": params }),
-    )
+    let params = if singles { ARTIST_SINGLES_PARAMS } else { ARTIST_ALBUMS_PARAMS };
+    RequestSpec::music("browse", json!({ "browseId": format!("MPAD{channel}"), "params": params }))
 }
 
 /// `next` endpoint: radio/up-next for a track. With `playlist = None` the radio
 /// playlist `RDAMVM<video_id>` is used. Also used to fetch single-track metadata.
 /// Continuation pages send the token instead of the video id.
-pub fn next(
-    video_id: &VideoId,
-    playlist: Option<&PlaylistId>,
-    continuation: Option<&str>,
-) -> RequestSpec {
+pub fn next(video_id: &VideoId, playlist: Option<&PlaylistId>, continuation: Option<&str>) -> RequestSpec {
     let playlist_id = match playlist {
         Some(p) => bare_playlist_id(p),
         None => format!("RDAMVM{}", video_id.as_str()),
@@ -247,11 +224,7 @@ pub fn rate(video_id: &VideoId, rating: LikeStatus) -> RequestSpec {
         LikeStatus::Dislike => "like/dislike",
         LikeStatus::Indifferent => "like/removelike",
     };
-    RequestSpec::music(
-        endpoint,
-        json!({ "target": { "videoId": video_id.as_str() } }),
-    )
-    .authed()
+    RequestSpec::music(endpoint, json!({ "target": { "videoId": video_id.as_str() } })).authed()
 }
 
 /// `playlist/create`. `videoIds` is only sent when the request contains videos.
@@ -299,20 +272,13 @@ pub fn remove_from_playlist(playlist: &PlaylistId, items: &[PlaylistItemRef]) ->
 }
 
 fn edit_playlist(playlist: &PlaylistId, actions: Vec<Value>) -> RequestSpec {
-    RequestSpec::music(
-        "browse/edit_playlist",
-        json!({ "playlistId": bare_playlist_id(playlist), "actions": actions }),
-    )
-    .authed()
+    RequestSpec::music("browse/edit_playlist", json!({ "playlistId": bare_playlist_id(playlist), "actions": actions }))
+        .authed()
 }
 
 /// `playlist/delete`.
 pub fn delete_playlist(playlist: &PlaylistId) -> RequestSpec {
-    RequestSpec::music(
-        "playlist/delete",
-        json!({ "playlistId": bare_playlist_id(playlist) }),
-    )
-    .authed()
+    RequestSpec::music("playlist/delete", json!({ "playlistId": bare_playlist_id(playlist) })).authed()
 }
 
 #[cfg(test)]
@@ -323,18 +289,12 @@ mod tests {
     #[test]
     fn search_bodies() {
         let s = search("daft punk", SearchFilter::All, None);
-        assert_eq!(
-            (s.host, s.endpoint, s.requires_auth),
-            (ApiHost::Music, "search", false)
-        );
+        assert_eq!((s.host, s.endpoint, s.requires_auth), (ApiHost::Music, "search", false));
         assert_eq!(s.body, json!({"query": "daft punk"}));
         assert!(s.query.is_empty());
 
         let s = search("daft punk", SearchFilter::Songs, None);
-        assert_eq!(
-            s.body,
-            json!({"query": "daft punk", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"})
-        );
+        assert_eq!(s.body, json!({"query": "daft punk", "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"}));
 
         let s = search("x", SearchFilter::CommunityPlaylists, None);
         assert_eq!(s.body["params"], "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=");
@@ -349,15 +309,8 @@ mod tests {
     fn search_continuation_uses_query_params() {
         let s = search("daft punk", SearchFilter::Songs, Some("TOK"));
         assert_eq!(s.body, json!({}));
-        let q: Vec<(&str, &str)> = s
-            .query
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        assert_eq!(
-            q,
-            vec![("ctoken", "TOK"), ("continuation", "TOK"), ("type", "next")]
-        );
+        let q: Vec<(&str, &str)> = s.query.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(q, vec![("ctoken", "TOK"), ("continuation", "TOK"), ("type", "next")]);
     }
 
     #[test]
@@ -365,45 +318,27 @@ mod tests {
         let s = youtube_search("q", None);
         assert_eq!((s.host, s.endpoint), (ApiHost::Youtube, "search"));
         assert_eq!(s.body, json!({"query": "q"}));
-        assert_eq!(
-            youtube_search("q", Some("T")).body,
-            json!({"continuation": "T"})
-        );
-        assert_eq!(
-            search("q", SearchFilter::YoutubeVideos, None),
-            youtube_search("q", None)
-        );
+        assert_eq!(youtube_search("q", Some("T")).body, json!({"continuation": "T"}));
+        assert_eq!(search("q", SearchFilter::YoutubeVideos, None), youtube_search("q", None));
     }
 
     #[test]
     fn browse_bodies() {
         assert_eq!(suggestions("daft p").body, json!({"input": "daft p"}));
-        assert_eq!(
-            suggestions("daft p").endpoint,
-            "music/get_search_suggestions"
-        );
+        assert_eq!(suggestions("daft p").endpoint, "music/get_search_suggestions");
         assert_eq!(home(None).body, json!({"browseId": "FEmusic_home"}));
         assert_eq!(home(Some("T")).body, json!({"continuation": "T"}));
         let p = PlaylistId::new("PL123");
         assert_eq!(playlist(&p, None).body, json!({"browseId": "VLPL123"}));
         assert_eq!(playlist(&p, Some("T")).body, json!({"continuation": "T"}));
         assert!(!playlist(&p, None).requires_auth);
-        assert_eq!(
-            album(&AlbumId::new("MPREb_x")).body,
-            json!({"browseId": "MPREb_x"})
-        );
-        assert_eq!(
-            artist(&ArtistId::new("UCx")).body,
-            json!({"browseId": "UCx"})
-        );
+        assert_eq!(album(&AlbumId::new("MPREb_x")).body, json!({"browseId": "MPREb_x"}));
+        assert_eq!(artist(&ArtistId::new("UCx")).body, json!({"browseId": "UCx"}));
         assert_eq!(
             artist_discography(&ArtistId::new("UCx"), false).body,
             json!({"browseId": "MPADUCx", "params": "ggMIegYIARoCAQI="})
         );
-        assert_eq!(
-            artist_discography(&ArtistId::new("MPADUCx"), true).body["params"],
-            "ggMIegYIAhoCAQI="
-        );
+        assert_eq!(artist_discography(&ArtistId::new("MPADUCx"), true).body["params"], "ggMIegYIAhoCAQI=");
         assert_eq!(lyrics("MPLYt_x").body, json!({"browseId": "MPLYt_x"}));
     }
 
@@ -447,28 +382,13 @@ mod tests {
         ] {
             assert!(s.requires_auth, "{s:?}");
         }
-        assert_eq!(
-            library_playlists(None).body,
-            json!({"browseId": "FEmusic_liked_playlists"})
-        );
+        assert_eq!(library_playlists(None).body, json!({"browseId": "FEmusic_liked_playlists"}));
         assert_eq!(liked_songs(None).body, json!({"browseId": "VLLM"}));
-        assert_eq!(
-            library_albums(None).body,
-            json!({"browseId": "FEmusic_liked_albums"})
-        );
-        assert_eq!(
-            library_artists(None).body,
-            json!({"browseId": "FEmusic_library_corpus_track_artists"})
-        );
-        assert_eq!(
-            library_artists(Some("T")).body,
-            json!({"continuation": "T"})
-        );
+        assert_eq!(library_albums(None).body, json!({"browseId": "FEmusic_liked_albums"}));
+        assert_eq!(library_artists(None).body, json!({"browseId": "FEmusic_library_corpus_track_artists"}));
+        assert_eq!(library_artists(Some("T")).body, json!({"continuation": "T"}));
         assert_eq!(history().body, json!({"browseId": "FEmusic_history"}));
-        assert_eq!(
-            (account_menu().endpoint, account_menu().body),
-            ("account/account_menu", json!({}))
-        );
+        assert_eq!((account_menu().endpoint, account_menu().body), ("account/account_menu", json!({})));
     }
 
     #[test]
@@ -496,14 +416,8 @@ mod tests {
             s.body,
             json!({"title": "Mix", "description": "d", "privacyStatus": "UNLISTED", "videoIds": ["a", "b"]})
         );
-        let empty = CreatePlaylist {
-            title: "T".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            create_playlist(&empty).body,
-            json!({"title": "T", "description": "", "privacyStatus": "PRIVATE"})
-        );
+        let empty = CreatePlaylist { title: "T".into(), ..Default::default() };
+        assert_eq!(create_playlist(&empty).body, json!({"title": "T", "description": "", "privacyStatus": "PRIVATE"}));
 
         let p = PlaylistId::new("VLPLx");
         let s = add_to_playlist(&p, &[VideoId::new("a")]);
@@ -514,10 +428,7 @@ mod tests {
                 {"action": "ACTION_ADD_VIDEO", "addedVideoId": "a", "dedupeOption": "DEDUPE_OPTION_CHECK"}
             ]})
         );
-        let item = PlaylistItemRef {
-            video_id: VideoId::new("a"),
-            set_video_id: "S1".into(),
-        };
+        let item = PlaylistItemRef { video_id: VideoId::new("a"), set_video_id: "S1".into() };
         assert_eq!(
             remove_from_playlist(&p, &[item]).body,
             json!({"playlistId": "PLx", "actions": [

@@ -46,7 +46,10 @@ enum CtlCmd {
 enum DecCmd {
     Load(LoadRequest),
     Preload(LoadRequest),
-    Seek { key: u64, position_ms: u64 },
+    Seek {
+        key: u64,
+        position_ms: u64,
+    },
     Stop,
     /// The device format changed: rebuild the ring and resampler.
     Reconfigure(OutputFormat),
@@ -56,12 +59,30 @@ enum DecCmd {
 /// Reports from the decoder thread.
 #[derive(Debug)]
 enum DecEvent {
-    Loaded { key: u64, duration_ms: Option<u64>, source_rate: u32, codec: String, progress: LoadProgress, cached: bool },
-    Seeked { key: u64, position_ms: u64 },
+    Loaded {
+        key: u64,
+        duration_ms: Option<u64>,
+        source_rate: u32,
+        codec: String,
+        progress: LoadProgress,
+        cached: bool,
+    },
+    Seeked {
+        key: u64,
+        position_ms: u64,
+    },
     /// The decoder pushed the last samples (the ring still has to drain).
-    Ended { key: u64 },
-    Failed { key: u64, error: GengfiError, position_ms: u64 },
-    Preloaded { key: u64 },
+    Ended {
+        key: u64,
+    },
+    Failed {
+        key: u64,
+        error: GengfiError,
+        position_ms: u64,
+    },
+    Preloaded {
+        key: u64,
+    },
 }
 
 /// Diagnostics fields owned by the control thread.

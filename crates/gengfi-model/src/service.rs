@@ -9,16 +9,16 @@
 //! All methods are blocking. Callers run catalog/resolver calls on worker threads
 //! so the engine loop never blocks on the network.
 
+use crate::GengfiError;
 use crate::diagnostics::AudioDiagnostics;
 use crate::error::Result;
 use crate::ids::{AlbumId, ArtistId, PlaylistId, VideoId};
 use crate::media::{
-    AccountInfo, Album, AlbumSummary, Artist, ArtistSummary, HistorySection, LikeStatus, Lyrics, Page,
-    Playlist, PlaylistSummary, Privacy, Shelf, Track,
+    AccountInfo, Album, AlbumSummary, Artist, ArtistSummary, HistorySection, LikeStatus, Lyrics, Page, Playlist,
+    PlaylistSummary, Privacy, Shelf, Track,
 };
 use crate::search::{SearchFilter, SearchResults, SearchSuggestion};
 use crate::stream::{LoadRequest, StreamInfo, StreamPreferences};
-use crate::GengfiError;
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -127,7 +127,9 @@ pub struct DeviceCode {
 pub enum OAuthPoll {
     /// The user has not approved yet; poll again after `interval_secs`.
     Pending,
-    Done { status: AuthStatus },
+    Done {
+        status: AuthStatus,
+    },
     Expired,
     Denied,
 }
@@ -270,20 +272,39 @@ pub struct AudioStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AudioEvent {
-    StateChanged { key: u64, state: AudioState },
+    StateChanged {
+        key: u64,
+        state: AudioState,
+    },
     /// Duration known after probing.
-    Loaded { key: u64, duration_ms: Option<u64> },
+    Loaded {
+        key: u64,
+        duration_ms: Option<u64>,
+    },
     /// Sent after seeks and at most a few times per second while playing.
-    Position { key: u64, position_ms: u64 },
+    Position {
+        key: u64,
+        position_ms: u64,
+    },
     /// The source finished playing (all samples reached the device).
-    EndOfTrack { key: u64 },
+    EndOfTrack {
+        key: u64,
+    },
     /// The preloaded source for `key` is ready to start instantly.
-    Preloaded { key: u64 },
+    Preloaded {
+        key: u64,
+    },
     /// Fatal error for this source. `error.kind == StreamExpired` means the URL
     /// expired: re-resolve and load again at `position_ms`.
-    Error { key: u64, error: GengfiError, position_ms: u64 },
+    Error {
+        key: u64,
+        error: GengfiError,
+        position_ms: u64,
+    },
     /// The output device changed (default device switch, unplugged headset).
-    DeviceChanged { name: String },
+    DeviceChanged {
+        name: String,
+    },
 }
 
 /// The audio engine as seen by the player engine. Implementations own their

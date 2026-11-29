@@ -87,7 +87,14 @@ pub fn preview(ui: &Ui, id_salt: &str) -> Option<f32> {
 /// Seek bar shaped like a slur over `rect` (arc `arc_height` tall, sitting on
 /// the bottom of `rect`). Hover shows a dot and the time under the pointer;
 /// click or drag seeks. `duration_ms` labels the hover time.
-pub fn seek(ui: &mut Ui, id_salt: &str, rect: Rect, arc_height: f32, fraction: f32, duration_ms: Option<u64>) -> Option<SliderChange> {
+pub fn seek(
+    ui: &mut Ui,
+    id_salt: &str,
+    rect: Rect,
+    arc_height: f32,
+    fraction: f32,
+    duration_ms: Option<u64>,
+) -> Option<SliderChange> {
     let id = preview_id(id_salt);
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let slur = Slur::in_rect(rect.shrink2(vec2(0.0, 3.0)), arc_height);
@@ -119,7 +126,10 @@ pub fn seek(ui: &mut Ui, id_salt: &str, rect: Rect, arc_height: f32, fraction: f
     if ui.is_rect_visible(rect) {
         let active = enabled && (response.hovered() || response.dragged());
         let played = Stroke::new(if active { 2.5 } else { 2.0 }, palette::accent());
-        let rest = Stroke::new(1.0, if active { palette::hairline_strong() } else { palette::hairline() }.to_opaque_on(palette::bg()));
+        let rest = Stroke::new(
+            1.0,
+            if active { palette::hairline_strong() } else { palette::hairline() }.to_opaque_on(palette::bg()),
+        );
         slur.paint(ui.painter(), if enabled { shown } else { 0.0 }, played, rest);
         if active && let Some(pointer) = response.hover_pos() {
             let t = if response.dragged() { shown } else { slur.fraction_at(pointer.x) };
@@ -129,12 +139,23 @@ pub fn seek(ui: &mut Ui, id_salt: &str, rect: Rect, arc_height: f32, fraction: f
                 let label = crate::format::duration(Some((f64::from(t) * d as f64) as u64));
                 // Above everything, unclipped by the bar.
                 let screen = ui.ctx().content_rect();
-                let layer = ui.painter().clone().with_layer_id(LayerId::new(Order::Tooltip, id.with("time"))).with_clip_rect(screen);
+                let layer = ui
+                    .painter()
+                    .clone()
+                    .with_layer_id(LayerId::new(Order::Tooltip, id.with("time")))
+                    .with_clip_rect(screen);
                 let galley = layer.layout_no_wrap(label, theme::regular(theme::size::CAPTION), palette::text());
                 let size = galley.size() + vec2(14.0, 6.0);
-                let x = (dot.x - size.x / 2.0).clamp(screen.left() + 2.0, (screen.right() - size.x - 2.0).max(screen.left() + 2.0));
+                let x = (dot.x - size.x / 2.0)
+                    .clamp(screen.left() + 2.0, (screen.right() - size.x - 2.0).max(screen.left() + 2.0));
                 let bubble = Rect::from_min_size(pos2(x, dot.y - 10.0 - size.y), size);
-                layer.rect(bubble, egui::CornerRadius::same(theme::RADIUS_PILL), palette::raised(), Stroke::new(1.0, palette::hairline_strong()), egui::StrokeKind::Inside);
+                layer.rect(
+                    bubble,
+                    egui::CornerRadius::same(theme::RADIUS_PILL),
+                    palette::raised(),
+                    Stroke::new(1.0, palette::hairline_strong()),
+                    egui::StrokeKind::Inside,
+                );
                 layer.galley(bubble.center() - galley.size() / 2.0, galley, palette::text());
             }
         }
@@ -199,7 +220,8 @@ mod tests {
     #[test]
     fn matches_the_cubic_bezier() {
         let s = slur();
-        let bezier = CubicBezierShape::from_points_stroke(s.control_points(), false, Color32::TRANSPARENT, Stroke::NONE);
+        let bezier =
+            CubicBezierShape::from_points_stroke(s.control_points(), false, Color32::TRANSPARENT, Stroke::NONE);
         for t in [0.0, 0.2, 0.5, 0.8, 1.0] {
             let (a, b) = (s.point(t), bezier.sample(t));
             assert!((a - b).length() < 1e-3, "t={t}: {a:?} vs {b:?}");

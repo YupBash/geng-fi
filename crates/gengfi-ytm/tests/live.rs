@@ -59,14 +59,27 @@ fn live_resolve_and_range() {
     let s = resolver.resolve(&t.video_id, &StreamPreferences::default()).expect("resolve");
     println!(
         "resolved {} via {}: itag {:?} {:?} {} bytes={:?} dur={:?} sr={:?} loud={:?} expires={:?}",
-        t.video_id, s.resolver, s.itag, s.codec, s.mime_type, s.content_length, s.duration_ms, s.sample_rate,
-        s.loudness_db, s.expires_at
+        t.video_id,
+        s.resolver,
+        s.itag,
+        s.codec,
+        s.mime_type,
+        s.content_length,
+        s.duration_ms,
+        s.sample_rate,
+        s.loudness_db,
+        s.expires_at
     );
     assert_eq!(s.itag, Some(140));
     let mut headers = s.headers.clone();
     headers.push(("Range".to_owned(), "bytes=0-65535".to_owned()));
     let resp = ytm.transport().get(&s.url, &headers, 128 * 1024).expect("range GET");
-    println!("range GET: HTTP {} {} bytes, head {:02x?}", resp.status, resp.body.len(), &resp.body[..resp.body.len().min(12)]);
+    println!(
+        "range GET: HTTP {} {} bytes, head {:02x?}",
+        resp.status,
+        resp.body.len(),
+        &resp.body[..resp.body.len().min(12)]
+    );
     assert_eq!(resp.status, 206);
     assert_eq!(resp.body.len(), 65_536);
     assert_eq!(&resp.body[4..8], b"ftyp");

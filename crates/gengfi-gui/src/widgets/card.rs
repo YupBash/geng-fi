@@ -169,8 +169,22 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     let title_color = if hovered { p.text } else { crate::color::lerp(p.text_dim, p.text, 0.8) };
     let text_x = rect.left() + 1.0;
     let size = theme::size::BODY - 0.5;
-    common::paint_elided(ui, egui::pos2(text_x, art_rect.bottom() + 17.0), data.title, theme::strong(size), title_color, width - 2.0);
-    common::paint_elided(ui, egui::pos2(text_x, art_rect.bottom() + 37.0), &data.subtitle, theme::regular(theme::size::SECONDARY), p.text_dim, width - 2.0);
+    common::paint_elided(
+        ui,
+        egui::pos2(text_x, art_rect.bottom() + 17.0),
+        data.title,
+        theme::strong(size),
+        title_color,
+        width - 2.0,
+    );
+    common::paint_elided(
+        ui,
+        egui::pos2(text_x, art_rect.bottom() + 37.0),
+        &data.subtitle,
+        theme::regular(theme::size::SECONDARY),
+        p.text_dim,
+        width - 2.0,
+    );
 
     if play_response.clicked() {
         play(cx, data.target, false);
@@ -182,7 +196,12 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
 }
 
 /// A horizontally scrolling row of cards (home shelves, artist sections).
-pub fn shelf<'a>(ui: &mut Ui, cx: &mut Cx<'_>, id_salt: impl std::hash::Hash + std::fmt::Debug, cards: impl Iterator<Item = CardData<'a>>) {
+pub fn shelf<'a>(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    cards: impl Iterator<Item = CardData<'a>>,
+) {
     egui::ScrollArea::horizontal().id_salt(("shelf", id_salt)).auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 20.0;

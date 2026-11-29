@@ -8,7 +8,9 @@ use crate::config::Config;
 use crate::host::{DaemonHost, OverlayControl};
 use gengfi_model::{Command, Event, OverlayAction, PlaybackStatus, PlayerSnapshot, time};
 use gengfi_plugin::Host;
-use gengfi_win::{Artwork, HotkeyService, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, Tray};
+use gengfi_win::{
+    Artwork, HotkeyService, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, Tray,
+};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -283,7 +285,8 @@ impl Feeder {
     /// Fetches and decodes the artwork of the current track on a short-lived
     /// thread (at most one at a time). The result shows up on the next refresh.
     fn fetch_artwork(&self, snapshot: &PlayerSnapshot, key: String) {
-        let Some(url) = snapshot.current.as_ref().and_then(|i| i.track.thumbnail(OVERLAY_ART_PX)).map(|t| t.url.clone())
+        let Some(url) =
+            snapshot.current.as_ref().and_then(|i| i.track.thumbnail(OVERLAY_ART_PX)).map(|t| t.url.clone())
         else {
             *self.art.lock() = ArtState { key, art: None };
             return;

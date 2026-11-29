@@ -30,10 +30,7 @@ pub struct OAuthClient {
 
 impl fmt::Debug for OAuthClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OAuthClient")
-            .field("client_id", &self.client_id)
-            .field("client_secret", &"<redacted>")
-            .finish()
+        f.debug_struct("OAuthClient").field("client_id", &self.client_id).field("client_secret", &"<redacted>").finish()
     }
 }
 
@@ -189,10 +186,10 @@ pub fn parse_poll(v: &Value, client: &OAuthClient, now_secs: u64) -> Result<Poll
         Some(_) => return Err(error_of(v).unwrap_or_else(|| GengfiError::auth("OAuth error"))),
         None => {}
     }
-    let access_token = str_field(v, "access_token")
-        .ok_or_else(|| GengfiError::parse("OAuth token response has no access_token"))?;
-    let refresh_token = str_field(v, "refresh_token")
-        .ok_or_else(|| GengfiError::parse("OAuth token response has no refresh_token"))?;
+    let access_token =
+        str_field(v, "access_token").ok_or_else(|| GengfiError::parse("OAuth token response has no access_token"))?;
+    let refresh_token =
+        str_field(v, "refresh_token").ok_or_else(|| GengfiError::parse("OAuth token response has no refresh_token"))?;
     let expires_in = v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
     Ok(PollOutcome::Tokens(OAuthTokens {
         client: client.clone(),
@@ -208,8 +205,8 @@ pub fn apply_refresh(tokens: &mut OAuthTokens, v: &Value, now_secs: u64) -> Resu
     if let Some(e) = error_of(v) {
         return Err(GengfiError::auth(e.message));
     }
-    tokens.access_token = str_field(v, "access_token")
-        .ok_or_else(|| GengfiError::parse("OAuth refresh response has no access_token"))?;
+    tokens.access_token =
+        str_field(v, "access_token").ok_or_else(|| GengfiError::parse("OAuth refresh response has no access_token"))?;
     if let Some(rt) = str_field(v, "refresh_token") {
         tokens.refresh_token = rt;
     }
@@ -232,9 +229,9 @@ mod tests {
             device_code_form(&client()),
             "client_id=id.apps&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube"
         );
-        assert!(poll_form(&client(), "dc").contains(
-            "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"
-        ));
+        assert!(
+            poll_form(&client(), "dc").contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code")
+        );
     }
 
     #[test]
@@ -250,8 +247,8 @@ mod tests {
         assert_eq!(parse_poll(&json!({"error":"slow_down"}), &c, 0).unwrap(), PollOutcome::SlowDown);
         assert_eq!(parse_poll(&json!({"error":"expired_token"}), &c, 0).unwrap(), PollOutcome::Expired);
         assert_eq!(parse_poll(&json!({"error":"access_denied"}), &c, 0).unwrap(), PollOutcome::Denied);
-        let PollOutcome::Tokens(mut t) = parse_poll(
-            &json!({"access_token":"at","refresh_token":"rt","expires_in":3599}), &c, 100).unwrap()
+        let PollOutcome::Tokens(mut t) =
+            parse_poll(&json!({"access_token":"at","refresh_token":"rt","expires_in":3599}), &c, 100).unwrap()
         else {
             panic!("expected tokens")
         };

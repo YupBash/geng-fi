@@ -35,9 +35,7 @@ mod shelf;
 pub use album::album;
 pub use artist::artist;
 pub use home::home;
-pub use library::{
-    account, created_playlist, history, library_albums, library_artists, library_playlists,
-};
+pub use library::{account, created_playlist, history, library_albums, library_artists, library_playlists};
 pub use misc::{response_error, visitor_data, ytcfg};
 pub use next::{lyrics, next};
 pub use playlist::playlist;

@@ -280,7 +280,9 @@ fn parse_extensions(value: toml::Value, warnings: &mut Vec<String>) -> Extension
                     if canonical == id {
                         // A current-id table always wins over its legacy alias.
                         if legacy.contains(&canonical.to_owned()) {
-                            warnings.push(format!("[extensions.{canonical}] replaces the older table with the same settings"));
+                            warnings.push(format!(
+                                "[extensions.{canonical}] replaces the older table with the same settings"
+                            ));
                         }
                         cfg.settings.insert(canonical.to_owned(), json);
                     } else if cfg.settings.contains_key(canonical) {
@@ -339,13 +341,19 @@ const SECTION_DOCS: &[(&str, &str)] = &[
     ("overlay", "In-game overlay: a click-through, top-most mini player window owned by Geng-fi."),
     ("overlay.position", "anchor = top_left | top_right | bottom_left | bottom_right | custom (with x, y)."),
     ("tray", "Notification-area icon."),
-    ("extensions", "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts. Per-extension settings go in [extensions.<id>]."),
+    (
+        "extensions",
+        "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts. Per-extension settings go in [extensions.<id>].",
+    ),
     (
         "extensions.game-companion",
         "Game companion: game mode while a known game (or any fullscreen app) runs. Settings saved from the GUI\n\
          (Extensions page) are stored in <data>/extensions/game-companion/config.json and override this table.",
     ),
-    ("extensions.game-companion.on_start", "When a game starts: duck_percent lowers the volume, volume sets it outright."),
+    (
+        "extensions.game-companion.on_start",
+        "When a game starts: duck_percent lowers the volume, volume sets it outright.",
+    ),
     ("extensions.game-companion.on_stop", "When the game stops."),
 ];
 
@@ -388,10 +396,22 @@ const KEY_DOCS: &[(&str, &str, &str)] = &[
     ("overlay", "accent", "Accent color #rrggbb."),
     ("overlay", "topmost_interval_ms", "How often the top-most state is re-asserted."),
     ("extensions", "enabled", "Extensions to run."),
-    ("extensions.game-companion", "detect_known_games", "Watch the built-in list of known games (Deadlock, CS2, Dota 2, Valorant, LoL, Fortnite, Apex, ...)."),
-    ("extensions.game-companion", "disabled_presets", "Known games to ignore, by id (deadlock, cs2, dota2, valorant, league, fortnite, apex, overwatch, ...)."),
+    (
+        "extensions.game-companion",
+        "detect_known_games",
+        "Watch the built-in list of known games (Deadlock, CS2, Dota 2, Valorant, LoL, Fortnite, Apex, ...).",
+    ),
+    (
+        "extensions.game-companion",
+        "disabled_presets",
+        "Known games to ignore, by id (deadlock, cs2, dota2, valorant, league, fortnite, apex, overwatch, ...).",
+    ),
     ("extensions.game-companion", "games", "Your own games: [{ name = \"My game\", processes = [\"mygame.exe\"] }]."),
-    ("extensions.game-companion", "detect_fullscreen", "Treat any fullscreen app as a game (\"Fullscreen app\"); uses the shell's notification state only."),
+    (
+        "extensions.game-companion",
+        "detect_fullscreen",
+        "Treat any fullscreen app as a game (\"Fullscreen app\"); uses the shell's notification state only.",
+    ),
     ("extensions.game-companion", "poll_secs", "Process list poll period (read-only, no game process is ever opened)."),
 ];
 

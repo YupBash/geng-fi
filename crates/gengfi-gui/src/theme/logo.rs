@@ -44,14 +44,31 @@ impl Part {
 /// Convex primitives in unit coordinates (x right, y down).
 #[derive(Clone, Copy, Debug)]
 enum Prim {
-    Circle { c: [f32; 2], r: f32 },
-    Ellipse { c: [f32; 2], rx: f32, ry: f32 },
+    Circle {
+        c: [f32; 2],
+        r: f32,
+    },
+    Ellipse {
+        c: [f32; 2],
+        rx: f32,
+        ry: f32,
+    },
     /// Convex polygon, any winding.
     Poly(&'static [[f32; 2]]),
     /// Segment with round caps.
-    Capsule { a: [f32; 2], b: [f32; 2], r: f32 },
+    Capsule {
+        a: [f32; 2],
+        b: [f32; 2],
+        r: f32,
+    },
     /// Circular arc stroke `w` wide, angles in radians (y down).
-    Arc { c: [f32; 2], r: f32, a0: f32, a1: f32, w: f32 },
+    Arc {
+        c: [f32; 2],
+        r: f32,
+        a0: f32,
+        a1: f32,
+        w: f32,
+    },
 }
 
 /// Painting order: later parts cover earlier ones.
@@ -151,7 +168,8 @@ impl Prim {
             }
             Prim::Arc { c, r, a0, a1, w } => {
                 let n = 16;
-                let pts: Vec<Pos2> = (0..=n).map(|i| map(arc_point(c, r, a0 + (a1 - a0) * i as f32 / n as f32))).collect();
+                let pts: Vec<Pos2> =
+                    (0..=n).map(|i| map(arc_point(c, r, a0 + (a1 - a0) * i as f32 / n as f32))).collect();
                 painter.add(Shape::line(pts, Stroke::new(w * scale, color)));
                 for a in [a0, a1] {
                     painter.circle_filled(map(arc_point(c, r, a)), w * scale / 2.0, color);

@@ -4,9 +4,7 @@
 //! All index-based operations ([`Queue::move_item`], [`QueueSnapshot::current_index`])
 //! refer to the *playback order* (the shuffled order when shuffle is on).
 
-use gengfi_model::{
-    EnqueuePosition, LikeStatus, QueueItem, QueueOrigin, QueueSnapshot, RepeatMode, Track, VideoId,
-};
+use gengfi_model::{EnqueuePosition, LikeStatus, QueueItem, QueueOrigin, QueueSnapshot, RepeatMode, Track, VideoId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

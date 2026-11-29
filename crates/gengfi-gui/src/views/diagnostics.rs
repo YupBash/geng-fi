@@ -6,8 +6,8 @@ use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::sysmem;
 use crate::theme::{self, FontReport, palette};
-use crate::views::{Cx, Intent};
 use crate::views::extensions::state_badge;
+use crate::views::{Cx, Intent};
 use crate::widgets::common;
 use egui::{RichText, Ui, vec2};
 use gengfi_model::diagnostics::Diagnostics;
@@ -151,7 +151,11 @@ fn audio_card(ui: &mut Ui, d: &Diagnostics) {
                     .text(format!("{} / {} ms", a.buffer_ms, a.buffer_capacity_ms)),
             );
         });
-        let underruns = RichText::new(a.underruns.to_string()).color(if a.underruns > 0 { palette::danger() } else { palette::text() });
+        let underruns = RichText::new(a.underruns.to_string()).color(if a.underruns > 0 {
+            palette::danger()
+        } else {
+            palette::text()
+        });
         ui.horizontal(|ui| {
             ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Underruns").color(palette::text_dim())));
             ui.label(underruns);
@@ -184,7 +188,11 @@ fn stream_card(ui: &mut Ui, cx: &Cx<'_>) {
 fn network_card(ui: &mut Ui, d: &Diagnostics) {
     card(ui, "Network", |ui| {
         let n = &d.network;
-        let status = RichText::new(if n.online { "online" } else { "offline" }).color(if n.online { palette::success() } else { palette::danger() });
+        let status = RichText::new(if n.online { "online" } else { "offline" }).color(if n.online {
+            palette::success()
+        } else {
+            palette::danger()
+        });
         ui.horizontal(|ui| {
             ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Status").color(palette::text_dim())));
             ui.label(status);
@@ -219,7 +227,11 @@ fn caches_card(ui: &mut Ui, d: &Diagnostics) {
                 };
                 ui.label(size);
                 let total = c.hits + c.misses;
-                ui.label(if total > 0 { format!("{:.0} %", c.hits as f64 * 100.0 / total as f64) } else { "–".into() });
+                ui.label(if total > 0 {
+                    format!("{:.0} %", c.hits as f64 * 100.0 / total as f64)
+                } else {
+                    "–".into()
+                });
                 ui.end_row();
             }
         });
@@ -247,7 +259,10 @@ fn extensions_card(ui: &mut Ui, d: &Diagnostics) {
         for ext in &d.extensions {
             ui.horizontal(|ui| {
                 let (label, color) = state_badge(ext.state);
-                ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(&ext.name).color(palette::text_dim())).truncate());
+                ui.add_sized(
+                    vec2(170.0, 20.0),
+                    egui::Label::new(RichText::new(&ext.name).color(palette::text_dim())).truncate(),
+                );
                 ui.label(RichText::new(label).color(color));
                 if ext.events_dropped > 0 {
                     ui.label(RichText::new(format!("{} dropped", ext.events_dropped)).color(palette::text_faint()));

@@ -257,10 +257,12 @@ impl ArtworkCache {
     /// Number of textures held and their approximate decoded size in bytes.
     pub fn stats(&self) -> (usize, u64) {
         let bytes = |lru: &Lru<Key, TextureHandle>| -> u64 {
-            lru.values().map(|t| {
-                let [w, h] = t.size();
-                (w * h * 4) as u64
-            }).sum()
+            lru.values()
+                .map(|t| {
+                    let [w, h] = t.size();
+                    (w * h * 4) as u64
+                })
+                .sum()
         };
         let count = self.small.len() + self.medium.len() + self.large.len();
         (count, bytes(&self.small) + bytes(&self.medium) + bytes(&self.large))
@@ -274,46 +276,41 @@ impl Drop for ArtworkCache {
     }
 }
 
-fn spawn_loader(
-    index: usize,
-    queue: Arc<Queue>,
-    slot: ClientSlot,
-    results: Sender<Loaded>,
-    ctx: egui::Context,
-) {
-    let _ = std::thread::Builder::new().name(format!("gengfi-gui-art-{index}")).stack_size(512 * 1024).spawn(move || {
-        loop {
-            let request = {
-                let mut items = queue.items.lock();
-                loop {
-                    if let Some(r) = items.pop_front() {
-                        break r;
+fn spawn_loader(index: usize, queue: Arc<Queue>, slot: ClientSlot, results: Sender<Loaded>, ctx: egui::Context) {
+    let _ =
+        std::thread::Builder::new().name(format!("gengfi-gui-art-{index}")).stack_size(512 * 1024).spawn(move || {
+            loop {
+                let request = {
+                    let mut items = queue.items.lock();
+                    loop {
+                        if let Some(r) = items.pop_front() {
+                            break r;
+                        }
+                        if queue.closed.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        queue.ready.wait_for(&mut items, Duration::from_secs(5));
                     }
-                    if queue.closed.load(Ordering::Relaxed) {
-                        return;
+                };
+                let client = slot.read().clone();
+                let key = request.key;
+                let decoded = client
+                    .and_then(|c| c.artwork(&request.url, Some(key.size)).ok())
+                    .and_then(|bytes| decode_square(&bytes, key.size).ok());
+                let (texture, accent) = match decoded {
+                    Some(image) => {
+                        let accent = image_accent(&image);
+                        let name = format!("art-{:x}-{}", key.url_hash, key.size);
+                        (Some(ctx.load_texture(name, image, TextureOptions::LINEAR)), accent)
                     }
-                    queue.ready.wait_for(&mut items, Duration::from_secs(5));
+                    None => (None, None),
+                };
+                if results.send(Loaded { key, texture, accent }).is_err() {
+                    return;
                 }
-            };
-            let client = slot.read().clone();
-            let key = request.key;
-            let decoded = client
-                .and_then(|c| c.artwork(&request.url, Some(key.size)).ok())
-                .and_then(|bytes| decode_square(&bytes, key.size).ok());
-            let (texture, accent) = match decoded {
-                Some(image) => {
-                    let accent = image_accent(&image);
-                    let name = format!("art-{:x}-{}", key.url_hash, key.size);
-                    (Some(ctx.load_texture(name, image, TextureOptions::LINEAR)), accent)
-                }
-                None => (None, None),
-            };
-            if results.send(Loaded { key, texture, accent }).is_err() {
-                return;
+                ctx.request_repaint();
             }
-            ctx.request_repaint();
-        }
-    });
+        });
 }
 
 #[cfg(test)]

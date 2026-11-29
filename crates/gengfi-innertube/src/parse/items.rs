@@ -36,22 +36,10 @@ pub(crate) struct ItemCtx {
 }
 
 impl ItemCtx {
-    pub const PLAIN: Self = Self {
-        label: LabelMode::None,
-        album_column: false,
-    };
-    pub const LABELLED: Self = Self {
-        label: LabelMode::Always,
-        album_column: false,
-    };
-    pub const PLAYLIST: Self = Self {
-        label: LabelMode::None,
-        album_column: true,
-    };
-    const TWO_ROW: Self = Self {
-        label: LabelMode::Auto,
-        album_column: false,
-    };
+    pub const PLAIN: Self = Self { label: LabelMode::None, album_column: false };
+    pub const LABELLED: Self = Self { label: LabelMode::Always, album_column: false };
+    pub const PLAYLIST: Self = Self { label: LabelMode::None, album_column: true };
+    const TWO_ROW: Self = Self { label: LabelMode::Auto, album_column: false };
 }
 
 /// Locale-independent classification of a parsed item.
@@ -100,11 +88,7 @@ pub(crate) fn parse_item(v: &Value, ctx: ItemCtx) -> Option<Parsed> {
     match key.as_str() {
         "musicResponsiveListItemRenderer" => build(list_item_parts(r)?, ctx),
         "musicTwoRowItemRenderer" => {
-            let ctx = if ctx.label == LabelMode::Always {
-                ctx
-            } else {
-                ItemCtx::TWO_ROW
-            };
+            let ctx = if ctx.label == LabelMode::Always { ctx } else { ItemCtx::TWO_ROW };
             build(two_row_parts(r)?, ctx)
         }
         "musicMultiRowListItemRenderer" => build(multi_row_parts(r)?, ctx),
@@ -118,21 +102,12 @@ pub(crate) fn parse_item(v: &Value, ctx: ItemCtx) -> Option<Parsed> {
 }
 
 /// Parses every recognized item of a list.
-pub(crate) fn parse_items<'a>(
-    items: impl IntoIterator<Item = &'a Value>,
-    ctx: ItemCtx,
-) -> Vec<Parsed> {
-    items
-        .into_iter()
-        .filter_map(|i| parse_item(i, ctx))
-        .collect()
+pub(crate) fn parse_items<'a>(items: impl IntoIterator<Item = &'a Value>, ctx: ItemCtx) -> Vec<Parsed> {
+    items.into_iter().filter_map(|i| parse_item(i, ctx)).collect()
 }
 
 /// Only the tracks of a list.
-pub(crate) fn parse_tracks<'a>(
-    items: impl IntoIterator<Item = &'a Value>,
-    ctx: ItemCtx,
-) -> Vec<Track> {
+pub(crate) fn parse_tracks<'a>(items: impl IntoIterator<Item = &'a Value>, ctx: ItemCtx) -> Vec<Track> {
     items
         .into_iter()
         .filter_map(|i| match parse_item(i, ctx)?.item {
@@ -144,10 +119,7 @@ pub(crate) fn parse_tracks<'a>(
 
 fn track_parsed(t: Track) -> Parsed {
     let class = track_class(t.kind);
-    Parsed {
-        item: MediaItem::Track(t),
-        class,
-    }
+    Parsed { item: MediaItem::Track(t), class }
 }
 
 fn track_class(kind: TrackKind) -> ItemClass {
@@ -190,12 +162,7 @@ fn column_groups(v: Option<&Value>) -> Vec<Vec<Run<'_>>> {
 fn overlay_play_target(overlay: Option<&Value>) -> Option<Target<'_>> {
     let ep = get(
         overlay?,
-        &[
-            "musicItemThumbnailOverlayRenderer",
-            "content",
-            "musicPlayButtonRenderer",
-            "playNavigationEndpoint",
-        ],
+        &["musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint"],
     )?;
     target(ep)
 }
@@ -221,13 +188,10 @@ fn list_item_parts(r: &Value) -> Option<Parts<'_>> {
             (None, Some(Target::Watch { video_id, .. })) => Some(video_id),
             _ => None,
         });
-    let video_type = [title_target, overlay]
-        .into_iter()
-        .flatten()
-        .find_map(|t| match t {
-            Target::Watch { video_type, .. } => video_type,
-            _ => None,
-        });
+    let video_type = [title_target, overlay].into_iter().flatten().find_map(|t| match t {
+        Target::Watch { video_type, .. } => video_type,
+        _ => None,
+    });
     let play_playlist_id = match overlay {
         Some(Target::WatchPlaylist { playlist_id }) => Some(playlist_id),
         _ => None,
@@ -256,14 +220,8 @@ fn list_item_parts(r: &Value) -> Option<Parts<'_>> {
 
 fn two_row_parts(r: &Value) -> Option<Parts<'_>> {
     let title = text_at(r, &["title"])?;
-    let title_target = arr(r, &["title", "runs"])
-        .first()
-        .and_then(|t| t.get("navigationEndpoint"))
-        .and_then(target);
-    let item_target = r
-        .get("navigationEndpoint")
-        .and_then(target)
-        .or(title_target);
+    let title_target = arr(r, &["title", "runs"]).first().and_then(|t| t.get("navigationEndpoint")).and_then(target);
+    let item_target = r.get("navigationEndpoint").and_then(target).or(title_target);
     let video_type = match item_target {
         Some(Target::Watch { video_type, .. }) => video_type,
         _ => None,
@@ -277,10 +235,7 @@ fn two_row_parts(r: &Value) -> Option<Parts<'_>> {
         title,
         target: item_target,
         columns: vec![column_groups(r.get("subtitle"))],
-        thumbnails: r
-            .get("thumbnailRenderer")
-            .map(thumbnails)
-            .unwrap_or_default(),
+        thumbnails: r.get("thumbnailRenderer").map(thumbnails).unwrap_or_default(),
         explicit: has_explicit_badge(r),
         available: true,
         video_type,
@@ -291,12 +246,10 @@ fn two_row_parts(r: &Value) -> Option<Parts<'_>> {
 
 fn multi_row_parts(r: &Value) -> Option<Parts<'_>> {
     let title = text_at(r, &["title"])?;
-    let target = r.get("onTap").and_then(target).or_else(|| {
-        arr(r, &["title", "runs"])
-            .first()
-            .and_then(|t| t.get("navigationEndpoint"))
-            .and_then(target)
-    });
+    let target = r
+        .get("onTap")
+        .and_then(target)
+        .or_else(|| arr(r, &["title", "runs"]).first().and_then(|t| t.get("navigationEndpoint")).and_then(target));
     let video_id = match target {
         Some(Target::Watch { video_id, .. }) => Some(video_id),
         _ => None,
@@ -317,12 +270,10 @@ fn multi_row_parts(r: &Value) -> Option<Parts<'_>> {
 fn panel_video_parts(r: &Value) -> Option<Parts<'_>> {
     let title = text_at(r, &["title"])?;
     let target = r.get("navigationEndpoint").and_then(target);
-    let video_id = str_at(r, &["videoId"])
-        .filter(|s| !s.is_empty())
-        .or(match target {
-            Some(Target::Watch { video_id, .. }) => Some(video_id),
-            _ => None,
-        })?;
+    let video_id = str_at(r, &["videoId"]).filter(|s| !s.is_empty()).or(match target {
+        Some(Target::Watch { video_id, .. }) => Some(video_id),
+        _ => None,
+    })?;
     let video_type = match target {
         Some(Target::Watch { video_type, .. }) => video_type,
         _ => None,
@@ -330,9 +281,7 @@ fn panel_video_parts(r: &Value) -> Option<Parts<'_>> {
     Some(Parts {
         title,
         target,
-        columns: vec![column_groups(
-            r.get("longBylineText").or_else(|| r.get("shortBylineText")),
-        )],
+        columns: vec![column_groups(r.get("longBylineText").or_else(|| r.get("shortBylineText")))],
         thumbnails: r.get("thumbnail").map(thumbnails).unwrap_or_default(),
         explicit: has_explicit_badge(r),
         like_status: menu_like_status(r),
@@ -353,11 +302,7 @@ fn card_parts(r: &Value) -> Option<Parts<'_>> {
         .and_then(target)
         .or_else(|| r.get("onTap").and_then(target));
     let (video_id, video_type) = match target {
-        Some(Target::Watch {
-            video_id,
-            video_type,
-            ..
-        }) => (Some(video_id), video_type),
+        Some(Target::Watch { video_id, video_type, .. }) => (Some(video_id), video_type),
         _ => (None, None),
     };
     Some(Parts {
@@ -387,20 +332,12 @@ fn build(p: Parts<'_>, ctx: ItemCtx) -> Option<Parsed> {
     }
     match p.target? {
         Target::Browse { id, kind, .. } => match kind {
-            BrowseKind::Album => Some(Parsed {
-                item: MediaItem::Album(build_album(&p, id, ctx)),
-                class: ItemClass::Album,
-            }),
+            BrowseKind::Album => {
+                Some(Parsed { item: MediaItem::Album(build_album(&p, id, ctx)), class: ItemClass::Album })
+            }
             BrowseKind::Artist | BrowseKind::Profile => {
-                let class = if kind == BrowseKind::Artist {
-                    ItemClass::Artist
-                } else {
-                    ItemClass::Profile
-                };
-                Some(Parsed {
-                    item: MediaItem::Artist(build_artist(&p, id)),
-                    class,
-                })
+                let class = if kind == BrowseKind::Artist { ItemClass::Artist } else { ItemClass::Profile };
+                Some(Parsed { item: MediaItem::Artist(build_artist(&p, id)), class })
             }
             BrowseKind::Playlist | BrowseKind::Podcast => {
                 let pl = build_playlist(&p, playlist_id(id), ctx);
@@ -411,19 +348,13 @@ fn build(p: Parts<'_>, ctx: ItemCtx) -> Option<Parsed> {
                 } else {
                     ItemClass::Playlist
                 };
-                Some(Parsed {
-                    item: MediaItem::Playlist(pl),
-                    class,
-                })
+                Some(Parsed { item: MediaItem::Playlist(pl), class })
             }
             _ => None,
         },
         Target::WatchPlaylist { playlist_id } => {
             let pl = build_playlist(&p, PlaylistId::from_browse_id(playlist_id), ctx);
-            Some(Parsed {
-                item: MediaItem::Playlist(pl),
-                class: ItemClass::Playlist,
-            })
+            Some(Parsed { item: MediaItem::Playlist(pl), class: ItemClass::Playlist })
         }
         Target::Watch { .. } => None,
     }
@@ -443,28 +374,18 @@ fn is_label_slot(ctx: ItemCtx, ci: usize, gi: usize, col: &[Vec<Run<'_>>]) -> bo
 
 fn artist_ref(run: &Run<'_>) -> Option<ArtistRef> {
     match run.target()? {
-        Target::Browse {
-            id,
-            kind: BrowseKind::Artist | BrowseKind::Profile,
-            ..
-        } => Some(ArtistRef {
-            name: run.text.trim().to_owned(),
-            id: Some(ArtistId::new(artist_id(id))),
-        }),
+        Target::Browse { id, kind: BrowseKind::Artist | BrowseKind::Profile, .. } => {
+            Some(ArtistRef { name: run.text.trim().to_owned(), id: Some(ArtistId::new(artist_id(id))) })
+        }
         _ => None,
     }
 }
 
 fn album_ref(run: &Run<'_>) -> Option<AlbumRef> {
     match run.target()? {
-        Target::Browse {
-            id,
-            kind: BrowseKind::Album,
-            ..
-        } => Some(AlbumRef {
-            name: run.text.trim().to_owned(),
-            id: Some(AlbumId::new(id)),
-        }),
+        Target::Browse { id, kind: BrowseKind::Album, .. } => {
+            Some(AlbumRef { name: run.text.trim().to_owned(), id: Some(AlbumId::new(id)) })
+        }
         _ => None,
     }
 }
@@ -474,10 +395,7 @@ fn join_subtitle(parts: Vec<String>) -> Option<String> {
 }
 
 fn build_track(p: &Parts<'_>, video_id: &str, ctx: ItemCtx) -> Track {
-    let kind = p
-        .video_type
-        .map(TrackKind::from_music_video_type)
-        .unwrap_or_default();
+    let kind = p.video_type.map(TrackKind::from_music_video_type).unwrap_or_default();
     let mut artists: Vec<ArtistRef> = Vec::new();
     let mut album: Option<AlbumRef> = None;
     let mut duration_ms = p.duration_ms;
@@ -515,17 +433,11 @@ fn build_track(p: &Parts<'_>, video_id: &str, ctx: ItemCtx) -> Track {
             }
             if is_unlinked(g) {
                 if ctx.album_column && ci == 1 && album.is_none() {
-                    album = Some(AlbumRef {
-                        name: text,
-                        id: None,
-                    });
+                    album = Some(AlbumRef { name: text, id: None });
                     continue;
                 }
                 if is_byline && artists.is_empty() && kind != TrackKind::Episode {
-                    artists.push(ArtistRef {
-                        name: text,
-                        id: None,
-                    });
+                    artists.push(ArtistRef { name: text, id: None });
                     continue;
                 }
             }
@@ -581,10 +493,7 @@ fn build_album(p: &Parts<'_>, id: &str, ctx: ItemCtx) -> AlbumSummary {
             if out.year.is_none() && is_year(&text) {
                 out.year = Some(text);
             } else if out.artists.is_empty() && ci == 0 && !is_label_slot(ctx, ci, gi, col) {
-                out.artists.push(ArtistRef {
-                    name: text,
-                    id: None,
-                });
+                out.artists.push(ArtistRef { name: text, id: None });
             }
         }
     }
@@ -592,12 +501,7 @@ fn build_album(p: &Parts<'_>, id: &str, ctx: ItemCtx) -> AlbumSummary {
 }
 
 fn build_artist(p: &Parts<'_>, id: &str) -> ArtistSummary {
-    let subtitle = p
-        .columns
-        .first()
-        .and_then(|col| col.last())
-        .map(|g| group_text(g))
-        .filter(|s| !s.is_empty());
+    let subtitle = p.columns.first().and_then(|col| col.last()).map(|g| group_text(g)).filter(|s| !s.is_empty());
     ArtistSummary {
         id: ArtistId::new(artist_id(id)),
         name: p.title.clone(),
@@ -613,9 +517,7 @@ fn build_playlist(p: &Parts<'_>, id: PlaylistId, ctx: ItemCtx) -> PlaylistSummar
 
     let mut author: Option<String> = None;
     let mut subtitle: Vec<String> = Vec::new();
-    let linked_author = rest
-        .iter()
-        .position(|g| g.iter().any(|r| artist_ref(r).is_some()));
+    let linked_author = rest.iter().position(|g| g.iter().any(|r| artist_ref(r).is_some()));
     for (gi, g) in rest.iter().enumerate() {
         let text = group_text(g);
         if text.is_empty() {
@@ -649,10 +551,7 @@ fn build_playlist(p: &Parts<'_>, id: PlaylistId, ctx: ItemCtx) -> PlaylistSummar
 pub(crate) fn youtube_video(r: &Value) -> Option<Track> {
     let video_id = str_at(r, &["videoId"]).filter(|s| !s.is_empty())?;
     let title = text_at(r, &["title"])?;
-    let byline = r
-        .get("ownerText")
-        .or_else(|| r.get("longBylineText"))
-        .or_else(|| r.get("shortBylineText"));
+    let byline = r.get("ownerText").or_else(|| r.get("longBylineText")).or_else(|| r.get("shortBylineText"));
     let artists = byline
         .map(|b| {
             runs(b)
@@ -663,19 +562,14 @@ pub(crate) fn youtube_video(r: &Value) -> Option<Track> {
                         Some(Target::Browse { id, .. }) => Some(ArtistId::new(id)),
                         _ => None,
                     };
-                    ArtistRef {
-                        name: run.text.trim().to_owned(),
-                        id,
-                    }
+                    ArtistRef { name: run.text.trim().to_owned(), id }
                 })
                 .take(1)
                 .collect()
         })
         .unwrap_or_default();
     let mut subtitle = Vec::new();
-    if let Some(views) =
-        text_at(r, &["shortViewCountText"]).or_else(|| text_at(r, &["viewCountText"]))
-    {
+    if let Some(views) = text_at(r, &["shortViewCountText"]).or_else(|| text_at(r, &["viewCountText"])) {
         subtitle.push(views);
     }
     if let Some(published) = text_at(r, &["publishedTimeText"]) {
@@ -704,25 +598,18 @@ pub(crate) fn lockup_video(r: &Value) -> Option<Track> {
     let title = text_at(meta, &["title"])?;
     let mut artists = Vec::new();
     let mut subtitle = Vec::new();
-    for row in arr(
-        meta,
-        &["metadata", "contentMetadataViewModel", "metadataRows"],
-    ) {
+    for row in arr(meta, &["metadata", "contentMetadataViewModel", "metadataRows"]) {
         for part in arr(row, &["metadataParts"]) {
             let Some(text) = text_at(part, &["text"]) else {
                 continue;
             };
-            let channel = arr(part, &["text", "commandRuns"]).iter().find_map(|c| {
-                match c.get("onTap").and_then(target) {
+            let channel =
+                arr(part, &["text", "commandRuns"]).iter().find_map(|c| match c.get("onTap").and_then(target) {
                     Some(Target::Browse { id, .. }) => Some(id),
                     _ => None,
-                }
-            });
+                });
             match channel {
-                Some(id) if artists.is_empty() => artists.push(ArtistRef {
-                    name: text,
-                    id: Some(ArtistId::new(id)),
-                }),
+                Some(id) if artists.is_empty() => artists.push(ArtistRef { name: text, id: Some(ArtistId::new(id)) }),
                 _ => subtitle.push(text),
             }
         }
@@ -731,15 +618,7 @@ pub(crate) fn lockup_video(r: &Value) -> Option<Track> {
     let thumbs = image
         .and_then(|i| {
             get(i, &["thumbnailViewModel", "image"]).or_else(|| {
-                get(
-                    i,
-                    &[
-                        "collectionThumbnailViewModel",
-                        "primaryThumbnail",
-                        "thumbnailViewModel",
-                        "image",
-                    ],
-                )
+                get(i, &["collectionThumbnailViewModel", "primaryThumbnail", "thumbnailViewModel", "image"])
             })
         })
         .map(thumbnails)
@@ -790,16 +669,8 @@ mod tests {
         );
         let p = parse_item(&item, ItemCtx::LABELLED).unwrap();
         assert_eq!(p.class, ItemClass::Song);
-        let MediaItem::Track(t) = p.item else {
-            panic!("not a track")
-        };
-        assert_eq!(
-            t.artists,
-            vec![ArtistRef {
-                name: "Daft Punk".into(),
-                id: Some(ArtistId::new("UCx"))
-            }]
-        );
+        let MediaItem::Track(t) = p.item else { panic!("not a track") };
+        assert_eq!(t.artists, vec![ArtistRef { name: "Daft Punk".into(), id: Some(ArtistId::new("UCx")) }]);
         assert_eq!(t.duration_ms, Some(328_000));
         assert_eq!(t.subtitle.as_deref(), Some("47 M lectures"));
     }
@@ -818,19 +689,11 @@ mod tests {
                 "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "7:21"}]}}}]
             }),
         );
-        let MediaItem::Track(t) = parse_item(&item, ItemCtx::PLAYLIST).unwrap().item else {
-            panic!()
-        };
+        let MediaItem::Track(t) = parse_item(&item, ItemCtx::PLAYLIST).unwrap().item else { panic!() };
         assert!(!t.available);
         assert_eq!(t.set_video_id.as_deref(), Some("S1"));
         assert_eq!(t.artists[0].name, "Daft Punk");
-        assert_eq!(
-            t.album,
-            Some(AlbumRef {
-                name: "Soma".into(),
-                id: None
-            })
-        );
+        assert_eq!(t.album, Some(AlbumRef { name: "Soma".into(), id: None }));
         assert_eq!(t.duration_ms, Some(441_000));
     }
 
@@ -841,13 +704,8 @@ mod tests {
             "subtitle": {"runs": [{"text": "Single"}, {"text": " • "}, {"text": "2005"}]},
             "navigationEndpoint": browse("MPREb_P7", "MUSIC_PAGE_TYPE_ALBUM"),
         }});
-        let MediaItem::Album(a) = parse_item(&single, ItemCtx::PLAIN).unwrap().item else {
-            panic!()
-        };
-        assert_eq!(
-            (a.kind, a.year.as_deref()),
-            (AlbumKind::Single, Some("2005"))
-        );
+        let MediaItem::Album(a) = parse_item(&single, ItemCtx::PLAIN).unwrap().item else { panic!() };
+        assert_eq!((a.kind, a.year.as_deref()), (AlbumKind::Single, Some("2005")));
         assert!(a.artists.is_empty());
 
         let pl = json!({"musicTwoRowItemRenderer": {
@@ -857,9 +715,7 @@ mod tests {
         }});
         let p = parse_item(&pl, ItemCtx::PLAIN).unwrap();
         assert_eq!(p.class, ItemClass::FeaturedPlaylist);
-        let MediaItem::Playlist(pl) = p.item else {
-            panic!()
-        };
+        let MediaItem::Playlist(pl) = p.item else { panic!() };
         assert_eq!(pl.id.as_str(), "RDCLAK5uy_abc");
         assert_eq!(pl.author.as_deref(), Some("YouTube Music"));
     }
@@ -867,20 +723,11 @@ mod tests {
     #[test]
     fn unknown_renderers_are_skipped() {
         assert!(parse_item(&json!({"messageRenderer": {}}), ItemCtx::PLAIN).is_none());
-        assert!(
-            parse_item(
-                &json!({"musicResponsiveListItemRenderer": {}}),
-                ItemCtx::PLAIN
-            )
-            .is_none()
-        );
+        assert!(parse_item(&json!({"musicResponsiveListItemRenderer": {}}), ItemCtx::PLAIN).is_none());
         assert!(parse_item(&json!(null), ItemCtx::PLAIN).is_none());
         assert!(
-            parse_item(
-                &json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "x"}]}}}),
-                ItemCtx::PLAIN
-            )
-            .is_none()
+            parse_item(&json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "x"}]}}}), ItemCtx::PLAIN)
+                .is_none()
         );
     }
 }

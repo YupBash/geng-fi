@@ -252,7 +252,9 @@ mod registry {
         let mut kind = 0u32;
         let mut size = 0u32;
         // SAFETY: `key` is open; a null data pointer asks for the size only.
-        let ok = unsafe { RegQueryValueExW(key, value_ptr, std::ptr::null(), &mut kind, std::ptr::null_mut(), &mut size) } == 0;
+        let ok =
+            unsafe { RegQueryValueExW(key, value_ptr, std::ptr::null(), &mut kind, std::ptr::null_mut(), &mut size) }
+                == 0;
         let result = (ok && (kind == REG_SZ || kind == REG_EXPAND_SZ) && size > 0 && size < 64 * 1024).then(|| {
             let mut buf = vec![0u16; (size as usize).div_ceil(2)];
             let mut bytes = (buf.len() * 2) as u32;
@@ -346,7 +348,8 @@ pub fn parse_http_response(raw: &[u8]) -> Result<String> {
 /// `GET http://127.0.0.1:<port><path>` (DevTools HTTP endpoint, no proxy).
 fn http_get(port: u16, path: &str) -> Result<String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT).map_err(|e| GengfiError::network(format!("DevTools: {e}")))?;
+    let mut stream =
+        TcpStream::connect_timeout(&addr, IO_TIMEOUT).map_err(|e| GengfiError::network(format!("DevTools: {e}")))?;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
@@ -533,7 +536,10 @@ pub enum FlowEvent {
 /// How the flow ended.
 #[derive(Clone, PartialEq, Eq)]
 pub enum FlowEnd {
-    SignedIn { cookie: String, user_agent: Option<String> },
+    SignedIn {
+        cookie: String,
+        user_agent: Option<String>,
+    },
     /// The profile holds no YouTube session (closed before signing in).
     NoSession,
     Cancelled,
@@ -901,9 +907,12 @@ impl BrowserSession {
         };
         tracing::debug!(port, "headless DevTools endpoint ready");
         let body = http_get(port, "/json/version")?;
-        let info: VersionInfo = serde_json::from_str(&body).map_err(|e| GengfiError::parse(format!("/json/version: {e}")))?;
+        let info: VersionInfo =
+            serde_json::from_str(&body).map_err(|e| GengfiError::parse(format!("/json/version: {e}")))?;
         let user_agent = info.user_agent.filter(|u| !u.trim().is_empty());
-        let url = info.web_socket_debugger_url.ok_or_else(|| GengfiError::parse("/json/version has no webSocketDebuggerUrl"))?;
+        let url = info
+            .web_socket_debugger_url
+            .ok_or_else(|| GengfiError::parse("/json/version has no webSocketDebuggerUrl"))?;
         let mut socket = ws_connect(port, &url)?;
         let cookies = match cdp_call(&mut socket, 1, "Storage.getCookies").and_then(|v| parse_cookies_result(&v)) {
             Ok(c) => c,
@@ -990,11 +999,12 @@ fn ws_connect(port: u16, url: &str) -> Result<Socket> {
         .ok_or_else(|| GengfiError::parse(format!("unexpected DevTools URL {url}")))?;
     let url = format!("ws://127.0.0.1:{port}{path}");
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT).map_err(|e| GengfiError::network(format!("DevTools: {e}")))?;
+    let stream =
+        TcpStream::connect_timeout(&addr, IO_TIMEOUT).map_err(|e| GengfiError::network(format!("DevTools: {e}")))?;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let (socket, _) =
-        tungstenite::client::client(url.as_str(), stream).map_err(|e| GengfiError::network(format!("DevTools WebSocket: {e}")))?;
+    let (socket, _) = tungstenite::client::client(url.as_str(), stream)
+        .map_err(|e| GengfiError::network(format!("DevTools WebSocket: {e}")))?;
     Ok(socket)
 }
 
@@ -1132,7 +1142,10 @@ mod tests {
     fn open_command_parsing() {
         let env = |k: &str| (k == "LOCALAPPDATA").then(|| r"C:\L".to_owned());
         assert_eq!(
-            parse_open_command(r#""C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --single-argument %1"#, &env),
+            parse_open_command(
+                r#""C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" --single-argument %1"#,
+                &env
+            ),
             Some(PathBuf::from(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"))
         );
         assert_eq!(
@@ -1192,7 +1205,9 @@ mod tests {
     #[test]
     fn user_agent_rewrite() {
         assert_eq!(
-            normalize_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"),
+            normalize_user_agent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"
+            ),
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         );
         assert_eq!(normalize_user_agent("Mozilla/5.0 Chrome/1 Edg/1"), "Mozilla/5.0 Chrome/1 Edg/1");
@@ -1472,7 +1487,10 @@ mod tests {
         let mut fake = FakeBrowser::new(&clock);
         fake.exits_at.set(Some(secs(30)));
         fake.harvest = Some(Err(GengfiError::unsupported("policy")));
-        assert_eq!(run(&mut fake, &clock, timing(), &|_, _| {}).0.unwrap_err().kind, gengfi_model::ErrorKind::Unsupported);
+        assert_eq!(
+            run(&mut fake, &clock, timing(), &|_, _| {}).0.unwrap_err().kind,
+            gengfi_model::ErrorKind::Unsupported
+        );
     }
 
     #[test]

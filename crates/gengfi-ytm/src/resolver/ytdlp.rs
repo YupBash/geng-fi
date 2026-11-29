@@ -28,9 +28,7 @@ pub fn locate_ytdlp(configured: Option<&Path>) -> Option<PathBuf> {
     }
     let names: &[&str] = if cfg!(windows) { &["yt-dlp.exe", "yt-dlp"] } else { &["yt-dlp"] };
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-        .find(|p| p.is_file())
+    std::env::split_paths(&path).flat_map(|dir| names.iter().map(move |n| dir.join(n))).find(|p| p.is_file())
 }
 
 /// [`StreamResolver`] running `yt-dlp -J`.
@@ -62,7 +60,8 @@ impl YtDlpResolver {
         cmd.args(["-J", "--no-playlist", "--no-warnings", "-f", Self::format_selector(prefs)]);
         let cookie_file = match self.cookies.as_ref().and_then(|c| c()) {
             Some(cookie) => {
-                let path = self.temp_dir.join(format!("ytdlp-cookies-{}-{}.txt", std::process::id(), fastrand::u32(..)));
+                let path =
+                    self.temp_dir.join(format!("ytdlp-cookies-{}-{}.txt", std::process::id(), fastrand::u32(..)));
                 gengfi_model::paths::write_atomic(&path, crate::auth::cookies_txt::to_cookies_txt(&cookie).as_bytes())?;
                 cmd.arg("--cookies").arg(&path);
                 Some(path)
@@ -99,9 +98,7 @@ impl YtDlpResolver {
 /// Runs `cmd`, collecting stdout/stderr on helper threads; kills the child (and only
 /// it) when `timeout` elapses.
 fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8>, Vec<u8>)> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| GengfiError::unavailable(format!("cannot start yt-dlp: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| GengfiError::unavailable(format!("cannot start yt-dlp: {e}")))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let out_thread = std::thread::spawn(move || read_capped(stdout, MAX_STDOUT));
@@ -177,11 +174,7 @@ pub fn parse_ytdlp_json(v: &Value, id: &VideoId, resolver: &str, now: u64) -> Re
     let headers = fmt
         .get("http_headers")
         .and_then(Value::as_object)
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
-                .collect()
-        })
+        .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned()))).collect())
         .unwrap_or_default();
     let duration = f64_of(fmt, "duration").or_else(|| f64_of(v, "duration"));
     Ok(StreamInfo {
@@ -192,9 +185,7 @@ pub fn parse_ytdlp_json(v: &Value, id: &VideoId, resolver: &str, now: u64) -> Re
         mime_type,
         itag: fmt.get("format_id").and_then(Value::as_str).and_then(|f| f.parse().ok()),
         bitrate: f64_of(fmt, "abr").map(|kbps| (kbps * 1000.0) as u32),
-        content_length: f64_of(fmt, "filesize")
-            .or_else(|| f64_of(fmt, "filesize_approx"))
-            .map(|b| b as u64),
+        content_length: f64_of(fmt, "filesize").or_else(|| f64_of(fmt, "filesize_approx")).map(|b| b as u64),
         duration_ms: duration.map(|d| (d * 1000.0) as u64),
         sample_rate: f64_of(fmt, "asr").map(|r| r as u32),
         channels: f64_of(fmt, "audio_channels").map(|c| c as u16),
@@ -211,10 +202,7 @@ impl StreamResolver for YtDlpResolver {
     }
 
     fn resolve(&self, id: &VideoId, prefs: &StreamPreferences) -> Result<StreamInfo> {
-        let exe = self
-            .executable
-            .as_deref()
-            .ok_or_else(|| GengfiError::unavailable("yt-dlp is not installed"))?;
+        let exe = self.executable.as_deref().ok_or_else(|| GengfiError::unavailable("yt-dlp is not installed"))?;
         if !id.looks_valid() {
             return Err(GengfiError::invalid(format!("invalid video id {:?}", id.as_str())));
         }

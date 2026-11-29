@@ -28,7 +28,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Parser)]
-#[command(name = "geng-fi-cli", version, about = "Command-line remote for the Geng-fi daemon (geng-fi-service). Geng-fi: music player lightweight")]
+#[command(
+    name = "geng-fi-cli",
+    version,
+    about = "Command-line remote for the Geng-fi daemon (geng-fi-service). Geng-fi: music player lightweight"
+)]
 struct Cli {
     /// Machine-readable JSON output.
     #[arg(long, global = true)]
@@ -469,7 +473,10 @@ fn browser_login(out: &Out) -> Result<()> {
                 return out.show(&status, || format::auth(&status));
             }
             BrowserLoginPhase::Cancelled => {
-                return Err(GengfiError::new(gengfi_model::ErrorKind::Cancelled, st.message.unwrap_or_else(|| "sign-in cancelled".into())));
+                return Err(GengfiError::new(
+                    gengfi_model::ErrorKind::Cancelled,
+                    st.message.unwrap_or_else(|| "sign-in cancelled".into()),
+                ));
             }
             BrowserLoginPhase::Failed => {
                 return Err(GengfiError::auth(st.message.unwrap_or_else(|| "browser sign-in failed".into())));
@@ -529,22 +536,30 @@ mod tests {
         assert!(matches!(cli.command, Cmd::Vol { level } if level == "-5"));
         let cli = Cli::try_parse_from(["geng-fi-cli", "seek", "-10", "--json"]).unwrap();
         assert!(cli.json && matches!(cli.command, Cmd::Seek { target } if target == "-10"));
-        let cli = Cli::try_parse_from(["geng-fi-cli", "search", "daft", "punk", "--filter", "songs", "--play", "1"]).unwrap();
-        assert!(matches!(cli.command, Cmd::Search { query, filter, play: Some(1) } if query.join(" ") == "daft punk" && filter == "songs"));
+        let cli =
+            Cli::try_parse_from(["geng-fi-cli", "search", "daft", "punk", "--filter", "songs", "--play", "1"]).unwrap();
+        assert!(
+            matches!(cli.command, Cmd::Search { query, filter, play: Some(1) } if query.join(" ") == "daft punk" && filter == "songs")
+        );
         let cli = Cli::try_parse_from(["geng-fi-cli", "status", "--no-start"]).unwrap();
         assert!(matches!(cli.command, Cmd::Status { no_start: true }));
         let cli = Cli::try_parse_from(["geng-fi-cli", "overlay", "interactive"]).unwrap();
         assert!(matches!(cli.command, Cmd::Overlay { action: OverlayCmd::Interactive }));
         let cli = Cli::try_parse_from(["geng-fi-cli", "auth", "login"]).unwrap();
         assert!(matches!(cli.command, Cmd::Auth { action: AuthCmd::Login }));
-        let cli = Cli::try_parse_from(["geng-fi-cli", "auth", "oauth", "--client-id", "a", "--client-secret", "b"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["geng-fi-cli", "auth", "oauth", "--client-id", "a", "--client-secret", "b"]).unwrap();
         assert!(matches!(cli.command, Cmd::Auth { action: AuthCmd::Oauth { .. } }));
     }
 
     #[test]
     fn playing_a_track_result_queues_the_other_tracks() {
         let t = |id: &str| MediaItem::Track(gengfi_plugin_free_track(id));
-        let album = MediaItem::Album(gengfi_model::AlbumSummary { id: "MPREb_x".into(), title: "A".into(), ..Default::default() });
+        let album = MediaItem::Album(gengfi_model::AlbumSummary {
+            id: "MPREb_x".into(),
+            title: "A".into(),
+            ..Default::default()
+        });
         let (a, b, c) = (t("aaaaaaaaaaa"), t("bbbbbbbbbbb"), t("ccccccccccc"));
         let items = vec![&a, &album, &b, &c];
         match play_command(&b, &items, "q") {

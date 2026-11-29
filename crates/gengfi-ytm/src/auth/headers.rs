@@ -30,12 +30,8 @@ pub fn parse_browser_headers(input: &str) -> Result<BrowserCredentials> {
         parse_lines(input)
     };
     let mut cookies: Vec<String> = Vec::new();
-    let mut creds = BrowserCredentials {
-        cookie: String::new(),
-        authuser: "0".to_owned(),
-        page_id: None,
-        user_agent: None,
-    };
+    let mut creds =
+        BrowserCredentials { cookie: String::new(), authuser: "0".to_owned(), page_id: None, user_agent: None };
     for (name, value) in pairs {
         let value = value.trim();
         if value.is_empty() {
@@ -61,15 +57,10 @@ pub fn parse_browser_headers(input: &str) -> Result<BrowserCredentials> {
 }
 
 fn parse_json(input: &str) -> Result<Vec<(String, String)>> {
-    let v: serde_json::Value = serde_json::from_str(input)
-        .map_err(|e| GengfiError::invalid(format!("invalid JSON headers: {e}")))?;
-    let obj = v
-        .as_object()
-        .ok_or_else(|| GengfiError::invalid("JSON headers must be an object"))?;
-    Ok(obj
-        .iter()
-        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
-        .collect())
+    let v: serde_json::Value =
+        serde_json::from_str(input).map_err(|e| GengfiError::invalid(format!("invalid JSON headers: {e}")))?;
+    let obj = v.as_object().ok_or_else(|| GengfiError::invalid("JSON headers must be an object"))?;
+    Ok(obj.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned()))).collect())
 }
 
 fn parse_lines(input: &str) -> Vec<(String, String)> {
@@ -94,9 +85,7 @@ fn parse_lines(input: &str) -> Vec<(String, String)> {
         }
         match line.split_once(':') {
             Some((name, "")) if is_header_name(name) => pending_name = Some(name.to_owned()),
-            Some((name, value)) if is_header_name(name) => {
-                out.push((name.to_owned(), value.trim().to_owned()))
-            }
+            Some((name, value)) if is_header_name(name) => out.push((name.to_owned(), value.trim().to_owned())),
             _ => {}
         }
     }
@@ -104,8 +93,7 @@ fn parse_lines(input: &str) -> Vec<(String, String)> {
 }
 
 fn is_header_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn is_curl(input: &str) -> bool {

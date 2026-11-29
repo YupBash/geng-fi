@@ -102,7 +102,13 @@ impl Engine {
             }
         };
         EngineHandle {
-            inner: Arc::new(Inner { tx, shared, thread: Mutex::new(thread), thread_id, stopped: AtomicBool::new(stopped) }),
+            inner: Arc::new(Inner {
+                tx,
+                shared,
+                thread: Mutex::new(thread),
+                thread_id,
+                stopped: AtomicBool::new(stopped),
+            }),
         }
     }
 }

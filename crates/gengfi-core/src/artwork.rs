@@ -132,7 +132,14 @@ impl ArtworkCache {
         if let Err(e) = fs::create_dir_all(&dir) {
             tracing::warn!("cannot create artwork cache dir {}: {e}", dir.display());
         }
-        let cache = Self { index: Mutex::new(scan_dir(&dir)), dir, config, agent, hits: AtomicU64::new(0), misses: AtomicU64::new(0) };
+        let cache = Self {
+            index: Mutex::new(scan_dir(&dir)),
+            dir,
+            config,
+            agent,
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+        };
         cache.evict();
         cache
     }
@@ -415,7 +422,8 @@ mod tests {
     }
 
     fn http_response(body: &[u8]) -> Vec<u8> {
-        let mut r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+        let mut r =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
         r.extend_from_slice(body);
         r
     }

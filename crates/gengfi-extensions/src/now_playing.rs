@@ -270,7 +270,9 @@ fn apply_text_settings(config: &mut NowPlayingConfig, s: TextSettings) {
 /// Reads the GUI-saved text settings, if any.
 fn saved_settings(data_dir: &Path) -> Option<TextSettings> {
     let bytes = std::fs::read(data_dir.join(SETTINGS_FILE)).ok()?;
-    serde_json::from_slice(&bytes).map_err(|e| tracing::warn!("now-playing: ignoring unreadable {SETTINGS_FILE}: {e}")).ok()
+    serde_json::from_slice(&bytes)
+        .map_err(|e| tracing::warn!("now-playing: ignoring unreadable {SETTINGS_FILE}: {e}"))
+        .ok()
 }
 
 impl Extension for NowPlaying {
@@ -298,7 +300,10 @@ impl Extension for NowPlaying {
     fn on_event(&mut self, ctx: &ExtensionContext, event: &Event) {
         if matches!(
             event,
-            Event::Snapshot { .. } | Event::TrackChanged { .. } | Event::StatusChanged { .. } | Event::LikeChanged { .. }
+            Event::Snapshot { .. }
+                | Event::TrackChanged { .. }
+                | Event::StatusChanged { .. }
+                | Event::LikeChanged { .. }
         ) {
             let info = NowInfo::from_event(&ctx.snapshot(), event);
             self.refresh(ctx, &info);
@@ -311,7 +316,9 @@ impl Extension for NowPlaying {
             ("PUT" | "POST", "/config") => Some(match self.put_config(ctx, &req.body) {
                 Ok(()) => ExtHttpResponse::json(&self.status()),
                 Err(e) => {
-                    let mut resp = ExtHttpResponse::json(&gengfi_model::api::ApiErrorBody { error: gengfi_model::GengfiError::invalid(e) });
+                    let mut resp = ExtHttpResponse::json(&gengfi_model::api::ApiErrorBody {
+                        error: gengfi_model::GengfiError::invalid(e),
+                    });
                     resp.status = 400;
                     resp
                 }
@@ -421,7 +428,9 @@ mod tests {
         assert_eq!(v["current_text"], "Artist - Song");
         assert_eq!(v["custom_folder"], false);
 
-        let body = serde_json::to_vec(&serde_json::json!({"template": "{title} by {artist}\n", "idle_text": "Nothing"})).unwrap();
+        let body =
+            serde_json::to_vec(&serde_json::json!({"template": "{title} by {artist}\n", "idle_text": "Nothing"}))
+                .unwrap();
         let put = ExtHttpRequest { method: "PUT".into(), path: "/config".into(), body, ..Default::default() };
         let resp = ext.on_http(&ctx, &put).unwrap();
         assert_eq!(resp.status, 200);

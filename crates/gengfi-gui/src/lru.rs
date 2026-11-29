@@ -36,7 +36,6 @@ impl<K: Eq + Hash + Clone, V> Lru<K, V> {
         self.map.len()
     }
 
-
     /// Returns the value and marks it as most recently used.
     pub fn get(&mut self, key: &K) -> Option<&V> {
         let stamp = self.tick();

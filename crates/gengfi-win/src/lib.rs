@@ -15,14 +15,14 @@
 //! None of these features inject into, read from, or hook other processes.
 
 pub mod dpapi;
+#[cfg(windows)]
+mod ffi;
 pub mod hotkey;
 pub mod misc;
 pub mod overlay;
 pub mod process;
-pub mod tray;
-#[cfg(windows)]
-mod ffi;
 mod sync;
+pub mod tray;
 mod util;
 
 pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
@@ -30,5 +30,7 @@ pub use misc::{SingleInstance, attach_parent_console, open_url, user_locale};
 pub use overlay::{
     Artwork, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, render_overlay,
 };
-pub use process::{current_process_stats, fullscreen_app_running, is_fullscreen_state, process_stats, running_process_names};
+pub use process::{
+    current_process_stats, fullscreen_app_running, is_fullscreen_state, process_stats, running_process_names,
+};
 pub use tray::{Tray, TrayAction};

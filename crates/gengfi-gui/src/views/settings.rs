@@ -87,7 +87,8 @@ pub struct SettingsPage {
 
 /// Reads a cookies.txt file with a size limit.
 pub fn read_cookies_file(path: &std::path::Path) -> gengfi_model::Result<String> {
-    let meta = std::fs::metadata(path).map_err(|e| gengfi_model::GengfiError::io(format!("{}: {e}", path.display())))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| gengfi_model::GengfiError::io(format!("{}: {e}", path.display())))?;
     if !meta.is_file() {
         return Err(gengfi_model::GengfiError::invalid(format!("{} is not a file", path.display())));
     }
@@ -116,7 +117,10 @@ impl SettingsPage {
     }
 
     /// Applies a browser sign-in response. Returns a toast: `Ok` = info, `Err` = error.
-    pub fn apply_browser_login(&mut self, result: gengfi_model::Result<BrowserLoginState>) -> Option<Result<String, String>> {
+    pub fn apply_browser_login(
+        &mut self,
+        result: gengfi_model::Result<BrowserLoginState>,
+    ) -> Option<Result<String, String>> {
         let was_active = self.browser.waiting() || self.browser.starting;
         let was_starting = std::mem::take(&mut self.browser.starting);
         self.browser.polling = false;
@@ -263,7 +267,10 @@ impl SettingsPage {
     fn poll_oauth(&mut self, ui: &Ui, net: &Net) {
         let Some(device) = &self.oauth.device else { return };
         let now = Instant::now();
-        let expired = self.oauth.started.is_some_and(|s| now.duration_since(s) > Duration::from_secs(device.expires_in_secs.max(60)));
+        let expired = self
+            .oauth
+            .started
+            .is_some_and(|s| now.duration_since(s) > Duration::from_secs(device.expires_in_secs.max(60)));
         if expired {
             self.oauth.device = None;
             return;
@@ -318,7 +325,10 @@ impl SettingsPage {
                         ui.label(RichText::new(format!("Signed in as {name} {handle}")).color(palette::text()));
                         ui.label(RichText::new(format!("Method: {method}")).color(palette::text_dim()));
                     } else {
-                        ui.label(RichText::new("Not signed in: only the public catalog is available.").color(palette::text_dim()));
+                        ui.label(
+                            RichText::new("Not signed in: only the public catalog is available.")
+                                .color(palette::text_dim()),
+                        );
                     }
                     if let Some(err) = &status.error {
                         ui.label(RichText::new(err).color(palette::danger()));
@@ -334,11 +344,11 @@ impl SettingsPage {
                                 self.busy = true;
                                 cx.net.fetch(|c| Msg::Auth(c.auth_refresh()));
                             }
-                            if status.signed_in && buttons::pill_button(ui, Some(Icon::Close), "Log out", false).clicked() {
+                            if status.signed_in
+                                && buttons::pill_button(ui, Some(Icon::Close), "Log out", false).clicked()
+                            {
                                 self.busy = true;
-                                cx.net.fetch(|c| {
-                                    Msg::Auth(c.logout().and_then(|()| c.auth_status()))
-                                });
+                                cx.net.fetch(|c| Msg::Auth(c.logout().and_then(|()| c.auth_status())));
                             }
                         });
                     });
@@ -370,8 +380,10 @@ impl SettingsPage {
         ui.add_space(4.0);
         ui.label(RichText::new("Paste browser headers").font(theme::strong(theme::size::BODY)));
         ui.label(
-            RichText::new("Copy the request headers of a signed-in music.youtube.com request from the browser developer tools.")
-                .color(palette::text_dim()),
+            RichText::new(
+                "Copy the request headers of a signed-in music.youtube.com request from the browser developer tools.",
+            )
+            .color(palette::text_dim()),
         );
         ui.add_enabled_ui(!self.busy, |ui| {
             if buttons::pill_button(ui, Some(Icon::Copy), "Paste browser headers", false).clicked() {
@@ -383,9 +395,16 @@ impl SettingsPage {
         ui.separator();
         ui.add_space(8.0);
         ui.label(RichText::new("Import a cookies.txt file").font(theme::strong(theme::size::BODY)));
-        ui.label(RichText::new("Netscape format, exported from music.youtube.com with a browser extension.").color(palette::text_dim()));
+        ui.label(
+            RichText::new("Netscape format, exported from music.youtube.com with a browser extension.")
+                .color(palette::text_dim()),
+        );
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.cookies_path).hint_text("C:\\Users\\you\\Downloads\\cookies.txt").desired_width(420.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.cookies_path)
+                    .hint_text("C:\\Users\\you\\Downloads\\cookies.txt")
+                    .desired_width(420.0),
+            );
             let enabled = !self.busy && !self.cookies_path.trim().is_empty();
             ui.add_enabled_ui(enabled, |ui| {
                 if buttons::pill_button(ui, None, "Import", false).clicked() {
@@ -438,15 +457,20 @@ impl SettingsPage {
                     ui.add(egui::TextEdit::singleline(&mut self.oauth.client_id).desired_width(360.0));
                     ui.end_row();
                     ui.label("Client secret");
-                    ui.add(egui::TextEdit::singleline(&mut self.oauth.client_secret).password(true).desired_width(360.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.oauth.client_secret).password(true).desired_width(360.0),
+                    );
                     ui.end_row();
                 });
-                let ready = !self.busy && !self.oauth.client_id.trim().is_empty() && !self.oauth.client_secret.trim().is_empty();
+                let ready = !self.busy
+                    && !self.oauth.client_id.trim().is_empty()
+                    && !self.oauth.client_secret.trim().is_empty();
                 ui.add_space(6.0);
                 ui.add_enabled_ui(ready, |ui| {
                     if buttons::pill_button(ui, None, "Get a sign-in code", false).clicked() {
                         self.busy = true;
-                        let (id, secret) = (self.oauth.client_id.trim().to_owned(), self.oauth.client_secret.trim().to_owned());
+                        let (id, secret) =
+                            (self.oauth.client_id.trim().to_owned(), self.oauth.client_secret.trim().to_owned());
                         cx.net.fetch(move |c| Msg::OAuthStarted(c.oauth_start(&id, &secret)));
                     }
                 });
@@ -495,21 +519,30 @@ impl SettingsPage {
                     ui.add_enabled_ui(!self.browser.finishing && !self.browser.cancelling, |ui| {
                         if buttons::pill_button(ui, Some(Icon::Check), "Done", true).clicked() {
                             self.browser.finishing = true;
-                            cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_finish().and_then(|()| c.browser_login_status())));
+                            cx.net.fetch(|c| {
+                                Msg::BrowserLogin(c.browser_login_finish().and_then(|()| c.browser_login_status()))
+                            });
                         }
                     });
                 }
                 ui.add_enabled_ui(!self.browser.cancelling, |ui| {
                     if buttons::pill_button(ui, Some(Icon::Close), "Cancel", false).clicked() {
                         self.browser.cancelling = true;
-                        cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_cancel().and_then(|()| c.browser_login_status())));
+                        cx.net.fetch(|c| {
+                            Msg::BrowserLogin(c.browser_login_cancel().and_then(|()| c.browser_login_status()))
+                        });
                     }
                 });
             });
             ui.add_space(6.0);
             if !self.browser.harvesting()
-                && buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(theme::size::SECONDARY), palette::text_dim())
-                    .clicked()
+                && buttons::text_link(
+                    ui,
+                    "Window didn't open? Open the page in my browser",
+                    theme::regular(theme::size::SECONDARY),
+                    palette::text_dim(),
+                )
+                .clicked()
             {
                 self.browser.fallback = true;
                 let url = MUSIC_URL.to_owned();
@@ -642,7 +675,11 @@ fn about_header(ui: &mut Ui, cx: &mut Cx<'_>) {
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new(gengfi_model::DISPLAY_NAME).font(theme::display(theme::size::SECTION + 4.0)).color(palette::text()));
+            ui.label(
+                RichText::new(gengfi_model::DISPLAY_NAME)
+                    .font(theme::display(theme::size::SECTION + 4.0))
+                    .color(palette::text()),
+            );
             ui.label(
                 RichText::new(format!("{} · version {}", gengfi_model::TAGLINE, env!("CARGO_PKG_VERSION")))
                     .font(theme::regular(theme::size::SECONDARY))
@@ -754,8 +791,10 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         ui.set_width(ui.available_width());
         common::card_title(ui, "Player service");
         ui.label(
-            RichText::new("Geng-fi plays through a background service (geng-fi-service); this window is only a remote control.")
-                .color(palette::text_dim()),
+            RichText::new(
+                "Geng-fi plays through a background service (geng-fi-service); this window is only a remote control.",
+            )
+            .color(palette::text_dim()),
         );
         ui.add_space(8.0);
         copy_row(ui, cx, "API base URL", &daemon.base_url);
@@ -764,9 +803,11 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         copy_row(ui, cx, "Config file", daemon.config_file.as_deref().unwrap_or("unknown"));
         ui.add_space(4.0);
         ui.label(
-            RichText::new("The overlay and remote URLs contain the access token: share them only with your own devices.")
-                .font(theme::regular(theme::size::CAPTION))
-                .color(palette::text_faint()),
+            RichText::new(
+                "The overlay and remote URLs contain the access token: share them only with your own devices.",
+            )
+            .font(theme::regular(theme::size::CAPTION))
+            .color(palette::text_faint()),
         );
     });
 }
@@ -778,7 +819,9 @@ fn shortcuts_card(ui: &mut Ui) {
         ui.add_space(8.0);
         egui::Grid::new("shortcuts").num_columns(2).spacing(vec2(28.0, 8.0)).show(ui, |ui| {
             for (keys, what) in shortcuts::HELP {
-                ui.label(RichText::new(*keys).font(egui::TextStyle::Monospace.resolve(ui.style())).color(palette::text()));
+                ui.label(
+                    RichText::new(*keys).font(egui::TextStyle::Monospace.resolve(ui.style())).color(palette::text()),
+                );
                 ui.label(RichText::new(*what).color(palette::text_dim()));
                 ui.end_row();
             }
@@ -825,7 +868,10 @@ mod tests {
         let legacy = BrowserLoginState { step: None, ..waiting.clone() };
         page.apply_browser_login(Ok(legacy));
         assert!(page.browser.waiting() && !page.browser.harvesting());
-        assert!(page.apply_browser_login(Err(gengfi_model::GengfiError::network("blip"))).is_none(), "poll errors are quiet");
+        assert!(
+            page.apply_browser_login(Err(gengfi_model::GengfiError::network("blip"))).is_none(),
+            "poll errors are quiet"
+        );
         assert!(page.browser.waiting());
         let done = BrowserLoginState {
             state: BrowserLoginPhase::Done,
@@ -848,7 +894,11 @@ mod tests {
         // A failed flow too.
         page.apply_browser_login(Ok(waiting));
         page.browser.fallback = false;
-        let failed = BrowserLoginState { state: BrowserLoginPhase::Failed, message: Some("policy".into()), ..Default::default() };
+        let failed = BrowserLoginState {
+            state: BrowserLoginPhase::Failed,
+            message: Some("policy".into()),
+            ..Default::default()
+        };
         assert_eq!(page.apply_browser_login(Ok(failed)), Some(Err("policy".into())));
         assert!(page.browser.fallback);
     }
@@ -856,12 +906,18 @@ mod tests {
     #[test]
     fn oauth_poll_transitions() {
         let mut page = SettingsPage::default();
-        let code = DeviceCode { user_code: "ABC".into(), verification_url: "u".into(), expires_in_secs: 600, interval_secs: 5 };
+        let code = DeviceCode {
+            user_code: "ABC".into(),
+            verification_url: "u".into(),
+            expires_in_secs: 600,
+            interval_secs: 5,
+        };
         assert!(page.apply_oauth_start(Ok(code)).is_none());
         assert!(page.oauth.device.is_some());
         assert!(page.apply_oauth_poll(Ok(OAuthPoll::Pending)).is_none());
         assert!(page.oauth.next_poll.is_some());
-        let done = page.apply_oauth_poll(Ok(OAuthPoll::Done { status: AuthStatus { signed_in: true, ..Default::default() } }));
+        let done =
+            page.apply_oauth_poll(Ok(OAuthPoll::Done { status: AuthStatus { signed_in: true, ..Default::default() } }));
         assert!(done.is_some());
         assert!(page.oauth.device.is_none());
         assert!(page.auth.ready().is_some_and(|a| a.signed_in));

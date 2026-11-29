@@ -12,8 +12,7 @@ use gengfi_model::paths::AppPaths;
 use gengfi_model::service::{AuthStatus, BrowserLoginState, DeviceCode, OAuthPoll};
 use gengfi_model::{
     Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Command, HistorySection, Lyrics, Page, Playlist,
-    PlaylistId, PlaylistSummary, QueueSnapshot, Result, SearchFilter, SearchResults, SearchSuggestion, Shelf,
-    VideoId,
+    PlaylistId, PlaylistSummary, QueueSnapshot, Result, SearchFilter, SearchResults, SearchSuggestion, Shelf, VideoId,
 };
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -39,31 +38,73 @@ pub enum Msg {
     /// A background request failed; shown as a toast.
     Failure(String),
     Home(Result<Vec<Shelf>>),
-    Search { query: String, filter: SearchFilter, append: bool, result: Result<SearchResults> },
-    Suggestions { input: String, result: Result<Vec<SearchSuggestion>> },
-    Playlist { id: PlaylistId, append: bool, result: Result<Playlist> },
-    Album { id: AlbumId, result: Result<Album> },
-    Artist { id: ArtistId, result: Result<Artist> },
-    LibraryPlaylists { append: bool, result: Result<Page<PlaylistSummary>> },
-    Liked { append: bool, result: Result<Playlist> },
-    LibraryAlbums { append: bool, result: Result<Page<AlbumSummary>> },
-    LibraryArtists { append: bool, result: Result<Page<ArtistSummary>> },
+    Search {
+        query: String,
+        filter: SearchFilter,
+        append: bool,
+        result: Result<SearchResults>,
+    },
+    Suggestions {
+        input: String,
+        result: Result<Vec<SearchSuggestion>>,
+    },
+    Playlist {
+        id: PlaylistId,
+        append: bool,
+        result: Result<Playlist>,
+    },
+    Album {
+        id: AlbumId,
+        result: Result<Album>,
+    },
+    Artist {
+        id: ArtistId,
+        result: Result<Artist>,
+    },
+    LibraryPlaylists {
+        append: bool,
+        result: Result<Page<PlaylistSummary>>,
+    },
+    Liked {
+        append: bool,
+        result: Result<Playlist>,
+    },
+    LibraryAlbums {
+        append: bool,
+        result: Result<Page<AlbumSummary>>,
+    },
+    LibraryArtists {
+        append: bool,
+        result: Result<Page<ArtistSummary>>,
+    },
     History(Result<Vec<HistorySection>>),
     Queue(Result<QueueSnapshot>),
-    Lyrics { video_id: VideoId, result: Result<Option<Lyrics>> },
+    Lyrics {
+        video_id: VideoId,
+        result: Result<Option<Lyrics>>,
+    },
     Auth(Result<AuthStatus>),
     OAuthStarted(Result<DeviceCode>),
     OAuthPolled(Result<OAuthPoll>),
     /// Browser sign-in state (start / status / cancel responses).
     BrowserLogin(Result<BrowserLoginState>),
     /// `open_url` through the daemon; on failure the GUI opens `url` itself.
-    UrlOpened { url: String, result: Result<()> },
+    UrlOpened {
+        url: String,
+        result: Result<()>,
+    },
     Diagnostics(Result<Diagnostics>),
     Extensions(Result<Vec<ExtensionStatus>>),
     /// Game companion settings (`saved` = answer to a save).
-    Companion { saved: bool, result: Result<crate::views::extensions::CompanionDoc> },
+    Companion {
+        saved: bool,
+        result: Result<crate::views::extensions::CompanionDoc>,
+    },
     /// Now-playing files status (`saved` = answer to a save).
-    NowPlaying { saved: bool, result: Result<crate::views::extensions::NowPlayingDoc> },
+    NowPlaying {
+        saved: bool,
+        result: Result<crate::views::extensions::NowPlayingDoc>,
+    },
 }
 
 type Job = Box<dyn FnOnce(&Client) -> Option<Msg> + Send>;
@@ -87,7 +128,13 @@ impl Net {
         let (fetch, fetch_rx) = crossbeam_channel::bounded::<Job>(FETCH_QUEUE);
         spawn_worker("gengfi-gui-control", control_rx, slot.clone(), results_tx.clone(), ctx.clone());
         for i in 0..FETCH_WORKERS {
-            spawn_worker(&format!("gengfi-gui-fetch-{i}"), fetch_rx.clone(), slot.clone(), results_tx.clone(), ctx.clone());
+            spawn_worker(
+                &format!("gengfi-gui-fetch-{i}"),
+                fetch_rx.clone(),
+                slot.clone(),
+                results_tx.clone(),
+                ctx.clone(),
+            );
         }
         Self { slot, control, fetch, results_tx, results, ctx }
     }
@@ -117,8 +164,8 @@ impl Net {
     pub fn connect(&self) {
         let tx = self.results_tx.clone();
         let ctx = self.ctx.clone();
-        let spawned = std::thread::Builder::new().name("gengfi-gui-connect".into()).stack_size(WORKER_STACK).spawn(
-            move || {
+        let spawned =
+            std::thread::Builder::new().name("gengfi-gui-connect".into()).stack_size(WORKER_STACK).spawn(move || {
                 let msg = match AppPaths::discover()
                     .and_then(|paths| gengfi_client::launch::ensure_daemon(&paths, DAEMON_START_TIMEOUT))
                 {
@@ -127,8 +174,7 @@ impl Net {
                 };
                 let _ = tx.send(msg);
                 ctx.request_repaint();
-            },
-        );
+            });
         if let Err(e) = spawned {
             let _ = self.results_tx.try_send(Msg::ConnectFailed(format!("cannot start a thread: {e}")));
         }
@@ -153,10 +199,7 @@ impl Net {
 
     /// Sends a player command on the ordered control lane; failures become toasts.
     pub fn command(&self, command: Command) {
-        self.submit(
-            &self.control,
-            Box::new(move |c| c.command(&command).err().map(|e| Msg::Failure(e.message))),
-        );
+        self.submit(&self.control, Box::new(move |c| c.command(&command).err().map(|e| Msg::Failure(e.message))));
     }
 }
 
@@ -167,7 +210,9 @@ fn spawn_worker(name: &str, jobs: Receiver<Job>, slot: ClientSlot, results: Send
             let client = slot.read().clone();
             let msg = match client {
                 Some(client) => job(&client),
-                None => Some(Msg::Failure("Not connected to the Geng-fi service yet. Wait a moment and try again.".into())),
+                None => {
+                    Some(Msg::Failure("Not connected to the Geng-fi service yet. Wait a moment and try again.".into()))
+                }
             };
             if let Some(msg) = msg {
                 if results.send(msg).is_err() {

@@ -169,7 +169,8 @@ impl RenderShared {
 
     fn target_gain(&self) -> f32 {
         if self.is_playing() {
-            f32::from_bits(self.volume.load(Ordering::Relaxed)) * f32::from_bits(self.track_gain.load(Ordering::Relaxed))
+            f32::from_bits(self.volume.load(Ordering::Relaxed))
+                * f32::from_bits(self.track_gain.load(Ordering::Relaxed))
         } else {
             0.0
         }

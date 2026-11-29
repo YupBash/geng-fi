@@ -196,11 +196,8 @@ fn worker_loop(server: &tiny_http::Server, stop: &AtomicBool, ctx: &Ctx) {
 
 fn handle(ctx: &Ctx, mut request: tiny_http::Request) {
     let method = Method::from_tiny(request.method());
-    let headers: Vec<(String, String)> = request
-        .headers()
-        .iter()
-        .map(|h| (h.field.as_str().as_str().to_owned(), h.value.as_str().to_owned()))
-        .collect();
+    let headers: Vec<(String, String)> =
+        request.headers().iter().map(|h| (h.field.as_str().as_str().to_owned(), h.value.as_str().to_owned())).collect();
     let mut req = ApiRequest::new(method, request.url(), headers);
     let outcome = match process(ctx, &mut req, &mut request) {
         Ok(Outcome::Routed(routed)) => routed,
@@ -247,7 +244,8 @@ fn process(ctx: &Ctx, req: &mut ApiRequest, request: &mut tiny_http::Request) ->
             if req.method() != Method::Get {
                 return Err(ApiError::method_not_allowed(req.method()));
             }
-            let health = Health { ok: true, version: ctx.host.version(), api_version: API_VERSION, pid: std::process::id() };
+            let health =
+                Health { ok: true, version: ctx.host.version(), api_version: API_VERSION, pid: std::process::id() };
             return Reply::json(&health).map(|r| Outcome::Routed(Routed::Reply(r)));
         }
         _ => {}

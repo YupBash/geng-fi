@@ -114,9 +114,7 @@ impl CpalOutput {
 
 impl AudioOutput for CpalOutput {
     fn format(&self) -> OutputFormat {
-        self.config
-            .map(|(c, _)| OutputFormat { sample_rate: c.sample_rate, channels: c.channels })
-            .unwrap_or_default()
+        self.config.map(|(c, _)| OutputFormat { sample_rate: c.sample_rate, channels: c.channels }).unwrap_or_default()
     }
 
     fn device_name(&self) -> Option<String> {
@@ -175,7 +173,8 @@ fn device_name(d: &cpal::Device) -> Option<String> {
 /// an f32/i16 config at the same rate.
 fn pick_config(device: &cpal::Device) -> Result<(StreamConfig, SampleFormat), cpal::Error> {
     let default = device.default_output_config()?;
-    let supported = |f: SampleFormat| matches!(f, SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32);
+    let supported =
+        |f: SampleFormat| matches!(f, SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32);
     if supported(default.sample_format()) {
         return Ok((default.config(), default.sample_format()));
     }

@@ -29,9 +29,7 @@ pub fn next(v: &Value) -> Result<NextPage> {
             let ep = get(tab, &["tabRenderer", "endpoint"]).and_then(target);
             if let Some(Target::Browse { id, kind, .. }) = ep {
                 match kind {
-                    BrowseKind::Lyrics if out.lyrics_browse_id.is_none() => {
-                        out.lyrics_browse_id = Some(id.to_owned())
-                    }
+                    BrowseKind::Lyrics if out.lyrics_browse_id.is_none() => out.lyrics_browse_id = Some(id.to_owned()),
                     BrowseKind::Related if out.related_browse_id.is_none() => {
                         out.related_browse_id = Some(id.to_owned())
                     }
@@ -39,18 +37,10 @@ pub fn next(v: &Value) -> Result<NextPage> {
                 }
             }
         }
-        match tabs.first().and_then(|t| {
-            get(
-                t,
-                &[
-                    "tabRenderer",
-                    "content",
-                    "musicQueueRenderer",
-                    "content",
-                    "playlistPanelRenderer",
-                ],
-            )
-        }) {
+        match tabs
+            .first()
+            .and_then(|t| get(t, &["tabRenderer", "content", "musicQueueRenderer", "content", "playlistPanelRenderer"]))
+        {
             Some(p) => p,
             // Queue absent (e.g. unavailable video): tabs only.
             None => return Ok(out),
@@ -69,19 +59,13 @@ pub fn lyrics(v: &Value) -> Result<Option<Lyrics>> {
     if !has_payload(v) {
         return Err(GengfiError::parse("lyrics: response has no contents"));
     }
-    let shelf = sections(v)
-        .into_iter()
-        .find_map(|s| s.get("musicDescriptionShelfRenderer"));
+    let shelf = sections(v).into_iter().find_map(|s| s.get("musicDescriptionShelfRenderer"));
     let Some(shelf) = shelf else { return Ok(None) };
     let Some(text) = text_at(shelf, &["description"]) else {
         return Ok(None);
     };
     let source = text_at(shelf, &["footer"]);
-    Ok(Some(Lyrics {
-        text,
-        source,
-        synced: Vec::new(),
-    }))
+    Ok(Some(Lyrics { text, source, synced: Vec::new() }))
 }
 
 #[cfg(test)]
@@ -91,8 +75,7 @@ mod tests {
 
     #[test]
     fn no_lyrics() {
-        let v =
-            json!({"contents": {"sectionListRenderer": {"contents": [{"messageRenderer": {}}]}}});
+        let v = json!({"contents": {"sectionListRenderer": {"contents": [{"messageRenderer": {}}]}}});
         assert_eq!(lyrics(&v).unwrap(), None);
         assert!(lyrics(&json!({})).is_err());
         assert!(next(&json!({})).is_err());

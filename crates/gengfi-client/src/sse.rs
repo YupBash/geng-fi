@@ -3,8 +3,8 @@
 use crate::Client;
 use gengfi_model::{Event, GengfiError, Result};
 use std::io::{BufRead, BufReader, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -162,9 +162,8 @@ mod tests {
             "data: {\"type\":\"volume_changed\",\r\n",
             "data: \"volume\":42,\"muted\":false}\r\n\r\n",
         );
-        let events: Vec<Event> = EventStream::new(std::io::Cursor::new(raw.as_bytes().to_vec()))
-            .map(|r| r.unwrap())
-            .collect();
+        let events: Vec<Event> =
+            EventStream::new(std::io::Cursor::new(raw.as_bytes().to_vec())).map(|r| r.unwrap()).collect();
         assert_eq!(
             events,
             vec![

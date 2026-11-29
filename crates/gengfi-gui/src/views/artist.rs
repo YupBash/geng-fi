@@ -81,7 +81,11 @@ impl ArtistPage {
                     if let Some(radio) = &artist.radio_playlist_id
                         && buttons::pill_button(ui, Some(Icon::Radio), "Radio", false).clicked()
                     {
-                        cx.command(Command::PlayPlaylist { playlist_id: radio.clone(), start_index: 0, shuffle: false });
+                        cx.command(Command::PlayPlaylist {
+                            playlist_id: radio.clone(),
+                            start_index: 0,
+                            shuffle: false,
+                        });
                     }
                 });
             });
@@ -93,12 +97,20 @@ impl ArtistPage {
                 common::section_title(ui, "Top songs");
                 if let Some(all) = &artist.songs_playlist_id {
                     ui.add_space(12.0);
-                    if buttons::text_link(ui, "Show all", theme::regular(theme::size::SECONDARY), palette::text_dim()).clicked() {
+                    if buttons::text_link(ui, "Show all", theme::regular(theme::size::SECONDARY), palette::text_dim())
+                        .clicked()
+                    {
                         cx.navigate(Route::Playlist(all.clone()));
                     }
                 }
             });
-            track_list(ui, cx, &artist.top_songs, TrackListOpts::new(PlayContext::List(Some(&s.name))), &mut self.selected);
+            track_list(
+                ui,
+                cx,
+                &artist.top_songs,
+                TrackListOpts::new(PlayContext::List(Some(&s.name))),
+                &mut self.selected,
+            );
         }
         if !artist.albums.is_empty() {
             common::section_title(ui, "Albums");

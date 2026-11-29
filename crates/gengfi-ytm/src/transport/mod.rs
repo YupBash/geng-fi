@@ -9,19 +9,20 @@ pub use session::SessionState;
 
 use crate::auth::AuthHeaders;
 use crate::config::YtmConfig;
+use crate::sync::{Mutex, RwLock};
 use crate::util::{truncate, url_encode};
 use gengfi_innertube::{ApiHost, RequestSpec, parse};
 use gengfi_model::diagnostics::NetworkStats;
 use gengfi_model::time::now_secs;
 use gengfi_model::{ErrorKind, GengfiError, Result};
-use crate::sync::{Mutex, RwLock};
 use ratelimit::TokenBucket;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// Desktop browser User-Agent used for music.youtube.com / www.youtube.com.
-pub const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+pub const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 /// Origin of YouTube Music.
 pub const MUSIC_ORIGIN: &str = "https://music.youtube.com";
 /// Origin of regular YouTube.
@@ -74,12 +75,7 @@ pub fn build_request(spec: &RequestSpec, state: &SessionState, auth: Option<&Aut
 }
 
 /// [`build_request`] with an explicit unix time (used for `SAPISIDHASH`).
-pub fn build_request_at(
-    spec: &RequestSpec,
-    state: &SessionState,
-    auth: Option<&AuthHeaders>,
-    ts: u64,
-) -> BuiltRequest {
+pub fn build_request_at(spec: &RequestSpec, state: &SessionState, auth: Option<&AuthHeaders>, ts: u64) -> BuiltRequest {
     let (base, origin, client_name, client_id, version) = match spec.host {
         ApiHost::Music => (
             "https://music.youtube.com/youtubei/v1/",
@@ -88,13 +84,9 @@ pub fn build_request_at(
             "67",
             state.music_client_version.as_str(),
         ),
-        ApiHost::Youtube => (
-            "https://www.youtube.com/youtubei/v1/",
-            YOUTUBE_ORIGIN,
-            "WEB",
-            "1",
-            state.web_client_version.as_str(),
-        ),
+        ApiHost::Youtube => {
+            ("https://www.youtube.com/youtubei/v1/", YOUTUBE_ORIGIN, "WEB", "1", state.web_client_version.as_str())
+        }
     };
     let mut url = format!("{base}{}?prettyPrint=false", spec.endpoint);
     for (k, v) in &spec.query {
@@ -149,11 +141,7 @@ pub fn build_request_at(
 pub fn status_error(status: u16, body: &[u8], authenticated: bool) -> GengfiError {
     let message = serde_json::from_slice::<Value>(body)
         .ok()
-        .and_then(|v| {
-            v.pointer("/error/message")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
+        .and_then(|v| v.pointer("/error/message").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| truncate(&String::from_utf8_lossy(body), 200).trim().to_owned());
     match status {
         401 | 403 if authenticated => {
@@ -220,9 +208,9 @@ impl InnerTubeClient {
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
         let proxy = match config.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-            Some(p) => Some(
-                ureq::Proxy::new(p).map_err(|e| GengfiError::invalid(format!("invalid proxy {p:?}: {e}")))?,
-            ),
+            Some(p) => {
+                Some(ureq::Proxy::new(p).map_err(|e| GengfiError::invalid(format!("invalid proxy {p:?}: {e}")))?)
+            }
             None => None,
         };
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -238,10 +226,7 @@ impl InnerTubeClient {
 
         let hl = config.effective_language();
         let gl_override = config.explicit_region();
-        let mut state = state_path
-            .as_deref()
-            .and_then(SessionState::load)
-            .unwrap_or_default();
+        let mut state = state_path.as_deref().and_then(SessionState::load).unwrap_or_default();
         state.hl = hl;
         if let Some(gl) = &gl_override {
             state.gl = gl.clone();
@@ -490,12 +475,7 @@ impl InnerTubeClient {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|s| Duration::from_secs(s.min(10)));
-        let body = resp
-            .body_mut()
-            .with_config()
-            .limit(limit)
-            .read_to_vec()
-            .map_err(|e| transport_error(&e))?;
+        let body = resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| transport_error(&e))?;
         Ok((HttpResponse { status, body }, retry_after))
     }
 
@@ -529,12 +509,7 @@ mod tests {
     use gengfi_model::{PlaylistId, SearchFilter};
 
     fn state() -> SessionState {
-        SessionState {
-            visitor_data: Some("VD123".into()),
-            hl: "fr".into(),
-            gl: "BE".into(),
-            ..Default::default()
-        }
+        SessionState { visitor_data: Some("VD123".into()), hl: "fr".into(), gl: "BE".into(), ..Default::default() }
     }
 
     fn header<'a>(req: &'a BuiltRequest, name: &str) -> Option<&'a str> {

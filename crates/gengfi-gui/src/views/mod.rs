@@ -122,7 +122,9 @@ pub const MAX_ADHOC_TRACKS: usize = 200;
 pub fn play_command(context: PlayContext<'_>, tracks: &[Track], index: usize) -> Option<Command> {
     let track = tracks.get(index)?;
     Some(match context {
-        PlayContext::Playlist(id) => Command::PlayPlaylist { playlist_id: id.clone(), start_index: index, shuffle: false },
+        PlayContext::Playlist(id) => {
+            Command::PlayPlaylist { playlist_id: id.clone(), start_index: index, shuffle: false }
+        }
         PlayContext::Album(id) => Command::PlayAlbum { album_id: id.clone(), start_index: index, shuffle: false },
         PlayContext::List(origin) => {
             let (slice, start) = if tracks.len() > MAX_ADHOC_TRACKS {
@@ -133,9 +135,7 @@ pub fn play_command(context: PlayContext<'_>, tracks: &[Track], index: usize) ->
             };
             Command::PlayTracks { tracks: slice.to_vec(), start_index: start, origin_title: origin.map(str::to_owned) }
         }
-        PlayContext::Single => {
-            Command::PlayTracks { tracks: vec![track.clone()], start_index: 0, origin_title: None }
-        }
+        PlayContext::Single => Command::PlayTracks { tracks: vec![track.clone()], start_index: 0, origin_title: None },
     })
 }
 

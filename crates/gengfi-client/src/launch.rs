@@ -20,9 +20,8 @@ pub fn find_daemon_exe() -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).map(|d| d.join(DAEMON_EXE)).find(|p| p.is_file())
-    })
+    std::env::var_os("PATH")
+        .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(DAEMON_EXE)).find(|p| p.is_file()))
 }
 
 /// Spawns the daemon fully detached (no console window, survives the parent).

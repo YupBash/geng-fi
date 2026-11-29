@@ -6,7 +6,8 @@ use crate::{ArtworkBytes, EventReceiver, ExtHttpRequest, ExtHttpResponse, Host};
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::{
-    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, Catalog, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef,
+    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, Catalog,
+    CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef,
 };
 use gengfi_model::*;
 use parking_lot::Mutex;
@@ -20,7 +21,11 @@ pub fn sample_track(id: &str, title: &str, artist: &str) -> Track {
         artists: vec![ArtistRef { name: artist.into(), id: Some(ArtistId::new(format!("UC{artist}"))) }],
         album: Some(AlbumRef { name: format!("{title} (Album)"), id: Some(AlbumId::new(format!("MPREb_{id}"))) }),
         duration_ms: Some(200_000),
-        thumbnails: vec![Thumbnail { url: format!("https://lh3.googleusercontent.com/{id}=w60-h60-l90-rj"), width: 60, height: 60 }],
+        thumbnails: vec![Thumbnail {
+            url: format!("https://lh3.googleusercontent.com/{id}=w60-h60-l90-rj"),
+            width: 60,
+            height: 60,
+        }],
         kind: TrackKind::Song,
         ..Default::default()
     }
@@ -88,11 +93,17 @@ impl Host for MockHost {
             let mut s = self.snapshot.lock();
             match &command {
                 Command::SetVolume { volume } => s.volume = (*volume).min(100),
-                Command::ChangeVolume { delta } => s.volume = (i16::from(s.volume) + i16::from(*delta)).clamp(0, 100) as u8,
+                Command::ChangeVolume { delta } => {
+                    s.volume = (i16::from(s.volume) + i16::from(*delta)).clamp(0, 100) as u8
+                }
                 Command::Play => s.status = PlaybackStatus::Playing,
                 Command::Pause => s.status = PlaybackStatus::Paused,
                 Command::TogglePlay => {
-                    s.status = if s.status == PlaybackStatus::Playing { PlaybackStatus::Paused } else { PlaybackStatus::Playing }
+                    s.status = if s.status == PlaybackStatus::Playing {
+                        PlaybackStatus::Paused
+                    } else {
+                        PlaybackStatus::Playing
+                    }
                 }
                 Command::SetMuted { muted } => s.muted = *muted,
                 Command::ToggleMute => s.muted = !s.muted,
@@ -140,10 +151,10 @@ impl Host for MockHost {
         }
         // 1x1 transparent PNG.
         const PNG: &[u8] = &[
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
-            0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0B, 0x49,
-            0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x00, 0x02, 0x00, 0x00, 0x05, 0x00, 0x01, 0x7A, 0x5E, 0xAB, 0x3F, 0x00,
-            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+            0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x00, 0x02, 0x00, 0x00, 0x05, 0x00, 0x01, 0x7A, 0x5E,
+            0xAB, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
         ];
         Ok(ArtworkBytes { bytes: PNG.to_vec(), content_type: "image/png".into() })
     }
@@ -179,7 +190,10 @@ impl MockCatalog {
         if *self.signed_in.lock() { Ok(()) } else { Err(GengfiError::auth("sign in required")) }
     }
     pub fn tracks() -> Vec<Track> {
-        vec![sample_track("aaaaaaaaaaa", "One More Time", "Daft Punk"), sample_track("bbbbbbbbbbb", "Aerodynamic", "Daft Punk")]
+        vec![
+            sample_track("aaaaaaaaaaa", "One More Time", "Daft Punk"),
+            sample_track("bbbbbbbbbbb", "Aerodynamic", "Daft Punk"),
+        ]
     }
 }
 
@@ -236,7 +250,10 @@ impl Catalog for MockCatalog {
     }
     fn library_playlists(&self, _c: Option<&str>) -> Result<Page<PlaylistSummary>> {
         self.require_auth()?;
-        Ok(Page { items: vec![PlaylistSummary { id: "PLmock".into(), title: "My mix".into(), ..Default::default() }], continuation: None })
+        Ok(Page {
+            items: vec![PlaylistSummary { id: "PLmock".into(), title: "My mix".into(), ..Default::default() }],
+            continuation: None,
+        })
     }
     fn liked_songs(&self, c: Option<&str>) -> Result<Playlist> {
         self.require_auth()?;
@@ -309,7 +326,12 @@ impl AccountService for MockAccount {
         Ok(st)
     }
     fn oauth_start(&self, _id: &str, _secret: &str) -> Result<DeviceCode> {
-        Ok(DeviceCode { user_code: "ABCD-EFGH".into(), verification_url: "https://www.google.com/device".into(), expires_in_secs: 1800, interval_secs: 5 })
+        Ok(DeviceCode {
+            user_code: "ABCD-EFGH".into(),
+            verification_url: "https://www.google.com/device".into(),
+            expires_in_secs: 1800,
+            interval_secs: 5,
+        })
     }
     fn oauth_poll(&self) -> Result<OAuthPoll> {
         Ok(OAuthPoll::Pending)

@@ -226,10 +226,20 @@ impl ExtHttpResponse {
         }
     }
     pub fn text(status: u16, text: &str) -> Self {
-        Self { status, content_type: "text/plain; charset=utf-8".into(), headers: Vec::new(), body: text.as_bytes().to_vec() }
+        Self {
+            status,
+            content_type: "text/plain; charset=utf-8".into(),
+            headers: Vec::new(),
+            body: text.as_bytes().to_vec(),
+        }
     }
     pub fn html(html: &str) -> Self {
-        Self { status: 200, content_type: "text/html; charset=utf-8".into(), headers: Vec::new(), body: html.as_bytes().to_vec() }
+        Self {
+            status: 200,
+            content_type: "text/html; charset=utf-8".into(),
+            headers: Vec::new(),
+            body: html.as_bytes().to_vec(),
+        }
     }
     pub fn no_content() -> Self {
         Self { status: 204, content_type: String::new(), headers: Vec::new(), body: Vec::new() }

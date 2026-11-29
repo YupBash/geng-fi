@@ -2,12 +2,12 @@
 
 use super::Shared;
 use gengfi_model::GengfiError;
+use parking_lot::Mutex;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use parking_lot::Mutex;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use symphonia::core::io::MediaSource;
 
@@ -89,8 +89,7 @@ impl fmt::Debug for StreamReader {
 impl StreamReader {
     pub(crate) fn new(shared: Arc<Shared>) -> gengfi_model::Result<Self> {
         let path = shared.state.lock().path.clone();
-        let file = File::open(&path)
-            .map_err(|e| GengfiError::io(format!("cannot open {}: {e}", path.display())))?;
+        let file = File::open(&path).map_err(|e| GengfiError::io(format!("cannot open {}: {e}", path.display())))?;
         Ok(Self { shared, file, pos: 0, file_pos: 0, interrupt: InterruptSlot::default() })
     }
 

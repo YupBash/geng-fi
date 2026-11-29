@@ -39,7 +39,13 @@ impl HomePage {
                 }
             }
             Loadable::Ready(shelves) if shelves.is_empty() => {
-                if common::empty_state_action(ui, Icon::Home, "Nothing here yet", "Sign in to get personalised shelves, or search for something to play.", "Open settings") {
+                if common::empty_state_action(
+                    ui,
+                    Icon::Home,
+                    "Nothing here yet",
+                    "Sign in to get personalised shelves, or search for something to play.",
+                    "Open settings",
+                ) {
                     cx.navigate(crate::nav::Route::Settings);
                 }
             }

@@ -50,7 +50,9 @@ impl From<SymError> for DecodeError {
                 Some(ReadError::Failed(err)) => DecodeError::Source(err.clone()),
                 None => DecodeError::Fatal(GengfiError::io(format!("reading media: {io}"))),
             },
-            SymError::Unsupported(what) => DecodeError::Fatal(GengfiError::unsupported(format!("unsupported media: {what}"))),
+            SymError::Unsupported(what) => {
+                DecodeError::Fatal(GengfiError::unsupported(format!("unsupported media: {what}")))
+            }
             other => DecodeError::Fatal(GengfiError::audio(format!("decoder: {other}"))),
         }
     }
@@ -110,7 +112,9 @@ impl Decoder {
         let format = symphonia::default::get_probe()
             .probe(&h, mss, FormatOptions::default(), MetadataOptions::default())
             .map_err(|e| match DecodeError::from(e) {
-                DecodeError::Fatal(e) => DecodeError::Fatal(GengfiError::unsupported(format!("cannot open media: {}", e.message))),
+                DecodeError::Fatal(e) => {
+                    DecodeError::Fatal(GengfiError::unsupported(format!("cannot open media: {}", e.message)))
+                }
                 other => other,
             })?;
         let track = format
@@ -265,7 +269,11 @@ impl Decoder {
                 continue;
             }
             self.position_frames = pts_frame + end as u64;
-            return Ok(Some(Chunk { samples: &self.buf[skip_front * channels..end * channels], channels, rate: self.sample_rate }));
+            return Ok(Some(Chunk {
+                samples: &self.buf[skip_front * channels..end * channels],
+                channels,
+                rate: self.sample_rate,
+            }));
         }
     }
 

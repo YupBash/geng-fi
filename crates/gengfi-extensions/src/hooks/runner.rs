@@ -78,12 +78,10 @@ impl Runner {
         let shutdown = self.shutdown.clone();
         let timeout = inv.timeout;
         let label = label.to_owned();
-        let watcher = std::thread::Builder::new()
-            .name("gengfi-hook".into())
-            .spawn(move || {
-                watch(child, timeout, &shutdown, &label);
-                running.fetch_sub(1, Ordering::SeqCst);
-            });
+        let watcher = std::thread::Builder::new().name("gengfi-hook".into()).spawn(move || {
+            watch(child, timeout, &shutdown, &label);
+            running.fetch_sub(1, Ordering::SeqCst);
+        });
         if let Err(e) = watcher {
             // The child was moved into the failed closure and dropped; it keeps
             // running unwatched, which is the best we can do here.

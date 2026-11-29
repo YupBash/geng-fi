@@ -2,8 +2,8 @@
 
 #![cfg(windows)]
 
-use gengfi_model::GengfiError;
 use crate::ffi::{CloseHandle, last_error_code};
+use gengfi_model::GengfiError;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 
 /// Encodes `s` as a NUL-terminated UTF-16 string.
@@ -76,8 +76,8 @@ pub(crate) mod window {
     //! boxed per-window state stored in `GWLP_USERDATA`.
 
     use super::last_error;
-    use gengfi_model::Result;
     use crate::ffi::{GetModuleHandleW, last_error_code};
+    use gengfi_model::Result;
     use windows_sys::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CREATESTRUCTW, GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, RegisterClassExW, SetWindowLongPtrW,

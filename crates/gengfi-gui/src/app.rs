@@ -7,8 +7,8 @@
 
 use crate::artwork::ArtworkCache;
 use crate::nav::{NavHistory, Route};
-use crate::prefs::GuiPrefs;
 use crate::net::{Msg, Net};
+use crate::prefs::GuiPrefs;
 use crate::shortcuts::{self, Action};
 use crate::state::{LikeOverrides, PlayerState};
 use crate::theme::transition::Transition;
@@ -26,8 +26,8 @@ use crate::views::queue::QueueView;
 use crate::views::search::SearchPage;
 use crate::views::settings::{DaemonInfo, SettingsPage};
 use crate::views::{Cx, Intent, ListKey, sidebar};
-use crate::widgets::{self, buttons};
 use crate::widgets::toast::{ToastKind, Toasts};
+use crate::widgets::{self, buttons};
 use egui::{Align, CentralPanel, Frame, Layout, Margin, Panel, ScrollArea, Stroke, Ui, ViewportCommand, WindowLevel};
 use gengfi_client::{ClientEvent, ListenerHandle};
 use gengfi_model::paths::AppPaths;
@@ -441,7 +441,11 @@ impl GengfiApp {
                 Intent::ToggleLike(track) => {
                     let rating = self.likes.toggled(&track);
                     self.likes.set(track.video_id.clone(), rating);
-                    let message = if rating == gengfi_model::LikeStatus::Like { "Added to liked songs" } else { "Removed from liked songs" };
+                    let message = if rating == gengfi_model::LikeStatus::Like {
+                        "Added to liked songs"
+                    } else {
+                        "Removed from liked songs"
+                    };
                     self.toast(ToastKind::Info, message);
                     self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
                 }
@@ -631,13 +635,14 @@ impl GengfiApp {
         };
 
         if self.mini.is_some() {
-            CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(ui, |ui| {
-                match player_bar::show_mini(ui, &mut cx, mini_on_top) {
+            CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(
+                ui,
+                |ui| match player_bar::show_mini(ui, &mut cx, mini_on_top) {
                     MiniAction::Exit => cx.emit(Intent::ToggleMini),
                     MiniAction::ToggleOnTop => toggle_on_top = true,
                     MiniAction::None => {}
-                }
-            });
+                },
+            );
             if toggle_on_top {
                 self.prefs.mini_on_top = !self.prefs.mini_on_top;
                 let level = if self.prefs.mini_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
@@ -732,8 +737,18 @@ fn open_folder(folder: &str) -> Result<(), String> {
     if !path.is_dir() {
         return Err(format!("The folder {folder} doesn't exist yet. Play a track once, then try again."));
     }
-    let opener = if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(path).spawn().map(|_| ()).map_err(|e| format!("Couldn't open the folder ({e}). Copy the path instead."))
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't open the folder ({e}). Copy the path instead."))
 }
 
 /// Back/forward buttons, the search box and the connection indicator.
@@ -762,7 +777,11 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Spinner::new().size(12.0).color(palette::text_dim()));
-                                ui.label(egui::RichText::new("Reconnecting…").font(theme::regular(theme::size::SECONDARY)).color(palette::text()));
+                                ui.label(
+                                    egui::RichText::new("Reconnecting…")
+                                        .font(theme::regular(theme::size::SECONDARY))
+                                        .color(palette::text()),
+                                );
                             });
                         })
                         .response
@@ -803,7 +822,9 @@ impl eframe::App for GengfiApp {
                     _ => Phase::Connecting,
                 };
                 let mut retry = false;
-                CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| retry = connect::show(ui, &phase, self.custom_logo.as_ref()));
+                CentralPanel::default()
+                    .frame(Frame::new().fill(palette::bg()))
+                    .show(ui, |ui| retry = connect::show(ui, &phase, self.custom_logo.as_ref()));
                 if retry {
                     self.reconnect();
                 }

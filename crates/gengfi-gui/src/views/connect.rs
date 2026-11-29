@@ -21,7 +21,11 @@ pub fn show(ui: &mut Ui, phase: &Phase, custom_logo: Option<&egui::TextureHandle
         logo::paint(ui, rect, custom_logo);
         ui.add_space(14.0);
         ui.label(RichText::new(gengfi_model::DISPLAY_NAME).font(theme::display(34.0)));
-        ui.label(RichText::new(gengfi_model::TAGLINE).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
+        ui.label(
+            RichText::new(gengfi_model::TAGLINE)
+                .font(theme::regular(theme::size::SECONDARY))
+                .color(palette::text_dim()),
+        );
         ui.add_space(14.0);
         match phase {
             Phase::Connecting => {
@@ -36,9 +40,11 @@ pub fn show(ui: &mut Ui, phase: &Phase, custom_logo: Option<&egui::TextureHandle
                 ui.add(egui::Label::new(RichText::new(reason).color(palette::text_dim())).wrap());
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Keep geng-fi-service.exe in the same folder as geng-fi.exe (or on PATH), then click Retry.")
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
+                    RichText::new(
+                        "Keep geng-fi-service.exe in the same folder as geng-fi.exe (or on PATH), then click Retry.",
+                    )
+                    .font(theme::regular(theme::size::CAPTION))
+                    .color(palette::text_faint()),
                 );
                 ui.add_space(16.0);
                 retry = buttons::pill_button(ui, Some(Icon::Refresh), "Retry", true).clicked();

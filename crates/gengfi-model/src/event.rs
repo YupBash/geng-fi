@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// Full state; sent first to every new subscriber and after large changes.
-    Snapshot { snapshot: PlayerSnapshot },
+    Snapshot {
+        snapshot: PlayerSnapshot,
+    },
     /// The current track changed (`item == None` when the queue ended / stopped).
     TrackChanged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -23,27 +25,48 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         index: Option<usize>,
     },
-    StatusChanged { status: PlaybackStatus },
+    StatusChanged {
+        status: PlaybackStatus,
+    },
     /// Throttled (about 1 Hz while playing) plus on every seek.
     Position {
         position_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
     },
-    VolumeChanged { volume: u8, muted: bool },
+    VolumeChanged {
+        volume: u8,
+        muted: bool,
+    },
     QueueChanged {
         version: u64,
         len: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current_index: Option<usize>,
     },
-    ModeChanged { shuffle: bool, repeat: RepeatMode, autoplay: bool },
+    ModeChanged {
+        shuffle: bool,
+        repeat: RepeatMode,
+        autoplay: bool,
+    },
     /// Stream details of the current track became known.
-    StreamResolved { video_id: VideoId, stream: StreamSummary },
-    LikeChanged { video_id: VideoId, status: LikeStatus },
+    StreamResolved {
+        video_id: VideoId,
+        stream: StreamSummary,
+    },
+    LikeChanged {
+        video_id: VideoId,
+        status: LikeStatus,
+    },
     /// A search was executed through the daemon (for extensions/analytics hooks).
-    SearchPerformed { query: String, filter: SearchFilter, result_count: usize },
-    AuthChanged { status: AuthStatus },
+    SearchPerformed {
+        query: String,
+        filter: SearchFilter,
+        result_count: usize,
+    },
+    AuthChanged {
+        status: AuthStatus,
+    },
     /// User-facing error (playback failure, network outage, ...).
     Error {
         error: GengfiError,
@@ -51,13 +74,25 @@ pub enum Event {
         video_id: Option<VideoId>,
     },
     /// Informational message worth a toast ("Added 12 tracks to the queue").
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
     /// The overlay was shown/hidden or its interactivity changed.
-    OverlayChanged { visible: bool, interactive: bool },
+    OverlayChanged {
+        visible: bool,
+        interactive: bool,
+    },
     /// A watched game started or stopped (emitted by game companions).
-    GameState { game: String, running: bool },
+    GameState {
+        game: String,
+        running: bool,
+    },
     /// Custom event published by an extension.
-    Extension { extension: String, name: String, payload: serde_json::Value },
+    Extension {
+        extension: String,
+        name: String,
+        payload: serde_json::Value,
+    },
     /// The daemon is shutting down; subscribers should disconnect.
     Shutdown,
 }

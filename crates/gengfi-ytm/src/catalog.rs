@@ -5,9 +5,9 @@ use crate::YtMusic;
 use gengfi_innertube::{ApiHost, NextPage, RequestSpec, parse, request};
 use gengfi_model::service::{Catalog, CreatePlaylist, PlaylistItemRef};
 use gengfi_model::{
-    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, HistorySection, GengfiError, LikeStatus,
-    Lyrics, Page, Playlist, PlaylistId, PlaylistSummary, Result, SearchFilter, SearchResults, SearchSuggestion,
-    Shelf, Track, VideoId,
+    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, GengfiError, HistorySection, LikeStatus, Lyrics,
+    Page, Playlist, PlaylistId, PlaylistSummary, Result, SearchFilter, SearchResults, SearchSuggestion, Shelf, Track,
+    VideoId,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -65,11 +65,7 @@ cacheable! {
 impl YtMusic {
     /// Executes `spec` with the current credentials (if any).
     fn call(&self, spec: &RequestSpec) -> Result<Value> {
-        let auth = if spec.requires_auth || self.auth.read().creds.is_some() {
-            self.auth_headers()?
-        } else {
-            None
-        };
+        let auth = if spec.requires_auth || self.auth.read().creds.is_some() { self.auth_headers()? } else { None };
         self.transport.execute(spec, auth.as_ref())
     }
 
@@ -91,10 +87,9 @@ impl YtMusic {
     /// Fails when an edit endpoint answers with a non-success `status`.
     fn check_edit(v: &Value, what: &str) -> Result<()> {
         match v.get("status").and_then(Value::as_str) {
-            Some(s) if s != "STATUS_SUCCEEDED" => Err(GengfiError::new(
-                gengfi_model::ErrorKind::Http,
-                format!("{what} failed: {s}"),
-            )),
+            Some(s) if s != "STATUS_SUCCEEDED" => {
+                Err(GengfiError::new(gengfi_model::ErrorKind::Http, format!("{what} failed: {s}")))
+            }
             _ => Ok(()),
         }
     }
@@ -133,9 +128,7 @@ impl YtMusic {
             tracing::debug!("report_playback: no playback tracking url in the player response");
             return Ok(());
         };
-        let cpn: String = (0..16)
-            .map(|_| char::from(CPN_ALPHABET[fastrand::usize(..CPN_ALPHABET.len())]))
-            .collect();
+        let cpn: String = (0..16).map(|_| char::from(CPN_ALPHABET[fastrand::usize(..CPN_ALPHABET.len())])).collect();
         let sep = if base.contains('?') { '&' } else { '?' };
         let url = format!("{base}{sep}ver=2&c=WEB_REMIX&cpn={cpn}");
         let mut headers = auth.headers(crate::transport::MUSIC_ORIGIN, gengfi_model::time::now_secs());
@@ -168,9 +161,7 @@ impl Catalog for YtMusic {
         if input.is_empty() {
             return Ok(Vec::new());
         }
-        self.cached(format!("suggest:{input}"), || {
-            parse::suggestions(&self.call(&request::suggestions(input))?)
-        })
+        self.cached(format!("suggest:{input}"), || parse::suggestions(&self.call(&request::suggestions(input))?))
     }
 
     fn home(&self) -> Result<Vec<Shelf>> {
@@ -203,15 +194,11 @@ impl Catalog for YtMusic {
     }
 
     fn album(&self, id: &AlbumId) -> Result<Album> {
-        self.cached(format!("album:{}", id.as_str()), || {
-            parse::album(&self.call(&request::album(id))?, id)
-        })
+        self.cached(format!("album:{}", id.as_str()), || parse::album(&self.call(&request::album(id))?, id))
     }
 
     fn artist(&self, id: &ArtistId) -> Result<Artist> {
-        self.cached(format!("artist:{}", id.as_str()), || {
-            parse::artist(&self.call(&request::artist(id))?, id)
-        })
+        self.cached(format!("artist:{}", id.as_str()), || parse::artist(&self.call(&request::artist(id))?, id))
     }
 
     fn track(&self, id: &VideoId) -> Result<Track> {
@@ -219,11 +206,8 @@ impl Catalog for YtMusic {
             let page = self.next_page(id, None)?;
             let mut tracks = page.tracks.into_iter();
             let first = tracks.next();
-            let found = first
-                .as_ref()
-                .filter(|t| t.video_id == *id)
-                .cloned()
-                .or_else(|| tracks.find(|t| t.video_id == *id));
+            let found =
+                first.as_ref().filter(|t| t.video_id == *id).cloned().or_else(|| tracks.find(|t| t.video_id == *id));
             found.ok_or_else(|| GengfiError::not_found(format!("track {} not found", id.as_str())))
         })
     }

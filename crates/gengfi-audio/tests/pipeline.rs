@@ -130,7 +130,9 @@ fn seek_pause_resume_and_volume() {
 
     engine.seek(2_000);
     match ev.wait(T, |e| matches!(e, AudioEvent::Position { key: 7, .. })) {
-        AudioEvent::Position { position_ms, .. } => assert!((1_990..=2_010).contains(&position_ms), "seek -> {position_ms}"),
+        AudioEvent::Position { position_ms, .. } => {
+            assert!((1_990..=2_010).contains(&position_ms), "seek -> {position_ms}")
+        }
         _ => unreachable!(),
     }
     engine.set_volume(0.25);
@@ -262,7 +264,13 @@ fn local_file_source_and_cache_hit() {
     let mut engine = AudioEngine::new(null_config(true, Some(dir.join("audio")))).unwrap();
     let mut ev = Events::new(&engine);
     engine
-        .load(LoadRequest { key: 1, source: AudioSource::File { path: file }, start_ms: 0, autoplay: true, gain_db: -6.0 })
+        .load(LoadRequest {
+            key: 1,
+            source: AudioSource::File { path: file },
+            start_ms: 0,
+            autoplay: true,
+            gain_db: -6.0,
+        })
         .unwrap();
     ev.wait(T, |e| matches!(e, AudioEvent::EndOfTrack { key: 1 }));
 
@@ -294,7 +302,9 @@ fn start_position_and_seek_while_loading() {
     req.start_ms = 1_500;
     engine.load(req).unwrap();
     match ev.wait(T, |e| matches!(e, AudioEvent::Position { key: 21, .. })) {
-        AudioEvent::Position { position_ms, .. } => assert!((1_490..=1_510).contains(&position_ms), "start at {position_ms}"),
+        AudioEvent::Position { position_ms, .. } => {
+            assert!((1_490..=1_510).contains(&position_ms), "start at {position_ms}")
+        }
         _ => unreachable!(),
     }
     ev.wait(T, |e| matches!(e, AudioEvent::EndOfTrack { key: 21 }));

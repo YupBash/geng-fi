@@ -172,7 +172,13 @@ pub fn queue(q: &QueueSnapshot) -> String {
         let mark = if q.current_index == Some(i) { '>' } else { ' ' };
         let _ = writeln!(out, "{mark} {:>width$}. {}", i + 1, track_line(&item.track));
     }
-    let _ = write!(out, "{} entries, shuffle {}, repeat {}", q.items.len(), if q.shuffle { "on" } else { "off" }, repeat_word(q.repeat));
+    let _ = write!(
+        out,
+        "{} entries, shuffle {}, repeat {}",
+        q.items.len(),
+        if q.shuffle { "on" } else { "off" },
+        repeat_word(q.repeat)
+    );
     out
 }
 
@@ -277,14 +283,18 @@ pub fn extensions(list: &[ExtensionStatus]) -> String {
 /// One line per event for `geng-fi-cli events`.
 pub fn event(e: &Event) -> String {
     match e {
-        Event::Snapshot { snapshot } => format!("snapshot: {}", status(snapshot, snapshot.captured_at_ms).replace('\n', " | ")),
+        Event::Snapshot { snapshot } => {
+            format!("snapshot: {}", status(snapshot, snapshot.captured_at_ms).replace('\n', " | "))
+        }
         Event::TrackChanged { item: Some(item), index } => {
             format!("track_changed: {} (#{})", item.track.display_line(), index.map_or(0, |i| i + 1))
         }
         Event::TrackChanged { item: None, .. } => "track_changed: (none)".to_owned(),
         Event::StatusChanged { status } => format!("status_changed: {}", status_word(*status)),
         Event::Position { position_ms, duration_ms } => format!("position: {}", progress(*position_ms, *duration_ms)),
-        Event::VolumeChanged { volume, muted } => format!("volume_changed: {volume}%{}", if *muted { " (muted)" } else { "" }),
+        Event::VolumeChanged { volume, muted } => {
+            format!("volume_changed: {volume}%{}", if *muted { " (muted)" } else { "" })
+        }
         Event::Error { error, video_id } => match video_id {
             Some(v) => format!("error: {error} <{}>", v.as_str()),
             None => format!("error: {error}"),

@@ -42,9 +42,8 @@ pub fn init(log_dir: &Path, to_stderr: bool) -> LogGuard {
         }
         Err(e) => (None, None, Some(e.to_string())),
     };
-    let stderr_layer = to_stderr.then(|| {
-        tracing_subscriber::fmt::layer().with_ansi(false).with_target(false).with_writer(std::io::stderr)
-    });
+    let stderr_layer = to_stderr
+        .then(|| tracing_subscriber::fmt::layer().with_ansi(false).with_target(false).with_writer(std::io::stderr));
     let installed = tracing_subscriber::registry().with(filter()).with(file_layer).with(stderr_layer).try_init();
     if installed.is_err() {
         eprintln!("geng-fi-service: a global logger was already installed");

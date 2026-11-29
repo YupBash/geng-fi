@@ -22,9 +22,9 @@ pub(crate) struct TextStyle {
     pub align: Align,
 }
 
-pub(crate) use imp::TextRenderer;
 #[cfg(windows)]
 pub(crate) use imp::Dib;
+pub(crate) use imp::TextRenderer;
 
 #[cfg(windows)]
 mod imp {

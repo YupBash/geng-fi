@@ -12,15 +12,8 @@ pub(crate) fn shelves(v: &Value) -> Vec<Shelf> {
         .into_iter()
         .filter_map(shelf_data)
         .filter_map(|d| {
-            let items: Vec<MediaItem> = parse_items(d.items, ItemCtx::PLAIN)
-                .into_iter()
-                .map(|p| p.item)
-                .collect();
-            (!items.is_empty()).then_some(Shelf {
-                title: d.title,
-                subtitle: d.subtitle,
-                items,
-            })
+            let items: Vec<MediaItem> = parse_items(d.items, ItemCtx::PLAIN).into_iter().map(|p| p.item).collect();
+            (!items.is_empty()).then_some(Shelf { title: d.title, subtitle: d.subtitle, items })
         })
         .collect()
 }

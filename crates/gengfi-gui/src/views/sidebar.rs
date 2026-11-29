@@ -63,7 +63,11 @@ fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
         }
         None if compact => {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().hline(rect.shrink2(vec2(14.0, 0.0)).x_range(), rect.center().y, Stroke::new(1.0, palette::hairline()));
+            ui.painter().hline(
+                rect.shrink2(vec2(14.0, 0.0)).x_range(),
+                rect.center().y,
+                Stroke::new(1.0, palette::hairline()),
+            );
             ui.add_space(8.0);
         }
         None => {}
@@ -84,7 +88,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
     crate::widgets::logo::paint(ui, mark, cx.logo);
     if !compact {
         let name_w = header.right() - 30.0 - (mark.right() + 9.0);
-        common::paint_elided(ui, pos2(mark.right() + 9.0, header.center().y), gengfi_model::DISPLAY_NAME, theme::display(20.0), palette::text(), name_w);
+        common::paint_elided(
+            ui,
+            pos2(mark.right() + 9.0, header.center().y),
+            gengfi_model::DISPLAY_NAME,
+            theme::display(20.0),
+            palette::text(),
+            name_w,
+        );
         let toggle = Rect::from_center_size(pos2(header.right() - 14.0, header.center().y), vec2(26.0, 26.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(toggle));
         if buttons::icon_button(&mut child, Icon::Menu, 12.0, "Collapse the sidebar").clicked() {
@@ -106,24 +117,27 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
 
     let bottom_height = 60.0;
     let scroll_height = (ui.available_height() - bottom_height).max(60.0);
-    egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        item(ui, cx, Icon::Home, "Home", Route::Home, current, compact);
-        item(ui, cx, Icon::Search, "Search", Route::Search, current, compact);
-        item(ui, cx, Icon::Music, "Now playing", Route::NowPlaying, current, compact);
-        group(ui, Some("Library"), compact);
-        item(ui, cx, Icon::Playlist, "Playlists", Route::LibraryPlaylists, current, compact);
-        item(ui, cx, Icon::Heart, "Liked songs", Route::LikedSongs, current, compact);
-        item(ui, cx, Icon::Album, "Albums", Route::LibraryAlbums, current, compact);
-        item(ui, cx, Icon::Artist, "Artists", Route::LibraryArtists, current, compact);
-        item(ui, cx, Icon::History, "History", Route::History, current, compact);
-        group(ui, None, compact);
-        item(ui, cx, Icon::Queue, "Queue", Route::Queue, current, compact);
-        group(ui, None, compact);
-        item(ui, cx, Icon::Settings, "Settings", Route::Settings, current, compact);
-        item(ui, cx, Icon::Extensions, "Extensions", Route::Extensions, current, compact);
-        item(ui, cx, Icon::Diagnostics, "Diagnostics", Route::Diagnostics, current, compact);
-    });
+    egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]).show(
+        ui,
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            item(ui, cx, Icon::Home, "Home", Route::Home, current, compact);
+            item(ui, cx, Icon::Search, "Search", Route::Search, current, compact);
+            item(ui, cx, Icon::Music, "Now playing", Route::NowPlaying, current, compact);
+            group(ui, Some("Library"), compact);
+            item(ui, cx, Icon::Playlist, "Playlists", Route::LibraryPlaylists, current, compact);
+            item(ui, cx, Icon::Heart, "Liked songs", Route::LikedSongs, current, compact);
+            item(ui, cx, Icon::Album, "Albums", Route::LibraryAlbums, current, compact);
+            item(ui, cx, Icon::Artist, "Artists", Route::LibraryArtists, current, compact);
+            item(ui, cx, Icon::History, "History", Route::History, current, compact);
+            group(ui, None, compact);
+            item(ui, cx, Icon::Queue, "Queue", Route::Queue, current, compact);
+            group(ui, None, compact);
+            item(ui, cx, Icon::Settings, "Settings", Route::Settings, current, compact);
+            item(ui, cx, Icon::Extensions, "Extensions", Route::Extensions, current, compact);
+            item(ui, cx, Icon::Diagnostics, "Diagnostics", Route::Diagnostics, current, compact);
+        },
+    );
 
     account_chip(ui, cx, account, compact, bottom_height);
 }
@@ -144,15 +158,35 @@ fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bo
             (name.to_owned(), "Signed in")
         }
         None => {
-            ui.painter().text(avatar, Align2::CENTER_CENTER, Icon::Artist.glyph(), theme::icon_font(13.0), palette::text_dim());
+            ui.painter().text(
+                avatar,
+                Align2::CENTER_CENTER,
+                Icon::Artist.glyph(),
+                theme::icon_font(13.0),
+                palette::text_dim(),
+            );
             ("Not signed in".to_owned(), "Sign in from Settings")
         }
     };
     if !compact {
         let text_w = rect.width() - 56.0;
         let fg = if hovered { palette::text() } else { crate::color::lerp(palette::text_dim(), palette::text(), 0.8) };
-        common::paint_elided(ui, pos2(rect.left() + 46.0, rect.center().y - 8.0), &name, theme::strong(13.0), fg, text_w);
-        common::paint_elided(ui, pos2(rect.left() + 46.0, rect.center().y + 9.0), sub, theme::regular(theme::size::CAPTION), palette::text_faint(), text_w);
+        common::paint_elided(
+            ui,
+            pos2(rect.left() + 46.0, rect.center().y - 8.0),
+            &name,
+            theme::strong(13.0),
+            fg,
+            text_w,
+        );
+        common::paint_elided(
+            ui,
+            pos2(rect.left() + 46.0, rect.center().y + 9.0),
+            sub,
+            theme::regular(theme::size::CAPTION),
+            palette::text_faint(),
+            text_w,
+        );
     }
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let response = if compact { response.on_hover_text(format!("{name}: {sub}")) } else { response };

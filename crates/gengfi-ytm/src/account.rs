@@ -7,6 +7,7 @@ use crate::auth::cookies_txt::parse_cookies_txt;
 use crate::auth::headers::parse_browser_headers;
 use crate::auth::oauth::{self, OAuthClient, PollOutcome};
 use crate::auth::{AuthHeaders, BrowserCredentials, SecretStore, StoredCredentials};
+use crate::sync::Mutex;
 use gengfi_innertube::{parse, request};
 use gengfi_model::service::{
     AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, DeviceCode,
@@ -14,7 +15,6 @@ use gengfi_model::service::{
 };
 use gengfi_model::time::now_secs;
 use gengfi_model::{AccountInfo, ErrorKind, GengfiError, Result};
-use crate::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -62,7 +62,9 @@ const BROWSER_CANCEL_WAIT: Duration = Duration::from_secs(12);
 
 /// Message of the sign-in step.
 fn sign_in_message(browser: &str) -> String {
-    format!("Sign in to Google in the {browser} window that opened. Geng-fi detects when YouTube Music has loaded and finishes on its own.")
+    format!(
+        "Sign in to Google in the {browser} window that opened. Geng-fi detects when YouTube Music has loaded and finishes on its own."
+    )
 }
 
 /// State of a running flow after `event`.
@@ -234,10 +236,7 @@ impl YtMusic {
     pub(crate) fn login_browser(&self, creds: BrowserCredentials, method: AuthMethod) -> Result<AuthStatus> {
         let account = self.validate(&AuthHeaders::Browser(creds.clone()))?;
         tracing::info!(method = ?method, "signed in to YouTube Music");
-        self.install(
-            StoredCredentials { method, browser: Some(creds), oauth: None, account: Some(account) },
-            None,
-        )
+        self.install(StoredCredentials { method, browser: Some(creds), oauth: None, account: Some(account) }, None)
     }
 }
 
@@ -474,9 +473,14 @@ mod tests {
         let never = |_: String, _: Option<String>| -> Result<AuthStatus> { panic!("must not install") };
         assert_eq!(finish_state("b", Ok(FlowEnd::Cancelled), never).state, BrowserLoginPhase::Cancelled);
         let none = finish_state("b", Ok(FlowEnd::NoSession), never);
-        assert_eq!((none.state, none.message.as_deref()), (BrowserLoginPhase::Failed, Some(browser_login::NO_SESSION_MESSAGE)));
+        assert_eq!(
+            (none.state, none.message.as_deref()),
+            (BrowserLoginPhase::Failed, Some(browser_login::NO_SESSION_MESSAGE))
+        );
         assert_eq!(finish_state("b", Ok(FlowEnd::TimedOut), never).state, BrowserLoginPhase::Failed);
-        assert!(finish_state("Brave", Ok(FlowEnd::ClosedImmediately), never).message.unwrap().starts_with("Brave closed"));
+        assert!(
+            finish_state("Brave", Ok(FlowEnd::ClosedImmediately), never).message.unwrap().starts_with("Brave closed")
+        );
         let err = finish_state("b", Err(GengfiError::unsupported("policy")), never);
         assert_eq!((err.state, err.message.as_deref()), (BrowserLoginPhase::Failed, Some("policy")));
         let c = finish_state("b", Err(GengfiError::new(ErrorKind::Cancelled, "x")), never);
