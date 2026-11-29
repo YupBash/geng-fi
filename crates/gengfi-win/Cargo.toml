@@ -1,0 +1,21 @@
+[package]
+name = "gengfi-win"
+description = "Windows desktop integration: global hotkeys, tray icon, GDI overlay, process watch, DPAPI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gengfi-model = { workspace = true }
+image = { workspace = true }
+tracing = { workspace = true }
+crossbeam-channel = { workspace = true }
+serde = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+image = { workspace = true }

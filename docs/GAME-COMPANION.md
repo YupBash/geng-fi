@@ -56,7 +56,7 @@ one is running, wins over this generic label.
 
 The Extensions page reads and writes the settings through the daemon
 (`GET`/`PUT /api/v1/ext/game-companion/config`). Saved settings go to
-`%LOCALAPPDATA%\Legato\data\extensions\game-companion\config.json` and
+`%LOCALAPPDATA%\Geng-fi\data\extensions\game-companion\config.json` and
 **override** `[extensions.game-companion]` in `config.toml`. Delete that file to
 go back to `config.toml` only.
 
@@ -120,7 +120,7 @@ memory. Geng-fi never does that:
   for global shortcuts. Geng-fi installs no low-level keyboard or mouse hooks and
   never reads game input.
 - **The overlay is our own window.** The mini player is an ordinary top-most,
-  transparent window owned by `legatod`. Windows composites it above the game.
+  transparent window owned by `geng-fi-service`. Windows composites it above the game.
   The game is not modified and is unaware of it. It never takes focus, so your
   mouse and keyboard stay in the game.
 - **No game data.** Geng-fi does not read match state from any game.
@@ -214,10 +214,10 @@ with the token can control playback.
 ### Finding the token
 
 The daemon writes its address and token to
-`%LOCALAPPDATA%\Legato\data\runtime.json`. In PowerShell:
+`%LOCALAPPDATA%\Geng-fi\data\runtime.json`. In PowerShell:
 
 ```powershell
-$rt = Get-Content "$env:LOCALAPPDATA\Legato\data\runtime.json" | ConvertFrom-Json
+$rt = Get-Content "$env:LOCALAPPDATA\Geng-fi\data\runtime.json" | ConvertFrom-Json
 "$($rt.base_url)/remote?token=$($rt.token)"
 "$($rt.base_url)/overlay?token=$($rt.token)"
 ```

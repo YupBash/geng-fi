@@ -1,0 +1,21 @@
+[package]
+name = "gengfi-ytm"
+description = "YouTube Music backend: InnerTube transport, authentication, catalog and stream resolvers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gengfi-model = { workspace = true }
+gengfi-innertube = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { workspace = true }
+sha1_smol = { workspace = true }
+fastrand = { workspace = true }
+tracing = { workspace = true }
+tungstenite = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

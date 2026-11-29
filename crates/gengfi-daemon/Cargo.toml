@@ -1,0 +1,32 @@
+[package]
+name = "gengfi-daemon"
+description = "Geng-fi daemon (geng-fi-service): wires the engine, backends, API, extensions and desktop shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "geng-fi-service"
+path = "src/main.rs"
+
+[dependencies]
+gengfi-model = { workspace = true }
+gengfi-plugin = { workspace = true }
+gengfi-ytm = { workspace = true }
+gengfi-audio = { workspace = true }
+gengfi-core = { workspace = true }
+gengfi-api = { workspace = true }
+gengfi-win = { workspace = true }
+gengfi-deadlock = { workspace = true }
+gengfi-extensions = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = { workspace = true }
+fastrand = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam-channel = { workspace = true }

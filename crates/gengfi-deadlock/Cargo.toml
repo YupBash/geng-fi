@@ -1,0 +1,15 @@
+[package]
+name = "gengfi-deadlock"
+description = "Game companion extension (formerly Deadlock companion): safe game detection, game mode policies, overlay control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gengfi-model = { workspace = true }
+gengfi-plugin = { workspace = true }
+gengfi-win = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }

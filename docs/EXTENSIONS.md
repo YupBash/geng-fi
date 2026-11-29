@@ -5,15 +5,15 @@ decoupled:
 
 | way | language | runs | best for |
 |---|---|---|---|
-| [Rust extension](#rust-extensions) | Rust | inside `legatod`, own thread | built-in features, heavy integrations |
-| [Rhai script](#rhai-scripts) | Rhai | inside `legatod`, sandboxed | personal automation, a few lines |
+| [Rust extension](#rust-extensions) | Rust | inside `geng-fi-service`, own thread | built-in features, heavy integrations |
+| [Rhai script](#rhai-scripts) | Rhai | inside `geng-fi-service`, sandboxed | personal automation, a few lines |
 | [Out-of-process client](#out-of-process-http-api--sse) | anything | separate program | bots, dashboards, Stream Deck, home automation |
 
 All three see the same **events** (track changed, play/pause, volume, queue,
 game state, ...) and send the same **commands** (play, next, set volume, ...).
 
 Each in-process extension is configured by the `[extensions.<id>]` table of
-`config.toml` (`%APPDATA%\Legato\config\config.toml`).
+`config.toml` (`%APPDATA%\Geng-fi\config\config.toml`).
 
 ---
 
@@ -21,7 +21,7 @@ Each in-process extension is configured by the `[extensions.<id>]` table of
 
 ### `now-playing`: files for OBS
 
-Writes into a folder (default `%LOCALAPPDATA%\Legato\data\extensions\now-playing`):
+Writes into a folder (default `%LOCALAPPDATA%\Geng-fi\data\extensions\now-playing`):
 
 - `now_playing.txt`: one line rendered from a template, or `idle_text` when
   nothing is playing,
@@ -34,7 +34,7 @@ reads half-written files.
 
 ```toml
 [extensions.now-playing]
-folder = 'D:\Stream\legato'           # optional
+folder = 'D:\Stream\gengfi'           # optional
 template = "{artist} - {title}"
 paused_template = "Paused: {title}"   # optional
 idle_text = ""
@@ -84,11 +84,11 @@ args = ["/C", 'C:\Scripts\game.cmd']
 - The program runs directly, without a shell, without a console window, with no
   stdin/stdout. Use `cmd /C ...` or `powershell -NoProfile -File ...` for
   scripts.
-- Environment: `LEGATO_EVENT`, `LEGATO_TITLE`, `LEGATO_ARTIST`,
-  `LEGATO_ALBUM`, `LEGATO_VIDEO_ID`, `LEGATO_URL`, `LEGATO_STATUS`,
-  `LEGATO_VOLUME`, `LEGATO_MUTED`, `LEGATO_POSITION_MS`,
-  `LEGATO_DURATION_MS`, `LEGATO_PAYLOAD` (the event as JSON, max 8 KiB), plus
-  `LEGATO_GAME` / `LEGATO_GAME_RUNNING` for `game_state`.
+- Environment: `GENGFI_EVENT`, `GENGFI_TITLE`, `GENGFI_ARTIST`,
+  `GENGFI_ALBUM`, `GENGFI_VIDEO_ID`, `GENGFI_URL`, `GENGFI_STATUS`,
+  `GENGFI_VOLUME`, `GENGFI_MUTED`, `GENGFI_POSITION_MS`,
+  `GENGFI_DURATION_MS`, `GENGFI_PAYLOAD` (the event as JSON, max 8 KiB), plus
+  `GENGFI_GAME` / `GENGFI_GAME_RUNNING` for `game_state`.
 - `args` accept the now-playing placeholders plus `{event}` and `{game}`.
 - `*` matches every event except the high-frequency `position` and the initial
   `snapshot`.
@@ -98,7 +98,7 @@ args = ["/C", 'C:\Scripts\game.cmd']
 
 ### `scripts`: Rhai automation
 
-Loads every `*.rhai` file from `%APPDATA%\Legato\config\scripts` (see
+Loads every `*.rhai` file from `%APPDATA%\Geng-fi\config\scripts` (see
 [Rhai scripts](#rhai-scripts)).
 
 ### `game-companion`: game mode for every game
@@ -119,7 +119,7 @@ syntax. Drop a file into the scripts folder and it loads within a couple of
 seconds. Saving the file reloads it, and deleting it unloads it.
 
 ```rhai
-// %APPDATA%\Legato\config\scripts\quiet_evenings.rhai
+// %APPDATA%\Geng-fi\config\scripts\quiet_evenings.rhai
 const MAX_EVENING_VOLUME = 30;
 
 fn on_start() {
@@ -179,7 +179,7 @@ are disabled. Each handler call is limited (configurable):
 
 ```toml
 [extensions.scripts]
-dir = 'D:\legato-scripts'     # default: <config>\scripts
+dir = 'D:\gengfi-scripts'     # default: <config>\scripts
 watch = true                  # reload on file changes
 max_operations = 200000       # per call (an infinite loop just fails)
 max_call_depth = 32
@@ -210,14 +210,14 @@ Ready-to-copy scripts are in [`extensions/examples`](../extensions/examples):
 
 ## Rust extensions
 
-A Rust extension implements `legato_plugin::Extension`. The daemon runs each one
+A Rust extension implements `gengfi_plugin::Extension`. The daemon runs each one
 on its own thread, catches panics (a panicking extension is marked `failed`
 and stopped, playback continues) and only talks to the player through the
-`Host`, so the same code runs in tests with `legato_plugin::testing::MockHost`.
+`Host`, so the same code runs in tests with `gengfi_plugin::testing::MockHost`.
 
 ```rust
-use legato_plugin::model::{Command, Event, Result};
-use legato_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
+use gengfi_plugin::model::{Command, Event, Result};
+use gengfi_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -282,7 +282,7 @@ The context gives you `dispatch(Command)`, `snapshot()`, `config_as::<T>()`,
 the queue and diagnostics.
 
 Extensions are compiled into the daemon. Add yours to the daemon's registry
-next to `legato_extensions::builtin_extensions()` (a list of
+next to `gengfi_extensions::builtin_extensions()` (a list of
 `(id, factory)` pairs, with `factory: fn() -> Box<dyn Extension>`).
 
 Testing with the mock host:
@@ -290,7 +290,7 @@ Testing with the mock host:
 ```rust
 #[test]
 fn clamps_loud_volume() {
-    use legato_plugin::testing::MockHost;
+    use gengfi_plugin::testing::MockHost;
     let host = MockHost::new();
     let ctx = ExtensionContext::new(host.clone(), "volume-guard",
         serde_json::json!({ "max_volume": 50 }), std::env::temp_dir());
@@ -322,7 +322,7 @@ query, headers and body. Return `None` for 404. Built-in routes:
 ## Out-of-process: HTTP API + SSE
 
 Any program can control Geng-fi through the local API on `127.0.0.1`. It needs
-the base URL and token from `%LOCALAPPDATA%\Legato\data\runtime.json`:
+the base URL and token from `%LOCALAPPDATA%\Geng-fi\data\runtime.json`:
 
 ```json
 { "pid": 1234, "base_url": "http://127.0.0.1:38411", "port": 38411, "token": "…", "version": "…", "api_version": 1 }
@@ -331,7 +331,7 @@ the base URL and token from `%LOCALAPPDATA%\Legato\data\runtime.json`:
 Send the token as `Authorization: Bearer <token>`, or as `?token=<token>` where
 headers are impossible (`EventSource`, `<img>`, OBS URLs).
 
-Main routes (full table in `crates/legato-model/src/api.rs`):
+Main routes (full table in `crates/gengfi-model/src/api.rs`):
 
 | method | path | |
 |---|---|---|
@@ -372,7 +372,7 @@ curl -N "http://127.0.0.1:38411/api/v1/events?token=%TOKEN%"
 ### PowerShell
 
 ```powershell
-$rt = Get-Content "$env:LOCALAPPDATA\Legato\data\runtime.json" | ConvertFrom-Json
+$rt = Get-Content "$env:LOCALAPPDATA\Geng-fi\data\runtime.json" | ConvertFrom-Json
 $h = @{ Authorization = "Bearer $($rt.token)" }
 
 # What is playing?
@@ -387,11 +387,11 @@ Invoke-RestMethod "$($rt.base_url)/api/v1/command" -Method Post -Headers $h `
 ### JavaScript (Node.js 18+)
 
 ```js
-// legato-listen.mjs: node legato-listen.mjs
+// gengfi-listen.mjs: node gengfi-listen.mjs
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const rt = JSON.parse(readFileSync(join(process.env.LOCALAPPDATA, "Legato", "data", "runtime.json"), "utf8"));
+const rt = JSON.parse(readFileSync(join(process.env.LOCALAPPDATA, "Geng-fi", "data", "runtime.json"), "utf8"));
 const auth = { Authorization: `Bearer ${rt.token}` };
 
 async function command(cmd) {

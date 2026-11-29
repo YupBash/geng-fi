@@ -1,0 +1,11 @@
+[package]
+name = "gengfi-innertube"
+description = "Pure InnerTube protocol layer for Geng-fi: request body builders and response parsers (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gengfi-model = { workspace = true }
+serde_json = { workspace = true }

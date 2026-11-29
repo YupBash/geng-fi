@@ -1,0 +1,176 @@
+//! Left navigation sidebar: logo, icon + label items (icons only when
+//! compact), a small slur under the active item, and the account chip.
+
+use crate::nav::Route;
+use crate::theme::{self, Icon, palette};
+use crate::views::{Cx, Intent};
+use crate::widgets::{buttons, common, slur};
+use egui::{Align2, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
+
+/// Sidebar width in points.
+pub const WIDTH: f32 = 200.0;
+/// Width of the icons-only sidebar.
+pub const COMPACT_WIDTH: f32 = 64.0;
+/// Below this window width the sidebar collapses to icons.
+pub const AUTO_COMPACT_BELOW: f32 = 900.0;
+const ITEM_HEIGHT: f32 = 36.0;
+
+/// `true` when the sidebar shows icons only.
+pub fn is_compact(window_width: f32, user_compact: bool) -> bool {
+    user_compact || window_width < AUTO_COMPACT_BELOW
+}
+
+/// Width of the sidebar for a compact state.
+pub fn width(compact: bool) -> f32 {
+    if compact { COMPACT_WIDTH } else { WIDTH }
+}
+
+fn item(ui: &mut Ui, cx: &mut Cx<'_>, icon: Icon, label: &str, route: Route, current: &Route, compact: bool) {
+    let selected = &route == current;
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ITEM_HEIGHT), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let fg = if selected || hovered { palette::text() } else { palette::text_dim() };
+        let icon_color = if selected { palette::accent() } else { fg };
+        let icon_center = if compact { rect.center() } else { pos2(rect.left() + 22.0, rect.center().y) };
+        ui.painter().text(icon_center, Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(16.0), icon_color);
+        if selected {
+            slur::paint_nav_mark(ui.painter(), icon_center.x, icon_center.y + 14.0, 18.0, palette::accent());
+        }
+        if !compact {
+            let font = if selected { theme::strong(14.0) } else { theme::regular(14.0) };
+            let x = rect.left() + 44.0;
+            common::paint_elided(ui, pos2(x, rect.center().y), label, font, fg, rect.right() - x - 6.0);
+        }
+    }
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let response = if compact { response.on_hover_text(label) } else { response };
+    if response.clicked() {
+        cx.navigate(route);
+    }
+}
+
+/// Small dim sentence-case group label (a hairline when compact).
+fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
+    ui.add_space(14.0);
+    match label.filter(|_| !compact) {
+        Some(text) => {
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                common::caption(ui, text);
+            });
+            ui.add_space(2.0);
+        }
+        None if compact => {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().hline(rect.shrink2(vec2(14.0, 0.0)).x_range(), rect.center().y, Stroke::new(1.0, palette::hairline()));
+            ui.add_space(8.0);
+        }
+        None => {}
+    }
+}
+
+/// Draws the sidebar. `account` is the signed-in account name, if any;
+/// `auto_compact` is set when the window is too narrow for labels.
+pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>, compact: bool, auto_compact: bool) {
+    ui.add_space(18.0);
+    // Logo: the ghost mascot (or the custom logo), then the name in Bricolage.
+    let header = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover()).0;
+    let mark = if compact {
+        Rect::from_center_size(header.center(), vec2(26.0, 26.0))
+    } else {
+        Rect::from_min_size(pos2(header.left() + 9.0, header.top() + 2.0), vec2(26.0, 26.0))
+    };
+    crate::widgets::logo::paint(ui, mark, cx.logo);
+    if !compact {
+        let name_w = header.right() - 30.0 - (mark.right() + 9.0);
+        common::paint_elided(ui, pos2(mark.right() + 9.0, header.center().y), gengfi_model::DISPLAY_NAME, theme::display(20.0), palette::text(), name_w);
+        let toggle = Rect::from_center_size(pos2(header.right() - 14.0, header.center().y), vec2(26.0, 26.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(toggle));
+        if buttons::icon_button(&mut child, Icon::Menu, 12.0, "Collapse the sidebar").clicked() {
+            cx.emit(Intent::SetCompactSidebar(true));
+        }
+    }
+    ui.add_space(if compact { 6.0 } else { 18.0 });
+    if compact {
+        ui.vertical_centered(|ui| {
+            let tip = if auto_compact { "Widen the window to show labels" } else { "Expand the sidebar" };
+            ui.add_enabled_ui(!auto_compact, |ui| {
+                if buttons::icon_button(ui, Icon::Menu, 12.0, tip).clicked() {
+                    cx.emit(Intent::SetCompactSidebar(false));
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
+
+    let bottom_height = 60.0;
+    let scroll_height = (ui.available_height() - bottom_height).max(60.0);
+    egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        item(ui, cx, Icon::Home, "Home", Route::Home, current, compact);
+        item(ui, cx, Icon::Search, "Search", Route::Search, current, compact);
+        item(ui, cx, Icon::Music, "Now playing", Route::NowPlaying, current, compact);
+        group(ui, Some("Library"), compact);
+        item(ui, cx, Icon::Playlist, "Playlists", Route::LibraryPlaylists, current, compact);
+        item(ui, cx, Icon::Heart, "Liked songs", Route::LikedSongs, current, compact);
+        item(ui, cx, Icon::Album, "Albums", Route::LibraryAlbums, current, compact);
+        item(ui, cx, Icon::Artist, "Artists", Route::LibraryArtists, current, compact);
+        item(ui, cx, Icon::History, "History", Route::History, current, compact);
+        group(ui, None, compact);
+        item(ui, cx, Icon::Queue, "Queue", Route::Queue, current, compact);
+        group(ui, None, compact);
+        item(ui, cx, Icon::Settings, "Settings", Route::Settings, current, compact);
+        item(ui, cx, Icon::Extensions, "Extensions", Route::Extensions, current, compact);
+        item(ui, cx, Icon::Diagnostics, "Diagnostics", Route::Diagnostics, current, compact);
+    });
+
+    account_chip(ui, cx, account, compact, bottom_height);
+}
+
+fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bool, bottom_height: f32) {
+    let max = ui.max_rect();
+    let rect = Rect::from_min_size(pos2(max.left(), max.bottom() - bottom_height + 6.0), vec2(max.width(), 44.0));
+    ui.painter().hline(max.x_range(), rect.top() - 6.0, Stroke::new(1.0, palette::hairline()));
+    let response = ui.interact(rect, ui.scope_id().with("account"), Sense::click());
+    let hovered = response.hovered();
+    let avatar = if compact { rect.center() } else { pos2(rect.left() + 22.0, rect.center().y) };
+    let ring = if hovered { palette::text_dim() } else { palette::hairline_strong() };
+    ui.painter().circle_stroke(avatar, 14.0, Stroke::new(1.0, ring));
+    let (name, sub) = match account {
+        Some(name) => {
+            let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            ui.painter().text(avatar, Align2::CENTER_CENTER, initial, theme::strong(13.0), palette::text());
+            (name.to_owned(), "Signed in")
+        }
+        None => {
+            ui.painter().text(avatar, Align2::CENTER_CENTER, Icon::Artist.glyph(), theme::icon_font(13.0), palette::text_dim());
+            ("Not signed in".to_owned(), "Sign in from Settings")
+        }
+    };
+    if !compact {
+        let text_w = rect.width() - 56.0;
+        let fg = if hovered { palette::text() } else { crate::color::lerp(palette::text_dim(), palette::text(), 0.8) };
+        common::paint_elided(ui, pos2(rect.left() + 46.0, rect.center().y - 8.0), &name, theme::strong(13.0), fg, text_w);
+        common::paint_elided(ui, pos2(rect.left() + 46.0, rect.center().y + 9.0), sub, theme::regular(theme::size::CAPTION), palette::text_faint(), text_w);
+    }
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let response = if compact { response.on_hover_text(format!("{name}: {sub}")) } else { response };
+    if response.clicked() {
+        cx.navigate(Route::Settings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_rules() {
+        assert!(!is_compact(1280.0, false));
+        assert!(is_compact(1280.0, true));
+        assert!(is_compact(800.0, false), "narrow windows collapse");
+        assert_eq!(width(false), WIDTH);
+        assert_eq!(width(true), COMPACT_WIDTH);
+    }
+}

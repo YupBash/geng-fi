@@ -1,0 +1,20 @@
+[package]
+name = "gengfi-extensions"
+description = "Built-in extensions: now-playing files, command hooks, Rhai scripting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gengfi-model = { workspace = true }
+gengfi-plugin = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+rhai = { workspace = true }
+image = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }

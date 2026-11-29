@@ -1,0 +1,427 @@
+//! Control thread: the playback state machine. It never blocks on I/O (the
+//! decoder thread does), so commands are always handled within a tick.
+
+use super::decoder::DecoderThread;
+use super::{CtlCmd, DECODER_STACK, DecCmd, DecEvent, EngineShared, new_interrupt};
+use crate::config::AudioConfig;
+use crate::loader::LoaderContext;
+use crate::output::{AudioOutput, OutputEvent, OutputFormat, RenderShared, create_output};
+use crate::resample::render_channels;
+use crossbeam_channel::{Receiver, Sender, select};
+use gengfi_model::service::{AudioEvent, AudioState, AudioStatus};
+use gengfi_model::{GengfiError, Result};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Housekeeping period (state, position, device events, idle close).
+const TICK: Duration = Duration::from_millis(25);
+/// Minimum interval between `Position` events while playing (<= 4 Hz).
+const POSITION_INTERVAL: Duration = Duration::from_millis(250);
+
+/// The loaded source as seen by the state machine.
+#[derive(Debug)]
+struct Current {
+    key: u64,
+    state: AudioState,
+    want_play: bool,
+    loaded: bool,
+    decoder_ended: bool,
+    duration_ms: Option<u64>,
+    /// Seek sent to the decoder, not confirmed yet.
+    seek_target: Option<u64>,
+    start_ms: u64,
+}
+
+pub(super) struct Control {
+    config: AudioConfig,
+    render: Arc<RenderShared>,
+    shared: Arc<EngineShared>,
+    rx: Receiver<CtlCmd>,
+    events: Sender<AudioEvent>,
+    dec_tx: Sender<DecCmd>,
+    dec_rx: Receiver<DecEvent>,
+    interrupt: Arc<AtomicUsize>,
+    output: Box<dyn AudioOutput>,
+    format: OutputFormat,
+    decoder: Option<JoinHandle<()>>,
+    cur: Option<Current>,
+    idle_since: Option<Instant>,
+    last_position: Instant,
+}
+
+impl Control {
+    /// Creates the output (format query only), the ring and the decoder thread.
+    pub fn start(
+        config: AudioConfig,
+        ctx: LoaderContext,
+        render: Arc<RenderShared>,
+        shared: Arc<EngineShared>,
+        rx: Receiver<CtlCmd>,
+        events: Sender<AudioEvent>,
+    ) -> Result<Self> {
+        let output = create_output(&config, render.clone());
+        let format = output.format();
+        let producer =
+            render.install_ring(format.sample_rate, render_channels(usize::from(format.channels)), config.buffer_ms_clamped());
+        {
+            let mut diag = shared.diag.lock();
+            diag.device = output.device_name();
+            diag.format = format;
+        }
+        let interrupt = new_interrupt();
+        let (dec_tx, dec_cmd_rx) = crossbeam_channel::unbounded();
+        let (dec_ev_tx, dec_rx) = crossbeam_channel::unbounded();
+        let thread = DecoderThread::new(
+            dec_cmd_rx,
+            dec_ev_tx,
+            render.clone(),
+            ctx,
+            config.clone(),
+            interrupt.clone(),
+            producer,
+            format,
+        );
+        let decoder = std::thread::Builder::new()
+            .name("gengfi-audio-dec".into())
+            .stack_size(DECODER_STACK)
+            .spawn(move || thread.run())
+            .map_err(|e| GengfiError::audio(format!("cannot spawn decoder thread: {e}")))?;
+        Ok(Self {
+            config,
+            render,
+            shared,
+            rx,
+            events,
+            dec_tx,
+            dec_rx,
+            interrupt,
+            output,
+            format,
+            decoder: Some(decoder),
+            cur: None,
+            idle_since: None,
+            last_position: Instant::now(),
+        })
+    }
+
+    /// Thread body.
+    pub fn run(mut self) {
+        loop {
+            select! {
+                recv(self.rx) -> cmd => match cmd {
+                    Ok(cmd) => {
+                        if !self.command(cmd) {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                },
+                recv(self.dec_rx) -> ev => {
+                    if let Ok(ev) = ev {
+                        self.decoder_event(ev);
+                    }
+                },
+                default(TICK) => {},
+            }
+            self.tick();
+        }
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
+        self.to_decoder(DecCmd::Shutdown);
+        if let Some(handle) = self.decoder.take() {
+            let _ = handle.join();
+        }
+        self.output.close();
+    }
+
+    fn to_decoder(&self, cmd: DecCmd) {
+        // Counted before sending: while the count is non-zero a decoder blocked
+        // on network data aborts its read and processes the command.
+        self.interrupt.fetch_add(1, Ordering::AcqRel);
+        if self.dec_tx.send(cmd).is_err() {
+            self.interrupt.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    fn emit(&self, ev: AudioEvent) {
+        if self.events.try_send(ev).is_err() {
+            tracing::debug!("audio event dropped (consumer too slow)");
+        }
+    }
+
+    fn set_state(&mut self, state: AudioState) {
+        let Some(c) = self.cur.as_mut() else { return };
+        if c.state != state {
+            c.state = state;
+            let key = c.key;
+            // Status first, so a consumer reacting to the event sees the new state.
+            self.publish_status();
+            self.emit(AudioEvent::StateChanged { key, state });
+        }
+    }
+
+    /// Copies the state machine into the shared status (byte counters are
+    /// filled live by `AudioEngine::status`).
+    fn publish_status(&self) {
+        let status = match &self.cur {
+            Some(c) => AudioStatus {
+                key: Some(c.key),
+                state: c.state,
+                position_ms: self.position(),
+                duration_ms: c.duration_ms,
+                downloaded_bytes: 0,
+                total_bytes: None,
+            },
+            None => AudioStatus::default(),
+        };
+        *self.shared.status.lock() = status;
+    }
+
+    fn position(&self) -> u64 {
+        match &self.cur {
+            Some(c) if !c.loaded => c.seek_target.unwrap_or(c.start_ms),
+            Some(c) => c.seek_target.unwrap_or_else(|| self.render.position_ms()),
+            None => 0,
+        }
+    }
+
+    /// Opens/starts the device; reports a failure as a source error.
+    fn ensure_started(&mut self) {
+        if let Err(e) = self.output.start() {
+            tracing::warn!(error = %e, "cannot start audio output");
+            let position_ms = self.position();
+            if let Some(c) = self.cur.as_mut() {
+                c.want_play = false;
+                let key = c.key;
+                self.emit(AudioEvent::Error { key, error: e, position_ms });
+                self.set_state(AudioState::Error);
+            }
+        }
+    }
+
+    /// Returns `false` on shutdown.
+    fn command(&mut self, cmd: CtlCmd) -> bool {
+        match cmd {
+            CtlCmd::Load(req) => {
+                let key = req.key;
+                let autoplay = req.autoplay;
+                // Silence the previous source right away.
+                self.render.flush(req.start_ms);
+                self.cur = Some(Current {
+                    key,
+                    state: AudioState::Idle,
+                    want_play: autoplay,
+                    loaded: false,
+                    decoder_ended: false,
+                    duration_ms: None,
+                    seek_target: None,
+                    start_ms: req.start_ms,
+                });
+                {
+                    let mut diag = self.shared.diag.lock();
+                    diag.progress = None;
+                    diag.codec = None;
+                    diag.source_rate = None;
+                }
+                self.set_state(AudioState::Loading);
+                self.to_decoder(DecCmd::Load(req));
+                if autoplay {
+                    self.ensure_started();
+                } else {
+                    self.output.pause();
+                }
+            }
+            CtlCmd::Preload(req) => {
+                if self.cur.as_ref().is_none_or(|c| c.key != req.key) {
+                    self.to_decoder(DecCmd::Preload(req));
+                }
+            }
+            CtlCmd::Play => {
+                let Some(c) = self.cur.as_mut() else { return true };
+                if c.state == AudioState::Error {
+                    return true;
+                }
+                if c.state == AudioState::Ended {
+                    // Replay from the start.
+                    c.decoder_ended = false;
+                    c.seek_target = Some(0);
+                    let key = c.key;
+                    self.render.flush(0);
+                    self.to_decoder(DecCmd::Seek { key, position_ms: 0 });
+                }
+                if let Some(c) = self.cur.as_mut() {
+                    c.want_play = true;
+                }
+                self.ensure_started();
+            }
+            CtlCmd::Pause => {
+                let Some(c) = self.cur.as_mut() else { return true };
+                c.want_play = false;
+                let loaded = c.loaded && c.state != AudioState::Error && c.state != AudioState::Ended;
+                self.output.pause();
+                if loaded {
+                    self.set_state(AudioState::Paused);
+                }
+            }
+            CtlCmd::Stop => {
+                if let Some(c) = self.cur.take() {
+                    self.to_decoder(DecCmd::Stop);
+                    self.render.flush(0);
+                    self.output.pause();
+                    self.shared.diag.lock().progress = None;
+                    self.publish_status();
+                    self.emit(AudioEvent::StateChanged { key: c.key, state: AudioState::Idle });
+                }
+            }
+            CtlCmd::Seek(ms) => {
+                let Some(c) = self.cur.as_mut() else { return true };
+                if c.state == AudioState::Error {
+                    return true;
+                }
+                let ms = c.duration_ms.map_or(ms, |d| ms.min(d));
+                c.seek_target = Some(ms);
+                c.decoder_ended = false;
+                let (key, was_ended) = (c.key, c.state == AudioState::Ended);
+                self.render.flush(ms);
+                self.to_decoder(DecCmd::Seek { key, position_ms: ms });
+                if was_ended {
+                    self.set_state(AudioState::Paused);
+                }
+            }
+            CtlCmd::Shutdown => return false,
+        }
+        true
+    }
+
+    fn decoder_event(&mut self, ev: DecEvent) {
+        let current = self.cur.as_ref().map(|c| c.key);
+        match ev {
+            DecEvent::Loaded { key, duration_ms, source_rate, codec, progress, cached } if current == Some(key) => {
+                tracing::debug!(key, ?duration_ms, source_rate, codec, cached, "audio source loaded");
+                {
+                    let mut diag = self.shared.diag.lock();
+                    diag.progress = Some(progress);
+                    diag.codec = Some(codec);
+                    diag.source_rate = (source_rate > 0).then_some(source_rate);
+                }
+                let want_play = match self.cur.as_mut() {
+                    Some(c) => {
+                        c.loaded = true;
+                        c.duration_ms = duration_ms;
+                        c.want_play
+                    }
+                    None => false,
+                };
+                self.emit(AudioEvent::Loaded { key, duration_ms });
+                if want_play {
+                    self.ensure_started();
+                    self.set_state(AudioState::Buffering);
+                } else {
+                    self.set_state(AudioState::Paused);
+                }
+            }
+            DecEvent::Seeked { key, position_ms } if current == Some(key) => {
+                if let Some(c) = self.cur.as_mut() {
+                    c.seek_target = None;
+                }
+                self.last_position = Instant::now();
+                self.emit(AudioEvent::Position { key, position_ms });
+            }
+            DecEvent::Ended { key } if current == Some(key) => {
+                if let Some(c) = self.cur.as_mut() {
+                    c.decoder_ended = true;
+                }
+            }
+            DecEvent::Failed { key, error, position_ms } if current == Some(key) => {
+                if let Some(c) = self.cur.as_mut() {
+                    c.want_play = false;
+                }
+                self.output.pause();
+                self.emit(AudioEvent::Error { key, error, position_ms });
+                self.set_state(AudioState::Error);
+            }
+            DecEvent::Preloaded { key } => self.emit(AudioEvent::Preloaded { key }),
+            _ => {}
+        }
+    }
+
+    fn tick(&mut self) {
+        while let Some(ev) = self.output.poll_event() {
+            match ev {
+                OutputEvent::DeviceChanged { name, format } => {
+                    tracing::info!(device = %name, ?format, "audio device changed");
+                    {
+                        let mut diag = self.shared.diag.lock();
+                        diag.device = Some(name.clone());
+                        diag.format = format;
+                    }
+                    if format != self.format {
+                        self.format = format;
+                        self.to_decoder(DecCmd::Reconfigure(format));
+                    }
+                    self.emit(AudioEvent::DeviceChanged { name });
+                }
+                OutputEvent::Failed(message) => {
+                    let position_ms = self.position();
+                    if let Some(c) = self.cur.as_mut() {
+                        c.want_play = false;
+                        let key = c.key;
+                        self.emit(AudioEvent::Error { key, error: GengfiError::audio(message), position_ms });
+                        self.set_state(AudioState::Error);
+                    }
+                }
+            }
+        }
+
+        let position = self.position();
+        if let Some(c) = self.cur.as_ref()
+            && c.loaded
+            && !matches!(c.state, AudioState::Error)
+        {
+            let key = c.key;
+            if c.want_play {
+                if c.decoder_ended && c.seek_target.is_none() && self.render.is_drained() {
+                    if let Some(c) = self.cur.as_mut() {
+                        c.want_play = false;
+                    }
+                    self.output.pause();
+                    self.set_state(AudioState::Ended);
+                    self.emit(AudioEvent::EndOfTrack { key });
+                } else if self.render.is_starved() || c.seek_target.is_some() {
+                    self.set_state(AudioState::Buffering);
+                } else {
+                    self.set_state(AudioState::Playing);
+                }
+            } else if c.state != AudioState::Ended {
+                self.set_state(AudioState::Paused);
+            }
+            if self.cur.as_ref().is_some_and(|c| c.state == AudioState::Playing)
+                && self.last_position.elapsed() >= POSITION_INTERVAL
+            {
+                self.last_position = Instant::now();
+                self.emit(AudioEvent::Position { key, position_ms: position });
+            }
+        }
+
+        let playing = self.cur.as_ref().is_some_and(|c| {
+            c.want_play && !matches!(c.state, AudioState::Error | AudioState::Ended | AudioState::Idle)
+        });
+        self.publish_status();
+
+        // Release the device after a grace period without playback.
+        if self.output.is_open() && !playing {
+            let since = *self.idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(self.config.close_device_after_idle_secs) {
+                self.output.close();
+                self.idle_since = None;
+            }
+        } else {
+            self.idle_since = None;
+        }
+        self.shared.diag.lock().device_open = self.output.is_open();
+    }
+}

@@ -1,0 +1,342 @@
+//! Playlist and album detail pages (header with artwork and play/shuffle
+//! buttons, then the track table).
+
+use crate::format;
+use crate::nav::Route;
+use crate::net::{Msg, Net};
+use crate::state::Loadable;
+use crate::theme::{self, Icon, palette};
+use crate::views::{Cx, PlayContext};
+use crate::widgets::tracks::{TrackListOpts, track_list};
+use crate::widgets::{art, buttons, common};
+use egui::{RichText, Sense, Ui};
+use gengfi_model::{Album, AlbumId, AlbumKind, ArtistRef, Command, EnqueuePosition, Playlist, PlaylistId, Thumbnail};
+
+/// Upper bound on loaded playlist tracks (continuations stop there).
+pub const MAX_PLAYLIST_TRACKS: usize = 5000;
+
+/// Header button pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderAction {
+    None,
+    Play,
+    Shuffle,
+    Enqueue,
+}
+
+/// Data shown in a detail page header.
+pub struct Header<'a> {
+    pub thumbnails: &'a [Thumbnail],
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub artists: &'a [ArtistRef],
+    /// Facts shown as separate dim labels (track count, year, duration).
+    pub meta: Vec<String>,
+    pub description: Option<&'a str>,
+    pub round: bool,
+}
+
+/// Draws a detail header and returns the button pressed.
+pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
+    let mut action = HeaderAction::None;
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        let side = 208.0;
+        let radius = if h.round { 104 } else { theme::RADIUS_ART };
+        art::square(ui, cx.art, h.thumbnails, side, radius, h.title, Sense::hover());
+        ui.add_space(28.0);
+        ui.vertical(|ui| {
+            ui.set_max_width((ui.available_width() - 8.0).max(200.0));
+            ui.add_space(24.0);
+            common::caption(ui, h.kind);
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(h.title).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text())).wrap());
+            ui.add_space(6.0);
+            if !h.artists.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for (i, a) in h.artists.iter().enumerate() {
+                        if i > 0 {
+                            ui.label(RichText::new(", ").color(palette::text_dim()));
+                        }
+                        match &a.id {
+                            Some(id) => {
+                                if buttons::text_link(ui, &a.name, theme::strong(theme::size::BODY), palette::text()).clicked() {
+                                    cx.navigate(Route::Artist(id.clone()));
+                                }
+                            }
+                            None => {
+                                ui.label(RichText::new(&a.name).font(theme::strong(theme::size::BODY)).color(palette::text()));
+                            }
+                        }
+                    }
+                });
+            }
+            if !h.meta.is_empty() {
+                ui.add_space(2.0);
+                common::meta_row(ui, &h.meta, palette::text_dim());
+            }
+            if let Some(d) = h.description.filter(|d| !d.trim().is_empty()) {
+                ui.add_space(4.0);
+                let text = RichText::new(format::ellipsize(d.trim(), 280)).font(theme::regular(theme::size::SECONDARY)).color(palette::text_faint());
+                ui.add(egui::Label::new(text).wrap());
+            }
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
+                    action = HeaderAction::Play;
+                }
+                if buttons::pill_button(ui, Some(Icon::Shuffle), "Shuffle", false).clicked() {
+                    action = HeaderAction::Shuffle;
+                }
+                if buttons::pill_button(ui, Some(Icon::Add), "Add to queue", false).clicked() {
+                    action = HeaderAction::Enqueue;
+                }
+            });
+        });
+    });
+    ui.add_space(theme::GAP * 1.5);
+    action
+}
+
+/// Playlist detail page (also used for "Liked songs").
+#[derive(Debug, Default)]
+pub struct PlaylistPage {
+    pub id: Option<PlaylistId>,
+    pub data: Loadable<Playlist>,
+    pub loading_more: bool,
+    pub selected: Option<usize>,
+}
+
+impl PlaylistPage {
+    /// Shows playlist `id`, loading it if it is not the one already shown.
+    pub fn open(&mut self, id: &PlaylistId, net: &Net) {
+        if self.id.as_ref() == Some(id) && !self.data.needs_load() {
+            return;
+        }
+        self.id = Some(id.clone());
+        self.reload(net);
+    }
+
+    pub fn reload(&mut self, net: &Net) {
+        let Some(id) = self.id.clone() else { return };
+        self.data = Loadable::Loading;
+        self.loading_more = false;
+        self.selected = None;
+        net.fetch(move |c| {
+            let result = c.playlist(&id, None);
+            Msg::Playlist { id, append: false, result }
+        });
+    }
+
+    pub fn load_more(&mut self, net: &Net) {
+        if self.loading_more {
+            return;
+        }
+        let (Some(id), Some(p)) = (self.id.clone(), self.data.ready()) else { return };
+        let Some(token) = p.continuation.clone().filter(|_| p.tracks.len() < MAX_PLAYLIST_TRACKS) else { return };
+        self.loading_more = true;
+        net.fetch(move |c| {
+            let result = c.playlist(&id, Some(&token));
+            Msg::Playlist { id, append: true, result }
+        });
+    }
+
+    /// Applies a response; returns an error for a toast when a continuation failed.
+    pub fn apply(&mut self, id: &PlaylistId, append: bool, result: gengfi_model::Result<Playlist>) -> Option<String> {
+        if self.id.as_ref() != Some(id) {
+            return None;
+        }
+        apply_playlist(&mut self.data, &mut self.loading_more, append, result)
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        if playlist_body(ui, cx, &self.data, self.loading_more, &mut self.selected, "Playlist") {
+            self.load_more(cx.net);
+        }
+    }
+}
+
+/// Shared response handling for playlist-shaped pages.
+pub fn apply_playlist(
+    data: &mut Loadable<Playlist>,
+    loading_more: &mut bool,
+    append: bool,
+    result: gengfi_model::Result<Playlist>,
+) -> Option<String> {
+    if !append {
+        *data = Loadable::from_result(result);
+        return None;
+    }
+    *loading_more = false;
+    match (result, data.ready_mut()) {
+        (Ok(more), Some(p)) => {
+            p.tracks.extend(more.tracks);
+            p.continuation = more.continuation;
+            None
+        }
+        (Err(e), Some(p)) => {
+            p.continuation = None;
+            Some(e.message)
+        }
+        _ => None,
+    }
+}
+
+/// Draws a playlist page body. Returns `true` when "load more" was clicked.
+pub fn playlist_body(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    data: &Loadable<Playlist>,
+    loading_more: bool,
+    selected: &mut Option<usize>,
+    kind: &str,
+) -> bool {
+    let playlist = match data {
+        Loadable::Idle | Loadable::Loading => {
+            common::loading(ui, "Loading…");
+            return false;
+        }
+        Loadable::Failed(e) => {
+            if common::error_state(ui, e) {
+                cx.emit(crate::views::Intent::Reload);
+            }
+            return false;
+        }
+        Loadable::Ready(p) => p,
+    };
+    let mut meta = Vec::new();
+    if let Some(n) = playlist.track_count {
+        meta.push(format::count(u64::from(n), "track", "tracks"));
+    } else if !playlist.tracks.is_empty() {
+        meta.push(format::count(playlist.tracks.len() as u64, "track", "tracks"));
+    }
+    if let Some(d) = playlist.duration_text.as_deref().filter(|d| !d.is_empty()) {
+        meta.push(d.to_owned());
+    }
+    let author = playlist.author.as_slice();
+    let action = header(
+        ui,
+        cx,
+        &Header {
+            thumbnails: &playlist.thumbnails,
+            kind,
+            title: if playlist.title.is_empty() { kind } else { &playlist.title },
+            artists: author,
+            meta,
+            description: playlist.description.as_deref(),
+            round: false,
+        },
+    );
+    match action {
+        HeaderAction::Play | HeaderAction::Shuffle => cx.command(Command::PlayPlaylist {
+            playlist_id: playlist.id.clone(),
+            start_index: 0,
+            shuffle: action == HeaderAction::Shuffle,
+        }),
+        HeaderAction::Enqueue if !playlist.tracks.is_empty() => cx.command(Command::Enqueue {
+            tracks: playlist.tracks.iter().take(crate::views::MAX_ADHOC_TRACKS).cloned().collect(),
+            position: EnqueuePosition::End,
+        }),
+        _ => {}
+    }
+    if playlist.tracks.is_empty() {
+        common::empty_state(ui, Icon::Playlist, "This playlist is empty", "Add songs to it on YouTube Music, then press F5 to refresh.");
+        return false;
+    }
+    track_list(ui, cx, &playlist.tracks, TrackListOpts::new(PlayContext::Playlist(&playlist.id)), selected);
+    playlist.continuation.is_some()
+        && playlist.tracks.len() < MAX_PLAYLIST_TRACKS
+        && common::load_more(ui, loading_more)
+}
+
+/// Album detail page.
+#[derive(Debug, Default)]
+pub struct AlbumPage {
+    pub id: Option<AlbumId>,
+    pub data: Loadable<Album>,
+    pub selected: Option<usize>,
+}
+
+impl AlbumPage {
+    pub fn open(&mut self, id: &AlbumId, net: &Net) {
+        if self.id.as_ref() == Some(id) && !self.data.needs_load() {
+            return;
+        }
+        self.id = Some(id.clone());
+        self.reload(net);
+    }
+
+    pub fn reload(&mut self, net: &Net) {
+        let Some(id) = self.id.clone() else { return };
+        self.data = Loadable::Loading;
+        self.selected = None;
+        net.fetch(move |c| {
+            let result = c.album(&id);
+            Msg::Album { id, result }
+        });
+    }
+
+    pub fn apply(&mut self, id: &AlbumId, result: gengfi_model::Result<Album>) {
+        if self.id.as_ref() == Some(id) {
+            self.data = Loadable::from_result(result);
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let album = match &self.data {
+            Loadable::Idle | Loadable::Loading => return common::loading(ui, "Loading the album…"),
+            Loadable::Failed(e) => {
+                if common::error_state(ui, e) {
+                    cx.emit(crate::views::Intent::Reload);
+                }
+                return;
+            }
+            Loadable::Ready(a) => a,
+        };
+        let s = &album.summary;
+        let kind = match s.kind {
+            AlbumKind::Single => "Single",
+            AlbumKind::Ep => "EP",
+            _ => "Album",
+        };
+        let mut meta = Vec::new();
+        if let Some(y) = s.year.as_deref().filter(|y| !y.is_empty()) {
+            meta.push(y.to_owned());
+        }
+        let count = album.track_count.map(u64::from).unwrap_or(album.tracks.len() as u64);
+        meta.push(format::count(count, "track", "tracks"));
+        if let Some(d) = album.duration_text.as_deref().filter(|d| !d.is_empty()) {
+            meta.push(d.to_owned());
+        }
+        let action = header(
+            ui,
+            cx,
+            &Header {
+                thumbnails: &s.thumbnails,
+                kind,
+                title: &s.title,
+                artists: &s.artists,
+                meta,
+                description: album.description.as_deref(),
+                round: false,
+            },
+        );
+        match action {
+            HeaderAction::Play | HeaderAction::Shuffle => cx.command(Command::PlayAlbum {
+                album_id: s.id.clone(),
+                start_index: 0,
+                shuffle: action == HeaderAction::Shuffle,
+            }),
+            HeaderAction::Enqueue if !album.tracks.is_empty() => {
+                cx.command(Command::Enqueue { tracks: album.tracks.clone(), position: EnqueuePosition::End })
+            }
+            _ => {}
+        }
+        let mut opts = TrackListOpts::new(PlayContext::Album(&s.id));
+        opts.numbered = true;
+        opts.show_album = false;
+        track_list(ui, cx, &album.tracks, opts, &mut self.selected);
+    }
+}

@@ -3,17 +3,17 @@
 **Music player lightweight.** A YouTube Music client for Windows, written in Rust, built to
 play music in the background while you game, with very little RAM. Its mascot is a small
 mischievous violet ghost holding a music note (an original character, drawn in code:
-`crates/legato-gui/src/theme/logo.rs`).
+`crates/gengfi-gui/src/theme/logo.rs`).
 
-> Geng-fi was called Legato before. The internal names stay: crates `legato-*`, binaries
-> `legato.exe` / `legatod.exe` / `legatoctl.exe`, data folders `%APPDATA%\Legato` and
-> `%LOCALAPPDATA%\Legato` (your session and settings are kept), `LEGATO_*` variables and API paths.
+> Geng-fi was called Geng-fi before. The internal names stay: crates `gengfi-*`, binaries
+> `geng-fi.exe` / `geng-fi-service.exe` / `geng-fi-cli.exe`, data folders `%APPDATA%\Geng-fi` and
+> `%LOCALAPPDATA%\Geng-fi` (your session and settings are kept), `GENGFI_*` variables and API paths.
 
-- **Headless daemon** (`legatod`, ~25 MB working set when idle and ~37 MB while playing,
+- **Headless daemon** (`geng-fi-service`, ~25 MB working set when idle and ~37 MB while playing,
   measured on a debug build) holds the engine, audio, YouTube backend, local API and extensions.
-- **Desktop GUI** (`legato`, egui). It is a client of the daemon, so you can close it
+- **Desktop GUI** (`gengfi`, egui). It is a client of the daemon, so you can close it
   while gaming and the music keeps playing.
-- **CLI** (`legatoctl`) for scripts, Stream Deck, AutoHotkey...
+- **CLI** (`geng-fi-cli`) for scripts, Stream Deck, AutoHotkey...
 - **Extensions**: Rust trait, Rhai scripts, or any language through the HTTP API + SSE.
 - **Game companion** (every game: Deadlock, CS2, Valorant, LoL, Fortnite, Apex... or any
   fullscreen app): auto volume ducking and an overlay that does not inject into the game.
@@ -27,50 +27,50 @@ mischievous violet ghost holding a music note (an original character, drawn in c
 # Build (Rust stable, x86_64-pc-windows-gnu works without Visual Studio)
 cargo build --release
 # Run the GUI (it starts the daemon automatically)
-target\release\legato.exe
+target\release\geng-fi.exe
 # Or headless
-target\release\legatod.exe
-target\release\legatoctl.exe search "daft punk" --play 1
+target\release\geng-fi-service.exe
+target\release\geng-fi-cli.exe search "daft punk" --play 1
 ```
 
-Data locations: config `%APPDATA%\Legato\config\config.toml` (created on first run,
-fully commented; `legatod --print-default-config` prints it), data/session/logs/token in
-`%LOCALAPPDATA%\Legato\data`, caches in `%LOCALAPPDATA%\Legato\cache`.
-Set `LEGATO_HOME=<dir>` (or `--home`) for a portable layout.
+Data locations: config `%APPDATA%\Geng-fi\config\config.toml` (created on first run,
+fully commented; `geng-fi-service --print-default-config` prints it), data/session/logs/token in
+`%LOCALAPPDATA%\Geng-fi\data`, caches in `%LOCALAPPDATA%\Geng-fi\cache`.
+Set `GENGFI_HOME=<dir>` (or `--home`) for a portable layout.
 
 ## Architecture
 
 ```
- legato (egui GUI)   legatoctl (CLI)   browser / OBS / Steam overlay   your scripts
+ gengfi (egui GUI)   geng-fi-cli (CLI)   browser / OBS / Steam overlay   your scripts
           \               |                      |                       /
            +--------- local HTTP API (127.0.0.1, token) + SSE events ---+
                                    |
-                              legatod (daemon)
+                              geng-fi-service (daemon)
    +----------+-------------+---------------+-----------------+-------------+
-   | legato-core            | legato-ytm    | legato-audio    | legato-win  |
+   | gengfi-core            | gengfi-ytm    | gengfi-audio    | gengfi-win  |
    | engine, queue, events, | InnerTube     | range loader -> | hotkeys,    |
    | session, extensions,   | transport,    | symphonia AAC ->| tray, GDI   |
    | artwork cache          | auth, stream  | rubato -> cpal  | overlay,    |
    |                        | resolvers     |                 | DPAPI       |
    +------------------------+---------------+-----------------+-------------+
-   legato-innertube (pure request builders + parsers)  legato-api (tiny_http server)
-   legato-deadlock, legato-extensions (built-in extensions)  legato-model / legato-plugin (contracts)
+   gengfi-innertube (pure request builders + parsers)  gengfi-api (tiny_http server)
+   gengfi-deadlock, gengfi-extensions (built-in extensions)  gengfi-model / gengfi-plugin (contracts)
 ```
 
 | crate | role |
 |---|---|
-| `legato-model` | contracts: domain types, `Command`, `Event`, service traits, API DTOs, paths |
-| `legato-plugin` | `Extension` + `Host` traits, test doubles |
-| `legato-innertube` | InnerTube request bodies + response parsers (no I/O, fixture-tested) |
-| `legato-ytm` | HTTP transport, visitor data, auth (browser headers, cookies.txt, OAuth), catalog, stream resolvers |
-| `legato-audio` | disk-backed HTTP range loader, decode, resample, output, audio cache |
-| `legato-core` | player engine, queue/shuffle/repeat, autoplay radio, prefetch, session restore, extension host, artwork cache |
-| `legato-api` | local REST + SSE server, `/overlay` and `/remote` web pages |
-| `legato-client` | blocking API client (GUI, CLI) |
-| `legato-win` | Win32: hotkeys, tray, overlay window, process list, memory stats, DPAPI |
-| `legato-deadlock` | Game companion extension (`game-companion`, formerly `deadlock`) |
-| `legato-extensions` | `now-playing`, `hooks`, `scripts` (Rhai) |
-| `legato-daemon` / `legato-gui` / `legato-cli` | binaries `legatod` / `legato` / `legatoctl` |
+| `gengfi-model` | contracts: domain types, `Command`, `Event`, service traits, API DTOs, paths |
+| `gengfi-plugin` | `Extension` + `Host` traits, test doubles |
+| `gengfi-innertube` | InnerTube request bodies + response parsers (no I/O, fixture-tested) |
+| `gengfi-ytm` | HTTP transport, visitor data, auth (browser headers, cookies.txt, OAuth), catalog, stream resolvers |
+| `gengfi-audio` | disk-backed HTTP range loader, decode, resample, output, audio cache |
+| `gengfi-core` | player engine, queue/shuffle/repeat, autoplay radio, prefetch, session restore, extension host, artwork cache |
+| `gengfi-api` | local REST + SSE server, `/overlay` and `/remote` web pages |
+| `gengfi-client` | blocking API client (GUI, CLI) |
+| `gengfi-win` | Win32: hotkeys, tray, overlay window, process list, memory stats, DPAPI |
+| `gengfi-deadlock` | Game companion extension (`game-companion`, formerly `deadlock`) |
+| `gengfi-extensions` | `now-playing`, `hooks`, `scripts` (Rhai) |
+| `gengfi-daemon` / `gengfi-gui` / `gengfi-cli` | binaries `geng-fi-service` / `gengfi` / `geng-fi-cli` |
 
 ### RAM strategy
 - No async runtime, no WebView: blocking I/O on a few named threads with small stacks.
@@ -96,7 +96,7 @@ recompiling when YouTube changes something.
 ## Signing in to your account
 
 ### One click: sign in with your browser (recommended)
-GUI: Settings → Account → **Sign in with browser**. CLI: `legatoctl auth login`.
+GUI: Settings → Account → **Sign in with browser**. CLI: `geng-fi-cli auth login`.
 
 Geng-fi opens a separate Microsoft Edge window (or Google Chrome, then Brave, whichever is
 installed) on the Google sign-in page, using a **fresh temporary profile**: your usual browser
@@ -114,12 +114,12 @@ remote debugging is disabled by a company policy: then use a manual method below
 2. F12 → Network tab → filter `browse` → click any request to `music.youtube.com/youtubei/v1/browse`.
 3. Copy the **request headers** (Chrome: right-click → Copy → Copy request headers; Firefox: Raw).
 4. GUI: Settings → Account → Other methods → Paste browser headers. Or CLI:
-   `legatoctl auth headers headers.txt` (then delete the file).
+   `geng-fi-cli auth headers headers.txt` (then delete the file).
 5. Close the private window **without logging out** (logging out invalidates the cookies).
 
-Other alternatives (GUI: Settings → Account → Other methods): `legatoctl auth cookies cookies.txt`
+Other alternatives (GUI: Settings → Account → Other methods): `geng-fi-cli auth cookies cookies.txt`
 (Netscape export), or experimental OAuth device flow with your own Google Cloud "TV and Limited
-Input" client: `legatoctl auth oauth --client-id ... --client-secret ...`.
+Input" client: `geng-fi-cli auth oauth --client-id ... --client-secret ...`.
 
 Credentials are encrypted at rest with Windows DPAPI and never logged.
 
@@ -138,14 +138,14 @@ Global hotkeys (daemon, `[hotkeys.bindings]`): media keys (play/pause, next, pre
 GUI: `Space` play/pause, `Ctrl+F` or `/` search, `Ctrl+←/→` prev/next, `Ctrl+↑/↓` volume,
 `Ctrl+L` like, `Ctrl+Q` queue panel, `Ctrl+M` mini mode, `Alt+←/→` back/forward, `Esc`.
 
-CLI: `legatoctl --help` (status, toggle, next, vol +5, seek 1:23, search, play-id, queue, radio,
+CLI: `geng-fi-cli --help` (status, toggle, next, vol +5, seek 1:23, search, play-id, queue, radio,
 auth, overlay, urls, diagnostics, events, shutdown; `--json` for scripts).
 
 ## Extensions
 
 See [docs/EXTENSIONS.md](docs/EXTENSIONS.md). Built-in: `game-companion`, `now-playing` (txt/json/cover
 files for OBS, explained step by step in the GUI's Extensions page), `hooks` (run commands on events), `scripts` (Rhai scripts in
-`%APPDATA%\Legato\config\scripts`, examples in `extensions/examples`). Extensions can expose HTTP
+`%APPDATA%\Geng-fi\config\scripts`, examples in `extensions/examples`). Extensions can expose HTTP
 routes under `/api/v1/ext/<id>/...`. External programs use the REST API + `GET /api/v1/events` (SSE).
 
 ## Game companion
@@ -159,7 +159,7 @@ See [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md) (with a Deadlock section). 
 - The overlay is a separate top-most, click-through window that never takes focus: no injection,
   no memory reading, no input hooks, compatible with Valve's Trusted Mode. Visible in
   **borderless / windowed** mode only.
-- Alternatives: `legatoctl urls` → `/overlay` page as an OBS browser source or on a second screen,
+- Alternatives: `geng-fi-cli urls` → `/overlay` page as an OBS browser source or on a second screen,
   `/remote` page in the Steam overlay browser (Shift+Tab) or on your phone.
 - Deadlock has no Game State Integration (verified), so match-aware features aren't possible yet.
 
@@ -168,12 +168,12 @@ See [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md) (with a Deadlock section). 
 ```powershell
 cargo test --workspace      # ~400 tests, offline (fixtures + mocks + null audio)
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p legato-ytm -- --ignored live_   # live YouTube checks (network)
+cargo test -p gengfi-ytm -- --ignored live_   # live YouTube checks (network)
 ```
 
 Toolchain notes (windows-gnu without MSVC): `~/.cargo/config.toml` points `-C dlltool=` at an LLVM
 dlltool, and several crates have a `build.rs` linker workaround for raw-dylib import libraries
-(documented in `crates/legato-daemon/build.rs`). Research notes: `docs/research/FINDINGS.md`.
+(documented in `crates/gengfi-daemon/build.rs`). Research notes: `docs/research/FINDINGS.md`.
 
 ## Known limitations
 - Library/history/account parsers were written without a signed-in fixture: verify with your account.
@@ -185,4 +185,4 @@ dlltool, and several crates have a `build.rs` linker workaround for raw-dylib im
 - On Windows logoff the session is only saved if you quit Geng-fi first.
 - The exe files have no embedded icon: this windows-gnu toolchain has no `windres`/`llvm-rc`.
   The window, taskbar, tray and shortcuts still show the ghost (`assets/geng-fi.ico`, generated
-  by `GENGFI_WRITE_ICO=1 cargo test -p legato-gui ico_asset_is_current`).
+  by `GENGFI_WRITE_ICO=1 cargo test -p gengfi-gui ico_asset_is_current`).

@@ -1,6 +1,6 @@
 // Night volume: caps the volume between 22:00 and 07:00 so a late session
 // never starts at full blast. Copy this file into your scripts folder
-// (%APPDATA%\Legato\config\scripts by default) and adjust the constants.
+// (%APPDATA%\Geng-fi\config\scripts by default) and adjust the constants.
 
 const NIGHT_START = 22;   // hour (local time) the cap starts
 const NIGHT_END = 7;      // hour the cap ends

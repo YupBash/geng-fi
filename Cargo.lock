@@ -1136,6 +1136,203 @@ dependencies = [
 ]
 
 [[package]]
+name = "gengfi-api"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "gengfi-client",
+ "gengfi-model",
+ "gengfi-plugin",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "tracing",
+]
+
+[[package]]
+name = "gengfi-audio"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "crossbeam-channel",
+ "fastrand",
+ "gengfi-model",
+ "parking_lot 0.13.0",
+ "rtrb",
+ "rubato",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tracing",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "gengfi-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "gengfi-client",
+ "gengfi-model",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gengfi-client"
+version = "0.1.0"
+dependencies = [
+ "gengfi-model",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "gengfi-core"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "fastrand",
+ "gengfi-model",
+ "gengfi-plugin",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "gengfi-daemon"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crossbeam-channel",
+ "fastrand",
+ "gengfi-api",
+ "gengfi-audio",
+ "gengfi-core",
+ "gengfi-deadlock",
+ "gengfi-extensions",
+ "gengfi-model",
+ "gengfi-plugin",
+ "gengfi-win",
+ "gengfi-ytm",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "toml",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "gengfi-deadlock"
+version = "0.1.0"
+dependencies = [
+ "gengfi-model",
+ "gengfi-plugin",
+ "gengfi-win",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "gengfi-extensions"
+version = "0.1.0"
+dependencies = [
+ "gengfi-model",
+ "gengfi-plugin",
+ "image",
+ "parking_lot 0.13.0",
+ "rhai",
+ "serde",
+ "serde_json",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "gengfi-gui"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "eframe",
+ "egui",
+ "gengfi-client",
+ "gengfi-model",
+ "image",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "toml",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "gengfi-innertube"
+version = "0.1.0"
+dependencies = [
+ "gengfi-model",
+ "serde_json",
+]
+
+[[package]]
+name = "gengfi-model"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "directories",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gengfi-plugin"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "gengfi-model",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gengfi-win"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "gengfi-model",
+ "image",
+ "serde",
+ "serde_json",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "gengfi-ytm"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "gengfi-innertube",
+ "gengfi-model",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "tracing",
+ "tungstenite",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1599,203 +1796,6 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
-name = "legato-api"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "legato-client",
- "legato-model",
- "legato-plugin",
- "serde",
- "serde_json",
- "tiny_http",
- "tracing",
-]
-
-[[package]]
-name = "legato-audio"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "crossbeam-channel",
- "fastrand",
- "legato-model",
- "parking_lot 0.13.0",
- "rtrb",
- "rubato",
- "serde",
- "serde_json",
- "symphonia",
- "tracing",
- "ureq",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "legato-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "legato-client",
- "legato-model",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "legato-client"
-version = "0.1.0"
-dependencies = [
- "legato-model",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "legato-core"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "fastrand",
- "legato-model",
- "legato-plugin",
- "parking_lot 0.13.0",
- "serde",
- "serde_json",
- "sha1_smol",
- "tracing",
- "ureq",
-]
-
-[[package]]
-name = "legato-daemon"
-version = "0.1.0"
-dependencies = [
- "clap",
- "crossbeam-channel",
- "fastrand",
- "legato-api",
- "legato-audio",
- "legato-core",
- "legato-deadlock",
- "legato-extensions",
- "legato-model",
- "legato-plugin",
- "legato-win",
- "legato-ytm",
- "parking_lot 0.13.0",
- "serde",
- "serde_json",
- "toml",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "legato-deadlock"
-version = "0.1.0"
-dependencies = [
- "legato-model",
- "legato-plugin",
- "legato-win",
- "serde",
- "serde_json",
- "tracing",
-]
-
-[[package]]
-name = "legato-extensions"
-version = "0.1.0"
-dependencies = [
- "image",
- "legato-model",
- "legato-plugin",
- "parking_lot 0.13.0",
- "rhai",
- "serde",
- "serde_json",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "legato-gui"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "eframe",
- "egui",
- "image",
- "legato-client",
- "legato-model",
- "parking_lot 0.13.0",
- "serde",
- "serde_json",
- "toml",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "legato-innertube"
-version = "0.1.0"
-dependencies = [
- "legato-model",
- "serde_json",
-]
-
-[[package]]
-name = "legato-model"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "directories",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "legato-plugin"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "legato-model",
- "parking_lot 0.13.0",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "legato-win"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "image",
- "legato-model",
- "serde",
- "serde_json",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "legato-ytm"
-version = "0.1.0"
-dependencies = [
- "fastrand",
- "legato-innertube",
- "legato-model",
- "serde",
- "serde_json",
- "sha1_smol",
- "tracing",
- "tungstenite",
- "ureq",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "libc"

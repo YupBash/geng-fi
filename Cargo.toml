@@ -1,20 +1,20 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/legato-model",
-    "crates/legato-plugin",
-    "crates/legato-innertube",
-    "crates/legato-ytm",
-    "crates/legato-audio",
-    "crates/legato-core",
-    "crates/legato-api",
-    "crates/legato-client",
-    "crates/legato-win",
-    "crates/legato-deadlock",
-    "crates/legato-extensions",
-    "crates/legato-daemon",
-    "crates/legato-gui",
-    "crates/legato-cli",
+    "crates/gengfi-model",
+    "crates/gengfi-plugin",
+    "crates/gengfi-innertube",
+    "crates/gengfi-ytm",
+    "crates/gengfi-audio",
+    "crates/gengfi-core",
+    "crates/gengfi-api",
+    "crates/gengfi-client",
+    "crates/gengfi-win",
+    "crates/gengfi-deadlock",
+    "crates/gengfi-extensions",
+    "crates/gengfi-daemon",
+    "crates/gengfi-gui",
+    "crates/gengfi-cli",
 ]
 
 [workspace.package]
@@ -27,17 +27,17 @@ license = "MIT OR Apache-2.0"
 # C compiler (see docs/research/FINDINGS.md). Crates depend on them with `workspace = true`.
 [workspace.dependencies]
 # internal
-legato-model = { path = "crates/legato-model" }
-legato-plugin = { path = "crates/legato-plugin" }
-legato-innertube = { path = "crates/legato-innertube" }
-legato-ytm = { path = "crates/legato-ytm" }
-legato-audio = { path = "crates/legato-audio" }
-legato-core = { path = "crates/legato-core" }
-legato-api = { path = "crates/legato-api" }
-legato-client = { path = "crates/legato-client" }
-legato-win = { path = "crates/legato-win" }
-legato-deadlock = { path = "crates/legato-deadlock" }
-legato-extensions = { path = "crates/legato-extensions" }
+gengfi-model = { path = "crates/gengfi-model" }
+gengfi-plugin = { path = "crates/gengfi-plugin" }
+gengfi-innertube = { path = "crates/gengfi-innertube" }
+gengfi-ytm = { path = "crates/gengfi-ytm" }
+gengfi-audio = { path = "crates/gengfi-audio" }
+gengfi-core = { path = "crates/gengfi-core" }
+gengfi-api = { path = "crates/gengfi-api" }
+gengfi-client = { path = "crates/gengfi-client" }
+gengfi-win = { path = "crates/gengfi-win" }
+gengfi-deadlock = { path = "crates/gengfi-deadlock" }
+gengfi-extensions = { path = "crates/gengfi-extensions" }
 
 # plumbing
 serde = { version = "1.0.229", features = ["derive"] }

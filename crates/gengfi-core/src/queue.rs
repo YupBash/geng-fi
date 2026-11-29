@@ -1,0 +1,669 @@
+//! The play queue: entries with stable ids, an original order, an optional
+//! shuffled playback order and a current entry.
+//!
+//! All index-based operations ([`Queue::move_item`], [`QueueSnapshot::current_index`])
+//! refer to the *playback order* (the shuffled order when shuffle is on).
+
+use gengfi_model::{
+    EnqueuePosition, LikeStatus, QueueItem, QueueOrigin, QueueSnapshot, RepeatMode, Track, VideoId,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Direction of a queue step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Next,
+    Previous,
+}
+
+/// Result of [`Queue::remove`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemoveOutcome {
+    /// The removed entry was the current one.
+    pub was_current: bool,
+    /// Current entry after the removal.
+    pub current: Option<u64>,
+}
+
+/// Serializable queue content (used by session persistence).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QueueState {
+    /// Entries in original (unshuffled) order.
+    pub items: Vec<QueueStateItem>,
+    /// Shuffled playback order as indices into `items`, when shuffle is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shuffled: Option<Vec<usize>>,
+    /// Index into `items` of the current entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<usize>,
+}
+
+/// One persisted queue entry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QueueStateItem {
+    pub track: Track,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<QueueOrigin>,
+}
+
+/// The play queue.
+pub struct Queue {
+    items: HashMap<u64, QueueItem>,
+    original: Vec<u64>,
+    shuffled: Option<Vec<u64>>,
+    current: Option<u64>,
+    next_id: u64,
+    version: u64,
+    max_len: usize,
+    rng: fastrand::Rng,
+}
+
+impl Queue {
+    /// Empty queue holding at most `max_len` entries.
+    pub fn new(max_len: usize) -> Self {
+        Self::with_rng(max_len, fastrand::Rng::new())
+    }
+
+    /// Deterministic shuffling (tests).
+    pub fn with_seed(max_len: usize, seed: u64) -> Self {
+        Self::with_rng(max_len, fastrand::Rng::with_seed(seed))
+    }
+
+    fn with_rng(max_len: usize, rng: fastrand::Rng) -> Self {
+        Self {
+            items: HashMap::new(),
+            original: Vec::new(),
+            shuffled: None,
+            current: None,
+            next_id: 1,
+            version: 0,
+            max_len: max_len.max(1),
+            rng,
+        }
+    }
+
+    // ---- accessors -----------------------------------------------------------
+
+    pub fn len(&self) -> usize {
+        self.original.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.original.is_empty()
+    }
+
+    pub fn max_len(&self) -> usize {
+        self.max_len
+    }
+
+    /// Incremented on every mutation.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn shuffle(&self) -> bool {
+        self.shuffled.is_some()
+    }
+
+    /// Entry ids in playback order.
+    pub fn order(&self) -> &[u64] {
+        self.shuffled.as_deref().unwrap_or(&self.original)
+    }
+
+    pub fn current_id(&self) -> Option<u64> {
+        self.current
+    }
+
+    pub fn current(&self) -> Option<&QueueItem> {
+        self.current.and_then(|id| self.items.get(&id))
+    }
+
+    /// Index of the current entry in playback order.
+    pub fn current_index(&self) -> Option<usize> {
+        self.current.and_then(|id| self.index_of(id))
+    }
+
+    pub fn get(&self, id: u64) -> Option<&QueueItem> {
+        self.items.get(&id)
+    }
+
+    pub fn contains(&self, id: u64) -> bool {
+        self.items.contains_key(&id)
+    }
+
+    /// Index of `id` in playback order.
+    pub fn index_of(&self, id: u64) -> Option<usize> {
+        self.order().iter().position(|&x| x == id)
+    }
+
+    /// Entry at `index` of the playback order.
+    pub fn item_at(&self, index: usize) -> Option<&QueueItem> {
+        self.order().get(index).and_then(|id| self.items.get(id))
+    }
+
+    /// Entries in playback order.
+    pub fn iter(&self) -> impl Iterator<Item = &QueueItem> {
+        self.order().iter().filter_map(|id| self.items.get(id))
+    }
+
+    /// Video ids of the last `n` entries in playback order.
+    pub fn recent_video_ids(&self, n: usize) -> Vec<VideoId> {
+        let order = self.order();
+        let start = order.len().saturating_sub(n);
+        order[start..].iter().filter_map(|id| self.items.get(id)).map(|i| i.track.video_id.clone()).collect()
+    }
+
+    // ---- mutations -------------------------------------------------------------
+
+    fn bump(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+
+    fn make_item(&mut self, track: Track, origin: Option<QueueOrigin>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.items.insert(id, QueueItem { id, track, origin });
+        id
+    }
+
+    /// Replaces the whole queue and makes `tracks[start_index]` current (clamped).
+    /// Shuffle mode is kept: the new start entry comes first in the new permutation.
+    /// Returns the new current id (`None` for an empty list).
+    pub fn replace(&mut self, tracks: Vec<Track>, origin: Option<QueueOrigin>, start_index: usize) -> Option<u64> {
+        let shuffle = self.shuffle();
+        self.items.clear();
+        self.original.clear();
+        self.shuffled = None;
+        self.current = None;
+        for track in tracks.into_iter().take(self.max_len) {
+            let id = self.make_item(track, origin.clone());
+            self.original.push(id);
+        }
+        if !self.original.is_empty() {
+            let idx = start_index.min(self.original.len() - 1);
+            self.current = Some(self.original[idx]);
+        }
+        if shuffle {
+            self.shuffled = Some(self.build_shuffle());
+        }
+        self.bump();
+        self.current
+    }
+
+    /// Adds `tracks` right after the current entry or at the end. Entries beyond
+    /// `max_len` are ignored. Returns the ids of the added entries.
+    pub fn enqueue(&mut self, tracks: Vec<Track>, origin: Option<QueueOrigin>, position: EnqueuePosition) -> Vec<u64> {
+        let room = self.max_len.saturating_sub(self.len());
+        let ids: Vec<u64> = tracks.into_iter().take(room).map(|t| self.make_item(t, origin.clone())).collect();
+        if ids.is_empty() {
+            return ids;
+        }
+        match position {
+            EnqueuePosition::End => {
+                self.original.extend_from_slice(&ids);
+                if let Some(sh) = self.shuffled.as_mut() {
+                    sh.extend_from_slice(&ids);
+                }
+            }
+            EnqueuePosition::Next => {
+                let cur = self.current;
+                insert_after(&mut self.original, cur, &ids);
+                if let Some(sh) = self.shuffled.as_mut() {
+                    insert_after(sh, cur, &ids);
+                }
+            }
+        }
+        self.bump();
+        ids
+    }
+
+    /// Removes an entry. When it was current, the following entry (playback
+    /// order) becomes current, or none if it was the last one.
+    pub fn remove(&mut self, id: u64) -> Option<RemoveOutcome> {
+        self.items.remove(&id)?;
+        let was_current = self.current == Some(id);
+        if was_current {
+            let order = self.order();
+            let next = order.iter().position(|&x| x == id).and_then(|i| order.get(i + 1)).copied();
+            self.current = next;
+        }
+        self.original.retain(|&x| x != id);
+        if let Some(sh) = self.shuffled.as_mut() {
+            sh.retain(|&x| x != id);
+        }
+        self.bump();
+        Some(RemoveOutcome { was_current, current: self.current })
+    }
+
+    /// Moves an entry to `to_index` of the playback order (clamped to the end).
+    pub fn move_item(&mut self, id: u64, to_index: usize) -> bool {
+        let order = match self.shuffled.as_mut() {
+            Some(sh) => sh,
+            None => &mut self.original,
+        };
+        let Some(from) = order.iter().position(|&x| x == id) else {
+            return false;
+        };
+        order.remove(from);
+        let to = to_index.min(order.len());
+        order.insert(to, id);
+        self.bump();
+        true
+    }
+
+    /// Clears the queue, optionally keeping only the current entry.
+    pub fn clear(&mut self, keep_current: bool) {
+        let kept = if keep_current { self.current.and_then(|id| self.items.remove(&id)) } else { None };
+        self.items.clear();
+        self.original.clear();
+        self.shuffled = self.shuffled.as_ref().map(|_| Vec::new());
+        self.current = None;
+        if let Some(item) = kept {
+            let id = item.id;
+            self.items.insert(id, item);
+            self.original.push(id);
+            if let Some(sh) = self.shuffled.as_mut() {
+                sh.push(id);
+            }
+            self.current = Some(id);
+        }
+        self.bump();
+    }
+
+    /// Makes `id` the current entry.
+    pub fn jump(&mut self, id: u64) -> bool {
+        if !self.items.contains_key(&id) {
+            return false;
+        }
+        if self.current != Some(id) {
+            self.current = Some(id);
+            self.bump();
+        }
+        true
+    }
+
+    /// The entry a step would land on, without moving.
+    ///
+    /// * `RepeatMode::One` stays on the current entry,
+    /// * `RepeatMode::All` wraps around at both ends,
+    /// * `RepeatMode::Off` returns `None` past either end.
+    ///
+    /// Without a current entry, any step lands on the first entry.
+    pub fn target(&self, step: Step, repeat: RepeatMode) -> Option<u64> {
+        let order = self.order();
+        let first = *order.first()?;
+        let Some(idx) = self.current_index() else {
+            return Some(first);
+        };
+        if repeat == RepeatMode::One {
+            return Some(order[idx]);
+        }
+        let wrap = repeat == RepeatMode::All;
+        match step {
+            Step::Next if idx + 1 < order.len() => Some(order[idx + 1]),
+            Step::Next => wrap.then_some(first),
+            Step::Previous if idx > 0 => Some(order[idx - 1]),
+            Step::Previous => wrap.then(|| order[order.len() - 1]),
+        }
+    }
+
+    /// Moves to [`Queue::target`]. Returns the new current id; on `None` the
+    /// current entry is left unchanged (end of queue).
+    pub fn advance(&mut self, step: Step, repeat: RepeatMode) -> Option<u64> {
+        let target = self.target(step, repeat)?;
+        if self.current != Some(target) {
+            self.current = Some(target);
+            self.bump();
+        }
+        Some(target)
+    }
+
+    /// What the next automatic advance would play (for prefetching).
+    pub fn peek_next(&self, repeat: RepeatMode) -> Option<&QueueItem> {
+        self.target(Step::Next, repeat).and_then(|id| self.items.get(&id))
+    }
+
+    fn build_shuffle(&mut self) -> Vec<u64> {
+        let mut rest: Vec<u64> = self.original.iter().copied().filter(|&x| Some(x) != self.current).collect();
+        self.rng.shuffle(&mut rest);
+        let mut out = Vec::with_capacity(self.original.len());
+        if let Some(cur) = self.current.filter(|c| self.items.contains_key(c)) {
+            out.push(cur);
+        }
+        out.extend(rest);
+        out
+    }
+
+    /// Enables shuffle (random permutation with the current entry first) or
+    /// disables it (back to the original order). Returns `true` if it changed.
+    pub fn set_shuffle(&mut self, enabled: bool) -> bool {
+        if enabled == self.shuffle() {
+            return false;
+        }
+        self.shuffled = if enabled { Some(self.build_shuffle()) } else { None };
+        self.bump();
+        true
+    }
+
+    /// Updates the like status of every entry of `video_id`.
+    pub fn set_like(&mut self, video_id: &VideoId, status: LikeStatus) -> bool {
+        let mut changed = false;
+        for item in self.items.values_mut().filter(|i| &i.track.video_id == video_id) {
+            item.track.like_status = Some(status);
+            changed = true;
+        }
+        if changed {
+            self.bump();
+        }
+        changed
+    }
+
+    /// Full listing in playback order.
+    pub fn snapshot(&self, repeat: RepeatMode) -> QueueSnapshot {
+        QueueSnapshot {
+            items: self.iter().cloned().collect(),
+            current_index: self.current_index(),
+            version: self.version,
+            shuffle: self.shuffle(),
+            repeat,
+        }
+    }
+
+    // ---- persistence -------------------------------------------------------------
+
+    /// Exports the content for session persistence.
+    pub fn to_state(&self) -> QueueState {
+        let pos: HashMap<u64, usize> = self.original.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+        QueueState {
+            items: self
+                .original
+                .iter()
+                .filter_map(|id| self.items.get(id))
+                .map(|i| QueueStateItem { track: i.track.clone(), origin: i.origin.clone() })
+                .collect(),
+            shuffled: self.shuffled.as_ref().map(|sh| sh.iter().filter_map(|id| pos.get(id).copied()).collect()),
+            current: self.current.and_then(|id| pos.get(&id).copied()),
+        }
+    }
+
+    /// Replaces the content with a persisted state (new ids are assigned). An
+    /// invalid shuffle permutation is replaced by a fresh one.
+    pub fn restore_state(&mut self, state: QueueState) {
+        self.items.clear();
+        self.original.clear();
+        self.shuffled = None;
+        self.current = None;
+        for item in state.items.into_iter().take(self.max_len) {
+            let id = self.make_item(item.track, item.origin);
+            self.original.push(id);
+        }
+        self.current = state.current.and_then(|i| self.original.get(i).copied());
+        if let Some(perm) = state.shuffled {
+            let n = self.original.len();
+            let mut seen = vec![false; n];
+            let valid = perm.len() == n && perm.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
+            self.shuffled =
+                Some(if valid { perm.iter().map(|&i| self.original[i]).collect() } else { self.build_shuffle() });
+        }
+        self.bump();
+    }
+}
+
+fn insert_after(list: &mut Vec<u64>, anchor: Option<u64>, ids: &[u64]) {
+    let at = anchor.and_then(|a| list.iter().position(|&x| x == a)).map(|i| i + 1).unwrap_or(0);
+    list.splice(at..at, ids.iter().copied());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gengfi_plugin::testing::sample_track;
+
+    fn tracks(n: usize) -> Vec<Track> {
+        (0..n).map(|i| sample_track(&format!("vid{i:08}"), &format!("T{i}"), "A")).collect()
+    }
+
+    fn titles(q: &Queue) -> Vec<String> {
+        q.iter().map(|i| i.track.title.clone()).collect()
+    }
+
+    fn current_title(q: &Queue) -> Option<String> {
+        q.current().map(|i| i.track.title.clone())
+    }
+
+    #[test]
+    fn empty_queue_edge_cases() {
+        let mut q = Queue::with_seed(10, 1);
+        assert!(q.is_empty());
+        assert_eq!(q.advance(Step::Next, RepeatMode::All), None);
+        assert_eq!(q.advance(Step::Previous, RepeatMode::One), None);
+        assert!(q.peek_next(RepeatMode::All).is_none());
+        assert!(!q.jump(1));
+        assert!(q.remove(1).is_none());
+        assert!(!q.move_item(1, 0));
+        assert!(q.set_shuffle(true));
+        assert!(q.shuffle());
+        q.clear(true);
+        assert!(q.is_empty());
+        assert_eq!(q.replace(Vec::new(), None, 3), None);
+        assert_eq!(q.snapshot(RepeatMode::Off).current_index, None);
+    }
+
+    #[test]
+    fn ids_are_unique_and_stable() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 0);
+        let first: Vec<u64> = q.order().to_vec();
+        q.replace(tracks(3), None, 0);
+        assert!(q.order().iter().all(|id| !first.contains(id)));
+        let added = q.enqueue(tracks(2), None, EnqueuePosition::End);
+        assert_eq!(added.len(), 2);
+        let mut all: Vec<u64> = q.order().to_vec();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 5);
+    }
+
+    #[test]
+    fn replace_clamps_start_and_truncates() {
+        let mut q = Queue::with_seed(4, 1);
+        q.replace(tracks(6), None, 99);
+        assert_eq!(q.len(), 4);
+        assert_eq!(current_title(&q).as_deref(), Some("T3"));
+        assert_eq!(q.enqueue(tracks(2), None, EnqueuePosition::End).len(), 0);
+    }
+
+    #[test]
+    fn single_item_repeat_modes() {
+        let mut q = Queue::with_seed(10, 1);
+        let id = q.replace(tracks(1), None, 0).unwrap();
+        assert_eq!(q.advance(Step::Next, RepeatMode::Off), None);
+        assert_eq!(q.current_id(), Some(id));
+        assert_eq!(q.advance(Step::Next, RepeatMode::All), Some(id));
+        assert_eq!(q.advance(Step::Previous, RepeatMode::All), Some(id));
+        assert_eq!(q.advance(Step::Next, RepeatMode::One), Some(id));
+    }
+
+    #[test]
+    fn advance_honors_repeat() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 0);
+        assert_eq!(q.advance(Step::Previous, RepeatMode::Off), None);
+        assert_eq!(current_title(&q).as_deref(), Some("T0"));
+        q.advance(Step::Previous, RepeatMode::All);
+        assert_eq!(current_title(&q).as_deref(), Some("T2"));
+        assert_eq!(q.advance(Step::Next, RepeatMode::Off), None);
+        assert_eq!(current_title(&q).as_deref(), Some("T2"));
+        q.advance(Step::Next, RepeatMode::All);
+        assert_eq!(current_title(&q).as_deref(), Some("T0"));
+        q.advance(Step::Next, RepeatMode::One);
+        assert_eq!(current_title(&q).as_deref(), Some("T0"));
+        q.advance(Step::Next, RepeatMode::Off);
+        assert_eq!(current_title(&q).as_deref(), Some("T1"));
+        assert_eq!(q.peek_next(RepeatMode::Off).map(|i| i.track.title.as_str()), Some("T2"));
+        assert_eq!(q.current_id(), q.order().get(1).copied(), "peek does not move");
+    }
+
+    #[test]
+    fn enqueue_next_and_end() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 1);
+        let mut extra = tracks(2);
+        extra[0].title = "N0".into();
+        extra[1].title = "N1".into();
+        q.enqueue(extra, None, EnqueuePosition::Next);
+        assert_eq!(titles(&q), ["T0", "T1", "N0", "N1", "T2"]);
+        let mut e = tracks(1);
+        e[0].title = "E".into();
+        q.enqueue(e, None, EnqueuePosition::End);
+        assert_eq!(titles(&q), ["T0", "T1", "N0", "N1", "T2", "E"]);
+        // Without current, "next" goes to the front.
+        let mut q2 = Queue::with_seed(10, 1);
+        q2.enqueue(tracks(2), None, EnqueuePosition::Next);
+        assert_eq!(titles(&q2), ["T0", "T1"]);
+        assert_eq!(q2.current_id(), None);
+        assert_eq!(q2.advance(Step::Next, RepeatMode::Off), q2.order().first().copied());
+    }
+
+    #[test]
+    fn remove_current_and_others() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 1);
+        let ids = q.order().to_vec();
+        let out = q.remove(ids[1]).unwrap();
+        assert!(out.was_current);
+        assert_eq!(out.current, Some(ids[2]));
+        let out = q.remove(ids[0]).unwrap();
+        assert!(!out.was_current);
+        assert_eq!(q.current_index(), Some(0));
+        // Removing the last (current) entry leaves no current.
+        let out = q.remove(ids[2]).unwrap();
+        assert!(out.was_current);
+        assert_eq!(out.current, None);
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn move_items_including_current() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(4), None, 0);
+        let ids = q.order().to_vec();
+        assert!(q.move_item(ids[0], 2));
+        assert_eq!(titles(&q), ["T1", "T2", "T0", "T3"]);
+        assert_eq!(q.current_index(), Some(2));
+        assert_eq!(current_title(&q).as_deref(), Some("T0"));
+        assert!(q.move_item(ids[3], 0));
+        assert_eq!(titles(&q), ["T3", "T1", "T2", "T0"]);
+        assert!(q.move_item(ids[1], 100));
+        assert_eq!(titles(&q), ["T3", "T2", "T0", "T1"]);
+        assert!(!q.move_item(999, 0));
+    }
+
+    #[test]
+    fn clear_keep_current() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 2);
+        let v = q.version();
+        q.clear(true);
+        assert_eq!(titles(&q), ["T2"]);
+        assert_eq!(q.current_index(), Some(0));
+        assert!(q.version() > v);
+        q.clear(false);
+        assert!(q.is_empty());
+        assert_eq!(q.current_id(), None);
+    }
+
+    #[test]
+    fn jump() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 0);
+        let ids = q.order().to_vec();
+        assert!(q.jump(ids[2]));
+        assert_eq!(q.current_index(), Some(2));
+        assert!(!q.jump(12345));
+    }
+
+    #[test]
+    fn shuffle_keeps_current_first_and_restores_order() {
+        let mut q = Queue::with_seed(50, 7);
+        q.replace(tracks(20), None, 5);
+        let original = titles(&q);
+        assert!(q.set_shuffle(true));
+        assert!(!q.set_shuffle(true));
+        assert_eq!(q.current_index(), Some(0));
+        assert_eq!(current_title(&q).as_deref(), Some("T5"));
+        let shuffled = titles(&q);
+        assert_ne!(shuffled, original);
+        let mut sorted = shuffled.clone();
+        sorted.sort();
+        let mut orig_sorted = original.clone();
+        orig_sorted.sort();
+        assert_eq!(sorted, orig_sorted, "a permutation");
+        q.advance(Step::Next, RepeatMode::Off);
+        let cur = current_title(&q);
+        assert!(q.set_shuffle(false));
+        assert_eq!(titles(&q), original);
+        assert_eq!(current_title(&q), cur, "current entry kept");
+    }
+
+    #[test]
+    fn shuffle_with_repeat_all_wraps_through_permutation() {
+        let mut q = Queue::with_seed(10, 3);
+        q.replace(tracks(4), None, 0);
+        q.set_shuffle(true);
+        let order = q.order().to_vec();
+        let mut seen = vec![q.current_id().unwrap()];
+        for _ in 0..3 {
+            seen.push(q.advance(Step::Next, RepeatMode::All).unwrap());
+        }
+        assert_eq!(seen, order);
+        assert_eq!(q.advance(Step::Next, RepeatMode::All), Some(order[0]));
+        assert_eq!(q.advance(Step::Previous, RepeatMode::All), Some(order[3]));
+        // Enqueue while shuffled appends to the playback order too.
+        let added = q.enqueue(tracks(1), None, EnqueuePosition::End);
+        assert_eq!(q.order().last(), added.last());
+        // Replace keeps shuffle on, with the start entry first.
+        q.replace(tracks(5), None, 3);
+        assert!(q.shuffle());
+        assert_eq!(current_title(&q).as_deref(), Some("T3"));
+        assert_eq!(q.current_index(), Some(0));
+    }
+
+    #[test]
+    fn like_status_and_recent_ids() {
+        let mut q = Queue::with_seed(10, 1);
+        q.replace(tracks(3), None, 0);
+        let vid = q.item_at(1).unwrap().track.video_id.clone();
+        assert!(q.set_like(&vid, LikeStatus::Like));
+        assert_eq!(q.item_at(1).unwrap().track.like_status, Some(LikeStatus::Like));
+        assert!(!q.set_like(&VideoId::new("nope"), LikeStatus::Like));
+        let recent = q.recent_video_ids(2);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[1], q.item_at(2).unwrap().track.video_id);
+    }
+
+    #[test]
+    fn state_roundtrip() {
+        let mut q = Queue::with_seed(10, 9);
+        q.replace(tracks(5), Some(QueueOrigin { title: Some("Mix".into()), ..Default::default() }), 2);
+        q.set_shuffle(true);
+        let state = q.to_state();
+        let json = serde_json::to_string(&state).unwrap();
+        let back: QueueState = serde_json::from_str(&json).unwrap();
+        let mut r = Queue::with_seed(10, 1);
+        r.restore_state(back);
+        assert_eq!(titles(&r), titles(&q));
+        assert_eq!(current_title(&r), current_title(&q));
+        assert!(r.shuffle());
+        assert_eq!(r.item_at(0).unwrap().origin.as_ref().unwrap().title.as_deref(), Some("Mix"));
+        // A corrupt permutation is replaced by a valid one.
+        let mut bad = q.to_state();
+        bad.shuffled = Some(vec![0, 0, 1, 2, 3]);
+        r.restore_state(bad);
+        let mut idx: Vec<u64> = r.order().to_vec();
+        idx.sort_unstable();
+        idx.dedup();
+        assert_eq!(idx.len(), 5);
+    }
+}

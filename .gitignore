@@ -1,8 +1,8 @@
 /target
 **/*.rs.bk
 *.pdb
-# Local runtime data when running in portable mode (LEGATO_HOME pointing inside the repo)
-/.legato-home/
+# Local runtime data when running in portable mode (GENGFI_HOME pointing inside the repo)
+/.gengfi-home/
 # Never commit credentials
 **/credentials*.json
 **/cookies*.txt

@@ -1,0 +1,25 @@
+[package]
+name = "gengfi-audio"
+description = "Audio engine: disk-backed HTTP stream loader, symphonia decoding, resampling, cpal/null output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gengfi-model = { workspace = true }
+serde = { workspace = true }
+crossbeam-channel = { workspace = true }
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+ureq = { workspace = true }
+symphonia = { workspace = true }
+cpal = { workspace = true }
+rubato = { workspace = true }
+rtrb = { workspace = true }
+
+[dev-dependencies]
+symphonia = { workspace = true, features = ["wav", "pcm"] }
+fastrand = { workspace = true }
+serde_json = { workspace = true }
+windows-sys = { workspace = true }
