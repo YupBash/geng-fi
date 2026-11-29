@@ -720,15 +720,10 @@ impl LegatoApp {
 
 /// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,
 /// `Geng-fi · Music player lightweight` otherwise.
-pub fn window_title(track: Option<&legato_model::Track>) -> String {
+/// The window title: always the app name and tagline (the track is shown in the player bar).
+pub fn window_title(_track: Option<&legato_model::Track>) -> String {
     use legato_model::{DISPLAY_NAME, TAGLINE};
-    match track {
-        Some(t) => {
-            let artists = t.artist_line();
-            if artists.is_empty() { format!("{} · {DISPLAY_NAME}", t.title) } else { format!("{} — {artists} · {DISPLAY_NAME}", t.title) }
-        }
-        None => format!("{DISPLAY_NAME} · {TAGLINE}"),
-    }
+    format!("{DISPLAY_NAME} · {TAGLINE}")
 }
 
 /// Opens an existing local folder in Explorer. Errors are user-facing sentences.
@@ -842,9 +837,7 @@ mod tests {
     #[test]
     fn window_titles() {
         assert_eq!(window_title(None), "Geng-fi · Music player lightweight");
-        let mut t = legato_model::Track { title: "Song".into(), ..Default::default() };
-        assert_eq!(window_title(Some(&t)), "Song · Geng-fi");
-        t.artists = vec![legato_model::ArtistRef { name: "Band".into(), id: None }];
-        assert_eq!(window_title(Some(&t)), "Song — Band · Geng-fi");
+        let t = legato_model::Track { title: "Song".into(), ..Default::default() };
+        assert_eq!(window_title(Some(&t)), "Geng-fi · Music player lightweight");
     }
 }

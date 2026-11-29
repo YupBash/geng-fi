@@ -40,7 +40,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        legato_model::APP_NAME,
+        legato_model::DISPLAY_NAME,
         options,
         Box::new(move |cc| Ok(Box::new(app::LegatoApp::new(cc, prefs, prefs_path)))),
     )
