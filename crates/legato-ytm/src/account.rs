@@ -62,7 +62,7 @@ const BROWSER_CANCEL_WAIT: Duration = Duration::from_secs(12);
 
 /// Message of the sign-in step.
 fn sign_in_message(browser: &str) -> String {
-    format!("Sign in to Google in the {browser} window that opened. When YouTube Music has loaded, close that window or click Done.")
+    format!("Sign in to Google in the {browser} window that opened. Legato detects when YouTube Music has loaded and finishes on its own.")
 }
 
 /// State of a running flow after `event`.
@@ -72,6 +72,7 @@ fn apply_event(state: &mut BrowserLoginState, browser: &str, event: FlowEvent) {
         FlowEvent::CloseRequested { posted: false } => {
             state.message = Some(format!("Close the {browser} window to continue."));
         }
+        FlowEvent::AutoFinish => state.message = Some("Signed in, closing the window…".to_owned()),
         FlowEvent::Harvesting => {
             state.step = Some(BrowserLoginStep::Harvest);
             state.message = Some("Reading your session…".to_owned());

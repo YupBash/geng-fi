@@ -467,7 +467,7 @@ impl SettingsPage {
                 });
                 ui.label(
                     RichText::new(
-                        "When YouTube Music has loaded, close that window or click Done. Your usual browser profile is not touched.",
+                        "Legato closes that window and finishes by itself once YouTube Music has loaded (or click Done). Your usual browser profile is not touched.",
                     )
                     .color(palette::TEXT_DIM),
                 );

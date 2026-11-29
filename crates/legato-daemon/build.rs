@@ -59,7 +59,7 @@ const IMPORTS: &[(&str, &[&str])] = &[
     ),
     ("ole32", &["CoCreateFreeThreadedMarshaler"]),
     // Browser sign-in (legato-ytm): closing the sign-in window, default browser lookup.
-    ("user32", &["EnumWindows", "GetWindowThreadProcessId", "IsWindowVisible", "PostMessageW"]),
+    ("user32", &["EnumWindows", "GetWindowThreadProcessId", "IsWindowVisible", "PostMessageW", "GetWindowTextW"]),
     ("advapi32", &["RegCloseKey", "RegOpenKeyExW", "RegQueryValueExW"]),
     ("shell32", &["SHGetKnownFolderPath", "ShellExecuteW", "Shell_NotifyIconW"]),
     ("oleaut32", &["GetErrorInfo", "SetErrorInfo", "SysAllocStringLen", "SysFreeString", "SysStringLen"]),

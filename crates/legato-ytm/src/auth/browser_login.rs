@@ -493,6 +493,21 @@ pub trait SignInBrowser {
     fn kill(&mut self);
     /// Phase 2: relaunches headless on the profile and reads the cookies.
     fn harvest(&mut self, cancel: &AtomicBool) -> Result<Harvest>;
+    /// Titles of the sign-in process's visible windows (used to notice that
+    /// YouTube Music has loaded, i.e. the user is signed in).
+    fn window_titles(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// How long YouTube Music must stay loaded before the window is closed
+/// automatically (lets the session cookies settle).
+pub const AUTO_FINISH_DELAY: Duration = Duration::from_secs(4);
+
+/// `true` when a window title shows YouTube Music (not the Google sign-in pages).
+pub fn is_music_title(title: &str) -> bool {
+    let t = title.to_ascii_lowercase();
+    t.contains("youtube music") && !["accounts", "compte", "sign in", "connexion"].iter().any(|w| t.contains(w))
 }
 
 /// Requests from the API to the running flow.
@@ -509,6 +524,8 @@ pub struct FlowControl {
 pub enum FlowEvent {
     /// "Done" was handled; `posted` is `false` when no window could be closed.
     CloseRequested { posted: bool },
+    /// YouTube Music loaded in the sign-in window: closing it automatically.
+    AutoFinish,
     /// The sign-in window is gone; reading the session.
     Harvesting,
 }
@@ -598,6 +615,7 @@ pub fn run_flow(
     let mut ever_locked = false;
     let mut close_requested_at: Option<Instant> = None;
     let mut killed = false;
+    let mut music_since: Option<Instant> = None;
     loop {
         if ctl.cancel.load(Ordering::SeqCst) {
             close_browser(browser, timing, now, sleep);
@@ -606,6 +624,18 @@ pub fn run_flow(
         if now().saturating_duration_since(start) >= timing.timeout {
             close_browser(browser, timing, now, sleep);
             return Ok(FlowEnd::TimedOut);
+        }
+        if close_requested_at.is_none() && !ctl.finish.load(Ordering::SeqCst) {
+            if browser.window_titles().iter().any(|t| is_music_title(t)) {
+                let since = *music_since.get_or_insert_with(now);
+                if now().saturating_duration_since(since) >= AUTO_FINISH_DELAY {
+                    tracing::info!("YouTube Music loaded in the sign-in window; closing it");
+                    events(FlowEvent::AutoFinish);
+                    ctl.finish.store(true, Ordering::SeqCst);
+                }
+            } else {
+                music_since = None;
+            }
         }
         if close_requested_at.is_none() && ctl.finish.load(Ordering::SeqCst) {
             let posted = browser.child_alive() && browser.request_close();
@@ -734,6 +764,44 @@ fn close_windows_of(_pid: u32) -> usize {
     0
 }
 
+/// Titles of the visible top-level windows of process `pid`.
+#[cfg(windows)]
+fn window_titles_of(pid: u32) -> Vec<String> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    struct Search {
+        pid: u32,
+        titles: Vec<String>,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `lparam` is the `&mut Search` passed to `EnumWindows` below.
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        let mut owner = 0u32;
+        // SAFETY: `hwnd` comes from the enumeration; `owner` is a valid out pointer.
+        unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
+        // SAFETY: plain window queries into a local buffer of the given length.
+        if owner == search.pid && unsafe { IsWindowVisible(hwnd) } != 0 && search.titles.len() < 16 {
+            let mut buf = [0u16; 512];
+            let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+            if n > 0 {
+                search.titles.push(String::from_utf16_lossy(&buf[..n as usize]));
+            }
+        }
+        1
+    }
+    let mut search = Search { pid, titles: Vec::new() };
+    // SAFETY: `visit` matches `WNDENUMPROC`; `search` outlives the call.
+    unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM) };
+    search.titles
+}
+
+#[cfg(not(windows))]
+fn window_titles_of(_pid: u32) -> Vec<String> {
+    Vec::new()
+}
+
 fn spawn_browser(exe: &BrowserExe, args: Vec<String>, hidden: bool) -> std::io::Result<Child> {
     let mut cmd = Command::new(&exe.path);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -859,6 +927,10 @@ impl BrowserSession {
 }
 
 impl SignInBrowser for BrowserSession {
+    fn window_titles(&mut self) -> Vec<String> {
+        self.child.as_ref().map(|c| window_titles_of(c.id())).unwrap_or_default()
+    }
+
     fn child_alive(&mut self) -> bool {
         self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
     }
@@ -1421,5 +1493,19 @@ mod tests {
         let (r, _) = run(&mut fake, &clock, FlowTiming { timeout: secs(20), ..timing() }, &|_, _| {});
         assert_eq!(r.unwrap(), FlowEnd::TimedOut);
         assert_eq!(*fake.log.borrow(), vec!["close", "kill"]);
+    }
+}
+
+#[cfg(test)]
+mod auto_finish_tests {
+    use super::is_music_title;
+
+    #[test]
+    fn music_title_detection() {
+        assert!(is_music_title("YouTube Music - Brave"));
+        assert!(is_music_title("Accueil - YouTube Music - Google Chrome"));
+        assert!(!is_music_title("Connexion : comptes Google - Brave"));
+        assert!(!is_music_title("Sign in - Google Accounts"));
+        assert!(!is_music_title("New Tab - Brave"));
     }
 }
