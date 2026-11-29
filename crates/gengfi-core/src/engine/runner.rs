@@ -15,9 +15,10 @@ use gengfi_model::diagnostics::AudioDiagnostics;
 use gengfi_model::service::{AudioBackend, AudioEvent, AudioState, Catalog, StreamResolver};
 use gengfi_model::time::{now_ms, now_secs};
 use gengfi_model::{
-    AudioEffects, AudioSource, BlockTarget, Blocklist, Command, EnqueuePosition, Equalizer, ErrorKind, Event,
-    GengfiError, LikeStatus, LoadRequest, OriginKind, PlaybackSettings, PlaybackStatus, PlayerSnapshot, QueueOrigin,
-    RepeatMode, Result, SleepTimer, StreamInfo, StreamPreferences, StreamSummary, Track, TrackKind, VideoId,
+    AudioCodec, AudioEffects, AudioSource, BlockTarget, Blocklist, Command, EnqueuePosition, Equalizer, ErrorKind,
+    Event, GengfiError, LikeStatus, LoadRequest, OriginKind, PlaybackSettings, PlaybackStatus, PlayerSnapshot,
+    QueueOrigin, RepeatMode, Result, SleepTimer, StreamInfo, StreamPreferences, StreamSummary, Track, TrackKind,
+    VideoId,
 };
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -316,7 +317,7 @@ impl Runner {
         };
         if self.prefetch_requested.is_some() && self.prefetch_requested != next && self.prefetch_requested != current {
             self.prefetch_requested = None;
-            self.preloaded = None;
+            self.forget_preload();
         }
         let (version, len, current_index) = (self.snap.queue_version, self.snap.queue_len, self.snap.index);
         self.emit(Event::QueueChanged { version, len, current_index });
@@ -583,7 +584,7 @@ impl Runner {
         if self.snap.repeat != mode {
             self.snap.repeat = mode;
             self.prefetch_requested = None;
-            self.preloaded = None;
+            self.forget_preload();
             self.emit_modes();
         }
     }
@@ -627,7 +628,7 @@ impl Runner {
         self.tracks_request += 1;
         self.queue.lock().clear(keep_current);
         self.prefetch_requested = None;
-        self.preloaded = None;
+        self.forget_preload();
         self.after_queue_change();
         if !keep_current {
             self.stop();
@@ -731,7 +732,12 @@ impl Runner {
     fn load_stream(&mut self, item_id: u64, stream: StreamInfo, start_ms: u64) {
         let key = match self.preloaded.take() {
             Some(p) if p.item_id == item_id && start_ms == 0 => p.key,
-            _ => self.alloc_key(),
+            Some(_) => {
+                // The preload is for another entry: it must not start by itself.
+                self.audio.cancel_preload();
+                self.alloc_key()
+            }
+            None => self.alloc_key(),
         };
         self.prefetch_requested = None;
         let gain_db = self.cfg.normalization_gain_db(stream.loudness_db);
@@ -860,6 +866,7 @@ impl Runner {
                 self.check_segments();
             }
             AudioEvent::EndOfTrack { key } if self.is_current_key(key) => self.on_end_of_track(),
+            AudioEvent::Advanced { from_key, to_key } if self.is_current_key(from_key) => self.on_advanced(to_key),
             AudioEvent::Error { key, error, position_ms } if self.is_current_key(key) => {
                 self.on_audio_error(error, position_ms)
             }
@@ -891,6 +898,64 @@ impl Runner {
                 self.start_current(0);
             }
             None => self.end_of_queue(),
+        }
+    }
+
+    /// The audio engine moved on to the preloaded source by itself (gapless or
+    /// crossfade): advance the queue and adopt that source without reloading.
+    fn on_advanced(&mut self, key: u64) {
+        let preloaded = self.preloaded.take().filter(|p| p.key == key);
+        let sleep_at_end = self.snap.sleep_timer.is_some_and(|t| t.end_of_track);
+        let Some(p) = preloaded.filter(|_| !sleep_at_end) else {
+            // Unexpected transition: take the normal path (reloads the right entry).
+            self.on_end_of_track();
+            return;
+        };
+        let target = self.queue.lock().advance(Step::Next, self.snap.repeat);
+        self.after_queue_change();
+        if target != Some(p.item_id) {
+            self.start_current(0);
+            return;
+        }
+        let Some(item) = self.snap.current.clone() else {
+            self.stop();
+            return;
+        };
+        self.load = None;
+        self.pending_resolve = None;
+        self.skip_at = None;
+        self.expiry_retries = 0;
+        self.consecutive_failures = 0;
+        self.played = Duration::ZERO;
+        self.reported = false;
+        self.advance_after_autoplay = false;
+        self.prefetch_requested = None;
+        self.snap.position_ms = 0;
+        self.snap.duration_ms = item.track.duration_ms;
+        self.snap.error = None;
+        self.dirty = true;
+        self.emit_position(true);
+        self.request_segments(item.id, &item.track);
+        self.load = Some(ActiveLoad { key, item_id: item.id, video_id: item.track.video_id.clone() });
+        match self.stream_cache.get(&item.track.video_id, now_secs()) {
+            Some(stream) => {
+                let gain_db = self.cfg.normalization_gain_db(stream.loudness_db);
+                if stream.duration_ms.is_some() {
+                    self.snap.duration_ms = stream.duration_ms;
+                }
+                let summary = self.stream_summary(&stream, gain_db);
+                self.snap.stream = Some(summary.clone());
+                self.emit(Event::StreamResolved { video_id: item.track.video_id.clone(), stream: summary });
+            }
+            None => self.snap.stream = None,
+        }
+        self.set_status(if self.want_play { PlaybackStatus::Playing } else { PlaybackStatus::Paused });
+    }
+
+    /// Forgets the preloaded source (here and in the audio backend).
+    fn forget_preload(&mut self) {
+        if self.preloaded.take().is_some() {
+            self.audio.cancel_preload();
         }
     }
 
@@ -1111,7 +1176,9 @@ impl Runner {
             return;
         };
         let remaining = duration.saturating_sub(self.snap.position_ms);
-        if remaining > self.cfg.prefetch_secs.saturating_mul(1000) || self.load.is_none() {
+        // The next source must be ready before a crossfade starts.
+        let window = self.cfg.prefetch_secs.saturating_mul(1000).max(self.snap.settings.crossfade_ms() + 15_000);
+        if remaining > window || self.load.is_none() {
             return;
         }
         let (next, current) = {
@@ -1160,6 +1227,7 @@ impl Runner {
         };
         if self.snap.sleep_timer != timer {
             self.snap.sleep_timer = timer;
+            self.apply_effects();
             self.emit(Event::SleepTimerChanged { timer });
         }
     }
@@ -1281,6 +1349,12 @@ impl Runner {
     /// Applies `settings` to the engine, queue and audio backend.
     fn install_settings(&mut self, settings: PlaybackSettings) {
         self.cfg.normalize = settings.normalize;
+        let codecs = if settings.prefer_opus { vec![AudioCodec::Opus, AudioCodec::Aac] } else { vec![AudioCodec::Aac] };
+        if self.prefs.codecs != codecs {
+            self.prefs.codecs = codecs;
+            // Streams resolved for the other codec are re-resolved on demand.
+            self.stream_cache.clear();
+        }
         self.queue.lock().set_spread_artists(settings.spread_artists);
         self.snap.settings = settings;
         self.apply_effects();
@@ -1310,7 +1384,13 @@ impl Runner {
             }
             None => self.snap.settings.equalizer.clone(),
         };
-        AudioEffects { crossfade_ms: self.snap.settings.crossfade_ms(), gapless: self.snap.settings.gapless, equalizer }
+        // "Pause at the end of this track" needs a real end of track.
+        let transitions = !self.snap.sleep_timer.is_some_and(|t| t.end_of_track);
+        AudioEffects {
+            crossfade_ms: if transitions { self.snap.settings.crossfade_ms() } else { 0 },
+            gapless: transitions && self.snap.settings.gapless,
+            equalizer,
+        }
     }
 
     fn apply_effects(&mut self) {

@@ -305,6 +305,13 @@ pub enum AudioEvent {
     DeviceChanged {
         name: String,
     },
+    /// The engine moved from `from_key` to the preloaded `to_key` by itself
+    /// (gapless or crossfade), without a `load`. `to_key` is now the loaded
+    /// source; its `Loaded` event follows.
+    Advanced {
+        from_key: u64,
+        to_key: u64,
+    },
 }
 
 /// The audio engine as seen by the player engine. Implementations own their
@@ -331,4 +338,6 @@ pub trait AudioBackend: Send {
     fn set_effects(&mut self, effects: crate::settings::AudioEffects) {
         let _ = effects;
     }
+    /// Forgets the preloaded source: it must not start automatically.
+    fn cancel_preload(&mut self) {}
 }

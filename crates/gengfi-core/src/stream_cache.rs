@@ -52,6 +52,12 @@ impl StreamCache {
         }
     }
 
+    /// Forgets every stream.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

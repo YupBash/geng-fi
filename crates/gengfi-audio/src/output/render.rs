@@ -26,7 +26,6 @@ pub struct RenderShared {
     /// Sample rate of the samples in the ring (= device rate).
     rate: AtomicU32,
     volume: AtomicU32,
-    track_gain: AtomicU32,
     playing: AtomicBool,
     /// The decoder pushed the last samples of the source.
     eos: AtomicBool,
@@ -42,7 +41,15 @@ pub struct RenderShared {
     underruns: AtomicU64,
     /// Ring fill observed by the last callback (frames).
     buffered_frames: AtomicUsize,
+    /// Frame (counted like `played_frames`) where the next source starts, or
+    /// `NO_BOUNDARY`. Crossing it restarts position accounting at 0.
+    boundary: AtomicU64,
+    /// The output crossed `boundary` (read and cleared by the control thread).
+    advanced: AtomicBool,
 }
+
+/// `boundary` value when no transition is pending.
+const NO_BOUNDARY: u64 = u64::MAX;
 
 impl RenderShared {
     /// New shared state without a ring (silence until [`RenderShared::install_ring`]).
@@ -53,7 +60,6 @@ impl RenderShared {
             capacity_frames: AtomicUsize::new(0),
             rate: AtomicU32::new(48_000),
             volume: AtomicU32::new(1.0f32.to_bits()),
-            track_gain: AtomicU32::new(1.0f32.to_bits()),
             playing: AtomicBool::new(false),
             eos: AtomicBool::new(false),
             drained: AtomicBool::new(false),
@@ -63,6 +69,8 @@ impl RenderShared {
             base_ms: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             buffered_frames: AtomicUsize::new(0),
+            boundary: AtomicU64::new(NO_BOUNDARY),
+            advanced: AtomicBool::new(false),
         }
     }
 
@@ -81,7 +89,27 @@ impl RenderShared {
         self.prebuffer_frames.store(prebuffer.min(frames / 2), Ordering::Relaxed);
         self.played_frames.store(0, Ordering::Relaxed);
         self.starved.store(true, Ordering::Release);
+        // A pending transition is complete: the new ring only holds the next source.
+        if self.boundary.swap(NO_BOUNDARY, Ordering::AcqRel) != NO_BOUNDARY {
+            self.advanced.store(true, Ordering::Release);
+        }
         producer
+    }
+
+    /// Marks `frames` (frames pushed since the last flush) as the start of the
+    /// next source: position accounting restarts there.
+    pub fn set_boundary(&self, frames: u64) {
+        self.boundary.store(frames, Ordering::Release);
+    }
+
+    /// `true` while a transition is queued but not reached by the output.
+    pub fn boundary_pending(&self) -> bool {
+        self.boundary.load(Ordering::Acquire) != NO_BOUNDARY
+    }
+
+    /// `true` once after the output crossed the boundary.
+    pub fn take_advanced(&self) -> bool {
+        self.advanced.swap(false, Ordering::AcqRel)
     }
 
     /// Discards queued audio and restarts position accounting at `base_ms`.
@@ -100,6 +128,8 @@ impl RenderShared {
         self.drained.store(false, Ordering::Relaxed);
         self.starved.store(true, Ordering::Release);
         self.buffered_frames.store(0, Ordering::Relaxed);
+        self.boundary.store(NO_BOUNDARY, Ordering::Release);
+        self.advanced.store(false, Ordering::Release);
     }
 
     /// Linear volume (0..=1, applied with smoothing).
@@ -111,12 +141,6 @@ impl RenderShared {
     /// Current linear volume.
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.volume.load(Ordering::Relaxed))
-    }
-
-    /// Per-track gain in dB (loudness normalization), clamped to +-24 dB.
-    pub fn set_track_gain_db(&self, db: f32) {
-        let db = if db.is_finite() { db.clamp(-24.0, 24.0) } else { 0.0 };
-        self.track_gain.store(10f32.powf(db / 20.0).to_bits(), Ordering::Relaxed);
     }
 
     /// Starts (fade in) or stops (fade out, then silence) consuming samples.
@@ -168,12 +192,7 @@ impl RenderShared {
     }
 
     fn target_gain(&self) -> f32 {
-        if self.is_playing() {
-            f32::from_bits(self.volume.load(Ordering::Relaxed))
-                * f32::from_bits(self.track_gain.load(Ordering::Relaxed))
-        } else {
-            0.0
-        }
+        if self.is_playing() { f32::from_bits(self.volume.load(Ordering::Relaxed)) } else { 0.0 }
     }
 }
 
@@ -285,7 +304,15 @@ impl Renderer {
         self.gain = gain;
         chunk.commit_all();
         out[n * dev_ch..].fill(silence);
-        shared.played_frames.fetch_add(n as u64, Ordering::Relaxed);
+        let played = shared.played_frames.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+        let boundary = shared.boundary.load(Ordering::Acquire);
+        if boundary != NO_BOUNDARY && played >= boundary {
+            // The next source is audible: its position starts at 0.
+            shared.played_frames.fetch_sub(boundary, Ordering::Relaxed);
+            shared.base_ms.store(0, Ordering::Relaxed);
+            shared.boundary.store(NO_BOUNDARY, Ordering::Release);
+            shared.advanced.store(true, Ordering::Release);
+        }
         if eos && available == n {
             shared.drained.store(true, Ordering::Release);
         }
@@ -373,6 +400,35 @@ mod tests {
         assert_eq!(r.render(&shared, &mut out, 2, 0.0, |s| s), 0);
         assert_eq!(shared.position_ms(), pos);
         assert!(out.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn boundary_restarts_position_for_the_next_source() {
+        let shared = RenderShared::new();
+        let _p = filled(&shared, 900, 0.2);
+        shared.flush(60_000);
+        let mut p = shared.install_ring(1000, 2, 1000);
+        push_frames(&mut p, &[0.2; 2 * 900], 2);
+        shared.flush(60_000);
+        push_frames(&mut p, &[0.2; 2 * 900], 2);
+        shared.set_boundary(300);
+        assert!(shared.boundary_pending());
+        shared.set_playing(true);
+        let mut r = Renderer::new();
+        let mut out = vec![0.0f32; 2 * 200];
+        r.render(&shared, &mut out, 2, 0.0, |s| s);
+        assert_eq!(shared.position_ms(), 60_200);
+        assert!(!shared.take_advanced());
+        r.render(&shared, &mut out, 2, 0.0, |s| s);
+        // 400 frames played, boundary at 300: 100 ms into the next source.
+        assert_eq!(shared.position_ms(), 100);
+        assert!(shared.take_advanced());
+        assert!(!shared.take_advanced(), "reported once");
+        assert!(!shared.boundary_pending());
+        // A flush forgets a pending boundary.
+        shared.set_boundary(10_000);
+        shared.flush(0);
+        assert!(!shared.boundary_pending() && !shared.take_advanced());
     }
 
     #[test]

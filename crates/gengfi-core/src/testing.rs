@@ -22,6 +22,8 @@ pub enum AudioCall {
     Stop,
     Seek(u64),
     SetVolume(f32),
+    SetEffects(gengfi_model::AudioEffects),
+    CancelPreload,
 }
 
 #[derive(Default)]
@@ -152,6 +154,14 @@ impl AudioBackend for MockAudio {
     fn diagnostics(&self) -> AudioDiagnostics {
         AudioDiagnostics { device: Some("mock".into()), ..Default::default() }
     }
+
+    fn set_effects(&mut self, effects: gengfi_model::AudioEffects) {
+        self.record(AudioCall::SetEffects(effects));
+    }
+
+    fn cancel_preload(&mut self) {
+        self.record(AudioCall::CancelPreload);
+    }
 }
 
 impl MockAudioControl {
@@ -189,6 +199,28 @@ impl MockAudioControl {
             }
         }
         let _ = self.tx.send(event);
+    }
+
+    /// Simulates a gapless / crossfade transition to the preloaded `to_key`.
+    pub fn advance(&self, from_key: u64, to_key: u64, duration_ms: Option<u64>) {
+        {
+            let mut s = self.state.lock();
+            s.status = AudioStatus {
+                key: Some(to_key),
+                state: AudioState::Playing,
+                position_ms: 0,
+                duration_ms,
+                ..Default::default()
+            };
+        }
+        let _ = self.tx.send(AudioEvent::Advanced { from_key, to_key });
+        let _ = self.tx.send(AudioEvent::Loaded { key: to_key, duration_ms });
+        let _ = self.tx.send(AudioEvent::StateChanged { key: to_key, state: AudioState::Playing });
+    }
+
+    /// Last effects sent to the backend.
+    pub fn last_effects(&self) -> Option<gengfi_model::AudioEffects> {
+        self.calls().into_iter().rev().find_map(|c| if let AudioCall::SetEffects(e) = c { Some(e) } else { None })
     }
 
     /// Sets the position reported by `status()`.

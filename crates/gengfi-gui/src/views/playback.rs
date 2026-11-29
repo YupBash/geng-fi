@@ -118,7 +118,7 @@ impl PlaybackCards {
                     cx,
                     s,
                     "Prefer Opus",
-                    "Opus streams sound better at the same size (experimental)",
+                    "YouTube's Opus streams sound better than AAC at the same size",
                     s.prefer_opus,
                     |s, v| s.prefer_opus = v,
                 );

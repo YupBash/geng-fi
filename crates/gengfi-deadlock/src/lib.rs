@@ -60,6 +60,8 @@ pub struct AppliedChanges {
     pub volume_overridden: bool,
     pub overlay_shown: bool,
     pub resumed_playback: bool,
+    /// We switched the equalizer to the game preset.
+    pub equalizer: bool,
 }
 
 /// The game currently detected.
@@ -205,6 +207,11 @@ impl GameCompanion {
         if policy.show_overlay && ctx.dispatch(Command::Overlay(OverlayAction::Show)).is_ok() {
             applied.overlay_shown = true;
         }
+        if let Some(preset) = &policy.equalizer
+            && ctx.dispatch(Command::SetEqOverride { preset: Some(preset.clone()) }).is_ok()
+        {
+            applied.equalizer = true;
+        }
         if policy.resume_playback
             && snap.current.is_some()
             && !snap.status.is_active()
@@ -230,6 +237,9 @@ impl GameCompanion {
         }
         if policy.hide_overlay && active.applied.overlay_shown {
             let _ = ctx.dispatch(Command::Overlay(OverlayAction::Hide));
+        }
+        if active.applied.equalizer {
+            let _ = ctx.dispatch(Command::SetEqOverride { preset: None });
         }
         if policy.pause && snap.status == PlaybackStatus::Playing {
             let _ = ctx.dispatch(Command::Pause);
@@ -418,6 +428,14 @@ mod tests {
         Fixture { host, ctx, procs, fullscreen, ext, events }
     }
 
+    fn eq_on() -> Command {
+        Command::SetEqOverride { preset: Some("competitive".into()) }
+    }
+
+    fn eq_off() -> Command {
+        Command::SetEqOverride { preset: None }
+    }
+
     fn fresh_dir() -> std::path::PathBuf {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -452,7 +470,7 @@ mod tests {
         f.ext.on_tick(&f.ctx);
         assert_eq!(
             f.host.take_commands(),
-            vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show)]
+            vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show), eq_on()]
         );
         assert_eq!(f.game_events(), vec![("Deadlock".to_string(), true)]);
         // Still running: nothing new.
@@ -463,7 +481,7 @@ mod tests {
         f.ext.on_tick(&f.ctx);
         assert_eq!(
             f.host.take_commands(),
-            vec![Command::SetVolume { volume: 70 }, Command::Overlay(OverlayAction::Hide)]
+            vec![Command::SetVolume { volume: 70 }, Command::Overlay(OverlayAction::Hide), eq_off()]
         );
         assert_eq!(f.game_events(), vec![("Deadlock".to_string(), false)]);
         assert!(f.ext.active().is_none());
@@ -481,7 +499,7 @@ mod tests {
         f.host.take_commands();
         f.set_procs(&[]);
         f.ext.on_tick(&f.ctx);
-        assert_eq!(f.host.take_commands(), vec![Command::Overlay(OverlayAction::Hide)]);
+        assert_eq!(f.host.take_commands(), vec![Command::Overlay(OverlayAction::Hide), eq_off()]);
         assert_eq!(f.host.snapshot().volume, 80);
     }
 
@@ -507,10 +525,10 @@ mod tests {
         assert!(f.host.take_commands().is_empty(), "deadlock is not watched in this config");
         f.set_procs(&["robloxplayerbeta.exe"]);
         f.ext.on_tick(&f.ctx);
-        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 20 }, Command::Play]);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 20 }, eq_on(), Command::Play]);
         f.set_procs(&[]);
         f.ext.on_tick(&f.ctx);
-        assert_eq!(f.host.take_commands(), vec![Command::Pause]);
+        assert_eq!(f.host.take_commands(), vec![eq_off(), Command::Pause]);
         assert_eq!(f.game_events(), vec![("Roblox".to_string(), true), ("Roblox".to_string(), false)]);
     }
 
@@ -534,7 +552,7 @@ mod tests {
         f.ext.stop(&f.ctx);
         assert_eq!(
             f.host.take_commands(),
-            vec![Command::SetVolume { volume: 70 }, Command::Overlay(OverlayAction::Hide)]
+            vec![Command::SetVolume { volume: 70 }, Command::Overlay(OverlayAction::Hide), eq_off()]
         );
     }
 
@@ -547,7 +565,7 @@ mod tests {
         f.host.take_commands();
         f.set_procs(&[]);
         f.ext.on_tick(&f.ctx);
-        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }]);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }, eq_off()]);
     }
 
     #[test]
@@ -596,7 +614,7 @@ mod tests {
         assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), true)]);
         assert_eq!(
             f.host.take_commands(),
-            vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show)]
+            vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show), eq_on()]
         );
         // A known game wins over the generic label.
         f.ext.config.detect_known_games = true;

@@ -548,3 +548,49 @@ fn sleep_timer_end_of_track_pauses_on_next() {
     wait_for("cancelled", || r.engine.snapshot().sleep_timer.is_none());
     assert!(r.engine.dispatch(Command::SetSleepTimer { minutes: Some(5000), end_of_track: false }).is_err());
 }
+
+#[test]
+fn audio_advance_adopts_preloaded_source_without_reload() {
+    let r = rig("advance");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    r.audio.set_position(180_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 180_000 });
+    wait_for("preload", || !r.audio.preloads().is_empty());
+    let pre = r.audio.preloads().remove(0);
+    r.audio.advance(l[0].key, pre.key, Some(200_000));
+    wait_for("advanced", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v2"));
+    wait_status(&r, PlaybackStatus::Playing);
+    assert_eq!(r.audio.loads().len(), 1, "no reload: the preloaded source keeps playing");
+    // The adopted key is the current one: its end advances the queue again.
+    r.audio.send(AudioEvent::EndOfTrack { key: pre.key });
+    wait_for("third track", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v3"));
+}
+
+#[test]
+fn stale_preload_is_cancelled_and_sleep_disables_transitions() {
+    let r = rig("cancel_preload");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    let mut s = r.engine.snapshot().settings;
+    s.crossfade_secs = 5.0;
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s }).unwrap();
+    wait_for("crossfade", || r.audio.last_effects().is_some_and(|e| e.crossfade_ms == 5_000));
+    r.engine.dispatch(Command::SetSleepTimer { minutes: None, end_of_track: true }).unwrap();
+    wait_for("no transitions", || r.audio.last_effects().is_some_and(|e| e.crossfade_ms == 0 && !e.gapless));
+    r.engine.dispatch(Command::SetSleepTimer { minutes: None, end_of_track: false }).unwrap();
+    wait_for("transitions back", || r.audio.last_effects().is_some_and(|e| e.crossfade_ms == 5_000));
+    r.audio.set_position(180_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 180_000 });
+    wait_for("preload", || !r.audio.preloads().is_empty());
+    // Changing what comes next forgets the preload in the backend too.
+    r.engine.dispatch(Command::ShuffleQueue).unwrap();
+    r.engine.dispatch(Command::SetRepeat { mode: gengfi_model::RepeatMode::One }).unwrap();
+    wait_for("cancelled", || r.audio.calls().contains(&AudioCall::CancelPreload));
+}

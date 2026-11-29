@@ -5,6 +5,8 @@ use crate::loader::{ReadError, read_error_of};
 use gengfi_model::{ErrorKind, GengfiError};
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
 use symphonia::core::errors::{Error as SymError, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
@@ -331,8 +333,19 @@ impl Decoder {
     }
 }
 
+/// The codecs symphonia ships (AAC) plus the pure-Rust Opus decoder (WebM, itag 251).
+fn codecs() -> &'static CodecRegistry {
+    static CODECS: std::sync::LazyLock<CodecRegistry> = std::sync::LazyLock::new(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder_at_tier::<symphonia_opus::OpusDecoder>(Tier::Fallback);
+        registry
+    });
+    &CODECS
+}
+
 fn make_decoder(params: &AudioCodecParameters) -> Result<Box<dyn AudioDecoder>, DecodeError> {
-    symphonia::default::get_codecs()
+    codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| DecodeError::Fatal(GengfiError::unsupported(format!("no decoder for codec: {e}"))))
 }

@@ -25,6 +25,8 @@ pub struct OnStartCfg {
     pub volume: Option<u8>,
     pub duck_percent: Option<u8>,
     pub show_overlay: bool,
+    /// Equalizer preset while a game runs (`None` = the user's own).
+    pub equalizer: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -503,6 +505,24 @@ impl ExtensionsPage {
         ) {
             draft.on_start.show_overlay = !draft.on_start.show_overlay;
         }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Equalizer").color(palette::text()));
+        ui.horizontal_wrapped(|ui| {
+            let current = draft.on_start.equalizer.clone();
+            if buttons::chip(ui, "Keep mine", current.is_none()).clicked() {
+                draft.on_start.equalizer = None;
+            }
+            for id in ["competitive", "low_volume", "vocal"] {
+                let Some(p) = gengfi_model::settings::eq_preset(id) else { continue };
+                if buttons::chip(ui, p.label, current.as_deref() == Some(id)).on_hover_text(p.hint).clicked() {
+                    draft.on_start.equalizer = Some(id.to_owned());
+                }
+            }
+        });
+        caption_wrapped(
+            ui,
+            "Competitive turns down the music's mids, where footsteps and voice chat are. Your equalizer comes back when the game closes.",
+        );
 
         ui.add_space(14.0);
         let dirty = c.draft.as_ref() != Some(&doc.config);

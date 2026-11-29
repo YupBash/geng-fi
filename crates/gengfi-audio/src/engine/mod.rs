@@ -17,7 +17,7 @@ use crate::output::{OutputFormat, RenderShared};
 use crossbeam_channel::{Receiver, Sender};
 use gengfi_model::diagnostics::{AudioDiagnostics, CacheStats};
 use gengfi_model::service::{AudioBackend, AudioEvent, AudioStatus};
-use gengfi_model::{GengfiError, LoadRequest, Result};
+use gengfi_model::{AudioEffects, GengfiError, LoadRequest, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -38,6 +38,8 @@ enum CtlCmd {
     Pause,
     Stop,
     Seek(u64),
+    CancelPreload,
+    Effects(AudioEffects),
     Shutdown,
 }
 
@@ -53,6 +55,8 @@ enum DecCmd {
     Stop,
     /// The device format changed: rebuild the ring and resampler.
     Reconfigure(OutputFormat),
+    CancelPreload,
+    Effects(AudioEffects),
     Shutdown,
 }
 
@@ -82,6 +86,12 @@ enum DecEvent {
     },
     Preloaded {
         key: u64,
+    },
+    /// The decoder moved on to the preloaded `to` (gapless or crossfade); the
+    /// output reaches it at the ring boundary (`RenderShared::take_advanced`).
+    Advancing {
+        from: u64,
+        to: u64,
     },
 }
 
@@ -211,6 +221,14 @@ impl AudioBackend for AudioEngine {
 
     fn set_volume(&mut self, gain: f32) {
         self.render.set_volume(gain);
+    }
+
+    fn set_effects(&mut self, effects: AudioEffects) {
+        self.send(CtlCmd::Effects(effects));
+    }
+
+    fn cancel_preload(&mut self) {
+        self.send(CtlCmd::CancelPreload);
     }
 
     fn status(&self) -> AudioStatus {

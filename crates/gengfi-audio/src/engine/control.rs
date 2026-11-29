@@ -4,7 +4,7 @@
 use super::decoder::DecoderThread;
 use super::{CtlCmd, DECODER_STACK, DecCmd, DecEvent, EngineShared, new_interrupt};
 use crate::config::AudioConfig;
-use crate::loader::LoaderContext;
+use crate::loader::{LoadProgress, LoaderContext};
 use crate::output::{AudioOutput, OutputEvent, OutputFormat, RenderShared, create_output};
 use crate::resample::render_channels;
 use crossbeam_channel::{Receiver, Sender, select};
@@ -34,6 +34,25 @@ struct Current {
     start_ms: u64,
 }
 
+/// What `DecEvent::Loaded` reported for a source.
+#[derive(Debug)]
+struct LoadedInfo {
+    duration_ms: Option<u64>,
+    source_rate: u32,
+    codec: String,
+    progress: LoadProgress,
+    cached: bool,
+}
+
+/// A gapless / crossfade transition the output has not reached yet.
+#[derive(Debug)]
+struct PendingAdvance {
+    from: u64,
+    to: u64,
+    /// The next source's `Loaded` report, kept until the switch.
+    loaded: Option<LoadedInfo>,
+}
+
 pub(super) struct Control {
     config: AudioConfig,
     render: Arc<RenderShared>,
@@ -47,6 +66,7 @@ pub(super) struct Control {
     format: OutputFormat,
     decoder: Option<JoinHandle<()>>,
     cur: Option<Current>,
+    advance: Option<PendingAdvance>,
     idle_since: Option<Instant>,
     last_position: Instant,
 }
@@ -104,6 +124,7 @@ impl Control {
             format,
             decoder: Some(decoder),
             cur: None,
+            advance: None,
             idle_since: None,
             last_position: Instant::now(),
         })
@@ -213,6 +234,7 @@ impl Control {
                 let key = req.key;
                 let autoplay = req.autoplay;
                 // Silence the previous source right away.
+                self.advance = None;
                 self.render.flush(req.start_ms);
                 self.cur = Some(Current {
                     key,
@@ -271,6 +293,7 @@ impl Control {
                 }
             }
             CtlCmd::Stop => {
+                self.advance = None;
                 if let Some(c) = self.cur.take() {
                     self.to_decoder(DecCmd::Stop);
                     self.render.flush(0);
@@ -281,6 +304,10 @@ impl Control {
                 }
             }
             CtlCmd::Seek(ms) => {
+                if self.advance.is_some() {
+                    // The output is about to switch to the next source (< one ring).
+                    return true;
+                }
                 let Some(c) = self.cur.as_mut() else { return true };
                 if c.state == AudioState::Error {
                     return true;
@@ -295,37 +322,86 @@ impl Control {
                     self.set_state(AudioState::Paused);
                 }
             }
+            CtlCmd::CancelPreload => self.to_decoder(DecCmd::CancelPreload),
+            CtlCmd::Effects(fx) => self.to_decoder(DecCmd::Effects(fx)),
             CtlCmd::Shutdown => return false,
         }
         true
     }
 
+    /// Applies a source's `Loaded` report to the current source.
+    fn apply_loaded(&mut self, key: u64, info: LoadedInfo) {
+        let LoadedInfo { duration_ms, source_rate, codec, progress, cached } = info;
+        tracing::debug!(key, ?duration_ms, source_rate, codec, cached, "audio source loaded");
+        {
+            let mut diag = self.shared.diag.lock();
+            diag.progress = Some(progress);
+            diag.codec = Some(codec);
+            diag.source_rate = (source_rate > 0).then_some(source_rate);
+        }
+        let want_play = match self.cur.as_mut() {
+            Some(c) => {
+                c.loaded = true;
+                c.duration_ms = duration_ms;
+                c.want_play
+            }
+            None => false,
+        };
+        self.emit(AudioEvent::Loaded { key, duration_ms });
+        if want_play {
+            self.ensure_started();
+            self.set_state(AudioState::Buffering);
+        } else {
+            self.set_state(AudioState::Paused);
+        }
+    }
+
+    /// The output reached the next source: it becomes the current one.
+    fn finish_advance(&mut self) {
+        let Some(p) = self.advance.take() else { return };
+        let Some(prev) = self.cur.as_ref().filter(|c| c.key == p.from) else { return };
+        let (want_play, state) = (prev.want_play, prev.state);
+        self.cur = Some(Current {
+            key: p.to,
+            state,
+            want_play,
+            loaded: false,
+            decoder_ended: false,
+            duration_ms: None,
+            seek_target: None,
+            start_ms: 0,
+        });
+        tracing::debug!(from = p.from, to = p.to, "advanced to the preloaded source");
+        self.emit(AudioEvent::Advanced { from_key: p.from, to_key: p.to });
+        self.emit(AudioEvent::StateChanged { key: p.to, state });
+        self.last_position = Instant::now().checked_sub(POSITION_INTERVAL).unwrap_or_else(Instant::now);
+        match p.loaded {
+            Some(info) => self.apply_loaded(p.to, info),
+            None => self.publish_status(),
+        }
+    }
+
     fn decoder_event(&mut self, ev: DecEvent) {
+        let next = self.advance.as_ref().map(|p| p.to);
+        if let DecEvent::Loaded { key, duration_ms, source_rate, codec, progress, cached } = ev {
+            let info = LoadedInfo { duration_ms, source_rate, codec, progress, cached };
+            if next == Some(key) {
+                if let Some(p) = self.advance.as_mut() {
+                    p.loaded = Some(info);
+                }
+            } else if self.cur.as_ref().is_some_and(|c| c.key == key) {
+                self.apply_loaded(key, info);
+            }
+            return;
+        }
+        // Anything else about the next source means the switch happened.
+        if next.is_some() && next == decoder_event_key(&ev) {
+            self.finish_advance();
+        }
         let current = self.cur.as_ref().map(|c| c.key);
         match ev {
-            DecEvent::Loaded { key, duration_ms, source_rate, codec, progress, cached } if current == Some(key) => {
-                tracing::debug!(key, ?duration_ms, source_rate, codec, cached, "audio source loaded");
-                {
-                    let mut diag = self.shared.diag.lock();
-                    diag.progress = Some(progress);
-                    diag.codec = Some(codec);
-                    diag.source_rate = (source_rate > 0).then_some(source_rate);
-                }
-                let want_play = match self.cur.as_mut() {
-                    Some(c) => {
-                        c.loaded = true;
-                        c.duration_ms = duration_ms;
-                        c.want_play
-                    }
-                    None => false,
-                };
-                self.emit(AudioEvent::Loaded { key, duration_ms });
-                if want_play {
-                    self.ensure_started();
-                    self.set_state(AudioState::Buffering);
-                } else {
-                    self.set_state(AudioState::Paused);
-                }
+            DecEvent::Advancing { from, to } if current == Some(from) => {
+                self.advance = Some(PendingAdvance { from, to, loaded: None });
             }
             DecEvent::Seeked { key, position_ms } if current == Some(key) => {
                 if let Some(c) = self.cur.as_mut() {
@@ -353,6 +429,9 @@ impl Control {
     }
 
     fn tick(&mut self) {
+        if self.render.take_advanced() {
+            self.finish_advance();
+        }
         while let Some(ev) = self.output.poll_event() {
             match ev {
                 OutputEvent::DeviceChanged { name, format } => {
@@ -426,5 +505,17 @@ impl Control {
             self.idle_since = None;
         }
         self.shared.diag.lock().device_open = self.output.is_open();
+    }
+}
+
+/// The source a decoder event is about.
+fn decoder_event_key(ev: &DecEvent) -> Option<u64> {
+    match ev {
+        DecEvent::Loaded { key, .. }
+        | DecEvent::Seeked { key, .. }
+        | DecEvent::Ended { key }
+        | DecEvent::Failed { key, .. }
+        | DecEvent::Preloaded { key } => Some(*key),
+        DecEvent::Advancing { .. } => None,
     }
 }

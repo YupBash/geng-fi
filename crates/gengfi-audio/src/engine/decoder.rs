@@ -4,14 +4,15 @@
 
 use super::source::Prepared;
 use super::{DecCmd, DecEvent};
-use crate::config::AudioConfig;
-use crate::decode::DecodeError;
+use crate::config::{AudioConfig, ResamplerQuality};
+use crate::decode::{DecodeError, frames_to_ms, ms_to_frames};
+use crate::dsp::{Equalizer, crossfade_gains};
 use crate::loader::LoaderContext;
 use crate::output::OutputFormat;
 use crate::output::render::{RenderShared, push_frames};
 use crate::resample::{Resampler, map_channels, render_channels};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
-use gengfi_model::{AudioSource, GengfiError, LoadRequest};
+use gengfi_model::{AudioEffects, AudioSource, GengfiError, LoadRequest};
 use rtrb::Producer;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,6 +23,10 @@ const PRELOAD_STACK: usize = 1024 * 1024;
 const IDLE_WAIT: Duration = Duration::from_millis(100);
 /// Poll period while waiting for a preload to finish probing.
 const PRELOAD_POLL: Duration = Duration::from_millis(10);
+/// Shortest crossfade worth doing (shorter: gapless).
+const MIN_CROSSFADE_MS: u64 = 300;
+/// Tracks shorter than this never crossfade (intros, skits).
+const MIN_CROSSFADE_TRACK_MS: u64 = 30_000;
 
 /// What the main loop should do after a step.
 enum Step {
@@ -31,6 +36,10 @@ enum Step {
     Wait(Duration),
     /// The active source failed.
     Fail(GengfiError),
+    /// Near the end: fade into the preloaded source over `remaining_ms`.
+    StartCrossfade { remaining_ms: u64 },
+    /// The active source ended: continue with the preloaded one (gapless).
+    Advance,
 }
 
 /// Raises the flag when dropped (aborts an abandoned preload's blocked reads).
@@ -108,12 +117,25 @@ struct Active {
     want_seek: Option<u64>,
     eof: bool,
     ended_sent: bool,
+    /// Known once the source is open.
+    duration_ms: Option<u64>,
+    /// Loudness normalization of this source (linear).
+    gain: f32,
+}
+
+/// dB to a linear gain, clamped to +-24 dB.
+fn db_to_gain(db: f32) -> f32 {
+    let db = if db.is_finite() { db.clamp(-24.0, 24.0) } else { 0.0 };
+    10f32.powf(db / 20.0)
 }
 
 impl Active {
     fn new(request: LoadRequest, opening: Opening) -> Self {
         let want_seek = (request.start_ms > 0).then_some(request.start_ms);
+        let gain = db_to_gain(request.gain_db);
         Self {
+            duration_ms: None,
+            gain,
             request,
             source: None,
             opening: Some(opening),
@@ -138,6 +160,113 @@ impl Active {
     }
 }
 
+/// The outgoing source of a crossfade, mixed under the new one until faded out.
+struct Tail {
+    source: Box<Prepared>,
+    resampler: Option<Resampler>,
+    mapped: Vec<f32>,
+    /// Decoded samples from `pos`.
+    buf: Vec<f32>,
+    pos: usize,
+    gain: f32,
+    eof: bool,
+    len_frames: u64,
+    done_frames: u64,
+}
+
+impl Tail {
+    /// Decodes one more packet of the outgoing source into `buf` (errors end it).
+    fn decode(&mut self, rch: usize, out_rate: u32, quality: ResamplerQuality) {
+        let Self { source, resampler, mapped, buf, eof, gain, .. } = self;
+        let start = buf.len();
+        match source.decoder.next_chunk() {
+            Ok(Some(chunk)) => {
+                mapped.clear();
+                map_channels(chunk.samples, chunk.channels, rch, mapped);
+                let rate = chunk.rate;
+                if resampler.as_ref().is_none_or(|r| r.in_rate() != rate || r.out_rate() != out_rate) {
+                    match Resampler::new(rate, out_rate, rch, quality) {
+                        Ok(r) => *resampler = Some(r),
+                        Err(_) => {
+                            *eof = true;
+                            return;
+                        }
+                    }
+                }
+                if let Some(r) = resampler.as_mut()
+                    && r.process(mapped, &mut |s| buf.extend_from_slice(s)).is_err()
+                {
+                    *eof = true;
+                }
+            }
+            Ok(None) => {
+                *eof = true;
+                if let Some(r) = resampler.as_mut() {
+                    let _ = r.flush(&mut |s| buf.extend_from_slice(s));
+                }
+            }
+            Err(_) => *eof = true,
+        }
+        if (*gain - 1.0).abs() > 1e-6 {
+            buf[start..].iter_mut().for_each(|s| *s *= *gain);
+        }
+    }
+}
+
+/// Mixes the fading tail under `out` (the new source's samples) with
+/// equal-power curves; drops the tail once the fade is complete.
+fn mix_tail(tail: &mut Option<Tail>, out: &mut [f32], rch: usize, out_rate: u32, quality: ResamplerQuality) {
+    let Some(t) = tail.as_mut() else { return };
+    let frames = out.len() / rch;
+    let mut f = 0;
+    while f < frames && t.done_frames < t.len_frames {
+        while t.buf.len() - t.pos < rch && !t.eof {
+            t.decode(rch, out_rate, quality);
+        }
+        let (fade_in, fade_out) = crossfade_gains(t.done_frames as f32 / t.len_frames as f32);
+        let have = t.buf.len() - t.pos >= rch;
+        for c in 0..rch {
+            let old = if have { t.buf[t.pos + c] } else { 0.0 };
+            let s = &mut out[f * rch + c];
+            *s = *s * fade_in + old * fade_out;
+        }
+        if have {
+            t.pos += rch;
+        }
+        t.done_frames += 1;
+        f += 1;
+    }
+    if t.done_frames >= t.len_frames {
+        *tail = None;
+    } else if t.pos > 0 {
+        t.buf.drain(..t.pos);
+        t.pos = 0;
+    }
+}
+
+/// Gain, crossfade and equalizer on freshly decoded samples.
+#[allow(clippy::too_many_arguments)]
+fn post_process(
+    samples: &mut [f32],
+    gain: f32,
+    tail: &mut Option<Tail>,
+    eq: &mut Equalizer,
+    rch: usize,
+    out_rate: u32,
+    quality: ResamplerQuality,
+) {
+    if (gain - 1.0).abs() > 1e-6 {
+        samples.iter_mut().for_each(|s| *s *= gain);
+    }
+    mix_tail(tail, samples, rch, out_rate, quality);
+    eq.process(samples);
+}
+
+/// `true` when a probed preload for another key than `current` is waiting.
+fn preload_ready_for(preload: &Option<Preload>, current: u64) -> bool {
+    matches!(preload, Some(Preload::Ready(p)) if p.request.key != current)
+}
+
 pub(crate) struct DecoderThread {
     rx: Receiver<DecCmd>,
     events: Sender<DecEvent>,
@@ -149,6 +278,11 @@ pub(crate) struct DecoderThread {
     format: OutputFormat,
     active: Option<Active>,
     preload: Option<Preload>,
+    effects: AudioEffects,
+    eq: Equalizer,
+    /// Frames pushed into the ring since the last flush.
+    pushed: u64,
+    tail: Option<Tail>,
 }
 
 impl DecoderThread {
@@ -163,7 +297,86 @@ impl DecoderThread {
         producer: Producer<f32>,
         format: OutputFormat,
     ) -> Self {
-        Self { rx, events, render, ctx, config, interrupt, producer, format, active: None, preload: None }
+        let mut thread = Self {
+            rx,
+            events,
+            render,
+            ctx,
+            config,
+            interrupt,
+            producer,
+            format,
+            active: None,
+            preload: None,
+            effects: AudioEffects::default(),
+            eq: Equalizer::new(),
+            pushed: 0,
+            tail: None,
+        };
+        thread.configure_eq();
+        thread
+    }
+
+    fn configure_eq(&mut self) {
+        let rch = self.render_channels();
+        self.eq.configure(&self.effects.equalizer, self.format.sample_rate, rch);
+    }
+
+    /// Everything queued so far is gone: forget the transition state.
+    fn flushed(&mut self) {
+        self.pushed = 0;
+        self.tail = None;
+        self.eq.reset();
+    }
+
+    fn take_ready_preload(&mut self, current: u64) -> Option<Box<Prepared>> {
+        match self.preload.take() {
+            Some(Preload::Ready(p)) if p.request.key != current => Some(p),
+            other => {
+                self.preload = other;
+                None
+            }
+        }
+    }
+
+    /// Makes the preloaded source the active one; the output switches to it at
+    /// the current end of the ring.
+    fn adopt_next(&mut self, from: u64, next: Box<Prepared>) {
+        let to = next.request.key;
+        self.render.set_boundary(self.pushed);
+        self.send(DecEvent::Advancing { from, to });
+        let request = next.request.clone();
+        self.active = Some(Active::new(request, Opening::FromPreload(Preload::Ready(next))));
+    }
+
+    /// Gapless: the active source ended, the preloaded one continues seamlessly.
+    fn advance(&mut self) {
+        let Some(from) = self.active.as_ref().map(Active::key) else { return };
+        let Some(next) = self.take_ready_preload(from) else { return };
+        self.tail = None;
+        self.adopt_next(from, next);
+    }
+
+    /// Crossfade: the active source becomes the fading tail, the preloaded one starts.
+    fn start_crossfade(&mut self, remaining_ms: u64) {
+        let Some(from) = self.active.as_ref().map(Active::key) else { return };
+        let Some(next) = self.take_ready_preload(from) else { return };
+        let Some(old) = self.active.take() else { return };
+        if let Some(source) = old.source {
+            tracing::debug!(from, to = next.request.key, remaining_ms, "crossfade");
+            self.tail = Some(Tail {
+                source,
+                resampler: old.resampler,
+                mapped: Vec::new(),
+                buf: Vec::new(),
+                pos: 0,
+                gain: old.gain,
+                eof: false,
+                len_frames: ms_to_frames(remaining_ms, self.format.sample_rate).max(1),
+                done_frames: 0,
+            });
+        }
+        self.adopt_next(from, next);
     }
 
     /// Thread body.
@@ -184,6 +397,8 @@ impl DecoderThread {
             match self.step() {
                 Step::Busy => {}
                 Step::Fail(e) => self.fail(e),
+                Step::StartCrossfade { remaining_ms } => self.start_crossfade(remaining_ms),
+                Step::Advance => self.advance(),
                 Step::Wait(timeout) => match self.rx.recv_timeout(timeout) {
                     Ok(cmd) => {
                         if !self.received(cmd) {
@@ -235,9 +450,15 @@ impl DecoderThread {
             }
             DecCmd::Stop => {
                 self.active = None;
+                self.flushed();
                 self.render.flush(0);
             }
             DecCmd::Reconfigure(format) => self.reconfigure(format),
+            DecCmd::CancelPreload => self.preload = None,
+            DecCmd::Effects(effects) => {
+                self.effects = effects;
+                self.configure_eq();
+            }
             DecCmd::Shutdown => return false,
         }
         true
@@ -245,8 +466,8 @@ impl DecoderThread {
 
     fn load(&mut self, request: LoadRequest) {
         self.active = None;
+        self.flushed();
         self.render.flush(request.start_ms);
-        self.render.set_track_gain_db(request.gain_db);
         let opening = match self.preload.take() {
             Some(p) if p.key() == request.key => Opening::FromPreload(p),
             other => {
@@ -295,10 +516,13 @@ impl DecoderThread {
     }
 
     fn reconfigure(&mut self, format: OutputFormat) {
-        let position = self.render.position_ms();
+        // Past a pending boundary the active (next) source starts at 0.
+        let position = if self.render.boundary_pending() { 0 } else { self.render.position_ms() };
         self.format = format;
         self.producer =
             self.render.install_ring(format.sample_rate, self.render_channels(), self.config.buffer_ms_clamped());
+        self.flushed();
+        self.configure_eq();
         if let Some(a) = self.active.as_mut() {
             a.resampler = None;
             a.clear_pending();
@@ -321,7 +545,7 @@ impl DecoderThread {
         let rch = self.render_channels();
         let out_rate = self.format.sample_rate;
         let quality = self.config.resampler;
-        let Self { active, events, render, producer, ctx, interrupt, preload, .. } = self;
+        let Self { active, events, render, producer, ctx, interrupt, preload, pushed, tail, eq, effects, .. } = self;
         let Some(a) = active.as_mut() else {
             return Step::Wait(if preload.is_some() { PRELOAD_POLL } else { IDLE_WAIT });
         };
@@ -367,6 +591,7 @@ impl DecoderThread {
                 progress: prepared.progress(),
                 cached: prepared.loader.is_cached(),
             });
+            a.duration_ms = duration_ms;
             a.source = Some(prepared);
             return Step::Busy;
         }
@@ -394,6 +619,9 @@ impl DecoderThread {
                         r.reset();
                     }
                     render.flush(actual);
+                    *pushed = 0;
+                    *tail = None;
+                    eq.reset();
                     let _ = events.send(DecEvent::Seeked { key: a.request.key, position_ms: actual });
                     Step::Busy
                 }
@@ -407,7 +635,9 @@ impl DecoderThread {
 
         // 3. Move pending samples into the ring.
         if a.pending_pos < a.pending.len() {
-            a.pending_pos += push_frames(producer, &a.pending[a.pending_pos..], rch);
+            let n = push_frames(producer, &a.pending[a.pending_pos..], rch);
+            a.pending_pos += n;
+            *pushed += (n / rch) as u64;
             if a.pending_pos < a.pending.len() {
                 return Step::Wait(ring_wait);
             }
@@ -418,14 +648,33 @@ impl DecoderThread {
             return Step::Wait(IDLE_WAIT);
         }
         if a.eof {
+            if (effects.gapless || effects.crossfade_ms > 0) && preload_ready_for(preload, a.request.key) {
+                return Step::Advance;
+            }
             render.set_eos();
             a.ended_sent = true;
             let _ = events.send(DecEvent::Ended { key: a.request.key });
             return Step::Busy;
         }
 
-        // 4. Decode one packet into `pending`.
-        let Active { mapped, pending, resampler, eof, dirty, .. } = a;
+        // 3b. Near the end, fade into the preloaded source.
+        if effects.crossfade_ms > 0
+            && tail.is_none()
+            && a.want_seek.is_none()
+            && let Some(duration) = a.duration_ms
+            && duration >= MIN_CROSSFADE_TRACK_MS.max(effects.crossfade_ms * 3)
+            && preload_ready_for(preload, a.request.key)
+        {
+            let position = frames_to_ms(src.decoder.position_frames(), src.decoder.sample_rate());
+            let remaining = duration.saturating_sub(position);
+            if position > 0 && remaining <= effects.crossfade_ms && remaining >= MIN_CROSSFADE_MS {
+                return Step::StartCrossfade { remaining_ms: remaining };
+            }
+        }
+
+        // 4. Decode one packet into `pending`, then gain, crossfade and equalizer.
+        let Active { mapped, pending, resampler, eof, dirty, gain, .. } = a;
+        let start = pending.len();
         let outcome = match src.decoder.next_chunk() {
             Ok(Some(chunk)) => {
                 mapped.clear();
@@ -447,15 +696,16 @@ impl DecoderThread {
             Err(e) => Decoded::Error(e),
         };
         let outcome = match outcome {
-            Decoded::Audio(Ok(())) => return Step::Busy,
+            Decoded::Audio(Ok(())) => Ok(false),
             Decoded::Audio(Err(e)) => return Step::Fail(e),
             // End of stream, unless a read was aborted (formats may report that as the end).
-            Decoded::End if !src.slot.is_raised() => Ok(()),
+            Decoded::End if !src.slot.is_raised() => Ok(true),
             Decoded::End => Err(DecodeError::Interrupted),
             Decoded::Error(e) => Err(src.refine_error(e)),
         };
-        match outcome {
-            Ok(()) => {
+        let step = match outcome {
+            Ok(false) => Step::Busy,
+            Ok(true) => {
                 *eof = true;
                 let flushed = match resampler.as_mut() {
                     Some(r) => r.flush(&mut |s| pending.extend_from_slice(s)),
@@ -471,6 +721,173 @@ impl DecoderThread {
                 Step::Busy
             }
             Err(e) => Step::Fail(e.into_legato()),
+        };
+        if matches!(step, Step::Busy) && pending.len() > start {
+            post_process(&mut pending[start..], *gain, tail, eq, rch, out_rate, quality);
         }
+        step
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::render::Renderer;
+    use gengfi_model::Equalizer as EqSettings;
+    use std::path::{Path, PathBuf};
+
+    const RATE: u32 = 48_000;
+
+    /// Writes a mono 16-bit WAV sine of `secs` seconds at `RATE`.
+    fn write_wav(path: &Path, secs: f32, freq: f32, amp: f32) {
+        let n = (secs * RATE as f32) as u32;
+        let mut out = Vec::with_capacity(44 + n as usize * 2);
+        let data_len = n * 2;
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&RATE.to_le_bytes());
+        out.extend_from_slice(&(RATE * 2).to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..n {
+            let v = (2.0 * std::f32::consts::PI * freq * i as f32 / RATE as f32).sin() * amp;
+            out.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn file_request(key: u64, path: PathBuf) -> LoadRequest {
+        LoadRequest { key, source: AudioSource::File { path }, start_ms: 0, autoplay: true, gain_db: 0.0 }
+    }
+
+    struct Run {
+        /// Frames the output consumed.
+        total: u64,
+        /// Output frame at which `Advancing` was seen (approximate: the ring is ahead).
+        advancing_at: Option<u64>,
+        /// RMS of the left channel per render block (50 ms).
+        rms: Vec<f32>,
+        peak: f32,
+        events: Vec<DecEvent>,
+    }
+
+    /// Plays `a` then `b` through a decoder thread, consuming the ring like an
+    /// output would, until the end of `b`.
+    fn play_pair(name: &str, secs: f32, effects: AudioEffects) -> Run {
+        let dir = std::env::temp_dir().join(format!("gengfi-dec-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pa, pb) = (dir.join("a.wav"), dir.join("b.wav"));
+        write_wav(&pa, secs, 440.0, 0.5);
+        write_wav(&pb, secs, 660.0, 0.5);
+        let config = AudioConfig { output: crate::config::OutputKind::Null, ..Default::default() };
+        let render = Arc::new(RenderShared::new());
+        let format = OutputFormat { sample_rate: RATE, channels: 2 };
+        let producer = render.install_ring(RATE, 2, config.buffer_ms_clamped());
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (etx, erx) = crossbeam_channel::unbounded();
+        let ctx = LoaderContext::new(&config);
+        let interrupt = Arc::new(AtomicUsize::new(0));
+        let thread = DecoderThread::new(rx, etx, render.clone(), ctx, config, interrupt, producer, format);
+        let handle = std::thread::spawn(move || thread.run());
+        tx.send(DecCmd::Effects(effects)).unwrap();
+        tx.send(DecCmd::Load(file_request(1, pa))).unwrap();
+        tx.send(DecCmd::Preload(file_request(2, pb))).unwrap();
+        let mut events = Vec::new();
+        // Do not consume before the preload is ready (a real output plays in real time).
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !events.iter().any(|e| matches!(e, DecEvent::Preloaded { key: 2 })) {
+            assert!(std::time::Instant::now() < deadline, "no preload: {events:?}");
+            if let Ok(ev) = erx.recv_timeout(Duration::from_millis(50)) {
+                events.push(ev);
+            }
+        }
+        render.set_playing(true);
+        let mut r = Renderer::new();
+        let mut out = vec![0.0f32; 2 * 2_400];
+        let mut run = Run { total: 0, advancing_at: None, rms: Vec::new(), peak: 0.0, events: Vec::new() };
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            while let Ok(ev) = erx.try_recv() {
+                if matches!(ev, DecEvent::Advancing { .. }) {
+                    run.advancing_at = Some(run.total);
+                }
+                events.push(ev);
+            }
+            let ended_b = events.iter().any(|e| matches!(e, DecEvent::Ended { key: 2 }));
+            if ended_b && render.is_drained() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "did not finish: {events:?}");
+            let n = r.render(&render, &mut out, 2, 0.0, |s| s);
+            if n == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            run.total += n as u64;
+            let left: Vec<f32> = out[..n * 2].iter().step_by(2).copied().collect();
+            run.peak = left.iter().fold(run.peak, |m, s| m.max(s.abs()));
+            run.rms.push((left.iter().map(|s| s * s).sum::<f32>() / left.len() as f32).sqrt());
+        }
+        tx.send(DecCmd::Shutdown).unwrap();
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        run.events = events;
+        run
+    }
+
+    #[test]
+    fn gapless_continues_without_a_gap() {
+        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::default() };
+        let run = play_pair("gapless", 2.0, fx);
+        assert!(run.events.iter().any(|e| matches!(e, DecEvent::Advancing { from: 1, to: 2 })), "{:?}", run.events);
+        assert!(!run.events.iter().any(|e| matches!(e, DecEvent::Ended { key: 1 })), "a never ends on its own");
+        // Exactly both tracks, back to back.
+        let expected = 2 * 2 * u64::from(RATE);
+        assert!(run.total.abs_diff(expected) < 100, "total {} vs {expected}", run.total);
+        // No silent hole at the junction (the first block is the fade-in, the last may be partial).
+        let inner = &run.rms[1..run.rms.len() - 1];
+        assert!(inner.iter().all(|r| *r > 0.3), "silence between tracks: {inner:?}");
+    }
+
+    #[test]
+    fn crossfade_overlaps_the_tracks_at_constant_power() {
+        let fx = AudioEffects { crossfade_ms: 2_000, gapless: true, equalizer: EqSettings::default() };
+        let run = play_pair("crossfade", 31.0, fx);
+        assert!(run.events.iter().any(|e| matches!(e, DecEvent::Advancing { from: 1, to: 2 })), "{:?}", run.events);
+        // 31 s + 31 s - 2 s of overlap.
+        let expected = 60 * u64::from(RATE);
+        assert!(run.total.abs_diff(expected) < u64::from(RATE) / 20, "total {} vs {expected}", run.total);
+        // The decoder switches ~2 s before the end of a (it runs one ring ahead of the output).
+        let at_s = run.advancing_at.expect("advancing seen") as f32 / RATE as f32;
+        assert!((28.0..29.2).contains(&at_s), "switch at {at_s} s");
+        // Two uncorrelated sines at 0.5 with equal-power curves: ~0.35 RMS throughout, no clipping.
+        assert!(run.peak <= 0.75, "peak {}", run.peak);
+        let inner = &run.rms[1..run.rms.len() - 1];
+        let (lo, hi) = inner.iter().fold((f32::MAX, 0.0f32), |(lo, hi), r| (lo.min(*r), hi.max(*r)));
+        assert!(lo > 0.25 && hi < 0.45, "rms range {lo}..{hi}");
+    }
+
+    #[test]
+    fn equalizer_applies_to_decoded_audio() {
+        let inner_mean = |run: &Run| {
+            let inner = &run.rms[2..run.rms.len() - 2];
+            inner.iter().sum::<f32>() / inner.len() as f32
+        };
+        // Flat bands with a -6 dB preamp: half the level of the 0.5 sines (0.35 RMS).
+        let mut flat = EqSettings::from_preset("flat");
+        flat.preamp_db = -6.0;
+        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: flat };
+        let level = inner_mean(&play_pair("eq_flat", 1.0, fx));
+        assert!((0.16..0.19).contains(&level), "flat -6 dB: {level}");
+        // "Competitive" also cuts the 440/660 Hz tones by a few dB.
+        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::from_preset("competitive") };
+        let cut = inner_mean(&play_pair("eq_comp", 1.0, fx));
+        assert!((0.15..0.3).contains(&cut), "competitive: {cut}");
     }
 }

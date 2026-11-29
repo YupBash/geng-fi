@@ -118,6 +118,9 @@ impl CompanionConfig {
         self.poll_secs = self.poll_secs.clamp(1, 60);
         self.on_start.duck_percent = self.on_start.duck_percent.map(|p| p.min(100));
         self.on_start.volume = self.on_start.volume.map(|v| v.min(100));
+        if self.on_start.equalizer.as_deref().is_some_and(|p| gengfi_model::settings::eq_preset(p).is_none()) {
+            self.on_start.equalizer = None;
+        }
     }
 }
 
@@ -176,11 +179,20 @@ pub struct OnStart {
     pub show_overlay: bool,
     /// Start playback if paused/stopped with a track loaded.
     pub resume_playback: bool,
+    /// Equalizer preset used while the game runs (`competitive` cuts the
+    /// mids where footsteps are); `None` keeps the user's equalizer.
+    pub equalizer: Option<String>,
 }
 
 impl Default for OnStart {
     fn default() -> Self {
-        Self { volume: None, duck_percent: Some(30), show_overlay: true, resume_playback: false }
+        Self {
+            volume: None,
+            duck_percent: Some(30),
+            show_overlay: true,
+            resume_playback: false,
+            equalizer: Some("competitive".into()),
+        }
     }
 }
 
@@ -358,5 +370,17 @@ mod tests {
         let mut null = serde_json::Value::Null;
         merge_json(&mut null, &serde_json::json!({"a": 1}));
         assert_eq!(null, serde_json::json!({"a": 1}));
+    }
+
+    #[test]
+    fn game_equalizer_defaults_to_competitive_and_is_validated() {
+        assert_eq!(CompanionConfig::default().on_start.equalizer.as_deref(), Some("competitive"));
+        let mut c: CompanionConfig =
+            serde_json::from_value(serde_json::json!({"on_start": {"equalizer": "nope"}})).unwrap();
+        c.sanitize();
+        assert_eq!(c.on_start.equalizer, None, "unknown presets are dropped");
+        let off: CompanionConfig =
+            serde_json::from_value(serde_json::json!({"on_start": {"equalizer": null}})).unwrap();
+        assert_eq!(off.on_start.equalizer, None);
     }
 }

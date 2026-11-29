@@ -51,6 +51,14 @@ impl AudioBackend for SharedAudio {
     fn events(&self) -> crossbeam_channel::Receiver<AudioEvent> {
         self.0.lock().events()
     }
+    fn set_effects(&mut self, effects: gengfi_model::AudioEffects) {
+        self.0.lock().set_effects(effects);
+    }
+
+    fn cancel_preload(&mut self) {
+        self.0.lock().cancel_preload();
+    }
+
     fn diagnostics(&self) -> AudioDiagnostics {
         self.0.lock().diagnostics()
     }
