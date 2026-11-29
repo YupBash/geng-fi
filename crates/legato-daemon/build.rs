@@ -58,6 +58,7 @@ const IMPORTS: &[(&str, &[&str])] = &[
         ],
     ),
     ("ole32", &["CoCreateFreeThreadedMarshaler"]),
+    ("shell32", &["SHGetKnownFolderPath", "ShellExecuteW", "Shell_NotifyIconW"]),
     ("oleaut32", &["GetErrorInfo", "SetErrorInfo", "SysAllocStringLen", "SysFreeString", "SysStringLen"]),
 ];
 
