@@ -25,30 +25,31 @@ fn pos2_centered(pos: Pos2, height: f32) -> Pos2 {
     egui::pos2(pos.x, pos.y - height / 2.0)
 }
 
-/// Large page title with an optional subtitle.
+/// Page title (Bricolage 28) with an optional dim subtitle.
 pub fn page_title(ui: &mut Ui, title: &str, subtitle: Option<&str>) {
-    ui.add_space(8.0);
-    ui.label(RichText::new(title).font(theme::strong(30.0)).color(palette::TEXT));
+    ui.add_space(6.0);
+    ui.label(RichText::new(title).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text()));
     if let Some(sub) = subtitle.filter(|s| !s.is_empty()) {
-        ui.label(RichText::new(sub).color(palette::TEXT_DIM));
+        ui.add_space(2.0);
+        ui.label(RichText::new(sub).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
     }
-    ui.add_space(theme::GAP);
+    ui.add_space(theme::GAP * 1.25);
 }
 
-/// Section heading ("Albums", "Top songs"...).
+/// Section heading (Bricolage 18: "Albums", "Top songs"...).
 pub fn section_title(ui: &mut Ui, title: &str) {
-    ui.add_space(theme::GAP * 0.75);
-    ui.label(RichText::new(title).font(theme::strong(20.0)).color(palette::TEXT));
-    ui.add_space(6.0);
+    ui.add_space(theme::GAP * 1.25);
+    ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)).color(palette::text()));
+    ui.add_space(8.0);
 }
 
 /// Centered spinner with a caption.
 pub fn loading(ui: &mut Ui, caption: &str) {
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
-        ui.add(egui::Spinner::new().size(28.0).color(palette::ACCENT));
+        ui.add(egui::Spinner::new().size(28.0).color(palette::text_dim()));
         ui.add_space(8.0);
-        ui.label(RichText::new(caption).color(palette::TEXT_DIM));
+        ui.label(RichText::new(caption).color(palette::text_dim()));
     });
 }
 
@@ -57,10 +58,10 @@ pub fn error_state(ui: &mut Ui, message: &str) -> bool {
     let mut retry = false;
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(Icon::Warning.glyph()).font(theme::icon_font(30.0)).color(palette::DANGER));
+        ui.label(RichText::new(Icon::Warning.glyph()).font(theme::icon_font(30.0)).color(palette::danger()));
         ui.add_space(8.0);
-        ui.label(RichText::new("Something went wrong").font(theme::strong(17.0)));
-        ui.add(egui::Label::new(RichText::new(message).color(palette::TEXT_DIM)).wrap());
+        ui.label(RichText::new("Something went wrong").font(theme::display(theme::size::SECTION)));
+        ui.add(egui::Label::new(RichText::new(message).color(palette::text_dim())).wrap());
         ui.add_space(12.0);
         retry = buttons::pill_button(ui, Some(Icon::Refresh), "Retry", true).clicked();
     });
@@ -71,10 +72,10 @@ pub fn error_state(ui: &mut Ui, message: &str) -> bool {
 pub fn empty_state(ui: &mut Ui, icon: Icon, title: &str, text: &str) {
     ui.add_space(56.0);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(icon.glyph()).font(theme::icon_font(36.0)).color(palette::TEXT_FAINT));
+        ui.label(RichText::new(icon.glyph()).font(theme::icon_font(36.0)).color(palette::text_faint()));
         ui.add_space(10.0);
-        ui.label(RichText::new(title).font(theme::strong(17.0)));
-        ui.add(egui::Label::new(RichText::new(text).color(palette::TEXT_DIM)).wrap());
+        ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)));
+        ui.add(egui::Label::new(RichText::new(text).color(palette::text_dim())).wrap());
     });
 }
 
@@ -84,7 +85,7 @@ pub fn load_more(ui: &mut Ui, loading: bool) -> bool {
     let mut clicked = false;
     ui.vertical_centered(|ui| {
         if loading {
-            ui.add(egui::Spinner::new().size(22.0).color(palette::ACCENT));
+            ui.add(egui::Spinner::new().size(22.0).color(palette::text_dim()));
         } else {
             clicked = buttons::pill_button(ui, None, "Load more", false).clicked();
         }
@@ -96,22 +97,46 @@ pub fn load_more(ui: &mut Ui, loading: bool) -> bool {
 /// Key/value line used by Settings and Diagnostics.
 pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(key).color(palette::TEXT_DIM)).truncate());
-        ui.add(egui::Label::new(RichText::new(value).color(palette::TEXT)).truncate());
+        ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(key).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim())).truncate());
+        ui.add(egui::Label::new(RichText::new(value).color(palette::text())).truncate());
     });
 }
 
-/// A rounded panel ("card") filling the available width.
+/// A grouped block: no fill in True black (hairline outline only), the
+/// panel color in Dark.
 pub fn card_frame() -> egui::Frame {
+    let p = palette::current();
     egui::Frame::new()
-        .fill(palette::SURFACE)
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD + 2))
-        .inner_margin(egui::Margin::same(18))
+        .fill(p.surface)
+        .stroke(egui::Stroke::new(1.0, p.hairline))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_DIALOG))
+        .inner_margin(egui::Margin::same(20))
 }
 
-/// Small uppercase caption above a value.
+/// Small dim sentence-case caption above a value.
 pub fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).font(theme::strong(11.0)).color(palette::TEXT_FAINT));
+    ui.label(RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
+}
+
+/// Card heading inside a [`card_frame`].
+pub fn card_title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).font(theme::display(theme::size::SECTION)).color(palette::text()));
+}
+
+/// A full-width 1 px hairline.
+pub fn hairline(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, palette::hairline()));
+}
+
+/// Dim metadata items laid out with spacing instead of separator glyphs.
+pub fn meta_row(ui: &mut Ui, items: &[String], color: Color32) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        for item in items.iter().filter(|i| !i.is_empty()) {
+            ui.label(RichText::new(item).font(theme::regular(theme::size::SECONDARY)).color(color));
+        }
+    });
 }
 
 /// Paints a centered icon glyph.

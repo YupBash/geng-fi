@@ -1,4 +1,5 @@
-//! Unobtrusive toasts (bottom-right, a few seconds, click to dismiss).
+//! Unobtrusive toasts: hairline pills at the bottom right, a few seconds,
+//! click to dismiss.
 
 use crate::theme::{self, Icon, palette};
 use egui::{Align2, Area, CornerRadius, Frame, Id, Margin, Order, Sense, Stroke, vec2};
@@ -70,21 +71,23 @@ impl Toasts {
                 .interactable(true);
             let response = area.show(ctx, |ui| {
                 let accent = match toast.kind {
-                    ToastKind::Info => palette::ACCENT,
-                    ToastKind::Error => palette::DANGER,
+                    ToastKind::Info => palette::text_dim(),
+                    ToastKind::Error => palette::danger(),
                 };
+                // A hairline pill; errors get a red glyph, infos stay neutral.
                 Frame::new()
-                    .fill(palette::SURFACE_HOVER)
-                    .stroke(Stroke::new(1.0, palette::BORDER))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .fill(palette::raised())
+                    .stroke(Stroke::new(1.0, palette::hairline_strong()))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
+                    .inner_margin(Margin::symmetric(16, 8))
                     .shadow(ctx.global_style().visuals.popup_shadow)
                     .show(ui, |ui| {
                         ui.set_max_width(380.0);
                         ui.horizontal(|ui| {
                             let icon = if toast.kind == ToastKind::Error { Icon::Warning } else { Icon::Info };
-                            ui.label(egui::RichText::new(icon.glyph()).font(theme::icon_font(15.0)).color(accent));
-                            ui.add(egui::Label::new(egui::RichText::new(&toast.text).color(palette::TEXT)).wrap());
+                            ui.label(egui::RichText::new(icon.glyph()).font(theme::icon_font(13.0)).color(accent));
+                            let text = egui::RichText::new(&toast.text).font(theme::regular(theme::size::SECONDARY + 0.5)).color(palette::text());
+                            ui.add(egui::Label::new(text).wrap());
                         });
                     })
                     .response

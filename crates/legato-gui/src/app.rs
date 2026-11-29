@@ -7,10 +7,12 @@
 
 use crate::artwork::ArtworkCache;
 use crate::nav::{NavHistory, Route};
+use crate::prefs::GuiPrefs;
 use crate::net::{Msg, Net};
 use crate::shortcuts::{self, Action};
 use crate::state::{LikeOverrides, PlayerState};
-use crate::theme::{self, FontReport, Icon, palette};
+use crate::theme::transition::Transition;
+use crate::theme::{self, AccentMode, FontReport, Icon, Palette, palette};
 use crate::views::artist::ArtistPage;
 use crate::views::collection::{AlbumPage, PlaylistPage};
 use crate::views::connect::{self, Phase};
@@ -30,14 +32,17 @@ use egui::{Align, CentralPanel, Frame, Layout, Margin, Panel, ScrollArea, Stroke
 use legato_client::{ClientEvent, ListenerHandle};
 use legato_model::paths::AppPaths;
 use legato_model::{Command, Event, PlaybackStatus};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// Repaint period while audio plays (progress bar / lyrics).
 const PLAYING_REPAINT: Duration = Duration::from_millis(250);
 /// Size of the window in mini mode.
 const MINI_SIZE: egui::Vec2 = egui::vec2(420.0, 136.0);
-/// Minimum size of the full window.
-pub const MIN_SIZE: egui::Vec2 = egui::vec2(880.0, 560.0);
+/// Minimum size of the full window (the sidebar collapses below 900 points).
+pub const MIN_SIZE: egui::Vec2 = egui::vec2(720.0, 540.0);
+/// Default size of the full window.
+pub const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
 const VOLUME_STEP: i8 = 5;
 const SEEK_STEP_MS: i64 = 10_000;
 
@@ -83,7 +88,12 @@ pub struct LegatoApp {
     queue_open: bool,
     /// Window size to restore when leaving mini mode (`Some` = mini mode on).
     mini: Option<egui::Vec2>,
-    mini_on_top: bool,
+    prefs: GuiPrefs,
+    prefs_path: Option<PathBuf>,
+    /// Displayed palette (fades on theme and accent changes).
+    palette: Transition,
+    /// Last accent taken from artwork (kept while the next track's art loads).
+    artwork_accent: egui::Color32,
     pages: Pages,
     fonts: FontReport,
     intents: Vec<Intent>,
@@ -92,9 +102,10 @@ pub struct LegatoApp {
 
 impl LegatoApp {
     /// Creates the app, applies the theme and starts connecting to the daemon.
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, prefs: GuiPrefs, prefs_path: Option<PathBuf>) -> Self {
         let ctx = cc.egui_ctx.clone();
-        let fonts = theme::install(&ctx);
+        let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::BRASS));
+        let fonts = theme::install(&ctx, &initial);
         let net = Net::new(ctx.clone());
         let art = ArtworkCache::new(ctx.clone(), net.slot());
         let daemon = DaemonInfo {
@@ -118,7 +129,10 @@ impl LegatoApp {
             bar: BarState::default(),
             queue_open: false,
             mini: None,
-            mini_on_top: true,
+            prefs,
+            prefs_path,
+            palette: Transition::new(initial),
+            artwork_accent: palette::BRASS,
             pages: Pages::default(),
             fonts,
             intents: Vec::new(),
@@ -422,6 +436,21 @@ impl LegatoApp {
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
+                Intent::SetTheme(theme) => {
+                    self.prefs.theme = theme;
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
+                Intent::SetAccent(accent) => {
+                    self.prefs.accent = accent;
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
+                Intent::SetCompactSidebar(compact) => {
+                    self.prefs.compact_sidebar = compact;
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
             }
         }
     }
@@ -431,17 +460,73 @@ impl LegatoApp {
     fn set_mini(&mut self, on: bool) {
         let ctx = &self.ctx;
         if on && self.mini.is_none() {
-            let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())).unwrap_or(egui::vec2(1280.0, 800.0));
+            let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())).unwrap_or(DEFAULT_SIZE);
             self.mini = Some(size);
+            self.prefs.window_size = Some(size.into());
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(egui::vec2(320.0, 110.0)));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(MINI_SIZE));
-            if self.mini_on_top {
+            if let Some([x, y]) = self.prefs.mini_position {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
+            }
+            if self.prefs.mini_on_top {
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
             }
+            self.save_prefs();
         } else if !on && let Some(size) = self.mini.take() {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.max(MIN_SIZE)));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MIN_SIZE));
+            self.save_prefs();
+        }
+    }
+
+    /// Remembers the window geometry (saved on exit and mode switches).
+    fn track_geometry(&mut self) {
+        let (inner, outer) = self.ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
+        if self.mini.is_some() {
+            if let Some(r) = outer {
+                self.prefs.mini_position = Some(r.min.into());
+            }
+        } else if let Some(r) = inner.filter(|r| r.width() >= MIN_SIZE.x - 1.0) {
+            self.prefs.window_size = Some(r.size().into());
+        }
+    }
+
+    fn save_prefs(&self) {
+        if let Some(path) = &self.prefs_path {
+            // Preferences are a convenience: a failed write must never disturb playback.
+            let _ = self.prefs.save(path);
+        }
+    }
+
+    /// The accent the palette should fade to.
+    fn target_accent(&mut self) -> egui::Color32 {
+        if let Some(fixed) = self.prefs.accent.fixed() {
+            return fixed;
+        }
+        debug_assert_eq!(self.prefs.accent, AccentMode::FromArtwork);
+        let Some(track) = self.player.current_track() else { return palette::BRASS };
+        match self.art.accent(&track.thumbnails) {
+            Some(found) => {
+                self.artwork_accent = found.unwrap_or(palette::BRASS);
+                self.artwork_accent
+            }
+            // Keep the previous track's accent until this artwork is decoded.
+            None => self.artwork_accent,
+        }
+    }
+
+    /// Moves the palette towards the current theme and accent, repainting while it fades.
+    fn update_palette(&mut self) {
+        let now = Instant::now();
+        let accent = self.target_accent();
+        self.palette.retarget(Palette::new(self.prefs.theme, accent), now);
+        let shown = self.palette.at(now);
+        if shown != palette::current() {
+            theme::apply_palette(&self.ctx, &shown);
+        }
+        if self.palette.animating(now) {
+            self.ctx.request_repaint();
         }
     }
 
@@ -487,6 +572,12 @@ impl LegatoApp {
         let can_back = self.nav.can_go_back();
         let can_forward = self.nav.can_go_forward();
         let queue_open = self.queue_open;
+        let visible = !self.ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let window_width = self.ctx.input(|i| i.viewport().inner_rect.map_or(DEFAULT_SIZE.x, |r| r.width()));
+        let auto_compact = window_width < sidebar::AUTO_COMPACT_BELOW;
+        let compact = sidebar::is_compact(window_width, self.prefs.compact_sidebar);
+        let mini_on_top = self.prefs.mini_on_top;
+        let mut toggle_on_top = false;
 
         let pages = &mut self.pages;
         let daemon = &self.daemon;
@@ -498,49 +589,62 @@ impl LegatoApp {
             out: &mut self.intents,
             list_key,
             now_ms,
+            visible,
+            prefs: &self.prefs,
         };
 
         if self.mini.is_some() {
-            CentralPanel::default().frame(Frame::new().fill(palette::BAR)).show(ui, |ui| {
-                match player_bar::show_mini(ui, &mut cx, self.mini_on_top) {
+            CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(ui, |ui| {
+                match player_bar::show_mini(ui, &mut cx, mini_on_top) {
                     MiniAction::Exit => cx.emit(Intent::ToggleMini),
-                    MiniAction::ToggleOnTop => {
-                        self.mini_on_top = !self.mini_on_top;
-                        let level = if self.mini_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
-                        ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(level));
-                    }
+                    MiniAction::ToggleOnTop => toggle_on_top = true,
                     MiniAction::None => {}
                 }
             });
+            if toggle_on_top {
+                self.prefs.mini_on_top = !self.prefs.mini_on_top;
+                let level = if self.prefs.mini_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
+                self.ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+                self.save_prefs();
+            }
             return;
         }
 
+        // No frames: panels are separated by hairlines (the bar by its slur).
+        let hairline = Stroke::new(1.0, palette::hairline());
         Panel::bottom("player-bar")
             .exact_size(player_bar::HEIGHT)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(palette::BAR))
-            .show(ui, |ui| {
-                let top = ui.max_rect().top();
-                ui.painter().hline(ui.max_rect().x_range(), top, Stroke::new(1.0, palette::BORDER));
-                player_bar::show(ui, &mut cx, &mut self.bar, queue_open);
-            });
+            .frame(Frame::new().fill(palette::panel()))
+            .show(ui, |ui| player_bar::show(ui, &mut cx, &mut self.bar, queue_open));
         Panel::left("sidebar")
-            .exact_size(sidebar::WIDTH)
+            .exact_size(sidebar::width(compact))
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(palette::SIDEBAR).inner_margin(Margin::symmetric(10, 0)))
-            .show(ui, |ui| sidebar::show(ui, &mut cx, &route, account.as_deref()));
-        if queue_open {
-            Panel::right("queue-panel")
-                .resizable(true)
-                .default_size(340.0)
-                .size_range(280.0..=520.0)
-                .show_separator_line(false)
-                .frame(Frame::new().fill(palette::SIDEBAR).inner_margin(Margin::symmetric(14, 16)))
-                .show(ui, |ui| pages.queue.show(ui, &mut cx, true));
+            .frame(Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(8, 0)))
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                ui.painter().vline(r.right() + 7.5, r.y_range(), hairline);
+                sidebar::show(ui, &mut cx, &route, account.as_deref(), compact, auto_compact);
+            });
+        // The queue panel slides in and out (dragging it narrow closes it).
+        let mut queue_shown = queue_open;
+        Panel::right("queue-panel")
+            .resizable(true)
+            .default_size(340.0)
+            .size_range(280.0..=520.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(16, 18)))
+            .show_collapsible(ui, &mut queue_shown, |ui| {
+                let r = ui.max_rect();
+                ui.painter().vline(r.left() - 15.5, (r.top() - 18.0)..=(r.bottom() + 18.0), hairline);
+                pages.queue.show(ui, &mut cx, true);
+            });
+        if queue_shown != queue_open {
+            cx.emit(Intent::ToggleQueuePanel);
         }
-        CentralPanel::default().frame(Frame::new().fill(palette::BG)).show(ui, |ui| {
+        CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| {
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
             let margin = Margin { left: theme::PAGE_MARGIN, right: theme::PAGE_MARGIN, top: 4, bottom: 28 };
             if route == Route::Queue {
@@ -579,7 +683,7 @@ impl LegatoApp {
 
 /// Back/forward buttons, the search box and the connection indicator.
 fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool, can_forward: bool, link_down: bool) {
-    Frame::new().inner_margin(Margin { left: 18, right: theme::PAGE_MARGIN, top: 14, bottom: 10 }).show(ui, |ui| {
+    Frame::new().inner_margin(Margin { left: 20, right: theme::PAGE_MARGIN, top: 14, bottom: 10 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.add_enabled_ui(can_back, |ui| {
                 if buttons::icon_button(ui, Icon::Back, 14.0, "Back (Alt+Left)").clicked() {
@@ -597,13 +701,13 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if link_down {
                     let pill = Frame::new()
-                        .fill(palette::ACCENT_SOFT)
+                        .stroke(Stroke::new(1.0, palette::hairline_strong()))
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_PILL))
                         .inner_margin(Margin::symmetric(12, 5))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.add(egui::Spinner::new().size(12.0).color(palette::ACCENT));
-                                ui.label(egui::RichText::new("Reconnecting…").color(palette::ACCENT));
+                                ui.add(egui::Spinner::new().size(12.0).color(palette::text_dim()));
+                                ui.label(egui::RichText::new("Reconnecting…").font(theme::regular(theme::size::SECONDARY)).color(palette::text()));
                             });
                         })
                         .response
@@ -629,6 +733,8 @@ impl eframe::App for LegatoApp {
         }
         self.art.drain();
         self.update_title();
+        self.update_palette();
+        self.track_geometry();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -642,7 +748,7 @@ impl eframe::App for LegatoApp {
                     _ => Phase::Connecting,
                 };
                 let mut retry = false;
-                CentralPanel::default().frame(Frame::new().fill(palette::BG)).show(ui, |ui| retry = connect::show(ui, &phase));
+                CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| retry = connect::show(ui, &phase));
                 if retry {
                     self.reconnect();
                 }
@@ -660,6 +766,11 @@ impl eframe::App for LegatoApp {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        palette::BG.to_normalized_gamma_f32()
+        palette::bg().to_normalized_gamma_f32()
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.track_geometry();
+        self.save_prefs();
     }
 }

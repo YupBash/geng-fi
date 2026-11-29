@@ -4,6 +4,8 @@ pub mod art;
 pub mod buttons;
 pub mod card;
 pub mod common;
+pub mod eq;
 pub mod slider;
+pub mod slur;
 pub mod toast;
 pub mod tracks;

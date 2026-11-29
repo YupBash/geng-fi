@@ -6,12 +6,12 @@ use crate::format;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent, ListKey, PlayContext, enqueue_command, play_command};
-use crate::widgets::{art, common};
-use egui::{Align, CornerRadius, CursorIcon, Layout, Popup, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use crate::widgets::{art, common, eq};
+use egui::{Align, CornerRadius, CursorIcon, Layout, Popup, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use legato_model::{Command, EnqueuePosition, LikeStatus, Track};
 
 /// Row height in points.
-pub const ROW_HEIGHT: f32 = 56.0;
+pub const ROW_HEIGHT: f32 = 44.0;
 
 /// Presentation options of a track table.
 #[derive(Clone, Copy, Debug)]
@@ -107,7 +107,8 @@ pub fn track_list(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], opts: TrackLis
     }
     let width = ui.available_width();
     let old_spacing = ui.spacing().item_spacing.y;
-    ui.spacing_mut().item_spacing.y = 2.0;
+    // Rows touch; hairlines separate them.
+    ui.spacing_mut().item_spacing.y = 0.0;
     for (index, track) in tracks.iter().enumerate() {
         let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
         let is_selected = *selected == Some(index);
@@ -144,37 +145,51 @@ fn row(
     let hovered = response.hovered() || response.contains_pointer();
     let current = cx.is_current(&track.video_id);
     let painter = ui.painter().clone();
+    let p = palette::current();
+    // Separation by hairlines; hover brightens the row text (and fills
+    // faintly in the Dark theme only).
+    let inner = rect.shrink2(vec2(4.0, 0.0));
     if is_selected {
-        painter.rect_filled(rect, CornerRadius::same(8), palette::SURFACE_ACTIVE);
-    } else if hovered {
-        painter.rect_filled(rect, CornerRadius::same(8), palette::SURFACE_HOVER);
+        painter.rect_stroke(inner.shrink(1.0), CornerRadius::same(8), Stroke::new(1.0, p.hairline_strong), StrokeKind::Inside);
+    } else if hovered && !p.is_true_black() {
+        painter.rect_filled(inner, CornerRadius::same(8), p.hover);
+    }
+    if !is_selected {
+        painter.hline(inner.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.hairline));
     }
     let dim = !track.available;
     let title_color = if current {
-        palette::ACCENT
+        p.accent
     } else if dim {
-        palette::TEXT_FAINT
+        p.text_faint
+    } else if hovered {
+        p.text
     } else {
-        palette::TEXT
+        crate::color::lerp(p.text_dim, p.text, 0.85)
     };
+    let playing = current && cx.player.is_playing() && cx.visible;
 
-    // Leading cell: number or artwork, with a play affordance on hover.
-    let lead = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - 20.0), vec2(40.0, 40.0));
+    // Leading cell: number or artwork; play icon on hover, equalizer on the current track.
+    let lead = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 16.0), vec2(32.0, 32.0));
     let lead_response = ui.interact(lead, response.id.with("lead"), Sense::click());
+    let eq_rect = Rect::from_center_size(lead.center(), vec2(12.0, 11.0));
     if opts.numbered {
         if hovered {
-            common::paint_icon(ui, lead.center(), Icon::Play, 15.0, palette::TEXT);
+            common::paint_icon(ui, lead.center(), Icon::Play, 13.0, p.text);
         } else if current {
-            common::paint_icon(ui, lead.center(), Icon::Volume, 15.0, palette::ACCENT);
+            eq::show(ui, eq_rect, p.accent, playing);
         } else {
-            painter.text(lead.center(), egui::Align2::CENTER_CENTER, (index + 1).to_string(), theme::regular(14.0), palette::TEXT_DIM);
+            painter.text(lead.center(), egui::Align2::CENTER_CENTER, (index + 1).to_string(), theme::regular(theme::size::SECONDARY), p.text_dim);
         }
     } else {
-        art::paint(ui, cx.art, lead, &track.thumbnails, theme::RADIUS_SMALL, &track.title);
+        art::paint(ui, cx.art, lead, &track.thumbnails, 4, &track.title);
         if hovered || current {
-            painter.rect_filled(lead, CornerRadius::same(theme::RADIUS_SMALL), egui::Color32::from_black_alpha(130));
-            let icon = if current && !hovered { Icon::Volume } else { Icon::Play };
-            common::paint_icon(ui, lead.center(), icon, 15.0, if current { palette::ACCENT } else { palette::TEXT });
+            painter.rect_filled(lead, CornerRadius::same(4), egui::Color32::from_black_alpha(150));
+            if hovered {
+                common::paint_icon(ui, lead.center(), Icon::Play, 13.0, p.text);
+            } else {
+                eq::show(ui, eq_rect, p.accent, playing);
+            }
         }
     }
     if lead_response.clicked() {
@@ -191,19 +206,19 @@ fn row(
         pos2(duration_right, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         duration,
-        theme::regular(13.0),
-        palette::TEXT_DIM,
+        theme::regular(theme::size::SECONDARY),
+        p.text_dim,
     );
 
     let liked = cx.likes.status_of(track) == LikeStatus::Like;
     let like_response = ui.interact(like_rect, response.id.with("like"), Sense::click());
     if hovered || liked {
         let (icon, color) = if liked {
-            (Icon::HeartFilled, palette::ACCENT)
+            (Icon::HeartFilled, p.text)
         } else if like_response.hovered() {
-            (Icon::Heart, palette::TEXT)
+            (Icon::Heart, palette::text())
         } else {
-            (Icon::Heart, palette::TEXT_DIM)
+            (Icon::Heart, palette::text_dim())
         };
         common::paint_icon(ui, like_rect.center(), icon, 15.0, color);
     }
@@ -214,7 +229,7 @@ fn row(
 
     let more_response = ui.interact(more_rect, response.id.with("more"), Sense::click());
     if hovered || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&more_response)) {
-        let color = if more_response.hovered() { palette::TEXT } else { palette::TEXT_DIM };
+        let color = if more_response.hovered() { palette::text() } else { palette::text_dim() };
         common::paint_icon(ui, more_rect.center(), Icon::More, 16.0, color);
     }
     Popup::menu(&more_response).show(|ui| {
@@ -224,6 +239,7 @@ fn row(
 
     // Text columns.
     let text_left = lead.right() + 14.0;
+    let text_top = rect.center().y - 9.0;
     let text_right = like_rect.left() - 10.0;
     let show_album = opts.show_album && rect.width() > 720.0 && track.album.is_some();
     let album_width = if show_album { ((text_right - text_left) * 0.34).min(300.0) } else { 0.0 };
@@ -231,29 +247,30 @@ fn row(
 
     let title_rect = common::paint_elided(
         ui,
-        pos2(text_left, rect.center().y - 10.0),
+        pos2(text_left, text_top),
         &track.title,
-        theme::strong(14.0),
+        theme::regular(theme::size::BODY - 0.5),
         title_color,
         main_width,
     );
     if track.explicit {
         let badge = Rect::from_min_size(pos2(title_rect.right() + 6.0, title_rect.center().y - 7.0), vec2(14.0, 14.0));
         if badge.right() < text_left + main_width {
-            painter.rect_filled(badge, CornerRadius::same(3), palette::TEXT_FAINT);
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, "E", theme::strong(9.5), palette::BG);
+            painter.rect_stroke(badge, CornerRadius::same(3), Stroke::new(1.0, p.text_faint), StrokeKind::Inside);
+            painter.text(badge.center(), egui::Align2::CENTER_CENTER, "E", theme::strong(9.0), p.text_dim);
         }
     }
 
     // Artists line: each artist with an id is a link.
-    let line_rect = Rect::from_min_size(pos2(text_left, rect.center().y + 1.0), vec2(main_width, 20.0));
+    let line_rect = Rect::from_min_size(pos2(text_left, rect.center().y + 1.0), vec2(main_width, 18.0));
     artist_links(ui, cx, track, line_rect, response.id.with("artists"));
 
     if show_album && let Some(album) = &track.album {
         let album_rect = Rect::from_min_size(pos2(text_right - album_width, rect.center().y - 10.0), vec2(album_width, 20.0));
+        let album_rect = album_rect.translate(vec2(0.0, 1.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(album_rect).layout(Layout::left_to_right(Align::Center)));
         child.set_clip_rect(album_rect.intersect(ui.clip_rect()));
-        let text = RichText::new(&album.name).font(theme::regular(13.5)).color(palette::TEXT_DIM);
+        let text = RichText::new(&album.name).font(theme::regular(theme::size::SECONDARY)).color(p.text_dim);
         match &album.id {
             Some(id) => {
                 let r = child.add(egui::Label::new(text).truncate().sense(Sense::click()));
@@ -272,10 +289,10 @@ fn row(
 /// Paints the comma-separated artist names of `track` in `rect`, linking the
 /// ones that have an id to their artist page.
 pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id: egui::Id) {
-    let font = theme::regular(13.0);
+    let font = theme::regular(theme::size::SECONDARY);
     if track.artists.is_empty() {
         let sub = format::track_subtitle(track);
-        common::paint_elided(ui, pos2(rect.left(), rect.center().y), &sub, font, palette::TEXT_DIM, rect.width());
+        common::paint_elided(ui, pos2(rect.left(), rect.center().y), &sub, font, palette::text_dim(), rect.width());
         return;
     }
     let mut child = ui.new_child(
@@ -285,14 +302,14 @@ pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id:
     child.spacing_mut().item_spacing.x = 0.0;
     for (i, artist) in track.artists.iter().enumerate() {
         if i > 0 {
-            child.label(RichText::new(", ").font(font.clone()).color(palette::TEXT_DIM));
+            child.label(RichText::new(", ").font(font.clone()).color(palette::text_dim()));
         }
-        let text = RichText::new(&artist.name).font(font.clone()).color(palette::TEXT_DIM);
+        let text = RichText::new(&artist.name).font(font.clone()).color(palette::text_dim());
         match &artist.id {
             Some(artist_id) => {
                 let r = child.add(egui::Label::new(text).sense(Sense::click()));
                 if r.hovered() {
-                    child.painter().hline(r.rect.x_range(), r.rect.bottom() - 1.0, egui::Stroke::new(1.0, palette::TEXT_DIM));
+                    child.painter().hline(r.rect.x_range(), r.rect.bottom() - 1.0, egui::Stroke::new(1.0, palette::text()));
                 }
                 if r.clicked() {
                     cx.navigate(Route::Artist(artist_id.clone()));

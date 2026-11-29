@@ -65,9 +65,9 @@ impl ArtistPage {
             ui.vertical(|ui| {
                 ui.add_space(40.0);
                 common::caption(ui, "Artist");
-                ui.add(egui::Label::new(RichText::new(&s.name).font(theme::strong(40.0))).wrap());
+                ui.add(egui::Label::new(RichText::new(&s.name).font(theme::display(theme::size::PAGE_TITLE))).wrap());
                 if let Some(sub) = s.subtitle.as_deref().filter(|x| !x.is_empty()) {
-                    ui.label(RichText::new(sub).color(palette::TEXT_DIM));
+                    ui.label(RichText::new(sub).color(palette::text_dim()));
                 }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -93,7 +93,7 @@ impl ArtistPage {
                 common::section_title(ui, "Top songs");
                 if let Some(all) = &artist.songs_playlist_id {
                     ui.add_space(12.0);
-                    if buttons::text_link(ui, "Show all", theme::strong(13.0), palette::TEXT_DIM).clicked() {
+                    if buttons::text_link(ui, "Show all", theme::regular(theme::size::SECONDARY), palette::text_dim()).clicked() {
                         cx.navigate(Route::Playlist(all.clone()));
                     }
                 }
@@ -119,10 +119,10 @@ impl ArtistPage {
         if let Some(bio) = artist.description.as_deref().filter(|d| !d.trim().is_empty()) {
             common::section_title(ui, "About");
             let text = if self.show_bio { bio.to_owned() } else { crate::format::ellipsize(bio, 420) };
-            ui.add(egui::Label::new(RichText::new(text).color(palette::TEXT_DIM)).wrap());
+            ui.add(egui::Label::new(RichText::new(text).color(palette::text_dim())).wrap());
             if bio.chars().count() > 420 {
                 let label = if self.show_bio { "Show less" } else { "Read more" };
-                if buttons::text_link(ui, label, theme::strong(13.0), palette::ACCENT).clicked() {
+                if buttons::text_link(ui, label, theme::strong(theme::size::SECONDARY), palette::text_dim()).clicked() {
                     self.show_bio = !self.show_bio;
                 }
             }

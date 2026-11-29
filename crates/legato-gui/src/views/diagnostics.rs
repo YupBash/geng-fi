@@ -111,7 +111,7 @@ impl DiagnosticsPage {
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).font(theme::strong(16.0)));
+        common::card_title(ui, title);
         ui.add_space(6.0);
         body(ui);
     });
@@ -143,17 +143,17 @@ fn audio_card(ui: &mut Ui, d: &Diagnostics) {
         common::kv_row(ui, "Codec", a.codec.as_deref().unwrap_or("–"));
         let fill = if a.buffer_capacity_ms > 0 { a.buffer_ms as f32 / a.buffer_capacity_ms as f32 } else { 0.0 };
         ui.horizontal(|ui| {
-            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Buffer").color(palette::TEXT_DIM)));
+            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Buffer").color(palette::text_dim())));
             ui.add(
                 egui::ProgressBar::new(fill.clamp(0.0, 1.0))
                     .desired_width(160.0)
-                    .fill(palette::ACCENT)
+                    .fill(palette::accent())
                     .text(format!("{} / {} ms", a.buffer_ms, a.buffer_capacity_ms)),
             );
         });
-        let underruns = RichText::new(a.underruns.to_string()).color(if a.underruns > 0 { palette::ACCENT } else { palette::TEXT });
+        let underruns = RichText::new(a.underruns.to_string()).color(if a.underruns > 0 { palette::danger() } else { palette::text() });
         ui.horizontal(|ui| {
-            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Underruns").color(palette::TEXT_DIM)));
+            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Underruns").color(palette::text_dim())));
             ui.label(underruns);
         });
         let downloaded = match a.stream_total_bytes {
@@ -176,7 +176,7 @@ fn stream_card(ui: &mut Ui, cx: &Cx<'_>) {
             common::kv_row(ui, "From cache", if s.cached { "yes" } else { "no" });
         }
         None => {
-            ui.label(RichText::new("No stream loaded.").color(palette::TEXT_DIM));
+            ui.label(RichText::new("No stream loaded.").color(palette::text_dim()));
         }
     });
 }
@@ -184,16 +184,16 @@ fn stream_card(ui: &mut Ui, cx: &Cx<'_>) {
 fn network_card(ui: &mut Ui, d: &Diagnostics) {
     card(ui, "Network", |ui| {
         let n = &d.network;
-        let status = RichText::new(if n.online { "online" } else { "offline" }).color(if n.online { palette::SUCCESS } else { palette::DANGER });
+        let status = RichText::new(if n.online { "online" } else { "offline" }).color(if n.online { palette::success() } else { palette::danger() });
         ui.horizontal(|ui| {
-            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Status").color(palette::TEXT_DIM)));
+            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new("Status").color(palette::text_dim())));
             ui.label(status);
         });
         common::kv_row(ui, "Requests", &n.requests.to_string());
         common::kv_row(ui, "Errors", &n.errors.to_string());
         common::kv_row(ui, "Received", &format::bytes(n.bytes_received));
         if let Some(e) = &n.last_error {
-            ui.add(egui::Label::new(RichText::new(format!("Last error: {e}")).color(palette::TEXT_FAINT)).wrap());
+            ui.add(egui::Label::new(RichText::new(format!("Last error: {e}")).color(palette::text_faint())).wrap());
         }
     });
 }
@@ -201,12 +201,12 @@ fn network_card(ui: &mut Ui, d: &Diagnostics) {
 fn caches_card(ui: &mut Ui, d: &Diagnostics) {
     card(ui, "Caches", |ui| {
         if d.caches.is_empty() {
-            ui.label(RichText::new("No cache statistics.").color(palette::TEXT_DIM));
+            ui.label(RichText::new("No cache statistics.").color(palette::text_dim()));
             return;
         }
         egui::Grid::new("caches").num_columns(4).spacing(vec2(16.0, 6.0)).show(ui, |ui| {
             for h in ["Cache", "Entries", "Size", "Hit rate"] {
-                ui.label(RichText::new(h).font(theme::strong(12.5)).color(palette::TEXT_DIM));
+                ui.label(RichText::new(h).font(theme::strong(12.5)).color(palette::text_dim()));
             }
             ui.end_row();
             for c in &d.caches {
@@ -238,6 +238,7 @@ fn gui_card(ui: &mut Ui, gui: &GuiStats) {
         common::kv_row(ui, "Artwork textures", &format!("{} ({})", gui.textures, format::bytes(gui.texture_bytes)));
         common::kv_row(ui, "Text font", gui.fonts.text_font.as_deref().unwrap_or("egui default"));
         common::kv_row(ui, "Icon font", gui.fonts.icon_font.as_deref().unwrap_or("emoji fallback"));
+        common::kv_row(ui, "Title font", gui.fonts.display_font.as_deref().unwrap_or("text font"));
     });
 }
 
@@ -246,10 +247,10 @@ fn extensions_card(ui: &mut Ui, d: &Diagnostics) {
         for ext in &d.extensions {
             ui.horizontal(|ui| {
                 let (label, color) = state_badge(ext.state);
-                ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(&ext.name).color(palette::TEXT_DIM)).truncate());
+                ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(&ext.name).color(palette::text_dim())).truncate());
                 ui.label(RichText::new(label).color(color));
                 if ext.events_dropped > 0 {
-                    ui.label(RichText::new(format!("{} dropped", ext.events_dropped)).color(palette::TEXT_FAINT));
+                    ui.label(RichText::new(format!("{} dropped", ext.events_dropped)).color(palette::text_faint()));
                 }
             });
         }

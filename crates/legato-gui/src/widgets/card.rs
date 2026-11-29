@@ -5,7 +5,7 @@ use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, PlayContext, enqueue_command, play_command};
 use crate::widgets::{art, common};
-use egui::{Align2, CornerRadius, CursorIcon, Rect, Sense, Ui, vec2};
+use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, vec2};
 use legato_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Command, EnqueuePosition, MediaItem, PlaylistId, PlaylistSummary,
     Thumbnail, Track,
@@ -137,32 +137,40 @@ fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>) {
     }
 }
 
-/// Draws one card of `width` points (art square + two text lines).
+/// Height of a card of `width` points: the square artwork plus two text lines.
+pub fn card_height(width: f32) -> f32 {
+    width + 50.0
+}
+
+/// Draws one card of `width` points: the artwork tile with its title below.
+/// No background (a faint one on hover in the Dark theme only).
 pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
-    let height = width + 54.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, card_height(width)), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
     }
     let art_rect = Rect::from_min_size(rect.min, vec2(width, width));
-    let play_rect = Rect::from_center_size(art_rect.right_bottom() - vec2(30.0, 30.0), vec2(42.0, 42.0));
+    let play_rect = Rect::from_center_size(art_rect.right_bottom() - vec2(28.0, 28.0), vec2(40.0, 40.0));
     // Registered after the card, so it wins the hit test inside its circle.
     let play_response = ui.interact(play_rect, response.id.with("play"), Sense::click());
     let hovered = response.hovered() || play_response.hovered();
 
-    if hovered {
-        ui.painter().rect_filled(rect.expand(8.0), CornerRadius::same(theme::RADIUS_CARD + 4), palette::SURFACE);
+    let p = palette::current();
+    if hovered && !p.is_true_black() {
+        ui.painter().rect_filled(rect.expand(8.0), CornerRadius::same(theme::RADIUS_ART + 4), p.surface);
     }
-    let radius = if data.round() { (width / 2.0).min(255.0) as u8 } else { theme::RADIUS_CARD };
+    let radius = if data.round() { (width / 2.0).min(255.0) as u8 } else { theme::RADIUS_ART };
     art::paint(ui, cx.art, art_rect, data.thumbnails, radius, data.title);
     if hovered {
-        let fill = if play_response.hovered() { palette::ACCENT_HOVER } else { palette::ACCENT };
-        ui.painter().circle_filled(play_rect.center(), 21.0, fill);
-        ui.painter().text(play_rect.center(), Align2::CENTER_CENTER, Icon::Play.glyph(), theme::icon_font(17.0), palette::ON_ACCENT);
+        let fill = if play_response.hovered() { p.accent_hover } else { p.accent };
+        ui.painter().circle_filled(play_rect.center(), 20.0, fill);
+        common::paint_icon(ui, play_rect.center() + vec2(1.0, 0.0), Icon::Play, 15.0, p.on_accent);
     }
-    let text_x = rect.left() + 2.0;
-    common::paint_elided(ui, egui::pos2(text_x, art_rect.bottom() + 18.0), data.title, theme::strong(14.0), palette::TEXT, width - 4.0);
-    common::paint_elided(ui, egui::pos2(text_x, art_rect.bottom() + 38.0), &data.subtitle, theme::regular(12.5), palette::TEXT_DIM, width - 4.0);
+    let title_color = if hovered { p.text } else { crate::color::lerp(p.text_dim, p.text, 0.8) };
+    let text_x = rect.left() + 1.0;
+    let size = theme::size::BODY - 0.5;
+    common::paint_elided(ui, egui::pos2(text_x, art_rect.bottom() + 17.0), data.title, theme::strong(size), title_color, width - 2.0);
+    common::paint_elided(ui, egui::pos2(text_x, art_rect.bottom() + 37.0), &data.subtitle, theme::regular(theme::size::SECONDARY), p.text_dim, width - 2.0);
 
     if play_response.clicked() {
         play(cx, data.target, false);
@@ -177,10 +185,9 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
 pub fn shelf<'a>(ui: &mut Ui, cx: &mut Cx<'_>, id_salt: impl std::hash::Hash + std::fmt::Debug, cards: impl Iterator<Item = CardData<'a>>) {
     egui::ScrollArea::horizontal().id_salt(("shelf", id_salt)).auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 18.0;
-            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 20.0;
             for data in cards {
-                card(ui, cx, &data, 168.0);
+                card(ui, cx, &data, 164.0);
             }
             ui.add_space(8.0);
         });
@@ -200,8 +207,8 @@ pub fn grid_layout(available: f32, min_width: f32, gap: f32) -> (usize, f32) {
 /// (their card data is not even built).
 pub fn grid<'a, T>(ui: &mut Ui, cx: &mut Cx<'_>, items: &'a [T], to_card: impl Fn(&'a T) -> CardData<'a>) {
     let gap = 22.0;
-    let (cols, width) = grid_layout(ui.available_width() - 16.0, 160.0, gap);
-    let row_height = width + 54.0;
+    let (cols, width) = grid_layout(ui.available_width(), 160.0, gap);
+    let row_height = card_height(width);
     for row in items.chunks(cols) {
         ui.add_space(8.0);
         let (probe, _) = ui.allocate_exact_size(vec2(ui.available_width(), 0.0), Sense::hover());
@@ -212,7 +219,6 @@ pub fn grid<'a, T>(ui: &mut Ui, cx: &mut Cx<'_>, items: &'a [T], to_card: impl F
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            ui.add_space(8.0);
             for item in row {
                 card(ui, cx, &to_card(item), width);
             }

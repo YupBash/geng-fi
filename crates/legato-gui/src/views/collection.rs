@@ -30,7 +30,8 @@ pub struct Header<'a> {
     pub kind: &'a str,
     pub title: &'a str,
     pub artists: &'a [ArtistRef],
-    pub meta: String,
+    /// Facts shown as separate dim labels (track count, year, duration).
+    pub meta: Vec<String>,
     pub description: Option<&'a str>,
     pub round: bool,
 }
@@ -40,45 +41,47 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
     let mut action = HeaderAction::None;
     ui.add_space(12.0);
     ui.horizontal(|ui| {
-        let side = 220.0;
-        let radius = if h.round { 110 } else { theme::RADIUS_CARD + 2 };
+        let side = 208.0;
+        let radius = if h.round { 104 } else { theme::RADIUS_ART };
         art::square(ui, cx.art, h.thumbnails, side, radius, h.title, Sense::hover());
-        ui.add_space(24.0);
+        ui.add_space(28.0);
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - 8.0).max(200.0));
-            ui.add_space(28.0);
+            ui.add_space(24.0);
             common::caption(ui, h.kind);
-            ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(h.title).font(theme::strong(34.0)).color(palette::TEXT)).wrap());
             ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(h.title).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text())).wrap());
+            ui.add_space(6.0);
             if !h.artists.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for (i, a) in h.artists.iter().enumerate() {
                         if i > 0 {
-                            ui.label(RichText::new(", ").color(palette::TEXT_DIM));
+                            ui.label(RichText::new(", ").color(palette::text_dim()));
                         }
                         match &a.id {
                             Some(id) => {
-                                if buttons::text_link(ui, &a.name, theme::strong(14.5), palette::TEXT).clicked() {
+                                if buttons::text_link(ui, &a.name, theme::strong(14.5), palette::text()).clicked() {
                                     cx.navigate(Route::Artist(id.clone()));
                                 }
                             }
                             None => {
-                                ui.label(RichText::new(&a.name).font(theme::strong(14.5)));
+                                ui.label(RichText::new(&a.name).font(theme::strong(14.5)).color(palette::text()));
                             }
                         }
                     }
                 });
             }
             if !h.meta.is_empty() {
-                ui.label(RichText::new(&h.meta).color(palette::TEXT_DIM));
+                ui.add_space(2.0);
+                common::meta_row(ui, &h.meta, palette::text_dim());
             }
             if let Some(d) = h.description.filter(|d| !d.trim().is_empty()) {
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(RichText::new(format::ellipsize(d.trim(), 280)).color(palette::TEXT_FAINT)).wrap());
+                let text = RichText::new(format::ellipsize(d.trim(), 280)).font(theme::regular(theme::size::SECONDARY)).color(palette::text_faint());
+                ui.add(egui::Label::new(text).wrap());
             }
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
@@ -221,7 +224,7 @@ pub fn playlist_body(
             kind,
             title: if playlist.title.is_empty() { kind } else { &playlist.title },
             artists: author,
-            meta: meta.join(" • "),
+            meta,
             description: playlist.description.as_deref(),
             round: false,
         },
@@ -315,7 +318,7 @@ impl AlbumPage {
                 kind,
                 title: &s.title,
                 artists: &s.artists,
-                meta: meta.join(" • "),
+                meta,
                 description: album.description.as_deref(),
                 round: false,
             },

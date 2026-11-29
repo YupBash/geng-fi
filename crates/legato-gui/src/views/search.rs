@@ -306,16 +306,17 @@ impl SearchPage {
             enter = return_key;
         }
 
-        let stroke = if focused { Stroke::new(1.5, palette::ACCENT) } else { Stroke::new(1.0, palette::BORDER) };
+        // Hairline at rest, the accent focus ring while typing.
+        let stroke = if focused { Stroke::new(1.0, palette::accent()) } else { Stroke::new(1.0, palette::hairline_strong()) };
         let frame = Frame::new()
-            .fill(palette::FIELD)
+            .fill(palette::field())
             .stroke(stroke)
             .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
             .inner_margin(Margin::symmetric(14, 7));
         let inner = frame.show(ui, |ui| {
             ui.set_width(width - 30.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(Icon::Search.glyph()).font(theme::icon_font(14.0)).color(palette::TEXT_DIM));
+                ui.label(RichText::new(Icon::Search.glyph()).font(theme::icon_font(14.0)).color(palette::text_dim()));
                 let edit = egui::TextEdit::singleline(&mut self.input)
                     .id(id)
                     .hint_text("Search songs, albums, artists, playlists")
@@ -389,9 +390,9 @@ impl SearchPage {
             .fixed_pos(field_rect.left_bottom() + vec2(0.0, 6.0))
             .show(ui.ctx(), |ui| {
                 Frame::new()
-                    .fill(palette::SURFACE)
-                    .stroke(Stroke::new(1.0, palette::BORDER))
-                    .corner_radius(CornerRadius::same(12))
+                    .fill(palette::raised())
+                    .stroke(Stroke::new(1.0, palette::hairline_strong()))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_DIALOG))
                     .inner_margin(Margin::same(6))
                     .shadow(ui.style().visuals.popup_shadow)
                     .show(ui, |ui| {
@@ -399,7 +400,7 @@ impl SearchPage {
                         for (i, s) in self.suggestions.iter().enumerate() {
                             let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                             if r.hovered() || self.highlighted == Some(i) {
-                                ui.painter().rect_filled(rect, CornerRadius::same(8), palette::SURFACE_HOVER);
+                                ui.painter().rect_filled(rect, CornerRadius::same(8), palette::hover());
                             }
                             let icon_center = rect.left_center() + vec2(22.0, 0.0);
                             let text_x = rect.left() + 44.0;
@@ -414,13 +415,13 @@ impl SearchPage {
                                         MediaItem::Artist(_) => "Artist".to_owned(),
                                         MediaItem::Playlist(_) => "Playlist".to_owned(),
                                     };
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y - 8.0), &s.text, theme::strong(13.5), palette::TEXT, rect.width() - 52.0);
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y + 9.0), &kind, theme::regular(12.0), palette::TEXT_DIM, rect.width() - 52.0);
+                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y - 8.0), &s.text, theme::strong(13.5), palette::text(), rect.width() - 52.0);
+                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y + 9.0), &kind, theme::regular(12.0), palette::text_dim(), rect.width() - 52.0);
                                 }
                                 None => {
                                     let icon = if s.from_history { Icon::History } else { Icon::Search };
-                                    common::paint_icon(ui, icon_center, icon, 13.0, palette::TEXT_DIM);
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y), &s.text, theme::regular(14.0), palette::TEXT, rect.width() - 52.0);
+                                    common::paint_icon(ui, icon_center, icon, 13.0, palette::text_dim());
+                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y), &s.text, theme::regular(14.0), palette::text(), rect.width() - 52.0);
                                 }
                             }
                             if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -473,7 +474,7 @@ impl SearchPage {
             return;
         }
         if let Some(corrected) = &view.corrected {
-            ui.label(RichText::new(format!("Showing results for “{corrected}”")).color(palette::TEXT_DIM));
+            ui.label(RichText::new(format!("Showing results for “{corrected}”")).color(palette::text_dim()));
             ui.add_space(8.0);
         }
         if let Some(top) = &view.top {
@@ -520,12 +521,12 @@ fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
             ui.set_max_width(560.0);
             ui.horizontal(|ui| {
                 let round = matches!(item, MediaItem::Artist(_));
-                art::square(ui, cx.art, item.thumbnails(), 112.0, if round { 56 } else { theme::RADIUS_CARD }, item.title(), Sense::hover());
+                art::square(ui, cx.art, item.thumbnails(), 112.0, if round { 56 } else { theme::RADIUS_ART }, item.title(), Sense::hover());
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.add_space(10.0);
-                    ui.add(egui::Label::new(RichText::new(item.title()).font(theme::strong(22.0))).truncate());
-                    ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::TEXT_DIM)).truncate());
+                    ui.add(egui::Label::new(RichText::new(item.title()).font(theme::display(theme::size::SECTION + 4.0))).truncate());
+                    ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {

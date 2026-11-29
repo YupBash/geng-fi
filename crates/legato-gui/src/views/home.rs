@@ -48,7 +48,7 @@ impl HomePage {
                     }
                     common::section_title(ui, &shelf.title);
                     if let Some(sub) = shelf.subtitle.as_deref().filter(|s| !s.is_empty()) {
-                        ui.label(egui::RichText::new(sub).color(crate::theme::palette::TEXT_DIM));
+                        ui.label(egui::RichText::new(sub).color(crate::theme::palette::text_dim()));
                         ui.add_space(4.0);
                     }
                     card::shelf(ui, cx, ("home", i), shelf.items.iter().map(CardData::from_item));

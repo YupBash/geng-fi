@@ -6,6 +6,7 @@
 
 mod app;
 mod artwork;
+mod color;
 mod debounce;
 mod format;
 mod lru;
@@ -13,6 +14,7 @@ mod nav;
 mod net;
 #[cfg(all(test, windows))]
 mod pecheck;
+mod prefs;
 mod shortcuts;
 mod state;
 mod sysmem;
@@ -23,11 +25,14 @@ mod widgets;
 use std::sync::Arc;
 
 fn main() -> eframe::Result {
+    let prefs_path = prefs::GuiPrefs::default_path();
+    let prefs = prefs_path.as_deref().map(prefs::GuiPrefs::load).unwrap_or_default();
+    let size = prefs.window_size.map_or(app::DEFAULT_SIZE, egui::Vec2::from).max(app::MIN_SIZE);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(legato_model::APP_NAME)
             .with_app_id("legato")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size(size)
             .with_min_inner_size(app::MIN_SIZE)
             .with_icon(Arc::new(theme::window_icon())),
         renderer: eframe::Renderer::Glow,
@@ -37,6 +42,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         legato_model::APP_NAME,
         options,
-        Box::new(|cc| Ok(Box::new(app::LegatoApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(app::LegatoApp::new(cc, prefs, prefs_path)))),
     )
 }

@@ -21,7 +21,9 @@ pub mod sidebar;
 use crate::artwork::ArtworkCache;
 use crate::nav::Route;
 use crate::net::Net;
+use crate::prefs::GuiPrefs;
 use crate::state::{LikeOverrides, PlayerState};
+use crate::theme::{AccentMode, ThemeKind};
 use legato_model::{AlbumId, Command, EnqueuePosition, MediaItem, PlaylistId, Track, VideoId};
 
 /// Something a view asks the app to do after the frame.
@@ -42,6 +44,10 @@ pub enum Intent {
     /// Find (or restart) the daemon again.
     Reconnect,
     ToggleMini,
+    /// Appearance settings (applied live and persisted).
+    SetTheme(ThemeKind),
+    SetAccent(AccentMode),
+    SetCompactSidebar(bool),
 }
 
 /// Keyboard navigation request for the page's primary track list.
@@ -63,6 +69,9 @@ pub struct Cx<'a> {
     pub list_key: Option<ListKey>,
     /// Unix time (ms) of this frame, for position interpolation.
     pub now_ms: u64,
+    /// The window is visible (not minimized): small animations may run.
+    pub visible: bool,
+    pub prefs: &'a GuiPrefs,
 }
 
 impl Cx<'_> {

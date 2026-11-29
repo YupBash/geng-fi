@@ -1,7 +1,7 @@
-//! Thin custom slider used for seeking and volume.
+//! Thin hairline slider (volume), matching the slur seek bar.
 
 use crate::theme::palette;
-use egui::{CornerRadius, CursorIcon, Id, Sense, Ui, vec2};
+use egui::{CursorIcon, Id, Sense, Stroke, Ui, vec2};
 
 /// What the user did with a [`thin_slider`] this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,11 +14,6 @@ pub enum SliderChange {
 
 fn slider_id(id_salt: &str) -> Id {
     Id::unique(("thin-slider", id_salt))
-}
-
-/// The value being dragged on the slider `id_salt` (as of the last frame), if any.
-pub fn slider_preview(ui: &Ui, id_salt: &str) -> Option<f32> {
-    ui.data(|d| d.get_temp::<f32>(slider_id(id_salt)))
 }
 
 /// A minimal horizontal slider over `0..=1`. While dragging, the preview value
@@ -53,16 +48,16 @@ pub fn thin_slider(ui: &mut Ui, id_salt: &str, value: f32, width: f32) -> (Optio
     }
 
     if ui.is_rect_visible(rect) {
+        // A hairline rail like the slur's rest stroke; the knob only on hover.
         let active = response.hovered() || response.dragged();
-        let rail_h = if active { 5.0 } else { 3.5 };
-        let rail = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), rail_h));
+        let y = rect.center().y;
+        let x = rect.left() + rect.width() * shown;
         let painter = ui.painter();
-        painter.rect_filled(rail, CornerRadius::same(3), palette::SURFACE_ACTIVE);
-        let mut filled = rail;
-        filled.set_right(rail.left() + rail.width() * shown);
-        painter.rect_filled(filled, CornerRadius::same(3), if active { palette::ACCENT } else { palette::TEXT_DIM });
+        painter.hline(rect.left()..=rect.right(), y, Stroke::new(if active { 2.0 } else { 1.0 }, palette::hairline_strong()));
+        let fill = if active { palette::accent() } else { palette::text_dim() };
+        painter.hline(rect.left()..=x, y, Stroke::new(2.0, fill));
         if active {
-            painter.circle_filled(egui::pos2(filled.right(), rail.center().y), 6.5, palette::TEXT);
+            painter.circle_filled(egui::pos2(x, y), 5.0, palette::text());
         }
     }
     response.on_hover_cursor(CursorIcon::PointingHand);

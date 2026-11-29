@@ -4,8 +4,8 @@ use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::common;
-use egui::{CornerRadius, RichText, Ui, vec2};
+use crate::widgets::{buttons, common};
+use egui::{CornerRadius, RichText, Ui};
 use legato_model::diagnostics::{ExtensionState, ExtensionStatus};
 
 /// Extensions page state.
@@ -17,11 +17,11 @@ pub struct ExtensionsPage {
 /// Label and color of an extension state.
 pub fn state_badge(state: ExtensionState) -> (&'static str, egui::Color32) {
     match state {
-        ExtensionState::Running => ("Running", palette::SUCCESS),
-        ExtensionState::Registered => ("Registered", palette::TEXT_DIM),
-        ExtensionState::Stopped => ("Stopped", palette::TEXT_FAINT),
-        ExtensionState::Failed => ("Failed", palette::DANGER),
-        ExtensionState::Disabled => ("Disabled", palette::TEXT_FAINT),
+        ExtensionState::Running => ("Running", palette::success()),
+        ExtensionState::Registered => ("Registered", palette::text_dim()),
+        ExtensionState::Stopped => ("Stopped", palette::text_faint()),
+        ExtensionState::Failed => ("Failed", palette::danger()),
+        ExtensionState::Disabled => ("Disabled", palette::text_faint()),
     }
 }
 
@@ -54,8 +54,8 @@ impl ExtensionsPage {
                     common::card_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&ext.name).font(theme::strong(16.0)));
-                            ui.label(RichText::new(format!("v{}", ext.version)).color(palette::TEXT_FAINT));
+                            ui.label(RichText::new(&ext.name).font(theme::display(16.0)));
+                            ui.label(RichText::new(format!("v{}", ext.version)).color(palette::text_faint()));
                             let (label, color) = state_badge(ext.state);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 egui::Frame::new()
@@ -67,21 +67,21 @@ impl ExtensionsPage {
                                     });
                             });
                         });
-                        ui.label(RichText::new(&ext.id).font(theme::regular(12.0)).color(palette::TEXT_FAINT));
+                        ui.label(RichText::new(&ext.id).font(theme::regular(12.0)).color(palette::text_faint()));
                         if !ext.description.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&ext.description).color(palette::TEXT_DIM)).wrap());
+                            ui.add(egui::Label::new(RichText::new(&ext.description).color(palette::text_dim())).wrap());
                         }
                         if ext.events_dropped > 0 {
-                            ui.label(RichText::new(format!("{} events dropped (slow consumer)", ext.events_dropped)).color(palette::ACCENT));
+                            ui.label(RichText::new(format!("{} events dropped (slow consumer)", ext.events_dropped)).color(palette::text_dim()));
                         }
                         if let Some(err) = &ext.last_error {
-                            ui.add(egui::Label::new(RichText::new(err).color(palette::DANGER)).wrap());
+                            ui.add(egui::Label::new(RichText::new(err).color(palette::danger())).wrap());
                         }
                     });
                     ui.add_space(10.0);
                 }
                 ui.add_space(4.0);
-                if ui.add_sized(vec2(120.0, 30.0), egui::Button::new("Refresh")).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Refresh), "Refresh", false).clicked() {
                     cx.emit(Intent::Reload);
                 }
             }

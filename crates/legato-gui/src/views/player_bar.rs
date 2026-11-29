@@ -1,17 +1,28 @@
 //! Bottom now-playing bar, and the compact mini player.
+//!
+//! The bar is topped by the slur seek bar (elapsed and total time at its
+//! ends); below it: artwork + title + artist on the left, the transport in
+//! the center, like / volume / queue / mini on the right.
 
 use crate::format;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::slider::{SliderChange, slider_preview, thin_slider};
-use crate::widgets::{art, buttons, common, tracks};
-use egui::{Align, CursorIcon, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use crate::widgets::slider::{SliderChange, thin_slider};
+use crate::widgets::{art, buttons, common, slur, tracks};
+use egui::{Align, Align2, CursorIcon, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use legato_model::{Command, LikeStatus, RepeatMode};
 use std::time::{Duration, Instant};
 
 /// Height of the bar in points.
-pub const HEIGHT: f32 = 92.0;
+pub const HEIGHT: f32 = 88.0;
+/// Height of the slur strip at the top of the bar.
+const SLUR_STRIP: f32 = 24.0;
+/// Visible rise of the bar's slur.
+const SLUR_RISE: f32 = 11.0;
+/// Room for the times at both ends of the slur.
+const TIME_W: f32 = 52.0;
+const ART: f32 = 56.0;
 const VOLUME_SEND_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Per-bar interaction state (volume throttling).
@@ -24,130 +35,139 @@ fn child(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
     ui.new_child(UiBuilder::new().max_rect(rect).layout(layout))
 }
 
+/// Playback fraction (0..=1) of the current track.
+fn fraction(cx: &Cx<'_>) -> f32 {
+    let position = cx.player.position(cx.now_ms);
+    match cx.player.snapshot.duration_ms {
+        Some(d) if d > 0 => (position as f64 / d as f64).clamp(0.0, 1.0) as f32,
+        _ => 0.0,
+    }
+}
+
+/// The slur seek bar over `rect` with the times at both ends.
+fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: f32) {
+    let duration = cx.player.snapshot.duration_ms;
+    let arc = Rect::from_min_max(pos2(rect.left() + TIME_W, rect.top()), pos2(rect.right() - TIME_W, rect.bottom()));
+    let shown_ms = match (slur::preview(ui, id_salt), duration) {
+        (Some(v), Some(d)) => (f64::from(v) * d as f64) as u64,
+        _ => cx.player.position(cx.now_ms),
+    };
+    let change = slur::seek(ui, id_salt, arc, rise, fraction(cx), duration);
+    if let (Some(SliderChange::Committed(v)), Some(d)) = (change, duration) {
+        cx.command(Command::Seek { position_ms: (f64::from(v) * d as f64) as u64 });
+    }
+    let (elapsed, total) = format::progress(shown_ms, duration);
+    let y = arc.bottom() - 3.0;
+    let font = theme::regular(theme::size::CAPTION);
+    let painter = ui.painter();
+    painter.text(pos2(arc.left() - 10.0, y), Align2::RIGHT_CENTER, elapsed, font.clone(), palette::text_dim());
+    painter.text(pos2(arc.right() + 10.0, y), Align2::LEFT_CENTER, total, font, palette::text_dim());
+}
+
 /// Draws the full-width bar.
 pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) {
     let rect = ui.max_rect();
-    let side = (rect.width() * 0.3).clamp(220.0, 380.0);
-    let left = Rect::from_min_max(rect.min, pos2(rect.left() + side, rect.bottom()));
-    let right = Rect::from_min_max(pos2(rect.right() - side, rect.top()), rect.max);
-    let center = Rect::from_min_max(pos2(left.right() + 12.0, rect.top()), pos2(right.left() - 12.0, rect.bottom()));
-    now_playing(ui, cx, left.shrink2(vec2(16.0, 0.0)), 58.0);
-    let mut c = child(ui, center, Layout::top_down(Align::Center));
-    c.add_space(10.0);
+    let strip = Rect::from_min_size(rect.min + vec2(8.0, 2.0), vec2(rect.width() - 16.0, SLUR_STRIP));
+    slur_progress(ui, cx, strip, "seek", SLUR_RISE);
+
+    let row = Rect::from_min_max(pos2(rect.left(), strip.bottom()), rect.max);
+    let side = (row.width() * 0.32).clamp(220.0, 400.0);
+    let left = Rect::from_min_max(row.min, pos2(row.left() + side, row.bottom()));
+    let right = Rect::from_min_max(pos2(row.right() - side, row.top()), row.max);
+    let center = Rect::from_min_max(pos2(left.right(), row.top()), pos2(right.left(), row.bottom()));
+    now_playing(ui, cx, left.shrink2(vec2(18.0, 0.0)));
+    let w = transport_width(true);
+    let slot = Rect::from_center_size(center.center(), vec2(w, center.height()));
+    let mut c = child(ui, slot, Layout::left_to_right(Align::Center));
     transport(&mut c, cx, true);
-    c.add_space(2.0);
-    seek_row(&mut c, cx, center.width().min(640.0));
-    let mut r = child(ui, right.shrink2(vec2(16.0, 0.0)), Layout::right_to_left(Align::Center));
+    let mut r = child(ui, right.shrink2(vec2(18.0, 0.0)), Layout::right_to_left(Align::Center));
     extras(&mut r, cx, state, queue_open);
 }
 
-/// Artwork, title, artists and like button of the current track.
-fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, art_side: f32) {
+/// Artwork, title and artists of the current track.
+fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     let Some(track) = cx.player.current_track().cloned() else {
-        common::paint_elided(ui, pos2(rect.left(), rect.center().y), "Nothing playing", theme::regular(14.0), palette::TEXT_FAINT, rect.width());
+        common::paint_elided(ui, pos2(rect.left(), rect.center().y), "Nothing playing", theme::regular(theme::size::SECONDARY), palette::text_faint(), rect.width());
         return;
     };
-    let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - art_side / 2.0), vec2(art_side, art_side));
+    let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - ART / 2.0), vec2(ART, ART));
     let art_response = ui.interact(art_rect, ui.scope_id().with("bar-art"), Sense::click());
-    art::paint(ui, cx.art, art_rect, &track.thumbnails, theme::RADIUS_SMALL, &track.title);
+    art::paint(ui, cx.art, art_rect, &track.thumbnails, theme::RADIUS_ART, &track.title);
     if art_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Now playing").clicked() {
         cx.navigate(Route::NowPlaying);
     }
-    let text_left = art_rect.right() + 12.0;
-    let like_center = pos2(rect.right() - 16.0, rect.center().y);
-    let text_w = (like_center.x - 22.0 - text_left).max(20.0);
+    let text_left = art_rect.right() + 14.0;
+    let text_w = (rect.right() - text_left).max(20.0);
     let title_rect = Rect::from_min_size(pos2(text_left, rect.center().y - 20.0), vec2(text_w, 20.0));
     let title_response = ui.interact(title_rect, ui.scope_id().with("bar-title"), Sense::click());
-    let title_color = if title_response.hovered() { palette::ACCENT_HOVER } else { palette::TEXT };
-    common::paint_elided(ui, pos2(text_left, rect.center().y - 10.0), &track.title, theme::strong(14.5), title_color, text_w);
+    let title_color = if title_response.hovered() { palette::text() } else { crate::color::lerp(palette::text_dim(), palette::text(), 0.92) };
+    let title = common::paint_elided(ui, pos2(text_left, rect.center().y - 9.0), &track.title, theme::strong(theme::size::BODY), title_color, text_w);
+    if title_response.hovered() {
+        ui.painter().hline(title.x_range(), title.bottom(), egui::Stroke::new(1.0, palette::text()));
+    }
     if title_response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         match track.album.as_ref().and_then(|a| a.id.clone()) {
             Some(id) => cx.navigate(Route::Album(id)),
             None => cx.navigate(Route::NowPlaying),
         }
     }
-    let line = Rect::from_min_size(pos2(text_left, rect.center().y + 1.0), vec2(text_w, 20.0));
+    let line = Rect::from_min_size(pos2(text_left, rect.center().y + 3.0), vec2(text_w, 18.0));
     tracks::artist_links(ui, cx, &track, line, ui.scope_id().with("bar-artists"));
+}
 
-    let liked = cx.likes.status_of(&track) == LikeStatus::Like;
-    let like_rect = Rect::from_center_size(like_center, vec2(30.0, 30.0));
-    let mut c = child(ui, like_rect, Layout::left_to_right(Align::Center));
-    let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
-    if buttons::icon_toggle(&mut c, icon, 16.0, liked, if liked { "Unlike (Ctrl+L)" } else { "Like (Ctrl+L)" }).clicked() {
-        cx.emit(Intent::ToggleLike(Box::new(track)));
-    }
+/// Width of [`transport`] (icon buttons are `size + 14` wide).
+fn transport_width(with_modes: bool) -> f32 {
+    if with_modes { 27.0 + 29.0 + 42.0 + 29.0 + 27.0 + 4.0 * 10.0 } else { 29.0 + 34.0 + 29.0 + 2.0 * 6.0 }
 }
 
 /// Shuffle / previous / play-pause / next / repeat.
 fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
     let snap = &cx.player.snapshot;
     let (shuffle, repeat, playing) = (snap.shuffle, snap.repeat, cx.player.is_playing());
-    // Icon buttons are `size + 14` wide, separated by 6 points.
-    let width = if with_modes { 29.0 + 30.0 + 42.0 + 30.0 + 29.0 + 4.0 * 6.0 } else { 30.0 + 36.0 + 30.0 + 2.0 * 6.0 };
-    ui.allocate_ui_with_layout(vec2(width, 44.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if with_modes && buttons::icon_toggle(ui, Icon::Shuffle, 15.0, shuffle, "Shuffle").clicked() {
-            cx.command(Command::ToggleShuffle);
+    ui.spacing_mut().item_spacing.x = if with_modes { 10.0 } else { 6.0 };
+    if with_modes && buttons::icon_toggle(ui, Icon::Shuffle, 13.0, shuffle, "Shuffle").clicked() {
+        cx.command(Command::ToggleShuffle);
+    }
+    if buttons::icon_button(ui, Icon::Previous, 15.0, "Previous (Ctrl+Left)").clicked() {
+        cx.command(Command::Previous);
+    }
+    if buttons::play_button(ui, playing, if with_modes { 42.0 } else { 34.0 }).clicked() {
+        cx.command(Command::TogglePlay);
+    }
+    if buttons::icon_button(ui, Icon::Next, 15.0, "Next (Ctrl+Right)").clicked() {
+        cx.command(Command::Next);
+    }
+    if with_modes {
+        let (icon, tip) = match repeat {
+            RepeatMode::Off => (Icon::Repeat, "Repeat: off"),
+            RepeatMode::All => (Icon::Repeat, "Repeat: all"),
+            RepeatMode::One => (Icon::RepeatOne, "Repeat: one"),
+        };
+        if buttons::icon_toggle(ui, icon, 13.0, repeat != RepeatMode::Off, tip).clicked() {
+            cx.command(Command::CycleRepeat);
         }
-        if buttons::icon_button(ui, Icon::Previous, 16.0, "Previous (Ctrl+Left)").clicked() {
-            cx.command(Command::Previous);
-        }
-        if buttons::play_button(ui, playing, if with_modes { 42.0 } else { 36.0 }).clicked() {
-            cx.command(Command::TogglePlay);
-        }
-        if buttons::icon_button(ui, Icon::Next, 16.0, "Next (Ctrl+Right)").clicked() {
-            cx.command(Command::Next);
-        }
-        if with_modes {
-            let (icon, tip) = match repeat {
-                RepeatMode::Off => (Icon::Repeat, "Repeat: off"),
-                RepeatMode::All => (Icon::Repeat, "Repeat: all"),
-                RepeatMode::One => (Icon::RepeatOne, "Repeat: one"),
-            };
-            if buttons::icon_toggle(ui, icon, 15.0, repeat != RepeatMode::Off, tip).clicked() {
-                cx.command(Command::CycleRepeat);
-            }
-        }
-    });
+    }
 }
 
-/// Elapsed time, seek slider and total time.
-fn seek_row(ui: &mut Ui, cx: &mut Cx<'_>, width: f32) {
-    let position = cx.player.position(cx.now_ms);
-    let duration = cx.player.snapshot.duration_ms;
-    let fraction = match duration {
-        Some(d) if d > 0 => position as f32 / d as f32,
-        _ => 0.0,
-    };
-    let preview = slider_preview(ui, "seek");
-    let shown_ms = match (preview, duration) {
-        (Some(v), Some(d)) => (f64::from(v) * d as f64) as u64,
-        _ => position,
-    };
-    let (elapsed, total) = format::progress(shown_ms, duration);
-    ui.allocate_ui_with_layout(vec2(width, 22.0), Layout::left_to_right(Align::Center), |ui| {
-        let label_w = 44.0;
-        let slider_w = (width - 2.0 * label_w - 16.0).max(40.0);
-        let time = |text: String| egui::Label::new(egui::RichText::new(text).font(theme::regular(12.0)).color(palette::TEXT_DIM));
-        ui.add_sized(vec2(label_w, 20.0), time(elapsed));
-        let (change, _) = thin_slider(ui, "seek", fraction, slider_w);
-        ui.add_sized(vec2(label_w, 20.0), time(total));
-        if let (Some(SliderChange::Committed(v)), Some(d)) = (change, duration) {
-            cx.command(Command::Seek { position_ms: (f64::from(v) * d as f64) as u64 });
-        }
-    });
-}
-
-/// Mini toggle, queue toggle, volume.
+/// Right side, laid out right to left: mini, queue, volume, like.
 fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) {
-    if buttons::icon_button(ui, Icon::Mini, 15.0, "Mini player (Ctrl+M)").clicked() {
+    ui.spacing_mut().item_spacing.x = 4.0;
+    if buttons::icon_button(ui, Icon::Mini, 14.0, "Mini player (Ctrl+M)").clicked() {
         cx.emit(Intent::ToggleMini);
     }
-    if buttons::icon_toggle(ui, Icon::Queue, 15.0, queue_open, "Queue (Ctrl+Q)").clicked() {
+    if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, "Queue (Ctrl+Q)").clicked() {
         cx.emit(Intent::ToggleQueuePanel);
     }
-    ui.add_space(6.0);
-    volume(ui, cx, state, 110.0);
+    ui.add_space(8.0);
+    volume(ui, cx, state, 96.0);
+    ui.add_space(8.0);
+    if let Some(track) = cx.player.current_track().cloned() {
+        let liked = cx.likes.status_of(&track) == LikeStatus::Like;
+        let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
+        if buttons::icon_toggle(ui, icon, 15.0, false, if liked { "Unlike (Ctrl+L)" } else { "Like (Ctrl+L)" }).clicked() {
+            cx.emit(Intent::ToggleLike(Box::new(track)));
+        }
+    }
 }
 
 fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
@@ -157,7 +177,7 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     let (change, _) = thin_slider(ui, "volume", shown, width);
     let icon = if muted || volume == 0 { Icon::Mute } else { Icon::Volume };
     let tip = if muted { "Unmute" } else { "Mute" };
-    if buttons::icon_button(ui, icon, 15.0, tip).clicked() {
+    if buttons::icon_button(ui, icon, 14.0, tip).clicked() {
         cx.command(Command::SetMuted { muted: !muted });
     }
     let now = Instant::now();
@@ -180,48 +200,49 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     }
 }
 
-/// The compact mini player (whole window).
+/// The compact mini player (whole window): artwork, two text lines and the
+/// transport, with the slur seek bar along the bottom.
 pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniAction {
     let mut action = MiniAction::None;
-    let rect = ui.max_rect().shrink(10.0);
-    let art_side = (rect.height() - 4.0).clamp(48.0, 112.0);
+    let full = ui.max_rect().shrink2(vec2(12.0, 10.0));
+    let strip_h = 22.0;
+    let strip = Rect::from_min_max(pos2(full.left() - 4.0, full.bottom() - strip_h), pos2(full.right() + 4.0, full.bottom()));
+    let rect = Rect::from_min_max(full.min, pos2(full.right(), strip.top() - 4.0));
+    let art_side = rect.height().clamp(40.0, 96.0);
     let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - art_side / 2.0), vec2(art_side, art_side));
     let track = cx.player.current_track().cloned();
     match &track {
-        Some(t) => art::paint(ui, cx.art, art_rect, &t.thumbnails, theme::RADIUS_CARD, &t.title),
+        Some(t) => art::paint(ui, cx.art, art_rect, &t.thumbnails, theme::RADIUS_ART, &t.title),
         None => {
-            ui.painter().rect_filled(art_rect, egui::CornerRadius::same(theme::RADIUS_CARD), palette::SURFACE);
+            ui.painter().rect_stroke(
+                art_rect,
+                egui::CornerRadius::same(theme::RADIUS_ART),
+                egui::Stroke::new(1.0, palette::hairline()),
+                egui::StrokeKind::Inside,
+            );
         }
     }
     let right = Rect::from_min_max(pos2(art_rect.right() + 12.0, rect.top()), rect.max);
     // Header buttons (top-right).
-    let mut header = child(ui, Rect::from_min_size(pos2(right.right() - 80.0, right.top()), vec2(80.0, 28.0)), Layout::right_to_left(Align::Center));
-    if buttons::icon_button(&mut header, Icon::Expand, 13.0, "Back to the full window (Ctrl+M)").clicked() {
+    let mut header = child(ui, Rect::from_min_size(pos2(right.right() - 64.0, right.top() - 2.0), vec2(64.0, 26.0)), Layout::right_to_left(Align::Center));
+    header.spacing_mut().item_spacing.x = 2.0;
+    if buttons::icon_button(&mut header, Icon::Expand, 12.0, "Back to the full window (Ctrl+M)").clicked() {
         action = MiniAction::Exit;
     }
-    if buttons::icon_toggle(&mut header, Icon::Pin, 13.0, always_on_top, "Keep on top").clicked() {
+    if buttons::icon_toggle(&mut header, Icon::Pin, 12.0, always_on_top, "Keep on top").clicked() {
         action = MiniAction::ToggleOnTop;
     }
-    let text_w = right.width() - 84.0;
+    let text_w = (right.width() - 70.0).max(20.0);
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), format::track_subtitle(t)),
         None => ("Nothing playing".to_owned(), String::new()),
     };
-    common::paint_elided(ui, pos2(right.left(), right.top() + 12.0), &title, theme::strong(14.0), palette::TEXT, text_w);
-    common::paint_elided(ui, pos2(right.left(), right.top() + 31.0), &artists, theme::regular(12.5), palette::TEXT_DIM, right.width());
-    let mut controls = child(ui, Rect::from_min_max(pos2(right.left() - 6.0, right.top() + 42.0), right.max), Layout::top_down(Align::Min));
-    controls.horizontal(|ui| transport(ui, cx, false));
-    let position = cx.player.position(cx.now_ms);
-    let fraction = cx.player.snapshot.duration_ms.filter(|d| *d > 0).map_or(0.0, |d| position as f32 / d as f32);
-    controls.horizontal(|ui| {
-        ui.add_space(6.0);
-        let w = (right.width() - 60.0).max(40.0);
-        let (change, _) = thin_slider(ui, "mini-seek", fraction, w);
-        ui.label(egui::RichText::new(format::duration(Some(position))).font(theme::regular(11.5)).color(palette::TEXT_DIM));
-        if let (Some(SliderChange::Committed(v)), Some(d)) = (change, cx.player.snapshot.duration_ms) {
-            cx.command(Command::Seek { position_ms: (v as f64 * d as f64) as u64 });
-        }
-    });
+    common::paint_elided(ui, pos2(right.left(), right.top() + 10.0), &title, theme::strong(theme::size::BODY - 1.0), palette::text(), text_w);
+    common::paint_elided(ui, pos2(right.left(), right.top() + 29.0), &artists, theme::regular(theme::size::SECONDARY - 0.5), palette::text_dim(), right.width());
+    let controls = Rect::from_min_max(pos2(right.left() - 6.0, right.top() + 40.0), right.max);
+    let mut c = child(ui, controls, Layout::left_to_right(Align::Center));
+    transport(&mut c, cx, false);
+    slur_progress(ui, cx, strip, "mini-seek", 7.0);
     action
 }
 

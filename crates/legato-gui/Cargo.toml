@@ -18,6 +18,8 @@ egui = { workspace = true }
 image = { workspace = true }
 crossbeam-channel = { workspace = true }
 parking_lot = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

@@ -10,6 +10,10 @@ use crate::widgets::{art, buttons, common};
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 use legato_model::{LyricLine, Lyrics, VideoId};
 
+/// Lyrics text size and line height (points).
+const LYRICS_SIZE: f32 = 17.0;
+const LYRICS_LINE: f32 = 27.0;
+
 /// Now Playing page state (lyrics of the current track).
 #[derive(Debug, Default)]
 pub struct NowPlayingPage {
@@ -57,29 +61,30 @@ impl NowPlayingPage {
             return;
         };
         let wide = ui.available_width() > 860.0;
-        let art_side = if wide { (ui.available_width() * 0.42).clamp(260.0, 520.0) } else { ui.available_width().clamp(200.0, 420.0) };
+        let art_side = if wide { (ui.available_width() * 0.4).clamp(260.0, 420.0) } else { ui.available_width().clamp(200.0, 420.0) };
         let layout = if wide { Layout::left_to_right(Align::Min) } else { Layout::top_down(Align::Min) };
         ui.add_space(12.0);
         ui.with_layout(layout, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(art_side);
-                art::square(ui, cx.art, &track.thumbnails, art_side, theme::RADIUS_CARD + 4, &track.title, Sense::hover());
-                ui.add_space(16.0);
-                ui.add(egui::Label::new(RichText::new(&track.title).font(theme::strong(26.0))).wrap());
+                art::square(ui, cx.art, &track.thumbnails, art_side, theme::RADIUS_ART, &track.title, Sense::hover());
+                ui.add_space(20.0);
+                ui.add(egui::Label::new(RichText::new(&track.title).font(theme::display(theme::size::PAGE_TITLE))).wrap());
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for (i, a) in track.artists.iter().enumerate() {
                         if i > 0 {
-                            ui.label(RichText::new(", ").color(palette::TEXT_DIM));
+                            ui.label(RichText::new(", ").font(theme::regular(theme::size::BODY)).color(palette::text_dim()));
                         }
                         match &a.id {
                             Some(id) => {
-                                if buttons::text_link(ui, &a.name, theme::regular(15.0), palette::TEXT_DIM).clicked() {
+                                if buttons::text_link(ui, &a.name, theme::regular(theme::size::BODY), palette::text_dim()).clicked() {
                                     cx.navigate(Route::Artist(id.clone()));
                                 }
                             }
                             None => {
-                                ui.label(RichText::new(&a.name).color(palette::TEXT_DIM));
+                                ui.label(RichText::new(&a.name).font(theme::regular(theme::size::BODY)).color(palette::text_dim()));
                             }
                         }
                     }
@@ -87,32 +92,32 @@ impl NowPlayingPage {
                 if let Some(album) = &track.album {
                     match &album.id {
                         Some(id) => {
-                            if buttons::text_link(ui, &album.name, theme::regular(13.5), palette::TEXT_FAINT).clicked() {
+                            if buttons::text_link(ui, &album.name, theme::regular(theme::size::SECONDARY), palette::text_faint()).clicked() {
                                 cx.navigate(Route::Album(id.clone()));
                             }
                         }
                         None => {
-                            ui.label(RichText::new(&album.name).color(palette::TEXT_FAINT));
+                            ui.label(RichText::new(&album.name).color(palette::text_faint()));
                         }
                     }
                 }
                 if let Some(stream) = &cx.player.snapshot.stream {
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     let mut parts = vec![format!("{:?}", stream.codec).to_uppercase(), format::bitrate(stream.bitrate)];
                     if let Some(sr) = stream.sample_rate {
                         parts.push(format!("{:.1} kHz", f64::from(sr) / 1000.0));
                     }
                     if stream.cached {
-                        parts.push("cached".into());
+                        parts.push("Cached".into());
                     }
-                    ui.label(RichText::new(parts.join(" • ")).font(theme::regular(12.0)).color(palette::TEXT_FAINT));
+                    common::meta_row(ui, &parts, palette::text_faint());
                 }
                 if let Some(err) = &cx.player.snapshot.error {
                     ui.add_space(6.0);
-                    ui.add(egui::Label::new(RichText::new(err).color(palette::DANGER)).wrap());
+                    ui.add(egui::Label::new(RichText::new(err).color(palette::danger())).wrap());
                 }
             });
-            ui.add_space(if wide { 36.0 } else { 20.0 });
+            ui.add_space(if wide { 48.0 } else { 20.0 });
             ui.vertical(|ui| {
                 common::section_title(ui, "Lyrics");
                 self.lyrics_ui(ui, cx);
@@ -124,10 +129,10 @@ impl NowPlayingPage {
         match &self.lyrics {
             Loadable::Idle | Loadable::Loading => common::loading(ui, "Looking for lyrics…"),
             Loadable::Failed(e) => {
-                ui.label(RichText::new(format!("Lyrics unavailable: {e}")).color(palette::TEXT_DIM));
+                ui.label(RichText::new(format!("Lyrics unavailable: {e}")).color(palette::text_dim()));
             }
             Loadable::Ready(None) => {
-                ui.label(RichText::new("No lyrics for this track.").color(palette::TEXT_DIM));
+                ui.label(RichText::new("No lyrics for this track.").color(palette::text_dim()));
             }
             Loadable::Ready(Some(lyrics)) if !lyrics.synced.is_empty() => {
                 let position = cx.player.position(cx.now_ms);
@@ -136,25 +141,27 @@ impl NowPlayingPage {
                 self.last_line = active;
                 for (i, line) in lyrics.synced.iter().enumerate() {
                     let (color, font) = match active {
-                        Some(a) if a == i => (palette::TEXT, theme::strong(19.0)),
-                        Some(a) if i < a => (palette::TEXT_FAINT, theme::regular(18.0)),
-                        _ => (palette::TEXT_DIM, theme::regular(18.0)),
+                        Some(a) if a == i => (palette::text(), theme::strong(LYRICS_SIZE)),
+                        Some(a) if i < a => (palette::text_faint(), theme::regular(LYRICS_SIZE)),
+                        _ => (palette::text_dim(), theme::regular(LYRICS_SIZE)),
                     };
                     let text = if line.text.trim().is_empty() { "♪" } else { line.text.as_str() };
-                    let r = ui.add(egui::Label::new(RichText::new(text).font(font).color(color)).wrap().sense(Sense::click()));
+                    let rich = RichText::new(text).font(font).color(color).line_height(Some(LYRICS_LINE));
+                    let r = ui.add(egui::Label::new(rich).wrap().sense(Sense::click()));
                     if changed && active == Some(i) {
                         r.scroll_to_me(Some(Align::Center));
                     }
                     if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         cx.command(legato_model::Command::Seek { position_ms: line.start_ms });
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                 }
                 source(ui, lyrics);
             }
             Loadable::Ready(Some(lyrics)) => {
                 ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-                ui.add(egui::Label::new(RichText::new(&lyrics.text).font(theme::regular(16.0)).color(palette::TEXT)).wrap());
+                let rich = RichText::new(&lyrics.text).font(theme::regular(LYRICS_SIZE)).color(palette::text()).line_height(Some(LYRICS_LINE));
+                ui.add(egui::Label::new(rich).wrap());
                 source(ui, lyrics);
             }
         }
@@ -164,7 +171,7 @@ impl NowPlayingPage {
 fn source(ui: &mut Ui, lyrics: &Lyrics) {
     if let Some(src) = lyrics.source.as_deref().filter(|s| !s.is_empty()) {
         ui.add_space(12.0);
-        ui.label(RichText::new(src).font(theme::regular(12.0)).color(palette::TEXT_FAINT));
+        ui.label(RichText::new(src).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
     }
 }
 

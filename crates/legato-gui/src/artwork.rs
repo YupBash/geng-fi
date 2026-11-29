@@ -4,11 +4,17 @@
 //!
 //! Requests are served most-recent-first and the request queue is bounded, so
 //! fast scrolling never builds a long backlog of off-screen images.
+//!
+//! The loader threads also extract each image's accent color (see
+//! [`crate::color::dominant_accent`]) from a 32×32 downscale, so the UI thread
+//! never touches pixels.
 
+use crate::color;
 use crate::lru::Lru;
 use crate::net::ClientSlot;
+use crate::theme::palette;
 use crossbeam_channel::{Receiver, Sender};
-use egui::{ColorImage, TextureHandle, TextureOptions};
+use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use legato_model::{Thumbnail, pick_thumbnail, resize_thumbnail_url};
 use parking_lot::{Condvar, Mutex};
 use std::collections::hash_map::DefaultHasher;
@@ -26,6 +32,7 @@ const MAX_QUEUED: usize = 48;
 const SMALL_CAPACITY: usize = 160;
 const MEDIUM_CAPACITY: usize = 64;
 const LARGE_CAPACITY: usize = 6;
+const ACCENT_CAPACITY: usize = 256;
 const MAX_DOWNLOAD_PX: u32 = 4096;
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(60);
 const PENDING_TIMEOUT: Duration = Duration::from_secs(20);
@@ -76,15 +83,58 @@ pub fn decode_square(bytes: &[u8], size: u32) -> Result<ColorImage, String> {
     Ok(ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw()))
 }
 
+/// Box-filters an image down to `side`×`side` RGBA bytes (accent sampling).
+pub fn downscale_rgba(image: &ColorImage, side: usize) -> Vec<u8> {
+    let [w, h] = image.size;
+    let side = side.max(1);
+    let mut out = Vec::with_capacity(side * side * 4);
+    if w == 0 || h == 0 {
+        return out;
+    }
+    for cy in 0..side {
+        let (y0, y1) = (cy * h / side, ((cy + 1) * h / side).max(cy * h / side + 1).min(h));
+        for cx in 0..side {
+            let (x0, x1) = (cx * w / side, ((cx + 1) * w / side).max(cx * w / side + 1).min(w));
+            let mut acc = [0u32; 4];
+            for y in y0..y1 {
+                for px in &image.pixels[y * w + x0..y * w + x1] {
+                    for (a, v) in acc.iter_mut().zip(px.to_srgba_unmultiplied()) {
+                        *a += u32::from(v);
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)).max(1) as u32;
+            out.extend(acc.map(|a| (a / n) as u8));
+        }
+    }
+    out
+}
+
+/// Accent color of a decoded image (`None` for greyscale art), already made
+/// readable on the lightest panel of both themes.
+pub fn image_accent(image: &ColorImage) -> Option<Color32> {
+    let sample = downscale_rgba(image, color::ACCENT_SAMPLE as usize);
+    color::artwork_accent(&sample, palette::LIGHTEST_PANEL, palette::ACCENT_MIN_CONTRAST)
+}
+
+/// A finished load: the texture (if it worked) and the image's accent.
+struct Loaded {
+    key: Key,
+    texture: Option<TextureHandle>,
+    accent: Option<Color32>,
+}
+
 /// UI-side artwork cache. Call [`ArtworkCache::drain`] once per frame.
 pub struct ArtworkCache {
     queue: Arc<Queue>,
-    results: Receiver<(Key, Option<TextureHandle>)>,
+    results: Receiver<Loaded>,
     small: Lru<Key, TextureHandle>,
     medium: Lru<Key, TextureHandle>,
     large: Lru<Key, TextureHandle>,
     pending: HashMap<Key, Instant>,
     failed: Lru<Key, Instant>,
+    /// Accent per image URL (`None` = greyscale art).
+    accents: Lru<u64, Option<Color32>>,
     pixels_per_point: f32,
 }
 
@@ -104,6 +154,7 @@ impl ArtworkCache {
             large: Lru::new(LARGE_CAPACITY),
             pending: HashMap::new(),
             failed: Lru::new(256),
+            accents: Lru::new(ACCENT_CAPACITY),
             pixels_per_point: 1.0,
         }
     }
@@ -126,9 +177,12 @@ impl ArtworkCache {
     /// Moves finished loads into the caches. Returns `true` if anything arrived.
     pub fn drain(&mut self) -> bool {
         let mut any = false;
-        while let Ok((key, texture)) = self.results.try_recv() {
+        while let Ok(Loaded { key, texture, accent }) = self.results.try_recv() {
             any = true;
             self.pending.remove(&key);
+            if texture.is_some() {
+                self.accents.insert(key.url_hash, accent);
+            }
             match texture {
                 Some(t) => {
                     self.lru_for(key.size).insert(key, t);
@@ -167,6 +221,15 @@ impl ArtworkCache {
                 _ => &self.large,
             };
             lru.peek(&k).map(|t| t.id())
+        })
+    }
+
+    /// Accent of the artwork of `thumbnails` once any of its sizes was
+    /// decoded: `Some(None)` means greyscale art, `None` not loaded yet.
+    pub fn accent(&mut self, thumbnails: &[Thumbnail]) -> Option<Option<Color32>> {
+        SIZES.iter().find_map(|&size| {
+            let thumb = pick_thumbnail(thumbnails, size).filter(|t| !t.url.is_empty())?;
+            self.accents.get(&Key::new(&thumb.url, size).url_hash).copied()
         })
     }
 
@@ -215,7 +278,7 @@ fn spawn_loader(
     index: usize,
     queue: Arc<Queue>,
     slot: ClientSlot,
-    results: Sender<(Key, Option<TextureHandle>)>,
+    results: Sender<Loaded>,
     ctx: egui::Context,
 ) {
     let _ = std::thread::Builder::new().name(format!("legato-gui-art-{index}")).stack_size(512 * 1024).spawn(move || {
@@ -233,12 +296,19 @@ fn spawn_loader(
                 }
             };
             let client = slot.read().clone();
-            let texture = client.and_then(|c| c.artwork(&request.url, Some(request.key.size)).ok()).and_then(|bytes| {
-                decode_square(&bytes, request.key.size).ok().map(|image| {
-                    ctx.load_texture(format!("art-{:x}-{}", request.key.url_hash, request.key.size), image, TextureOptions::LINEAR)
-                })
-            });
-            if results.send((request.key, texture)).is_err() {
+            let key = request.key;
+            let decoded = client
+                .and_then(|c| c.artwork(&request.url, Some(key.size)).ok())
+                .and_then(|bytes| decode_square(&bytes, key.size).ok());
+            let (texture, accent) = match decoded {
+                Some(image) => {
+                    let accent = image_accent(&image);
+                    let name = format!("art-{:x}-{}", key.url_hash, key.size);
+                    (Some(ctx.load_texture(name, image, TextureOptions::LINEAR)), accent)
+                }
+                None => (None, None),
+            };
+            if results.send(Loaded { key, texture, accent }).is_err() {
                 return;
             }
             ctx.request_repaint();
@@ -271,6 +341,37 @@ mod tests {
         assert_eq!(out.size, [60, 60]);
         assert_eq!(out.pixels[0], egui::Color32::from_rgb(200, 100, 50));
         assert!(decode_square(b"not an image", 60).is_err());
+    }
+
+    #[test]
+    fn downscale_averages_cells() {
+        let mut image = ColorImage::filled([4, 4], Color32::BLACK);
+        for y in 0..2 {
+            for x in 0..2 {
+                image.pixels[y * 4 + x] = Color32::WHITE;
+            }
+        }
+        let out = downscale_rgba(&image, 2);
+        assert_eq!(out.len(), 16);
+        assert_eq!(&out[..4], &[255, 255, 255, 255]);
+        assert_eq!(&out[4..8], &[0, 0, 0, 255]);
+        // Upscaling requests still produce one sample per cell.
+        assert_eq!(downscale_rgba(&ColorImage::filled([1, 1], Color32::RED), 3).len(), 36);
+    }
+
+    #[test]
+    fn accent_of_decoded_art() {
+        let src = image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 120, 220, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(src)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode test png");
+        let decoded = decode_square(&png, 60).expect("decode");
+        let accent = image_accent(&decoded).expect("vivid");
+        let (h, ..) = color::to_hsl(accent);
+        assert!((0.58..0.6).contains(&h), "keeps the blue hue: {h}");
+        assert!(color::contrast(accent, palette::LIGHTEST_PANEL) >= palette::ACCENT_MIN_CONTRAST);
+        assert_eq!(image_accent(&ColorImage::filled([60, 60], Color32::from_gray(128))), None);
     }
 
     #[test]

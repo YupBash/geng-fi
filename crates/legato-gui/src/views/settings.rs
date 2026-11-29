@@ -1,11 +1,12 @@
-//! Settings: account (one-click browser sign-in, plus browser headers,
-//! cookies.txt and the OAuth device flow as other methods, logout), daemon
-//! connection info and keyboard shortcuts.
+//! Settings: appearance (theme, accent, sidebar; applied live), account
+//! (one-click browser sign-in, plus browser headers, cookies.txt and the
+//! OAuth device flow as other methods, logout), daemon connection info and
+//! keyboard shortcuts.
 
 use crate::net::{Msg, Net};
 use crate::shortcuts;
 use crate::state::Loadable;
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
 use egui::{Id, Modal, RichText, Ui, vec2};
@@ -280,6 +281,8 @@ impl SettingsPage {
         self.poll_oauth(ui, cx.net);
         self.poll_browser(ui, cx.net);
         common::page_title(ui, "Settings", None);
+        appearance_card(ui, cx);
+        ui.add_space(theme::GAP);
         self.account_card(ui, cx);
         ui.add_space(theme::GAP);
         daemon_card(ui, cx, daemon);
@@ -293,7 +296,7 @@ impl SettingsPage {
     fn account_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         common::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Account").font(theme::strong(18.0)));
+            common::card_title(ui, "Account");
             ui.add_space(8.0);
             let auth = self.auth.clone();
             match &auth {
@@ -307,13 +310,13 @@ impl SettingsPage {
                     if status.signed_in {
                         let name = status.account.as_ref().map_or("your account", |a| a.name.as_str());
                         let handle = status.account.as_ref().and_then(|a| a.handle.as_deref()).unwrap_or("");
-                        ui.label(RichText::new(format!("Logged in as {name} {handle}")).color(palette::SUCCESS));
-                        ui.label(RichText::new(format!("Method: {method}")).color(palette::TEXT_DIM));
+                        ui.label(RichText::new(format!("Signed in as {name} {handle}")).color(palette::text()));
+                        ui.label(RichText::new(format!("Method: {method}")).color(palette::text_dim()));
                     } else {
-                        ui.label(RichText::new("Not signed in: only the public catalog is available.").color(palette::TEXT_DIM));
+                        ui.label(RichText::new("Not signed in: only the public catalog is available.").color(palette::text_dim()));
                     }
                     if let Some(err) = &status.error {
-                        ui.label(RichText::new(err).color(palette::DANGER));
+                        ui.label(RichText::new(err).color(palette::danger()));
                     }
                     let signed_in = status.signed_in;
                     ui.add_space(10.0);
@@ -336,21 +339,21 @@ impl SettingsPage {
                     });
                 }
                 Loadable::Failed(e) => {
-                    ui.label(RichText::new(format!("Cannot read the account status: {e}")).color(palette::DANGER));
-                    if ui.button("Retry").clicked() {
+                    ui.label(RichText::new(format!("Cannot read the account status: {e}")).color(palette::danger()));
+                    if buttons::pill_button(ui, Some(Icon::Refresh), "Retry", false).clicked() {
                         self.refresh_auth(cx.net);
                     }
                 }
                 _ => {
-                    ui.add(egui::Spinner::new().color(palette::ACCENT));
+                    ui.add(egui::Spinner::new().color(palette::text_dim()));
                 }
             }
 
             ui.add_space(14.0);
-            ui.separator();
+            common::hairline(ui);
             ui.add_space(4.0);
             let open_oauth = self.oauth.device.is_some();
-            egui::CollapsingHeader::new(RichText::new("Other methods").font(theme::strong(14.5)))
+            egui::CollapsingHeader::new(RichText::new("Other methods").font(theme::strong(14.0)))
                 .id_salt("account-other-methods")
                 .default_open(open_oauth)
                 .show(ui, |ui| self.other_methods(ui, cx));
@@ -363,7 +366,7 @@ impl SettingsPage {
         ui.label(RichText::new("Paste browser headers").font(theme::strong(14.5)));
         ui.label(
             RichText::new("Copy the request headers of a signed-in music.youtube.com request from the browser developer tools.")
-                .color(palette::TEXT_DIM),
+                .color(palette::text_dim()),
         );
         ui.add_enabled_ui(!self.busy, |ui| {
             if buttons::pill_button(ui, Some(Icon::Copy), "Paste browser headers", false).clicked() {
@@ -375,15 +378,17 @@ impl SettingsPage {
         ui.separator();
         ui.add_space(8.0);
         ui.label(RichText::new("Import a cookies.txt file").font(theme::strong(14.5)));
-        ui.label(RichText::new("Netscape format, exported from music.youtube.com with a browser extension.").color(palette::TEXT_DIM));
+        ui.label(RichText::new("Netscape format, exported from music.youtube.com with a browser extension.").color(palette::text_dim()));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.cookies_path).hint_text("C:\\Users\\you\\Downloads\\cookies.txt").desired_width(420.0));
             let enabled = !self.busy && !self.cookies_path.trim().is_empty();
-            if ui.add_enabled(enabled, egui::Button::new("Import")).clicked() {
-                self.busy = true;
-                let path = clean_path(&self.cookies_path);
-                cx.net.fetch(move |c| Msg::Auth(read_cookies_file(&path).and_then(|text| c.login_cookies(&text))));
-            }
+            ui.add_enabled_ui(enabled, |ui| {
+                if buttons::pill_button(ui, None, "Import", false).clicked() {
+                    self.busy = true;
+                    let path = clean_path(&self.cookies_path);
+                    cx.net.fetch(move |c| Msg::Auth(read_cookies_file(&path).and_then(|text| c.login_cookies(&text))));
+                }
+            });
         });
 
         ui.add_space(14.0);
@@ -392,7 +397,7 @@ impl SettingsPage {
         ui.label(RichText::new("Sign in with Google (OAuth device flow)").font(theme::strong(14.5)));
         ui.label(
             RichText::new("Requires your own Google Cloud OAuth client of type \"TVs and Limited Input devices\".")
-                .color(palette::TEXT_DIM),
+                .color(palette::text_dim()),
         );
         match &self.oauth.device {
             Some(device) => {
@@ -400,7 +405,7 @@ impl SettingsPage {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label("1. Open");
-                    if buttons::text_link(ui, &url, theme::strong(14.0), palette::ACCENT).clicked() {
+                    if buttons::text_link(ui, &url, theme::strong(14.0), palette::text()).clicked() {
                         cx.emit(Intent::OpenUrl(url.clone()));
                     }
                     if buttons::icon_button(ui, Icon::Copy, 12.0, "Copy the URL").clicked() {
@@ -409,15 +414,15 @@ impl SettingsPage {
                 });
                 ui.horizontal(|ui| {
                     ui.label("2. Enter the code");
-                    ui.label(RichText::new(&code).font(theme::strong(22.0)).color(palette::ACCENT));
+                    ui.label(RichText::new(&code).font(theme::strong(22.0)).color(palette::text()));
                     if buttons::icon_button(ui, Icon::Copy, 12.0, "Copy the code").clicked() {
                         cx.emit(Intent::Copy(code.clone()));
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0).color(palette::ACCENT));
-                    ui.label(RichText::new("Waiting for approval…").color(palette::TEXT_DIM));
-                    if ui.button("Cancel").clicked() {
+                    ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
+                    ui.label(RichText::new("Waiting for approval…").color(palette::text_dim()));
+                    if buttons::pill_button(ui, None, "Cancel", false).clicked() {
                         self.oauth.device = None;
                     }
                 });
@@ -432,11 +437,14 @@ impl SettingsPage {
                     ui.end_row();
                 });
                 let ready = !self.busy && !self.oauth.client_id.trim().is_empty() && !self.oauth.client_secret.trim().is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Get a sign-in code")).clicked() {
-                    self.busy = true;
-                    let (id, secret) = (self.oauth.client_id.trim().to_owned(), self.oauth.client_secret.trim().to_owned());
-                    cx.net.fetch(move |c| Msg::OAuthStarted(c.oauth_start(&id, &secret)));
-                }
+                ui.add_space(6.0);
+                ui.add_enabled_ui(ready, |ui| {
+                    if buttons::pill_button(ui, None, "Get a sign-in code", false).clicked() {
+                        self.busy = true;
+                        let (id, secret) = (self.oauth.client_id.trim().to_owned(), self.oauth.client_secret.trim().to_owned());
+                        cx.net.fetch(move |c| Msg::OAuthStarted(c.oauth_start(&id, &secret)));
+                    }
+                });
             }
         }
     }
@@ -448,15 +456,15 @@ impl SettingsPage {
             let browser = state.browser.clone().unwrap_or_else(|| "browser".to_owned());
             if self.browser.harvesting() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(18.0).color(palette::ACCENT));
+                    ui.add(egui::Spinner::new().size(18.0).color(palette::text_dim()));
                     ui.label(RichText::new("Reading your session…").font(theme::strong(15.5)));
                 });
                 if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Reading your session")) {
-                    ui.label(RichText::new(m).color(palette::TEXT_DIM));
+                    ui.label(RichText::new(m).color(palette::text_dim()));
                 }
             } else {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(18.0).color(palette::ACCENT));
+                    ui.add(egui::Spinner::new().size(18.0).color(palette::text_dim()));
                     ui.add(
                         egui::Label::new(
                             RichText::new(format!("Sign in to Google in the {browser} window that opened."))
@@ -469,11 +477,11 @@ impl SettingsPage {
                     RichText::new(
                         "Legato closes that window and finishes by itself once YouTube Music has loaded (or click Done). Your usual browser profile is not touched.",
                     )
-                    .color(palette::TEXT_DIM),
+                    .color(palette::text_dim()),
                 );
                 // Progress notes of the daemon ("Close the … window to continue.").
                 if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Sign in to Google")) {
-                    ui.label(RichText::new(m).color(palette::TEXT_DIM));
+                    ui.label(RichText::new(m).color(palette::text_dim()));
                 }
             }
             ui.add_space(8.0);
@@ -495,7 +503,7 @@ impl SettingsPage {
             });
             ui.add_space(6.0);
             if !self.browser.harvesting()
-                && buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(13.5), palette::ACCENT)
+                && buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(13.5), palette::text_dim())
                     .clicked()
             {
                 self.browser.fallback = true;
@@ -514,19 +522,19 @@ impl SettingsPage {
                 }
             });
             if starting {
-                ui.add(egui::Spinner::new().color(palette::ACCENT));
+                ui.add(egui::Spinner::new().color(palette::text_dim()));
             }
             ui.label(
                 RichText::new(
                     "Opens a separate browser window (fresh profile) on the Google sign-in page; Legato reads the session once you close it.",
                 )
                     .font(theme::regular(12.5))
-                    .color(palette::TEXT_FAINT),
+                    .color(palette::text_faint()),
             );
             if let Some(st) = &self.browser.state {
                 let color = match st.state {
-                    BrowserLoginPhase::Failed => Some(palette::DANGER),
-                    BrowserLoginPhase::Cancelled => Some(palette::TEXT_DIM),
+                    BrowserLoginPhase::Failed => Some(palette::danger()),
+                    BrowserLoginPhase::Cancelled => Some(palette::text_dim()),
                     _ => None,
                 };
                 if let (Some(color), Some(m)) = (color, st.message.as_deref()) {
@@ -537,15 +545,15 @@ impl SettingsPage {
         if self.browser.fallback {
             ui.add_space(8.0);
             common::card_frame().show(ui, |ui| {
-                ui.label(RichText::new("Sign in manually").font(theme::strong(14.5)));
+                ui.label(RichText::new("Sign in manually").font(theme::strong(14.0)));
                 let steps = [
                     "Sign in at https://music.youtube.com in your browser.",
                     "Press F12, open the Network tab and type \"browse\" in the filter box, then click Home.",
-                    "Right-click a \"browse\" request → Copy → Copy request headers (Firefox: Raw), then paste them here.",
+                    "Right-click a \"browse\" request, choose Copy, then Copy request headers (Firefox: Raw), and paste them here.",
                 ];
                 for (i, step) in steps.iter().enumerate() {
                     ui.horizontal_top(|ui| {
-                        ui.label(RichText::new(format!("{}.", i + 1)).color(palette::ACCENT).font(theme::strong(13.5)));
+                        ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(13.5)));
                         ui.add(egui::Label::new(*step).wrap());
                     });
                 }
@@ -564,19 +572,19 @@ impl SettingsPage {
         let mut close = false;
         let modal = Modal::new(Id::unique("headers-dialog")).show(ui.ctx(), |ui| {
             ui.set_width(620.0);
-            ui.label(RichText::new("Sign in with browser headers").font(theme::strong(20.0)));
+            ui.label(RichText::new("Sign in with browser headers").font(theme::display(theme::size::SECTION + 2.0)));
             ui.add_space(6.0);
             let steps = [
                 "Open https://music.youtube.com in Chrome, Edge or Firefox and sign in.",
                 "Press F12 to open the developer tools and select the Network tab.",
                 "Type \"browse\" in the filter box, then click Home or Library on the page.",
                 "Select a \"browse\" request (POST, status 200).",
-                "Chrome / Edge: right-click it → Copy → Copy request headers.  Firefox: Headers tab → Request headers → Raw → copy everything.",
+                "Chrome / Edge: right-click it, then Copy, then Copy request headers. Firefox: Headers tab, Request headers, Raw, then copy everything.",
                 "Paste below and press Sign in.",
             ];
             for (i, step) in steps.iter().enumerate() {
                 ui.horizontal_top(|ui| {
-                    ui.label(RichText::new(format!("{}.", i + 1)).color(palette::ACCENT).font(theme::strong(14.0)));
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(14.0)));
                     ui.add(egui::Label::new(*step).wrap());
                 });
             }
@@ -595,7 +603,7 @@ impl SettingsPage {
             ui.label(
                 RichText::new("The headers contain your session cookies. They are sent only to the local Legato daemon, which stores them encrypted on this PC.")
                     .font(theme::regular(12.0))
-                    .color(palette::TEXT_FAINT),
+                    .color(palette::text_faint()),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -611,7 +619,7 @@ impl SettingsPage {
                     close = true;
                 }
                 if self.busy {
-                    ui.add(egui::Spinner::new().color(palette::ACCENT));
+                    ui.add(egui::Spinner::new().color(palette::text_dim()));
                 }
             });
         });
@@ -621,9 +629,67 @@ impl SettingsPage {
     }
 }
 
+/// Theme, accent and sidebar preferences (applied live, persisted in gui.toml).
+fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
+    let prefs = cx.prefs.clone();
+    common::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        common::card_title(ui, "Appearance");
+        ui.add_space(10.0);
+        egui::Grid::new("appearance").num_columns(2).spacing(vec2(24.0, 14.0)).show(ui, |ui| {
+            ui.label(RichText::new("Theme").color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                for kind in ThemeKind::ALL {
+                    if buttons::chip(ui, kind.label(), prefs.theme == kind).clicked() && prefs.theme != kind {
+                        cx.emit(Intent::SetTheme(kind));
+                    }
+                }
+                ui.add_space(6.0);
+                let hint = match prefs.theme {
+                    ThemeKind::TrueBlack => "Pure black, for OLED screens",
+                    ThemeKind::Dark => "Charcoal surfaces, for LCD screens",
+                };
+                ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
+            });
+            ui.end_row();
+
+            ui.label(RichText::new("Accent").color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                let from_art = prefs.accent == AccentMode::FromArtwork;
+                if buttons::chip(ui, AccentMode::FromArtwork.label(), from_art).clicked() && !from_art {
+                    cx.emit(Intent::SetAccent(AccentMode::FromArtwork));
+                }
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for mode in AccentMode::SWATCHES {
+                    let color = mode.fixed().unwrap_or(palette::BRASS);
+                    if buttons::swatch(ui, color, prefs.accent == mode, mode.label()).clicked() && prefs.accent != mode {
+                        cx.emit(Intent::SetAccent(mode));
+                    }
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new("Compact sidebar").color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                if buttons::switch(ui, prefs.compact_sidebar).clicked() {
+                    cx.emit(Intent::SetCompactSidebar(!prefs.compact_sidebar));
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Icons only. Also automatic when the window is narrow.")
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
+        });
+    });
+}
+
 fn copy_row(ui: &mut Ui, cx: &mut Cx<'_>, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(130.0, 22.0), egui::Label::new(RichText::new(label).color(palette::TEXT_DIM)));
+        ui.add_sized(vec2(130.0, 22.0), egui::Label::new(RichText::new(label).color(palette::text_dim())));
         ui.add(egui::Label::new(RichText::new(value).font(egui::TextStyle::Monospace.resolve(ui.style()))).truncate());
         if !value.is_empty() && buttons::icon_button(ui, Icon::Copy, 12.0, "Copy").clicked() {
             cx.emit(Intent::Copy(value.to_owned()));
@@ -634,10 +700,10 @@ fn copy_row(ui: &mut Ui, cx: &mut Cx<'_>, label: &str, value: &str) {
 fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Daemon").font(theme::strong(18.0)));
+        common::card_title(ui, "Daemon");
         ui.label(
             RichText::new("Legato plays through a background service (legatod); this window is only a remote control.")
-                .color(palette::TEXT_DIM),
+                .color(palette::text_dim()),
         );
         ui.add_space(8.0);
         copy_row(ui, cx, "API base URL", &daemon.base_url);
@@ -648,7 +714,7 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         ui.label(
             RichText::new("The overlay and remote URLs contain the access token: share them only with your own devices.")
                 .font(theme::regular(12.0))
-                .color(palette::TEXT_FAINT),
+                .color(palette::text_faint()),
         );
     });
 }
@@ -656,15 +722,12 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
 fn shortcuts_card(ui: &mut Ui) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(Icon::Keyboard.glyph()).font(theme::icon_font(16.0)).color(palette::ACCENT));
-            ui.label(RichText::new("Keyboard shortcuts").font(theme::strong(18.0)));
-        });
+        common::card_title(ui, "Keyboard shortcuts");
         ui.add_space(8.0);
         egui::Grid::new("shortcuts").num_columns(2).spacing(vec2(28.0, 8.0)).show(ui, |ui| {
             for (keys, what) in shortcuts::HELP {
-                ui.label(RichText::new(*keys).font(egui::TextStyle::Monospace.resolve(ui.style())).color(palette::TEXT));
-                ui.label(RichText::new(*what).color(palette::TEXT_DIM));
+                ui.label(RichText::new(*keys).font(egui::TextStyle::Monospace.resolve(ui.style())).color(palette::text()));
+                ui.label(RichText::new(*what).color(palette::text_dim()));
                 ui.end_row();
             }
         });

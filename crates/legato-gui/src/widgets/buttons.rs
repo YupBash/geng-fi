@@ -1,9 +1,12 @@
-//! Icon buttons, pill buttons and filter chips (custom painted).
+//! Icon buttons, pill buttons, chips, switches and swatches (custom painted).
+//!
+//! At rest everything is frameless; hover brightens the foreground and draws
+//! a hairline. Only primary buttons are filled (with the accent).
 
 use crate::theme::{self, Icon, palette};
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Response, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
+use egui::{Align2, Color32, CornerRadius, CursorIcon, Pos2, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-/// Round, frameless icon button with a hover halo.
+/// Round, frameless icon button.
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, tooltip: &str) -> Response {
     icon_toggle(ui, icon, size, false, tooltip)
 }
@@ -15,106 +18,198 @@ pub fn icon_toggle(ui: &mut Ui, icon: Icon, size: f32, active: bool, tooltip: &s
     if ui.is_rect_visible(rect) {
         let enabled = ui.is_enabled();
         let hovered = response.hovered() && enabled;
-        if hovered || response.is_pointer_button_down_on() {
-            let fill = if response.is_pointer_button_down_on() { palette::SURFACE_ACTIVE } else { palette::SURFACE_HOVER };
-            ui.painter().circle_filled(rect.center(), side / 2.0, fill);
+        let pressed = response.is_pointer_button_down_on() && enabled;
+        if hovered || pressed {
+            let p = palette::current();
+            if p.is_true_black() {
+                ui.painter().circle_stroke(rect.center(), side / 2.0 - 0.5, Stroke::new(1.0, p.hairline));
+            } else {
+                ui.painter().circle_filled(rect.center(), side / 2.0, if pressed { p.active } else { p.hover });
+            }
         }
         let color = match (enabled, active, hovered) {
-            (false, _, _) => palette::TEXT_FAINT,
-            (true, true, _) => palette::ACCENT,
-            (true, false, true) => palette::TEXT,
-            (true, false, false) => palette::TEXT_DIM,
+            (false, _, _) => palette::text_faint(),
+            (true, true, _) => palette::accent(),
+            (true, false, true) => palette::text(),
+            (true, false, false) => palette::text_dim(),
         };
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(size), color);
         if active {
-            // Small dot under active toggles (shuffle / repeat), like most players.
-            ui.painter().circle_filled(rect.center_bottom() - vec2(0.0, 2.0), 1.8, palette::ACCENT);
+            // Small dot under active toggles (shuffle / repeat).
+            ui.painter().circle_filled(rect.center_bottom() - vec2(0.0, 1.5), 1.6, palette::accent());
         }
     }
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
 }
 
-/// The big round accent play/pause button.
+/// Vertices of the play/pause glyph at morph `t` (0 = play triangle,
+/// 1 = pause bars): two quads that slide between the two halves of the
+/// triangle and the two bars, centered on `c` within a `s`×`s` box.
+pub fn play_pause_quads(c: Pos2, s: f32, t: f32) -> [[Pos2; 4]; 2] {
+    let t = t.clamp(0.0, 1.0);
+    let h = s / 2.0;
+    // Play: a triangle pointing right, nudged right to look optically centered.
+    let (l, r, top, bottom) = (c.x - h * 0.78, c.x + h * 0.95, c.y - h, c.y + h);
+    let m = (l + r) / 2.0;
+    let mid_top = c.y - h / 2.0;
+    let mid_bottom = c.y + h / 2.0;
+    let play = [
+        [pos2(l, top), pos2(m, mid_top), pos2(m, mid_bottom), pos2(l, bottom)],
+        [pos2(m, mid_top), pos2(r, c.y), pos2(r, c.y), pos2(m, mid_bottom)],
+    ];
+    // Pause: two bars.
+    let (bw, gap) = (s * 0.3, s * 0.22);
+    let (l1, r2) = (c.x - gap / 2.0 - bw, c.x + gap / 2.0 + bw);
+    let pause = [
+        [pos2(l1, top), pos2(l1 + bw, top), pos2(l1 + bw, bottom), pos2(l1, bottom)],
+        [pos2(r2 - bw, top), pos2(r2, top), pos2(r2, bottom), pos2(r2 - bw, bottom)],
+    ];
+    std::array::from_fn(|q| std::array::from_fn(|i| play[q][i].lerp(pause[q][i], t)))
+}
+
+/// The big round play/pause button: accent disc, black glyph that morphs
+/// between play and pause.
 pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(response.id.with("morph"), playing, 0.16);
     if ui.is_rect_visible(rect) {
-        let fill = if response.hovered() { palette::ACCENT_HOVER } else { palette::ACCENT };
-        let scale = if response.is_pointer_button_down_on() { 0.94 } else { 1.0 };
+        let fill = if response.hovered() { palette::accent_hover() } else { palette::accent() };
+        let scale = if response.is_pointer_button_down_on() { 0.95 } else { 1.0 };
         ui.painter().circle_filled(rect.center(), diameter / 2.0 * scale, fill);
-        let icon = if playing { Icon::Pause } else { Icon::Play };
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(diameter * 0.4), palette::ON_ACCENT);
+        for quad in play_pause_quads(rect.center(), diameter * 0.36 * scale, t) {
+            ui.painter().add(Shape::convex_polygon(quad.to_vec(), palette::on_accent(), Stroke::NONE));
+        }
     }
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if playing { "Pause (Space)" } else { "Play (Space)" })
 }
 
 /// Pill-shaped button with an optional leading icon. `primary` uses the accent fill.
 pub fn pill_button(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool) -> Response {
-    pill_button_sized(ui, icon, label, primary, 14.0, 38.0)
+    pill_button_sized(ui, icon, label, primary, 14.0, 36.0)
 }
 
 /// Large primary call-to-action pill (e.g. "Sign in with browser").
 pub fn big_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
-    pill_button_sized(ui, icon, label, true, 16.5, 48.0)
+    pill_button_sized(ui, icon, label, true, 16.0, 46.0)
 }
 
 fn pill_button_sized(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool, font_size: f32, height: f32) -> Response {
     let font = theme::strong(font_size);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    let icon_w = if icon.is_some() { font_size * 1.6 } else { 0.0 };
-    let size = vec2(galley.size().x + icon_w + height - 2.0, height);
+    let icon_w = if icon.is_some() { font_size * 1.5 } else { 0.0 };
+    let pad = height * 0.55;
+    let size = vec2(galley.size().x + icon_w + 2.0 * pad, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let enabled = ui.is_enabled();
         let hovered = response.hovered() && enabled;
+        let p = palette::current();
         let (fill, fg, stroke) = match (primary, hovered) {
-            (true, false) => (palette::ACCENT, palette::ON_ACCENT, Stroke::NONE),
-            (true, true) => (palette::ACCENT_HOVER, palette::ON_ACCENT, Stroke::NONE),
-            (false, false) => (Color32::TRANSPARENT, palette::TEXT, Stroke::new(1.0, palette::BORDER)),
-            (false, true) => (palette::SURFACE_HOVER, palette::TEXT, Stroke::new(1.0, palette::TEXT_FAINT)),
+            (true, false) => (p.accent, p.on_accent, Stroke::NONE),
+            (true, true) => (p.accent_hover, p.on_accent, Stroke::NONE),
+            (false, false) => (Color32::TRANSPARENT, p.text, Stroke::new(1.0, p.hairline_strong)),
+            (false, true) => (if p.is_true_black() { Color32::TRANSPARENT } else { p.hover }, p.text, Stroke::new(1.0, p.text_dim)),
         };
-        let fg = if enabled { fg } else { palette::TEXT_FAINT };
+        let (fill, fg) = if enabled { (fill, fg) } else if primary { (p.hairline_strong, p.text_faint) } else { (fill, p.text_faint) };
         ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
-        let mut x = rect.left() + (height - 2.0) / 2.0;
+        let mut x = rect.left() + pad;
         if let Some(icon) = icon {
-            ui.painter().text(egui::pos2(x + 8.0, rect.center().y), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(font_size + 1.0), fg);
+            ui.painter().text(pos2(x + font_size * 0.5, rect.center().y), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(font_size), fg);
             x += icon_w;
         }
-        ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
+        ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Rounded filter chip ("Songs", "Albums", ...).
+/// Pill-shaped filter chip ("Songs", "Albums", ...). Selected = inverted.
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(13.5), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 28.0, 32.0);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(theme::size::SECONDARY + 0.5), Color32::PLACEHOLDER);
+    let size = vec2(galley.size().x + 28.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let (fill, fg) = if selected {
-            (palette::TEXT, palette::BG)
+        let p = palette::current();
+        let (fill, fg, stroke) = if selected {
+            (p.text, p.bg, Stroke::NONE)
         } else if response.hovered() {
-            (palette::SURFACE_ACTIVE, palette::TEXT)
+            (Color32::TRANSPARENT, p.text, Stroke::new(1.0, p.text_dim))
         } else {
-            (palette::SURFACE, palette::TEXT)
+            (Color32::TRANSPARENT, p.text_dim, Stroke::new(1.0, p.hairline_strong))
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_SMALL + 2), fill);
+        ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Text that behaves like a link (underlined on hover). Returns its response.
+/// On/off switch (pill track, accent when on). Returns a response that is
+/// `clicked()` when toggled; the caller flips the value.
+pub fn switch(ui: &mut Ui, on: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(response.id, on, 0.14);
+    if ui.is_rect_visible(rect) {
+        let p = palette::current();
+        let track = crate::color::lerp(Color32::TRANSPARENT, p.accent, t);
+        let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, if response.hovered() { p.text_dim } else { p.hairline_strong }) };
+        ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), track, stroke, StrokeKind::Inside);
+        let r = rect.height() / 2.0 - 4.0;
+        let x = egui::lerp(rect.left() + 4.0 + r..=rect.right() - 4.0 - r, t);
+        let knob = crate::color::lerp(p.text_dim, p.on_accent, t);
+        ui.painter().circle_filled(pos2(x, rect.center().y), r, knob);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Round color swatch; `selected` draws a ring around it.
+pub fn swatch(ui: &mut Ui, color: Color32, selected: bool, tooltip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let c = rect.center();
+        ui.painter().circle_filled(c, 10.0, color);
+        if selected {
+            ui.painter().circle_stroke(c, 14.0, Stroke::new(1.5, palette::text()));
+        } else if response.hovered() {
+            ui.painter().circle_stroke(c, 14.0, Stroke::new(1.0, palette::hairline_strong()));
+        }
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tooltip)
+}
+
+/// Text that behaves like a link (brightens and underlines on hover).
 pub fn text_link(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
-        let color = if hovered { palette::TEXT } else { color };
+        let color = if hovered { palette::text() } else { color };
         ui.painter().galley_with_override_text_color(rect.min, galley, color);
         if hovered {
             ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, color));
         }
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_pause_morph_endpoints() {
+        let c = pos2(50.0, 50.0);
+        let play = play_pause_quads(c, 20.0, 0.0);
+        // The play glyph's right quad collapses to the triangle tip.
+        assert_eq!(play[1][1], play[1][2]);
+        assert!(play[1][1].x > c.x);
+        let pause = play_pause_quads(c, 20.0, 1.0);
+        // Two separate, equally wide bars around the center.
+        assert!(pause[0][1].x < c.x && pause[1][0].x > c.x);
+        let w0 = pause[0][1].x - pause[0][0].x;
+        let w1 = pause[1][1].x - pause[1][0].x;
+        assert!((w0 - w1).abs() < 1e-4);
+        // Halfway is between both.
+        let mid = play_pause_quads(c, 20.0, 0.5);
+        assert!(mid[1][1].x < play[1][1].x && mid[1][1].x > pause[1][1].x - 1e-3);
+    }
 }
