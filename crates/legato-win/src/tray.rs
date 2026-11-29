@@ -2,10 +2,39 @@
 //!
 //! The icon lives on its own thread with a hidden top-level window (message-only
 //! windows do not receive the `TaskbarCreated` broadcast, which is needed to
-//! re-add the icon after Explorer restarts). Left click = "Show Legato", right
+//! re-add the icon after Explorer restarts). Left click = "Show Geng-fi", right
 //! click = menu.
 
 use legato_model::{Command, OverlayAction};
+
+/// The Geng-fi icon (`assets/geng-fi.ico`, PNG entries), used for the tray
+/// when the executable has no icon resource.
+pub const APP_ICO: &[u8] = include_bytes!("../../../assets/geng-fi.ico");
+
+/// Image bytes of the smallest entry of an `.ico` file at least `want` px wide
+/// (the largest one otherwise).
+pub fn ico_entry(ico: &[u8], want: u32) -> Option<&[u8]> {
+    if ico.len() < 6 || ico[..4] != [0, 0, 1, 0] {
+        return None;
+    }
+    let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+    let mut best: Option<(u32, &[u8])> = None;
+    for i in 0..count {
+        let e = ico.get(6 + 16 * i..22 + 16 * i)?;
+        let size = if e[0] == 0 { 256 } else { u32::from(e[0]) };
+        let len = u32::from_le_bytes([e[8], e[9], e[10], e[11]]) as usize;
+        let offset = u32::from_le_bytes([e[12], e[13], e[14], e[15]]) as usize;
+        let data = ico.get(offset..offset.checked_add(len)?)?;
+        let better = match best {
+            None => true,
+            Some((b, _)) => (size >= want && (b < want || size < b)) || (b < want && size > b),
+        };
+        if better {
+            best = Some((size, data));
+        }
+    }
+    best.map(|(_, d)| d)
+}
 
 /// Menu entries of the tray icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,7 +55,7 @@ impl TrayAction {
     /// Menu label.
     pub fn label(self) -> &'static str {
         match self {
-            TrayAction::Show => "Show Legato",
+            TrayAction::Show => "Show Geng-fi",
             TrayAction::PlayPause => "Play/Pause",
             TrayAction::Next => "Next",
             TrayAction::Previous => "Previous",
@@ -183,7 +212,15 @@ mod imp {
         // SAFETY: standard window creation; the boxed state is owned by the window
         // (freed on WM_NCDESTROY) and only used on this thread.
         unsafe {
+            // Resource icon if the exe embeds one, else the Geng-fi ghost from the
+            // bundled .ico, else the stock application icon.
             let mut icon = LoadIconW(instance(), 1 as _);
+            if icon.is_null() {
+                let want = u32::try_from(GetSystemMetrics(SM_CXSMICON)).unwrap_or(16).max(16);
+                if let Some(png) = super::ico_entry(super::APP_ICO, want) {
+                    icon = CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, 0, 0, LR_DEFAULTCOLOR);
+                }
+            }
             if icon.is_null() {
                 icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
             }
@@ -194,7 +231,7 @@ mod imp {
                 icon,
                 added: false,
             });
-            let title = wide("Legato tray");
+            let title = wide("Geng-fi tray");
             let raw = Box::into_raw(st);
             let hwnd = CreateWindowExW(
                 0,
@@ -348,5 +385,20 @@ mod tests {
         let long = "é".repeat(300);
         assert_eq!(clamp_tooltip(&long).chars().count(), 127);
         assert_eq!(clamp_tooltip("short"), "short");
+    }
+}
+
+#[cfg(test)]
+mod ico_tests {
+    use super::*;
+
+    #[test]
+    fn bundled_icon_entries() {
+        let small = ico_entry(APP_ICO, 16).expect("16 px entry");
+        assert!(small.starts_with(b"\x89PNG"));
+        let big = ico_entry(APP_ICO, 40).expect("48 px entry");
+        assert!(big.len() > small.len());
+        assert!(ico_entry(APP_ICO, 1000).is_some(), "falls back to the largest");
+        assert!(ico_entry(b"nope", 16).is_none());
     }
 }

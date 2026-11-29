@@ -1734,6 +1734,7 @@ dependencies = [
  "legato-model",
  "parking_lot 0.13.0",
  "serde",
+ "serde_json",
  "toml",
  "windows-sys 0.61.2",
 ]

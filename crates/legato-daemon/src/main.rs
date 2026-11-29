@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 /// Command-line options of legatod.
 #[derive(Debug, Parser)]
-#[command(name = "legatod", version, about = "Legato daemon: YouTube Music playback engine, local API and desktop integration")]
+#[command(name = "legatod", version, about = "Geng-fi daemon (music player lightweight): YouTube Music playback engine, local API and desktop integration")]
 struct Args {
     /// Portable mode: keep config, data, cache and logs below DIR (sets LEGATO_HOME).
     #[arg(long, value_name = "DIR")]
@@ -152,7 +152,7 @@ fn start_audio(cfg: &Config) -> Result<AudioEngine> {
 /// Registers every known extension (enabled or not) with its config table.
 fn register_extensions(host: &ExtensionHost, cfg: &ExtensionsConfig) {
     let mut factories: Vec<(&'static str, ExtensionFactory)> =
-        vec![(legato_deadlock::ID, legato_deadlock::DeadlockCompanion::factory)];
+        vec![(legato_deadlock::ID, legato_deadlock::GameCompanion::factory)];
     factories.extend(legato_extensions::builtin_extensions());
     for (id, factory) in &factories {
         if let Err(e) = host.register(factory(), cfg.settings_for(id), cfg.is_enabled(id)) {
@@ -296,7 +296,7 @@ mod tests {
         register_extensions(&host, &ExtensionsConfig::default());
         let statuses = host.statuses();
         let ids: Vec<&str> = statuses.iter().map(|s| s.id.as_str()).collect();
-        assert!(ids.contains(&"deadlock") && ids.contains(&"now-playing") && ids.contains(&"scripts") && ids.contains(&"hooks"));
+        assert!(ids.contains(&"game-companion") && ids.contains(&"now-playing") && ids.contains(&"scripts") && ids.contains(&"hooks"));
         let hooks = statuses.iter().find(|s| s.id == "hooks").unwrap();
         assert_eq!(hooks.state, legato_model::diagnostics::ExtensionState::Disabled);
     }

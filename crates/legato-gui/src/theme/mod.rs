@@ -1,9 +1,11 @@
 //! Visual identity: quiet black or charcoal surfaces separated by hairlines,
-//! one dynamic accent, Bricolage Grotesque titles over Segoe UI text, and the
-//! legato slur as the single signature shape.
+//! one dynamic accent ("Ghost" violet by default), Bricolage Grotesque titles
+//! over Segoe UI text, the slur as the signature shape and the ghost mascot
+//! ([`logo`]) as the logo.
 
 pub mod fonts;
 mod icon;
+pub mod logo;
 pub mod palette;
 pub mod transition;
 
@@ -141,39 +143,12 @@ pub fn placeholder_color(seed: &str) -> Color32 {
     Color32::from(egui::ecolor::Hsva::new(hue, 0.30, 0.20, 1.0))
 }
 
-/// The 32×32 RGBA window icon: the logo mark (a slur over an eighth note) in
-/// brass on a black disc.
+/// Size of the RGBA window icon.
+pub const WINDOW_ICON_SIZE: u32 = 64;
+
+/// The RGBA window icon: the Geng-fi ghost mascot on a transparent background.
 pub fn window_icon() -> egui::IconData {
-    const N: usize = 32;
-    let mut rgba = vec![0u8; N * N * 4];
-    let ink = palette::BRASS;
-    for y in 0..N {
-        for x in 0..N {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (dx, dy) = (fx - 16.0, fy - 16.0);
-            let disc = (15.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-            if disc <= 0.0 {
-                continue;
-            }
-            // Slur: a band of a large circle, above the note.
-            let (cx, cy, r) = (16.0, 27.0, 17.0);
-            let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
-            let slur = (1.4 - (d - r).abs()).clamp(0.0, 1.0) * f32::from(u8::from((6.0..=26.0).contains(&fx) && fy < 15.0));
-            // Eighth note: head, stem, flag.
-            let head = ((fx - 13.0).powi(2) / 10.0 + (fy - 23.0).powi(2) / 6.0) <= 1.0;
-            let stem = (15.2..=16.8).contains(&fx) && (13.0..=23.0).contains(&fy);
-            let flag = (16.8..=20.5).contains(&fx) && (13.0..=15.6).contains(&(fy - (fx - 16.8) * 0.7));
-            let note = f32::from(u8::from(head || stem || flag));
-            let k = slur.max(note);
-            let mix = |a: u8| (f32::from(a) * k).round() as u8;
-            let i = (y * N + x) * 4;
-            rgba[i] = mix(ink.r());
-            rgba[i + 1] = mix(ink.g());
-            rgba[i + 2] = mix(ink.b());
-            rgba[i + 3] = (disc * 255.0) as u8;
-        }
-    }
-    egui::IconData { rgba, width: N as u32, height: N as u32 }
+    egui::IconData { rgba: logo::rasterize(WINDOW_ICON_SIZE), width: WINDOW_ICON_SIZE, height: WINDOW_ICON_SIZE }
 }
 
 #[cfg(test)]
@@ -189,13 +164,12 @@ mod tests {
     #[test]
     fn icon_shape() {
         let icon = window_icon();
-        assert_eq!(icon.rgba.len(), 32 * 32 * 4);
+        let n = WINDOW_ICON_SIZE as usize;
+        assert_eq!(icon.rgba.len(), n * n * 4);
         assert_eq!(icon.rgba[3], 0, "corner is transparent");
-        let center = (16 * 32 + 16) * 4;
-        assert_eq!(icon.rgba[center + 3], 255);
-        // The note head is drawn in brass.
-        let head = (23 * 32 + 13) * 4;
-        assert_eq!(&icon.rgba[head..head + 3], &[0xE3, 0xA9, 0x48]);
+        let center = (n / 3 * n + n / 2) * 4;
+        assert_eq!(icon.rgba[center + 3], 255, "the ghost's head is opaque");
+        assert!(icon.rgba.chunks(4).any(|p| p[3] == 255 && p[2] > p[1] && p[0] > p[1]), "violet body");
     }
 
     #[test]

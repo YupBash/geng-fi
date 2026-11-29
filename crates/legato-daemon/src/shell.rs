@@ -77,11 +77,11 @@ pub fn tooltip_text(snapshot: &PlayerSnapshot) -> String {
         Some(item) => {
             let line = item.track.display_line();
             match snapshot.status {
-                PlaybackStatus::Paused => format!("Legato (paused): {line}"),
-                _ => format!("Legato: {line}"),
+                PlaybackStatus::Paused => format!("{} (paused): {line}", legato_model::DISPLAY_NAME),
+                _ => format!("{}: {line}", legato_model::DISPLAY_NAME),
             }
         }
-        None => "Legato".to_owned(),
+        None => legato_model::DISPLAY_NAME.to_owned(),
     }
 }
 
@@ -317,10 +317,10 @@ mod tests {
     #[test]
     fn tooltips() {
         let mut snap = PlayerSnapshot::default();
-        assert_eq!(tooltip_text(&snap), "Legato");
+        assert_eq!(tooltip_text(&snap), "Geng-fi");
         snap.current = Some(QueueItem { id: 1, track: sample_track("abcdefghijk", "Song", "Band"), origin: None });
         snap.status = PlaybackStatus::Playing;
-        assert_eq!(tooltip_text(&snap), "Legato: Band — Song");
+        assert_eq!(tooltip_text(&snap), "Geng-fi: Band — Song");
         snap.status = PlaybackStatus::Paused;
         assert!(tooltip_text(&snap).contains("paused"));
     }

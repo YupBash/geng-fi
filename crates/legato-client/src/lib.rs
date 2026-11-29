@@ -52,7 +52,7 @@ fn transport_error(e: ureq::Error) -> LegatoError {
     match e {
         ureq::Error::Timeout(_) => LegatoError::network(format!("daemon request timed out: {e}")),
         ureq::Error::ConnectionFailed | ureq::Error::Io(_) | ureq::Error::HostNotFound => {
-            LegatoError::network(format!("cannot reach the Legato daemon: {e}"))
+            LegatoError::network(format!("cannot reach the Geng-fi daemon: {e}"))
         }
         other => LegatoError::network(other.to_string()),
     }
@@ -89,7 +89,7 @@ impl Client {
 
     pub fn discover_in(paths: &AppPaths) -> Result<Self> {
         let info = RuntimeInfo::read(&paths.runtime_file())
-            .map_err(|e| LegatoError::network(format!("Legato daemon not running (no runtime file: {e})")))?;
+            .map_err(|e| LegatoError::network(format!("Geng-fi daemon not running (no runtime file: {e})")))?;
         let client = Self::from_runtime(&info);
         client.health()?;
         Ok(client)
@@ -156,6 +156,22 @@ impl Client {
             .send_json(body)
             .map_err(transport_error)?;
         Self::handle(resp)
+    }
+
+    fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+        let resp =
+            self.agent.put(self.url(path)).header("Authorization", self.auth()).send_json(body).map_err(transport_error)?;
+        Self::handle(resp)
+    }
+
+    /// `GET /api/v1/ext/<extension_id><path>` (path starts with `/`), JSON response.
+    pub fn ext_get<T: DeserializeOwned>(&self, extension_id: &str, path: &str) -> Result<T> {
+        self.get(&format!("/ext/{}{path}", encode_component(extension_id)))
+    }
+
+    /// `PUT /api/v1/ext/<extension_id><path>` with a JSON body, JSON response.
+    pub fn ext_put<B: Serialize, T: DeserializeOwned>(&self, extension_id: &str, path: &str, body: &B) -> Result<T> {
+        self.put(&format!("/ext/{}{path}", encode_component(extension_id)), body)
     }
 
     fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T> {

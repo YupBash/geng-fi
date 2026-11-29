@@ -1,6 +1,6 @@
 [package]
 name = "legato-deadlock"
-description = "Deadlock companion extension: safe game detection, game mode policies, overlay control"
+description = "Game companion extension (formerly Deadlock companion): safe game detection, game mode policies, overlay control"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

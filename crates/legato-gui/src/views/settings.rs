@@ -81,6 +81,8 @@ pub struct SettingsPage {
     oauth: OAuthFlow,
     browser: BrowserFlow,
     busy: bool,
+    /// "Custom logo…" text field (`None` until first shown: then filled from the prefs).
+    logo_input: Option<String>,
 }
 
 /// Reads a cookies.txt file with a size limit.
@@ -281,7 +283,10 @@ impl SettingsPage {
         self.poll_oauth(ui, cx.net);
         self.poll_browser(ui, cx.net);
         common::page_title(ui, "Settings", None);
-        appearance_card(ui, cx);
+        about_header(ui, cx);
+        ui.add_space(theme::GAP);
+        let logo_input = self.logo_input.get_or_insert_with(|| cx.prefs.logo_path.clone().unwrap_or_default());
+        appearance_card(ui, cx, logo_input);
         ui.add_space(theme::GAP);
         self.account_card(ui, cx);
         ui.add_space(theme::GAP);
@@ -363,7 +368,7 @@ impl SettingsPage {
     /// Manual sign-in methods: browser headers, cookies.txt, OAuth device flow.
     fn other_methods(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         ui.add_space(4.0);
-        ui.label(RichText::new("Paste browser headers").font(theme::strong(14.5)));
+        ui.label(RichText::new("Paste browser headers").font(theme::strong(theme::size::BODY)));
         ui.label(
             RichText::new("Copy the request headers of a signed-in music.youtube.com request from the browser developer tools.")
                 .color(palette::text_dim()),
@@ -377,7 +382,7 @@ impl SettingsPage {
         ui.add_space(14.0);
         ui.separator();
         ui.add_space(8.0);
-        ui.label(RichText::new("Import a cookies.txt file").font(theme::strong(14.5)));
+        ui.label(RichText::new("Import a cookies.txt file").font(theme::strong(theme::size::BODY)));
         ui.label(RichText::new("Netscape format, exported from music.youtube.com with a browser extension.").color(palette::text_dim()));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.cookies_path).hint_text("C:\\Users\\you\\Downloads\\cookies.txt").desired_width(420.0));
@@ -394,7 +399,7 @@ impl SettingsPage {
         ui.add_space(14.0);
         ui.separator();
         ui.add_space(8.0);
-        ui.label(RichText::new("Sign in with Google (OAuth device flow)").font(theme::strong(14.5)));
+        ui.label(RichText::new("Sign in with Google (OAuth device flow)").font(theme::strong(theme::size::BODY)));
         ui.label(
             RichText::new("Requires your own Google Cloud OAuth client of type \"TVs and Limited Input devices\".")
                 .color(palette::text_dim()),
@@ -457,7 +462,7 @@ impl SettingsPage {
             if self.browser.harvesting() {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(18.0).color(palette::text_dim()));
-                    ui.label(RichText::new("Reading your session…").font(theme::strong(15.5)));
+                    ui.label(RichText::new("Reading your session…").font(theme::strong(theme::size::BODY)));
                 });
                 if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Reading your session")) {
                     ui.label(RichText::new(m).color(palette::text_dim()));
@@ -468,14 +473,14 @@ impl SettingsPage {
                     ui.add(
                         egui::Label::new(
                             RichText::new(format!("Sign in to Google in the {browser} window that opened."))
-                                .font(theme::strong(15.5)),
+                                .font(theme::strong(theme::size::BODY)),
                         )
                         .wrap(),
                     );
                 });
                 ui.label(
                     RichText::new(
-                        "Legato closes that window and finishes by itself once YouTube Music has loaded (or click Done). Your usual browser profile is not touched.",
+                        "Geng-fi closes that window and finishes by itself once YouTube Music has loaded (or click Done). Your usual browser profile is not touched.",
                     )
                     .color(palette::text_dim()),
                 );
@@ -503,7 +508,7 @@ impl SettingsPage {
             });
             ui.add_space(6.0);
             if !self.browser.harvesting()
-                && buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(13.5), palette::text_dim())
+                && buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(theme::size::SECONDARY), palette::text_dim())
                     .clicked()
             {
                 self.browser.fallback = true;
@@ -526,9 +531,9 @@ impl SettingsPage {
             }
             ui.label(
                 RichText::new(
-                    "Opens a separate browser window (fresh profile) on the Google sign-in page; Legato reads the session once you close it.",
+                    "Opens a separate browser window (fresh profile) on the Google sign-in page; Geng-fi reads the session once you close it.",
                 )
-                    .font(theme::regular(12.5))
+                    .font(theme::regular(theme::size::CAPTION))
                     .color(palette::text_faint()),
             );
             if let Some(st) = &self.browser.state {
@@ -553,7 +558,7 @@ impl SettingsPage {
                 ];
                 for (i, step) in steps.iter().enumerate() {
                     ui.horizontal_top(|ui| {
-                        ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(13.5)));
+                        ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(theme::size::SECONDARY)));
                         ui.add(egui::Label::new(*step).wrap());
                     });
                 }
@@ -601,8 +606,8 @@ impl SettingsPage {
             });
             ui.add_space(6.0);
             ui.label(
-                RichText::new("The headers contain your session cookies. They are sent only to the local Legato daemon, which stores them encrypted on this PC.")
-                    .font(theme::regular(12.0))
+                RichText::new("The headers contain your session cookies. They are sent only to the local Geng-fi service, which stores them encrypted on this PC.")
+                    .font(theme::regular(theme::size::CAPTION))
                     .color(palette::text_faint()),
             );
             ui.add_space(10.0);
@@ -629,8 +634,26 @@ impl SettingsPage {
     }
 }
 
-/// Theme, accent and sidebar preferences (applied live, persisted in gui.toml).
-fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
+/// The app's identity: logo, name, tagline and version.
+fn about_header(ui: &mut Ui, cx: &mut Cx<'_>) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
+        crate::widgets::logo::paint(ui, rect, cx.logo);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new(legato_model::DISPLAY_NAME).font(theme::display(theme::size::SECTION + 4.0)).color(palette::text()));
+            ui.label(
+                RichText::new(format!("{} · version {}", legato_model::TAGLINE, env!("CARGO_PKG_VERSION")))
+                    .font(theme::regular(theme::size::SECONDARY))
+                    .color(palette::text_dim()),
+            );
+        });
+    });
+}
+
+/// Theme, accent, sidebar and logo preferences (applied live, persisted in gui.toml).
+fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>, logo_input: &mut String) {
     let prefs = cx.prefs.clone();
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -662,7 +685,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for mode in AccentMode::SWATCHES {
-                    let color = mode.fixed().unwrap_or(palette::BRASS);
+                    let color = mode.fixed().unwrap_or(palette::GHOST);
                     if buttons::swatch(ui, color, prefs.accent == mode, mode.label()).clicked() && prefs.accent != mode {
                         cx.emit(Intent::SetAccent(mode));
                     }
@@ -678,6 +701,35 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("Icons only. Also automatic when the window is narrow.")
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
+
+            ui.label(RichText::new("Custom logo…").color(palette::text_dim()));
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let field = egui::TextEdit::singleline(logo_input)
+                        .hint_text("C:\\Pictures\\logo.png")
+                        .desired_width((ui.available_width() - 190.0).clamp(160.0, 420.0));
+                    let response = ui.add(field);
+                    let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let has_text = !logo_input.trim().is_empty();
+                    ui.add_enabled_ui(has_text, |ui| {
+                        if (buttons::pill_button(ui, None, "Apply", true).clicked() || submitted) && has_text {
+                            cx.emit(Intent::SetLogoPath(Some(logo_input.trim().to_owned())));
+                        }
+                    });
+                    ui.add_enabled_ui(prefs.logo_path.is_some(), |ui| {
+                        if buttons::pill_button(ui, None, "Reset", false).clicked() {
+                            logo_input.clear();
+                            cx.emit(Intent::SetLogoPath(None));
+                        }
+                    });
+                });
+                ui.label(
+                    RichText::new("PNG, JPEG or WebP. Replaces the ghost in the sidebar and mini player. Tip: Shift+right-click a file → Copy as path.")
                         .font(theme::regular(theme::size::CAPTION))
                         .color(palette::text_faint()),
                 );
@@ -700,9 +752,9 @@ fn copy_row(ui: &mut Ui, cx: &mut Cx<'_>, label: &str, value: &str) {
 fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        common::card_title(ui, "Daemon");
+        common::card_title(ui, "Player service");
         ui.label(
-            RichText::new("Legato plays through a background service (legatod); this window is only a remote control.")
+            RichText::new("Geng-fi plays through a background service (legatod); this window is only a remote control.")
                 .color(palette::text_dim()),
         );
         ui.add_space(8.0);
@@ -713,7 +765,7 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         ui.add_space(4.0);
         ui.label(
             RichText::new("The overlay and remote URLs contain the access token: share them only with your own devices.")
-                .font(theme::regular(12.0))
+                .font(theme::regular(theme::size::CAPTION))
                 .color(palette::text_faint()),
         );
     });

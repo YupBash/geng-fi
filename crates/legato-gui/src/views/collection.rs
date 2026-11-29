@@ -61,12 +61,12 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
                         }
                         match &a.id {
                             Some(id) => {
-                                if buttons::text_link(ui, &a.name, theme::strong(14.5), palette::text()).clicked() {
+                                if buttons::text_link(ui, &a.name, theme::strong(theme::size::BODY), palette::text()).clicked() {
                                     cx.navigate(Route::Artist(id.clone()));
                                 }
                             }
                             None => {
-                                ui.label(RichText::new(&a.name).font(theme::strong(14.5)).color(palette::text()));
+                                ui.label(RichText::new(&a.name).font(theme::strong(theme::size::BODY)).color(palette::text()));
                             }
                         }
                     }
@@ -242,7 +242,7 @@ pub fn playlist_body(
         _ => {}
     }
     if playlist.tracks.is_empty() {
-        common::empty_state(ui, Icon::Playlist, "This playlist is empty", "");
+        common::empty_state(ui, Icon::Playlist, "This playlist is empty", "Add songs to it on YouTube Music, then press F5 to refresh.");
         return false;
     }
     track_list(ui, cx, &playlist.tracks, TrackListOpts::new(PlayContext::Playlist(&playlist.id)), selected);

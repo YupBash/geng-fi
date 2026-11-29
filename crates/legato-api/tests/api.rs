@@ -320,10 +320,10 @@ fn pages_and_misc_routes() {
     let (status, head, body) = raw(port, "GET", &format!("/overlay?token={TOKEN}&theme=dark"), &local(port), "", b"");
     assert_eq!(status, 200);
     assert!(head.to_lowercase().contains("text/html"));
-    assert!(String::from_utf8_lossy(&body).contains("<title>Legato overlay</title>"));
+    assert!(String::from_utf8_lossy(&body).contains("<title>Geng-fi overlay</title>"));
     let (status, _, body) = raw(port, "GET", &format!("/remote?token={TOKEN}"), &local(port), "", b"");
     assert_eq!(status, 200);
-    assert!(String::from_utf8_lossy(&body).contains("<title>Legato remote</title>"));
+    assert!(String::from_utf8_lossy(&body).contains("<title>Geng-fi remote</title>"));
     let (status, _, _) = raw(port, "GET", "/overlay", &local(port), "", b"");
     assert_eq!(status, 401);
     let (status, _, _) = raw(port, "GET", "/favicon.ico", &local(port), "", b"");

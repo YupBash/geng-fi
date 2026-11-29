@@ -57,7 +57,9 @@ impl NowPlayingPage {
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let Some(track) = cx.player.current_track().cloned() else {
-            common::empty_state(ui, Icon::Music, "Nothing is playing", "Pick something from Home or Search.");
+            if common::empty_state_action(ui, Icon::Music, "Nothing is playing", "Pick something from Home or Search.", "Search for music") {
+                cx.navigate(crate::nav::Route::Search);
+            }
             return;
         };
         let wide = ui.available_width() > 860.0;

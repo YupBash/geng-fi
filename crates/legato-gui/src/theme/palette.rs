@@ -11,7 +11,10 @@ use egui::Color32;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
-/// Fallback accent: "brass".
+/// Default and fallback accent: "Ghost" violet (7.7:1 on black, 6.3:1 on
+/// `#1B1B1F`, so it is never clamped).
+pub const GHOST: Color32 = Color32::from_rgb(0xA7, 0x8B, 0xFA);
+/// Optional swatch: "brass".
 pub const BRASS: Color32 = Color32::from_rgb(0xE3, 0xA9, 0x48);
 pub const ICE: Color32 = Color32::from_rgb(0x7F, 0xB2, 0xFF);
 pub const ROSE: Color32 = Color32::from_rgb(0xF0, 0x7C, 0xA0);
@@ -48,8 +51,10 @@ impl ThemeKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AccentMode {
-    /// Dominant vivid color of the current track's artwork (brass when there is none).
+    /// The "Ghost" violet (default).
     #[default]
+    Ghost,
+    /// Dominant vivid color of the current track's artwork (Ghost violet when there is none).
     FromArtwork,
     Brass,
     Ice,
@@ -59,10 +64,11 @@ pub enum AccentMode {
 
 impl AccentMode {
     /// The fixed swatches, in display order.
-    pub const SWATCHES: [AccentMode; 4] = [AccentMode::Brass, AccentMode::Ice, AccentMode::Rose, AccentMode::Mint];
+    pub const SWATCHES: [AccentMode; 5] = [AccentMode::Ghost, AccentMode::Brass, AccentMode::Ice, AccentMode::Rose, AccentMode::Mint];
 
     pub fn label(self) -> &'static str {
         match self {
+            AccentMode::Ghost => "Ghost",
             AccentMode::FromArtwork => "From artwork",
             AccentMode::Brass => "Brass",
             AccentMode::Ice => "Ice",
@@ -75,6 +81,7 @@ impl AccentMode {
     pub fn fixed(self) -> Option<Color32> {
         match self {
             AccentMode::FromArtwork => None,
+            AccentMode::Ghost => Some(GHOST),
             AccentMode::Brass => Some(BRASS),
             AccentMode::Ice => Some(ICE),
             AccentMode::Rose => Some(ROSE),
@@ -177,8 +184,8 @@ impl Palette {
             text: TEXT,
             text_dim: TEXT_DIM,
             text_faint: TEXT_FAINT,
-            accent: BRASS,
-            accent_hover: BRASS,
+            accent: GHOST,
+            accent_hover: GHOST,
             on_accent: Color32::BLACK,
             accent_soft: Color32::TRANSPARENT,
             danger: Color32::from_rgb(0xF0, 0x5D, 0x5D),
@@ -230,7 +237,7 @@ impl Palette {
 
 impl Default for Palette {
     fn default() -> Self {
-        Self::new(ThemeKind::default(), BRASS)
+        Self::new(ThemeKind::default(), GHOST)
     }
 }
 
@@ -349,6 +356,18 @@ mod tests {
         assert_eq!(accent(), MINT);
         set_current(Palette::default());
         assert_eq!(bg(), Color32::BLACK);
+    }
+
+    #[test]
+    fn ghost_is_the_readable_default() {
+        assert_eq!(AccentMode::default(), AccentMode::Ghost);
+        assert_eq!(AccentMode::SWATCHES[0], AccentMode::Ghost);
+        assert!(AccentMode::SWATCHES.contains(&AccentMode::Brass), "brass stays available");
+        assert!(color::contrast(GHOST, Color32::BLACK) >= ACCENT_MIN_CONTRAST);
+        assert!(color::contrast(GHOST, LIGHTEST_PANEL) >= ACCENT_MIN_CONTRAST);
+        assert_eq!(Palette::default().accent, GHOST);
+        // The mascot is drawn in the same violet.
+        assert_eq!(crate::theme::logo::BODY, GHOST);
     }
 
     #[test]

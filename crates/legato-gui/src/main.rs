@@ -30,7 +30,7 @@ fn main() -> eframe::Result {
     let size = prefs.window_size.map_or(app::DEFAULT_SIZE, egui::Vec2::from).max(app::MIN_SIZE);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(legato_model::APP_NAME)
+            .with_title(app::window_title(None))
             .with_app_id("legato")
             .with_inner_size(size)
             .with_min_inner_size(app::MIN_SIZE)

@@ -1,5 +1,5 @@
-//! The legato slur: Legato's one signature shape. A gentle arc drawn as the
-//! seek bar, as the active-navigation mark and in the logo.
+//! The slur: the app's signature shape. A gentle arc drawn as the seek bar
+//! and as the active-navigation mark.
 //!
 //! Geometry: a cubic Bézier whose control points are evenly spaced in x,
 //! `P0 = (x0, b)`, `P1 = (x0 + w/3, b - H)`, `P2 = (x0 + 2w/3, b - H)`,
@@ -7,9 +7,9 @@
 //! x maps exactly to a playback fraction and back, and `y(t) = b - 3H·t(1-t)`
 //! peaks at `0.75·H` (the visible arc height `h`, hence `H = 4h/3`).
 
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, palette};
 use crate::widgets::slider::SliderChange;
-use egui::{Align2, Color32, CursorIcon, Id, LayerId, Order, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, CursorIcon, Id, LayerId, Order, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 /// A slur from `(left, baseline)` to `(left + width, baseline)`, rising `height` points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,14 +149,6 @@ pub fn seek(ui: &mut Ui, id_salt: &str, rect: Rect, arc_height: f32, fraction: f
 pub fn paint_nav_mark(painter: &Painter, center_x: f32, baseline: f32, width: f32, color: Color32) {
     let slur = Slur { left: center_x - width / 2.0, baseline, width, height: 3.0 };
     painter.add(Shape::line(slur.polyline(0.0, 1.0), Stroke::new(1.6, color)));
-}
-
-/// The logo mark: a slur arching over a note, fitted in `rect`.
-pub fn paint_logo(painter: &Painter, rect: Rect, color: Color32) {
-    let s = rect.width().min(rect.height());
-    let slur = Slur { left: rect.center().x - s * 0.46, baseline: rect.top() + s * 0.36, width: s * 0.92, height: s * 0.2 };
-    painter.add(Shape::line(slur.polyline(0.0, 1.0), Stroke::new((s / 14.0).max(1.4), color)));
-    painter.text(pos2(rect.center().x, rect.top() + s * 0.68), Align2::CENTER_CENTER, Icon::Music.glyph(), theme::icon_font(s * 0.52), color);
 }
 
 /// Extension for drawing translucent hairlines as opaque colors (avoids

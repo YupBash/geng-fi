@@ -1,34 +1,54 @@
-//! # legato-deadlock — game companion
+//! # legato-deadlock — the Game companion
 //!
-//! [`DeadlockCompanion`] is a Legato extension (id `deadlock`) that notices when
-//! a watched game (Valve's Deadlock by default, any executable by config) starts
-//! or stops, and applies a "game mode" policy: duck or set the volume, show the
-//! in-game overlay, optionally resume or pause playback. Everything it changed
-//! is restored when the game exits, unless the user changed it meanwhile.
+//! [`GameCompanion`] is a Geng-fi extension (id `game-companion`, formerly
+//! `deadlock`) that notices when a game starts or stops and applies a "game
+//! mode" policy: duck or set the volume, show the in-game overlay, optionally
+//! resume or pause playback. Everything it changed is restored when the game
+//! exits, unless the user changed it meanwhile.
+//!
+//! Detection modes (see [`CompanionConfig`]):
+//! * known games: built-in [`PRESETS`] (Deadlock, CS2, Dota 2, Valorant, ...)
+//!   plus user-added executables, matched against the process list;
+//! * "any fullscreen game": the shell's notification state
+//!   (`SHQueryUserNotificationState`), reported as "Fullscreen app".
 //!
 //! ## Why it is anti-cheat safe
 //! Detection only lists process **names** with a ToolHelp snapshot (the same
-//! information Task Manager shows). The companion never opens the game process,
-//! never reads its memory, never injects code and never hooks input. Deadlock
-//! has no Game State Integration, so nothing else is needed. The overlay is a
-//! separate window owned by Legato (see `legato-win::overlay`).
+//! information Task Manager shows) and asks the shell whether a full-screen
+//! app is in front. The companion never opens a game process, never reads its
+//! memory, never injects code and never hooks input. The overlay is a separate
+//! window owned by Geng-fi (see `legato-win::overlay`).
 //!
-//! HTTP: `GET /api/v1/ext/deadlock/status` returns [`CompanionStatus`] as JSON.
+//! HTTP (under `/api/v1/ext/game-companion`):
+//! * `GET /status`: [`CompanionStatus`];
+//! * `GET /config`: [`ConfigView`] (effective settings + the preset list);
+//! * `PUT /config`: a [`CompanionConfig`] JSON body; saved to
+//!   `<data>/extensions/game-companion/config.json`, which overrides the
+//!   `config.toml` table, and applied immediately.
 
 pub mod config;
 
-pub use config::{CompanionConfig, GameDef, OnStart, OnStop};
+pub use config::{CompanionConfig, FULLSCREEN_LABEL, GameDef, OnStart, OnStop, PRESETS, Preset, merge_json};
 
-use legato_model::{Command, Event, OverlayAction, PlaybackStatus, Result, time};
+use legato_model::{Command, Event, LegatoError, OverlayAction, PlaybackStatus, Result, time};
 use legato_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
 use serde::Serialize;
+use std::path::Path;
 use std::time::Duration;
 
-/// Extension id (also the config table name `[extensions.deadlock]`).
-pub const ID: &str = "deadlock";
+/// Extension id (also the config table name `[extensions.game-companion]`).
+pub const ID: &str = "game-companion";
+/// Former id, still accepted in `extensions.enabled` and as `[extensions.deadlock]`.
+pub const LEGACY_ID: &str = "deadlock";
+/// File (in the extension's data directory) holding the settings saved from the GUI.
+pub const OVERRIDE_FILE: &str = "config.json";
+/// Largest accepted `PUT /config` body.
+const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
 /// Returns lower-cased executable names of running processes.
 pub type ProcessProbe = Box<dyn Fn() -> Vec<String> + Send>;
+/// Returns `true` while a full-screen app owns the screen.
+pub type FullscreenProbe = Box<dyn Fn() -> bool + Send>;
 
 /// What the companion changed when the current game started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -58,7 +78,9 @@ pub struct CompanionStatus<'a> {
     /// Seconds since the game was detected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub running_for_secs: Option<u64>,
-    pub games: &'a [GameDef],
+    /// Every watched game (enabled presets, then user games).
+    pub games: Vec<GameDef>,
+    pub detect_fullscreen: bool,
     pub policy: Policy<'a>,
     pub poll_secs: u64,
 }
@@ -70,28 +92,58 @@ pub struct Policy<'a> {
     pub on_stop: &'a OnStop,
 }
 
-/// The game companion extension.
-pub struct DeadlockCompanion {
-    config: CompanionConfig,
-    probe: ProcessProbe,
-    active: Option<ActiveGame>,
+/// One preset in [`ConfigView`].
+#[derive(Clone, Debug, Serialize)]
+pub struct PresetView {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub processes: &'static [&'static str],
+    pub enabled: bool,
 }
 
-impl Default for DeadlockCompanion {
+/// Body of `GET /config` and `PUT /config`.
+#[derive(Clone, Debug, Serialize)]
+pub struct ConfigView<'a> {
+    pub config: &'a CompanionConfig,
+    pub presets: Vec<PresetView>,
+    /// Name of the game detected right now, if any.
+    pub running: Option<&'a str>,
+    /// `true` when settings saved from the GUI override `config.toml`.
+    pub overridden: bool,
+}
+
+/// The game companion extension.
+pub struct GameCompanion {
+    config: CompanionConfig,
+    probe: ProcessProbe,
+    fullscreen: FullscreenProbe,
+    active: Option<ActiveGame>,
+    overridden: bool,
+}
+
+/// Former name of [`GameCompanion`].
+pub type DeadlockCompanion = GameCompanion;
+
+impl Default for GameCompanion {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl DeadlockCompanion {
-    /// Companion using the real process list (`legato_win::running_process_names`).
+impl GameCompanion {
+    /// Companion using the real process list and shell state (`legato_win`).
     pub fn new() -> Self {
-        Self::with_probe(default_probe())
+        Self::with_probes(default_probe(), Box::new(|| legato_win::fullscreen_app_running().unwrap_or(false)))
     }
 
-    /// Companion with an injected process probe (tests, other platforms).
+    /// Companion with an injected process probe (no full-screen detection).
     pub fn with_probe(probe: ProcessProbe) -> Self {
-        Self { config: CompanionConfig::default(), probe, active: None }
+        Self::with_probes(probe, Box::new(|| false))
+    }
+
+    /// Companion with injected process and full-screen probes (tests).
+    pub fn with_probes(probe: ProcessProbe, fullscreen: FullscreenProbe) -> Self {
+        Self { config: CompanionConfig::default(), probe, fullscreen, active: None, overridden: false }
     }
 
     /// Factory for the built-in extension registry.
@@ -104,10 +156,26 @@ impl DeadlockCompanion {
         self.active.as_ref()
     }
 
-    /// Polls the process list once and applies start/stop transitions.
+    /// The effective configuration.
+    pub fn config(&self) -> &CompanionConfig {
+        &self.config
+    }
+
+    /// What should be considered running right now.
+    fn detect(&self) -> Option<String> {
+        let watched = self.config.watched();
+        if !watched.is_empty() {
+            let running = (self.probe)();
+            if let Some(game) = watched.iter().find(|g| g.matches(&running)) {
+                return Some(game.name.clone());
+            }
+        }
+        (self.config.detect_fullscreen && (self.fullscreen)()).then(|| FULLSCREEN_LABEL.to_owned())
+    }
+
+    /// Polls once and applies start/stop transitions.
     pub fn poll(&mut self, ctx: &ExtensionContext) {
-        let running = (self.probe)();
-        let detected = self.config.games.iter().find(|g| g.matches(&running)).map(|g| g.name.clone());
+        let detected = self.detect();
         match (&self.active, detected) {
             (None, Some(game)) => self.game_started(ctx, game),
             (Some(active), None) => {
@@ -175,23 +243,82 @@ impl DeadlockCompanion {
         CompanionStatus {
             running: self.active.as_ref(),
             running_for_secs: self.active.as_ref().map(|a| now.saturating_sub(a.since_ms) / 1000),
-            games: &self.config.games,
+            games: self.config.watched(),
+            detect_fullscreen: self.config.detect_fullscreen,
             policy: Policy { on_start: &self.config.on_start, on_stop: &self.config.on_stop },
             poll_secs: self.config.poll_secs.max(1),
         }
     }
+
+    /// Settings view (for `GET /config`).
+    pub fn config_view(&self) -> ConfigView<'_> {
+        ConfigView {
+            config: &self.config,
+            presets: PRESETS
+                .iter()
+                .map(|p| PresetView { id: p.id, name: p.name, processes: p.processes, enabled: self.config.preset_enabled(p.id) })
+                .collect(),
+            running: self.active.as_ref().map(|a| a.game.as_str()),
+            overridden: self.overridden,
+        }
+    }
+
+    /// Validates, saves and applies a `PUT /config` body.
+    fn put_config(&mut self, ctx: &ExtensionContext, body: &[u8]) -> std::result::Result<(), String> {
+        if body.len() > MAX_CONFIG_BYTES {
+            return Err("The settings are too large.".into());
+        }
+        let mut config: CompanionConfig = serde_json::from_slice(body).map_err(|e| format!("Invalid settings: {e}"))?;
+        config.sanitize();
+        let json = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
+        legato_model::paths::write_atomic(&ctx.data_dir().join(OVERRIDE_FILE), &json)
+            .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
+        self.config = config;
+        self.overridden = true;
+        self.poll(ctx);
+        Ok(())
+    }
 }
 
-impl Extension for DeadlockCompanion {
+/// A JSON error response the API clients understand (`ApiErrorBody`).
+fn error_response(status: u16, message: &str) -> ExtHttpResponse {
+    let mut resp = ExtHttpResponse::json(&legato_model::api::ApiErrorBody { error: LegatoError::invalid(message) });
+    resp.status = status;
+    resp
+}
+
+/// The `config.toml` table with the GUI-saved settings (if any) laid over it.
+/// Returns the merged JSON and whether an override file was applied.
+pub fn effective_config_json(toml_table: &serde_json::Value, data_dir: &Path) -> (serde_json::Value, bool) {
+    let mut merged = if toml_table.is_null() { serde_json::json!({}) } else { toml_table.clone() };
+    let saved = std::fs::read(data_dir.join(OVERRIDE_FILE)).ok().and_then(|b| {
+        serde_json::from_slice::<serde_json::Value>(&b)
+            .map_err(|e| tracing::warn!("game-companion: ignoring unreadable {OVERRIDE_FILE}: {e}"))
+            .ok()
+    });
+    match saved {
+        Some(patch) if patch.is_object() => {
+            merge_json(&mut merged, &patch);
+            (merged, true)
+        }
+        _ => (merged, false),
+    }
+}
+
+impl Extension for GameCompanion {
     fn manifest(&self) -> ExtensionManifest {
         ExtensionManifest::new(ID, "Game companion", env!("CARGO_PKG_VERSION"))
-            .description("Detects Deadlock (or other configured games) and applies a game-mode policy: volume, overlay, playback")
-            .author("Legato")
+            .description("Detects games (Deadlock, CS2, Valorant... or any fullscreen app) and switches to game mode: lower volume, overlay, pause or resume")
+            .author("Geng-fi")
     }
 
     fn start(&mut self, ctx: &ExtensionContext) -> Result<()> {
-        self.config = ctx.config_as::<CompanionConfig>()?;
-        self.config.games.retain(|g| !g.name.trim().is_empty() && !g.processes.is_empty());
+        let (json, overridden) = effective_config_json(ctx.config(), ctx.data_dir());
+        let mut config: CompanionConfig = serde_json::from_value(json)
+            .map_err(|e| LegatoError::invalid(format!("invalid [extensions.{ID}] config: {e}")))?;
+        config.sanitize();
+        self.config = config;
+        self.overridden = overridden;
         self.poll(ctx);
         Ok(())
     }
@@ -219,9 +346,14 @@ impl Extension for DeadlockCompanion {
         self.poll(ctx);
     }
 
-    fn on_http(&mut self, _ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
+    fn on_http(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/status" | "/") => Some(ExtHttpResponse::json(&self.status())),
+            ("GET", "/config") => Some(ExtHttpResponse::json(&self.config_view())),
+            ("PUT" | "POST", "/config") => Some(match self.put_config(ctx, &req.body) {
+                Ok(()) => ExtHttpResponse::json(&self.config_view()),
+                Err(e) => error_response(400, &e),
+            }),
             _ => None,
         }
     }
@@ -261,7 +393,8 @@ mod tests {
         host: Arc<MockHost>,
         ctx: ExtensionContext,
         procs: Arc<Mutex<Vec<String>>>,
-        ext: DeadlockCompanion,
+        fullscreen: Arc<Mutex<bool>>,
+        ext: GameCompanion,
         events: legato_plugin::EventReceiver,
     }
 
@@ -269,11 +402,20 @@ mod tests {
         let host = MockHost::new();
         let events = host.subscribe();
         let _ = events.try_recv(); // initial snapshot
-        let ctx = ExtensionContext::new(host.clone(), ID, config, std::env::temp_dir());
+        let ctx = ExtensionContext::new(host.clone(), ID, config, fresh_dir());
         let procs = Arc::new(Mutex::new(vec!["explorer.exe".to_string()]));
-        let p = procs.clone();
-        let ext = DeadlockCompanion::with_probe(Box::new(move || p.lock().unwrap().clone()));
-        Fixture { host, ctx, procs, ext, events }
+        let fullscreen = Arc::new(Mutex::new(false));
+        let (p, fs) = (procs.clone(), fullscreen.clone());
+        let ext = GameCompanion::with_probes(Box::new(move || p.lock().unwrap().clone()), Box::new(move || *fs.lock().unwrap()));
+        Fixture { host, ctx, procs, fullscreen, ext, events }
+    }
+
+    fn fresh_dir() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("legato-companion-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
     }
 
     impl Fixture {
@@ -338,6 +480,7 @@ mod tests {
     #[test]
     fn custom_games_and_playback_policy() {
         let mut f = fixture(serde_json::json!({
+            "detect_known_games": false,
             "games": [{"name": "Roblox", "processes": ["RobloxPlayerBeta"]}],
             "on_start": {"volume": 20, "show_overlay": false, "resume_playback": true},
             "on_stop": {"restore_volume": false, "pause": true},
@@ -402,5 +545,102 @@ mod tests {
     fn invalid_config_fails_start() {
         let mut f = fixture(serde_json::json!({"games": "nope"}));
         assert!(f.ext.start(&f.ctx).is_err());
+    }
+
+    fn http(f: &mut Fixture, method: &str, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
+        let req = ExtHttpRequest { method: method.into(), path: path.into(), body: serde_json::to_vec(&body).unwrap(), ..Default::default() };
+        let resp = f.ext.on_http(&f.ctx, &req).expect("route exists");
+        (resp.status, serde_json::from_slice(&resp.body).unwrap())
+    }
+
+    #[test]
+    fn known_presets_are_detected() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["explorer.exe", "valorant-win64-shipping.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.game_events(), vec![("Valorant".to_string(), true)]);
+        // Switching games stops the first and starts the second.
+        f.set_procs(&["r5apex_dx12.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.game_events(), vec![("Valorant".to_string(), false), ("Apex Legends".to_string(), true)]);
+    }
+
+    #[test]
+    fn fullscreen_mode_uses_the_injected_probe() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        *f.fullscreen.lock().unwrap() = true;
+        f.ext.on_tick(&f.ctx);
+        assert!(f.game_events().is_empty(), "fullscreen detection is off by default");
+
+        let mut f = fixture(serde_json::json!({"detect_fullscreen": true, "detect_known_games": false}));
+        f.ext.start(&f.ctx).unwrap();
+        f.host.take_commands();
+        *f.fullscreen.lock().unwrap() = true;
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), true)]);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show)]);
+        // A known game wins over the generic label.
+        f.ext.config.detect_known_games = true;
+        f.set_procs(&["cs2.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), false), ("Counter-Strike 2".to_string(), true)]);
+        f.set_procs(&[]);
+        *f.fullscreen.lock().unwrap() = false;
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.game_events(), vec![("Counter-Strike 2".to_string(), false)]);
+    }
+
+    #[test]
+    fn config_routes_persist_and_override_the_toml_table() {
+        let mut f = fixture(serde_json::json!({"on_start": {"duck_percent": 40}, "poll_secs": 7}));
+        f.ext.start(&f.ctx).unwrap();
+        let (status, view) = http(&mut f, "GET", "/config", serde_json::Value::Null);
+        assert_eq!(status, 200);
+        assert_eq!(view["config"]["on_start"]["duck_percent"], 40);
+        assert_eq!(view["overridden"], false);
+        assert_eq!(view["presets"].as_array().unwrap().len(), PRESETS.len());
+        assert_eq!(view["presets"][0]["id"], "deadlock");
+        assert_eq!(view["presets"][0]["enabled"], true);
+
+        let mut config = view["config"].clone();
+        config["on_start"]["duck_percent"] = serde_json::json!(60);
+        config["on_start"]["show_overlay"] = serde_json::json!(false);
+        config["disabled_presets"] = serde_json::json!(["deadlock"]);
+        config["games"] = serde_json::json!([{"name": "My game", "processes": ["mygame.exe"]}]);
+        let (status, saved) = http(&mut f, "PUT", "/config", config);
+        assert_eq!(status, 200);
+        assert_eq!(saved["overridden"], true);
+        assert_eq!(saved["presets"][0]["enabled"], false);
+        assert!(f.ctx.data_dir().join(OVERRIDE_FILE).is_file());
+
+        // Applied live: deadlock is ignored, the custom game is watched.
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert!(f.game_events().is_empty());
+        f.set_procs(&["mygame.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.game_events(), vec![("My game".to_string(), true)]);
+
+        // A restart (same data dir, same toml table) keeps the saved settings.
+        let mut again = GameCompanion::with_probe(Box::new(Vec::new));
+        again.start(&f.ctx).unwrap();
+        assert_eq!(again.config().on_start.duck_percent, Some(60));
+        assert!(!again.config().on_start.show_overlay);
+        assert_eq!(again.config().poll_secs, 7, "toml values not saved by the GUI survive");
+
+        let (status, err) = http(&mut f, "PUT", "/config", serde_json::json!({"games": "nope"}));
+        assert_eq!(status, 400);
+        assert!(err["error"]["message"].as_str().unwrap().contains("Invalid settings"), "{err}");
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn legacy_id_and_name() {
+        assert_eq!(ID, "game-companion");
+        assert_eq!(LEGACY_ID, "deadlock");
+        let ext = GameCompanion::with_probe(Box::new(Vec::new));
+        assert_eq!(ext.manifest().name, "Game companion");
     }
 }

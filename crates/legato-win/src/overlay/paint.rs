@@ -41,7 +41,7 @@ pub(crate) fn paint(pix: &mut Pixmap, text: &mut TextRenderer, model: &OverlayMo
     let (title, artists) = if model.has_track() {
         (model.title.as_str(), model.artists.as_str())
     } else {
-        ("Nothing playing", "Legato")
+        ("Nothing playing", "Geng-fi")
     };
     text.draw(pix, title, l.title, TextStyle { px: l.title_px, bold: true, color: FG, align: Align::Left });
     text.draw(pix, artists, l.artists, TextStyle { px: l.artists_px, bold: false, color: MUTED, align: Align::Left });

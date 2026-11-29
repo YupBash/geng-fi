@@ -1,4 +1,9 @@
-//! `[extensions.deadlock]` configuration.
+//! `[extensions.game-companion]` configuration (the old `[extensions.deadlock]`
+//! table is still accepted, see `legato-daemon`'s config loader).
+//!
+//! Effective watch list = the enabled built-in [`PRESETS`] (when
+//! `detect_known_games`) + the enabled user `games`, plus the generic
+//! "any fullscreen app" probe when `detect_fullscreen` is on.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,8 +11,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CompanionConfig {
-    /// Watched games (first match wins).
+    /// Watch the built-in list of known games ([`PRESETS`]).
+    pub detect_known_games: bool,
+    /// Preset ids (see [`PRESETS`]) the user unchecked.
+    pub disabled_presets: Vec<String>,
+    /// User-added games (first match wins, checked after the presets).
     pub games: Vec<GameDef>,
+    /// Treat any full-screen app as a game ("Fullscreen app").
+    pub detect_fullscreen: bool,
     /// What to do when a watched game starts.
     pub on_start: OnStart,
     /// What to do when it stops.
@@ -18,7 +29,91 @@ pub struct CompanionConfig {
 
 impl Default for CompanionConfig {
     fn default() -> Self {
-        Self { games: vec![GameDef::deadlock()], on_start: OnStart::default(), on_stop: OnStop::default(), poll_secs: 3 }
+        Self {
+            detect_known_games: true,
+            disabled_presets: Vec::new(),
+            games: Vec::new(),
+            detect_fullscreen: false,
+            on_start: OnStart::default(),
+            on_stop: OnStop::default(),
+            poll_secs: 3,
+        }
+    }
+}
+
+/// Name reported for the generic full-screen detection.
+pub const FULLSCREEN_LABEL: &str = "Fullscreen app";
+
+/// Most user-added games kept.
+pub const MAX_CUSTOM_GAMES: usize = 64;
+
+/// A built-in known game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Preset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub processes: &'static [&'static str],
+}
+
+impl Preset {
+    pub fn to_game(self) -> GameDef {
+        GameDef { name: self.name.into(), processes: self.processes.iter().map(|p| (*p).to_owned()).collect(), enabled: true }
+    }
+}
+
+/// Known games shipped with the companion. Process names only: nothing else
+/// about a game is ever read.
+pub const PRESETS: &[Preset] = &[
+    Preset { id: "deadlock", name: "Deadlock", processes: &["deadlock.exe"] },
+    Preset { id: "cs2", name: "Counter-Strike 2", processes: &["cs2.exe"] },
+    Preset { id: "dota2", name: "Dota 2", processes: &["dota2.exe"] },
+    Preset { id: "valorant", name: "Valorant", processes: &["VALORANT-Win64-Shipping.exe"] },
+    Preset { id: "league", name: "League of Legends", processes: &["League of Legends.exe"] },
+    Preset { id: "fortnite", name: "Fortnite", processes: &["FortniteClient-Win64-Shipping.exe"] },
+    Preset { id: "apex", name: "Apex Legends", processes: &["r5apex.exe", "r5apex_dx12.exe"] },
+    Preset { id: "overwatch", name: "Overwatch 2", processes: &["Overwatch.exe"] },
+    Preset { id: "rocket-league", name: "Rocket League", processes: &["RocketLeague.exe"] },
+    Preset { id: "roblox", name: "Roblox", processes: &["RobloxPlayerBeta.exe"] },
+    Preset { id: "gta5", name: "GTA V", processes: &["GTA5.exe"] },
+    Preset { id: "elden-ring", name: "Elden Ring", processes: &["eldenring.exe"] },
+    Preset { id: "marvel-rivals", name: "Marvel Rivals", processes: &["Marvel-Win64-Shipping.exe"] },
+];
+
+impl CompanionConfig {
+    /// Whether preset `id` is watched.
+    pub fn preset_enabled(&self, id: &str) -> bool {
+        self.detect_known_games && !self.disabled_presets.iter().any(|d| d.eq_ignore_ascii_case(id))
+    }
+
+    /// Every watched game, presets first, then the enabled user games.
+    pub fn watched(&self) -> Vec<GameDef> {
+        PRESETS
+            .iter()
+            .filter(|p| self.preset_enabled(p.id))
+            .map(|p| p.to_game())
+            .chain(self.games.iter().filter(|g| g.enabled).cloned())
+            .collect()
+    }
+
+    /// Drops unusable entries and clamps values (applied to every loaded config).
+    pub fn sanitize(&mut self) {
+        for g in &mut self.games {
+            g.name = g.name.trim().to_owned();
+            g.processes = g.processes.iter().map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+            if g.name.is_empty()
+                && let Some(first) = g.processes.first()
+            {
+                g.name = first.trim_end_matches(".exe").to_owned();
+            }
+        }
+        self.games.retain(|g| !g.name.is_empty() && !g.processes.is_empty());
+        self.games.truncate(MAX_CUSTOM_GAMES);
+        self.disabled_presets.retain(|id| PRESETS.iter().any(|p| p.id.eq_ignore_ascii_case(id)));
+        self.disabled_presets.sort();
+        self.disabled_presets.dedup();
+        self.poll_secs = self.poll_secs.clamp(1, 60);
+        self.on_start.duck_percent = self.on_start.duck_percent.map(|p| p.min(100));
+        self.on_start.volume = self.on_start.volume.map(|v| v.min(100));
     }
 }
 
@@ -28,12 +123,19 @@ pub struct GameDef {
     pub name: String,
     /// Executable names, case-insensitive, `.exe` optional (`deadlock.exe`).
     pub processes: Vec<String>,
+    /// Unchecked entries are kept but not watched.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl GameDef {
     /// Valve's Deadlock (`deadlock.exe`).
     pub fn deadlock() -> Self {
-        Self { name: "Deadlock".into(), processes: vec!["deadlock.exe".into()] }
+        PRESETS[0].to_game()
     }
 
     /// Whether one of `running` (lower-cased exe names) belongs to this game.
@@ -45,7 +147,11 @@ impl GameDef {
 /// Lower-cases and appends `.exe` when no extension is given.
 pub fn normalize_exe(name: &str) -> String {
     let n = name.trim().to_lowercase();
-    if n.is_empty() || n.contains('.') { n } else { format!("{n}.exe") }
+    if n.is_empty() || n.ends_with(".exe") || n.rsplit_once('.').is_some_and(|(_, ext)| ext.len() <= 4 && !ext.contains(' ')) {
+        n
+    } else {
+        format!("{n}.exe")
+    }
 }
 
 /// Actions applied when a game starts.
@@ -97,6 +203,20 @@ impl Default for OnStop {
     }
 }
 
+/// Overlays `patch` onto `base` (objects merged key by key, recursively;
+/// anything else replaced). Used to apply the GUI's saved settings over the
+/// `config.toml` table.
+pub fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(b), serde_json::Value::Object(p)) => {
+            for (k, v) in p {
+                merge_json(b.entry(k.clone()).or_insert(serde_json::Value::Null), v);
+            }
+        }
+        (b, p) => *b = p.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,27 +225,100 @@ mod tests {
     fn defaults_and_partial_tables() {
         let c: CompanionConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(c, CompanionConfig::default());
-        assert_eq!(c.games[0].processes, vec!["deadlock.exe"]);
+        assert!(c.detect_known_games && !c.detect_fullscreen);
+        assert_eq!(c.watched()[0].processes, vec!["deadlock.exe"]);
         assert_eq!(c.on_start.duck_percent, Some(30));
         let c: CompanionConfig = serde_json::from_value(serde_json::json!({
-            "games": [{"name": "Roblox", "processes": ["RobloxPlayerBeta"]}],
+            "games": [{"name": "Minecraft", "processes": ["javaw"]}],
             "on_start": {"volume": 25},
             "on_stop": {"pause": true}
         }))
         .unwrap();
-        assert_eq!(c.games[0].name, "Roblox");
+        assert_eq!(c.games[0].name, "Minecraft");
+        assert!(c.games[0].enabled, "old entries without `enabled` are on");
         assert_eq!(c.on_start.volume, Some(25));
         assert!(c.on_start.show_overlay);
         assert!(c.on_stop.pause && c.on_stop.restore_volume);
     }
 
     #[test]
+    fn old_deadlock_tables_still_work() {
+        // A pre-rename [extensions.deadlock] table: Deadlock listed by hand.
+        let c: CompanionConfig = serde_json::from_value(serde_json::json!({
+            "games": [{"name": "Deadlock", "processes": ["deadlock.exe"]}],
+            "poll_secs": 5
+        }))
+        .unwrap();
+        let watched = c.watched();
+        assert!(watched.iter().any(|g| g.matches(&["deadlock.exe".into()])));
+        assert!(watched.iter().any(|g| g.name == "Valorant"), "presets now apply too");
+        assert_eq!(c.poll_secs, 5);
+    }
+
+    #[test]
+    fn presets_cover_the_shipped_games() {
+        let all: Vec<&str> = PRESETS.iter().flat_map(|p| p.processes.iter().copied()).collect();
+        for exe in [
+            "deadlock.exe",
+            "cs2.exe",
+            "dota2.exe",
+            "VALORANT-Win64-Shipping.exe",
+            "League of Legends.exe",
+            "FortniteClient-Win64-Shipping.exe",
+            "r5apex.exe",
+            "r5apex_dx12.exe",
+            "Overwatch.exe",
+            "RocketLeague.exe",
+            "RobloxPlayerBeta.exe",
+            "GTA5.exe",
+            "eldenring.exe",
+            "Marvel-Win64-Shipping.exe",
+        ] {
+            assert!(all.contains(&exe), "{exe}");
+        }
+        assert!(!all.iter().any(|e| e.eq_ignore_ascii_case("javaw.exe")), "too generic to ship");
+        let mut ids: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), PRESETS.len(), "unique preset ids");
+        let league = PRESETS.iter().find(|p| p.id == "league").unwrap().to_game();
+        assert!(league.matches(&["league of legends.exe".into()]), "names with spaces");
+    }
+
+    #[test]
+    fn disabling_presets_and_custom_games() {
+        let mut c = CompanionConfig {
+            disabled_presets: vec!["DEADLOCK".into(), "nope".into()],
+            games: vec![
+                GameDef { name: " ".into(), processes: vec!["MyGame".into()], enabled: true },
+                GameDef { name: "Off".into(), processes: vec!["off.exe".into()], enabled: false },
+                GameDef { name: "Empty".into(), processes: vec![" ".into()], enabled: true },
+            ],
+            poll_secs: 0,
+            ..CompanionConfig::default()
+        };
+        c.sanitize();
+        assert_eq!(c.disabled_presets, vec!["DEADLOCK"], "unknown ids dropped");
+        assert_eq!(c.poll_secs, 1);
+        assert_eq!(c.games.len(), 2);
+        assert_eq!(c.games[0].name, "MyGame", "named after its exe");
+        let watched = c.watched();
+        assert!(!watched.iter().any(|g| g.name == "Deadlock"));
+        assert!(watched.iter().any(|g| g.matches(&["mygame.exe".into()])));
+        assert!(!watched.iter().any(|g| g.name == "Off"));
+        c.detect_known_games = false;
+        assert_eq!(c.watched().len(), 1, "only the custom game");
+    }
+
+    #[test]
     fn matching_is_case_insensitive_and_exe_optional() {
-        let g = GameDef { name: "Roblox".into(), processes: vec!["RobloxPlayerBeta".into()] };
+        let g = GameDef { name: "Roblox".into(), processes: vec!["RobloxPlayerBeta".into()], enabled: true };
         assert!(g.matches(&["robloxplayerbeta.exe".into()]));
         assert!(!g.matches(&["roblox.exe".into()]));
         assert!(GameDef::deadlock().matches(&["DEADLOCK.EXE".into()]));
-        assert!(!GameDef { name: "x".into(), processes: vec![" ".into()] }.matches(&[".exe".into(), String::new()]));
+        assert!(!GameDef { name: "x".into(), processes: vec![" ".into()], enabled: true }.matches(&[".exe".into(), String::new()]));
+        assert_eq!(normalize_exe("League of Legends"), "league of legends.exe");
+        assert_eq!(normalize_exe("r5apex_dx12"), "r5apex_dx12.exe");
     }
 
     #[test]
@@ -139,5 +332,15 @@ mod tests {
         assert_eq!(s.target_volume(70), None);
         s.volume = Some(150);
         assert_eq!(s.target_volume(70), Some(100));
+    }
+
+    #[test]
+    fn json_merge_overrides_the_toml_table() {
+        let mut base = serde_json::json!({"poll_secs": 5, "on_start": {"duck_percent": 30, "show_overlay": true}});
+        merge_json(&mut base, &serde_json::json!({"on_start": {"duck_percent": 50}, "detect_fullscreen": true}));
+        assert_eq!(base, serde_json::json!({"poll_secs": 5, "on_start": {"duck_percent": 50, "show_overlay": true}, "detect_fullscreen": true}));
+        let mut null = serde_json::Value::Null;
+        merge_json(&mut null, &serde_json::json!({"a": 1}));
+        assert_eq!(null, serde_json::json!({"a": 1}));
     }
 }

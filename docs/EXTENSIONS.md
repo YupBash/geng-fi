@@ -1,6 +1,6 @@
-# Extending Legato
+# Extending Geng-fi
 
-There are three ways to extend Legato, from the most integrated to the most
+There are three ways to extend Geng-fi, from the most integrated to the most
 decoupled:
 
 | way | language | runs | best for |
@@ -48,9 +48,19 @@ Placeholders: `{title}`, `{artist}`, `{album}`, `{status}`, `{duration}`,
 `{liked}`, `{video_id}`, `{url}`, `{thumbnail}`. Write `{{` / `}}` for
 literal braces. Unknown placeholders are left as they are.
 
-In OBS: *Text (GDI+)* → *Read from file* → `now_playing.txt`, and *Image* →
-`cover.jpg`. For a ready-made animated widget, use the `/overlay` browser
-source instead (see [DEADLOCK.md](DEADLOCK.md#obs-browser-source--overlay)).
+In OBS: *Sources* → *+* → *Text (GDI+)* → *Read from file* → `now_playing.txt`,
+and *+* → *Image* → `cover.jpg`. For a ready-made animated widget, use the
+`/overlay` browser source instead (see
+[GAME-COMPANION.md](GAME-COMPANION.md#obs-browser-source--overlay)).
+
+The GUI explains all this in plain words (Extensions → Now playing files): it
+shows the exact folder with **Open folder** / **Copy path** buttons, the OBS
+steps, a **Copy overlay URL** button, and lets you edit the template, the
+paused template and the idle text. Those edits are saved by the daemon in
+`<data>/extensions/now-playing/settings.json` and override the `config.toml`
+values. HTTP: `GET /api/v1/ext/now-playing/status` (folder, file paths, current
+text and templates) and `PUT /api/v1/ext/now-playing/config`
+(`{"template", "paused_template", "idle_text"}`).
 
 ### `hooks`: run programs on events
 
@@ -83,7 +93,7 @@ args = ["/C", 'C:\Scripts\game.cmd']
 - `*` matches every event except the high-frequency `position` and the initial
   `snapshot`.
 - Only processes started by the extension are ever killed, either on timeout or
-  when Legato stops.
+  when Geng-fi stops.
 - Counters: `GET /api/v1/ext/hooks/status`.
 
 ### `scripts`: Rhai automation
@@ -91,9 +101,14 @@ args = ["/C", 'C:\Scripts\game.cmd']
 Loads every `*.rhai` file from `%APPDATA%\Legato\config\scripts` (see
 [Rhai scripts](#rhai-scripts)).
 
-### `deadlock`: game companion
+### `game-companion`: game mode for every game
 
-Game detection, volume ducking and overlay control: see [DEADLOCK.md](DEADLOCK.md).
+Detects known games (Deadlock, CS2, Dota 2, Valorant, League of Legends,
+Fortnite, Apex, Overwatch, Rocket League, Roblox, GTA V, Elden Ring, Marvel
+Rivals), your own executables, or any fullscreen app, then ducks the volume and
+shows the overlay. Formerly `deadlock` (old config tables still work). Settings
+can be edited from the GUI (Extensions → Game companion). See
+[GAME-COMPANION.md](GAME-COMPANION.md).
 
 ---
 
@@ -131,7 +146,7 @@ Define any of these. Handlers you don't define cost nothing.
 | `on_track_changed(track)` | the track changes. `track` is a map (`title`, `artist`, `artists`, `album`, `video_id`, `url`, `duration_ms`, `liked`) or `()` when playback stopped |
 | `on_status_changed(status)` | `"playing"`, `"paused"`, `"stopped"`, `"buffering"`, `"loading"` |
 | `on_volume_changed(volume, muted)` | volume (0-100) or mute changed |
-| `on_game_state(game, running)` | a watched game started/stopped (Deadlock companion) |
+| `on_game_state(game, running)` | a watched game started/stopped (Game companion) |
 | `on_event(name, data)` | any event except `position`; `data` is the event JSON as a map |
 | `on_tick()` | every second (only scripts that define it) |
 
@@ -146,7 +161,7 @@ Define any of these. Handlers you don't define cost nothing.
 | `seek(ms)` | jump to a position |
 | `like()`, `toggle_like()` | rate the current track |
 | `notify(msg)` | show a toast in the GUI / remote |
-| `log(msg)`, `print(msg)` | write to the Legato log |
+| `log(msg)`, `print(msg)` | write to the Geng-fi log |
 | `state()` | map: `status`, `playing`, `track` (map or `()`), `position_ms`, `duration_ms`, `volume`, `muted`, `shuffle`, `repeat`, `queue_len` |
 | `now()` | local time map: `year`, `month`, `day`, `weekday` (0 = Sunday), `hour`, `minute`, `second` |
 
@@ -294,7 +309,10 @@ query, headers and body. Return `None` for 404. Built-in routes:
 
 | route | returns |
 |---|---|
-| `GET /api/v1/ext/deadlock/status` | running game, since when, policy |
+| `GET /api/v1/ext/game-companion/status` | running game, since when, policy |
+| `GET` / `PUT /api/v1/ext/game-companion/config` | companion settings + known games (saved settings override `config.toml`) |
+| `GET /api/v1/ext/now-playing/status` | output folder, file paths, templates |
+| `PUT /api/v1/ext/now-playing/config` | edit the text templates |
 | `GET /api/v1/ext/hooks/status` | hook count, running processes, counters |
 | `GET /api/v1/ext/scripts/status` | loaded scripts, disabled flags, last errors |
 | `POST /api/v1/ext/scripts/reload` | reloads all scripts |
@@ -303,7 +321,7 @@ query, headers and body. Return `None` for 404. Built-in routes:
 
 ## Out-of-process: HTTP API + SSE
 
-Any program can control Legato through the local API on `127.0.0.1`. It needs
+Any program can control Geng-fi through the local API on `127.0.0.1`. It needs
 the base URL and token from `%LOCALAPPDATA%\Legato\data\runtime.json`:
 
 ```json
@@ -412,7 +430,7 @@ const token = new URLSearchParams(location.search).get("token");
 const es = new EventSource(`/api/v1/events?token=${encodeURIComponent(token)}`);
 es.addEventListener("track_changed", (e) => {
   const { item } = JSON.parse(e.data);
-  document.title = item ? item.track.title : "Legato";
+  document.title = item ? item.track.title : "Geng-fi";
 });
 ```
 

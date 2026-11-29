@@ -60,6 +60,10 @@ pub enum Msg {
     UrlOpened { url: String, result: Result<()> },
     Diagnostics(Result<Diagnostics>),
     Extensions(Result<Vec<ExtensionStatus>>),
+    /// Game companion settings (`saved` = answer to a save).
+    Companion { saved: bool, result: Result<crate::views::extensions::CompanionDoc> },
+    /// Now-playing files status (`saved` = answer to a save).
+    NowPlaying { saved: bool, result: Result<crate::views::extensions::NowPlayingDoc> },
 }
 
 type Job = Box<dyn FnOnce(&Client) -> Option<Msg> + Send>;
@@ -163,7 +167,7 @@ fn spawn_worker(name: &str, jobs: Receiver<Job>, slot: ClientSlot, results: Send
             let client = slot.read().clone();
             let msg = match client {
                 Some(client) => job(&client),
-                None => Some(Msg::Failure("Not connected to the Legato daemon".into())),
+                None => Some(Msg::Failure("Not connected to the Geng-fi service yet. Wait a moment and try again.".into())),
             };
             if let Some(msg) = msg {
                 if results.send(msg).is_err() {

@@ -74,22 +74,17 @@ fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
 /// `auto_compact` is set when the window is too narrow for labels.
 pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>, compact: bool, auto_compact: bool) {
     ui.add_space(18.0);
-    // Logo: a slur over a note, then the name in Bricolage.
+    // Logo: the ghost mascot (or the custom logo), then the name in Bricolage.
     let header = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover()).0;
     let mark = if compact {
         Rect::from_center_size(header.center(), vec2(26.0, 26.0))
     } else {
         Rect::from_min_size(pos2(header.left() + 9.0, header.top() + 2.0), vec2(26.0, 26.0))
     };
-    slur::paint_logo(ui.painter(), mark, palette::accent());
+    crate::widgets::logo::paint(ui, mark, cx.logo);
     if !compact {
-        ui.painter().text(
-            pos2(mark.right() + 9.0, header.center().y),
-            Align2::LEFT_CENTER,
-            "Legato",
-            theme::display(20.0),
-            palette::text(),
-        );
+        let name_w = header.right() - 30.0 - (mark.right() + 9.0);
+        common::paint_elided(ui, pos2(mark.right() + 9.0, header.center().y), legato_model::DISPLAY_NAME, theme::display(20.0), palette::text(), name_w);
         let toggle = Rect::from_center_size(pos2(header.right() - 14.0, header.center().y), vec2(26.0, 26.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(toggle));
         if buttons::icon_button(&mut child, Icon::Menu, 12.0, "Collapse the sidebar").clicked() {

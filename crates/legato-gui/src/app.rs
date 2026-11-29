@@ -26,7 +26,7 @@ use crate::views::queue::QueueView;
 use crate::views::search::SearchPage;
 use crate::views::settings::{DaemonInfo, SettingsPage};
 use crate::views::{Cx, Intent, ListKey, sidebar};
-use crate::widgets::buttons;
+use crate::widgets::{self, buttons};
 use crate::widgets::toast::{ToastKind, Toasts};
 use egui::{Align, CentralPanel, Frame, Layout, Margin, Panel, ScrollArea, Stroke, Ui, ViewportCommand, WindowLevel};
 use legato_client::{ClientEvent, ListenerHandle};
@@ -98,13 +98,15 @@ pub struct LegatoApp {
     fonts: FontReport,
     intents: Vec<Intent>,
     window_title: String,
+    /// The custom logo texture (`prefs.logo_path` decoded), if any.
+    custom_logo: Option<egui::TextureHandle>,
 }
 
 impl LegatoApp {
     /// Creates the app, applies the theme and starts connecting to the daemon.
     pub fn new(cc: &eframe::CreationContext<'_>, prefs: GuiPrefs, prefs_path: Option<PathBuf>) -> Self {
         let ctx = cc.egui_ctx.clone();
-        let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::BRASS));
+        let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
         let fonts = theme::install(&ctx, &initial);
         let net = Net::new(ctx.clone());
         let art = ArtworkCache::new(ctx.clone(), net.slot());
@@ -113,6 +115,12 @@ impl LegatoApp {
             ..Default::default()
         };
         net.connect();
+        // A custom logo that no longer loads silently falls back to the mascot.
+        let custom_logo = prefs
+            .logo_path
+            .as_deref()
+            .and_then(|p| widgets::logo::decode_custom(std::path::Path::new(p)).ok())
+            .map(|img| widgets::logo::upload(&ctx, img));
         Self {
             ctx,
             net,
@@ -132,11 +140,12 @@ impl LegatoApp {
             prefs,
             prefs_path,
             palette: Transition::new(initial),
-            artwork_accent: palette::BRASS,
+            artwork_accent: palette::GHOST,
             pages: Pages::default(),
             fonts,
             intents: Vec::new(),
             window_title: String::new(),
+            custom_logo,
         }
     }
 
@@ -227,6 +236,16 @@ impl LegatoApp {
             }
             Msg::Diagnostics(result) => self.pages.diagnostics.apply(result),
             Msg::Extensions(result) => self.pages.extensions.apply(result),
+            Msg::Companion { saved, result } => match self.pages.extensions.apply_companion(saved, result) {
+                Some(Ok(m)) => self.toast(ToastKind::Info, m),
+                Some(Err(e)) => self.toast(ToastKind::Error, e),
+                None => {}
+            },
+            Msg::NowPlaying { saved, result } => match self.pages.extensions.apply_now_playing(saved, result) {
+                Some(Ok(m)) => self.toast(ToastKind::Info, m),
+                Some(Err(e)) => self.toast(ToastKind::Error, e),
+                None => {}
+            },
         }
     }
 
@@ -245,7 +264,7 @@ impl LegatoApp {
             }
             Event::Error { error, .. } => self.toast(ToastKind::Error, error.message),
             Event::Notice { message } => self.toast(ToastKind::Info, message),
-            Event::Shutdown => self.go_offline("The Legato service stopped."),
+            Event::Shutdown => self.go_offline("The Geng-fi service stopped. Click Retry to start it again."),
             _ => {}
         }
     }
@@ -446,6 +465,29 @@ impl LegatoApp {
                     self.ctx.request_repaint();
                     self.save_prefs();
                 }
+                Intent::SetLogoPath(None) => {
+                    self.custom_logo = None;
+                    self.prefs.logo_path = None;
+                    self.save_prefs();
+                    self.toast(ToastKind::Info, "Logo reset to the Geng-fi ghost");
+                }
+                Intent::SetLogoPath(Some(path)) => {
+                    let path = path.trim().trim_matches('"').to_owned();
+                    match widgets::logo::decode_custom(std::path::Path::new(&path)) {
+                        Ok(image) => {
+                            self.custom_logo = Some(widgets::logo::upload(&self.ctx, image));
+                            self.prefs.logo_path = Some(path);
+                            self.save_prefs();
+                            self.toast(ToastKind::Info, "Custom logo applied");
+                        }
+                        Err(e) => self.toast(ToastKind::Error, format!("Couldn't use that logo. {e}")),
+                    }
+                }
+                Intent::OpenFolder(folder) => {
+                    if let Err(e) = open_folder(&folder) {
+                        self.toast(ToastKind::Error, e);
+                    }
+                }
                 Intent::SetCompactSidebar(compact) => {
                     self.prefs.compact_sidebar = compact;
                     self.ctx.request_repaint();
@@ -505,10 +547,10 @@ impl LegatoApp {
             return fixed;
         }
         debug_assert_eq!(self.prefs.accent, AccentMode::FromArtwork);
-        let Some(track) = self.player.current_track() else { return palette::BRASS };
+        let Some(track) = self.player.current_track() else { return palette::GHOST };
         match self.art.accent(&track.thumbnails) {
             Some(found) => {
-                self.artwork_accent = found.unwrap_or(palette::BRASS);
+                self.artwork_accent = found.unwrap_or(palette::GHOST);
                 self.artwork_accent
             }
             // Keep the previous track's accent until this artwork is decoded.
@@ -531,13 +573,7 @@ impl LegatoApp {
     }
 
     fn update_title(&mut self) {
-        let title = match self.player.current_track() {
-            Some(t) => {
-                let artists = t.artist_line();
-                if artists.is_empty() { format!("{} · Legato", t.title) } else { format!("{} — {artists} · Legato", t.title) }
-            }
-            None => "Legato".to_owned(),
-        };
+        let title = window_title(self.player.current_track());
         if title != self.window_title {
             self.ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.window_title = title;
@@ -591,6 +627,7 @@ impl LegatoApp {
             now_ms,
             visible,
             prefs: &self.prefs,
+            logo: self.custom_logo.as_ref(),
         };
 
         if self.mini.is_some() {
@@ -671,7 +708,7 @@ impl LegatoApp {
                         Route::Album(_) => pages.album.show(ui, &mut cx),
                         Route::Artist(_) => pages.artist.show(ui, &mut cx),
                         Route::Settings => pages.settings.show(ui, &mut cx, daemon),
-                        Route::Extensions => pages.extensions.show(ui, &mut cx),
+                        Route::Extensions => pages.extensions.show(ui, &mut cx, &daemon.overlay_url),
                         Route::Diagnostics => pages.diagnostics.show(ui, &mut cx, &gui),
                         Route::Queue => {}
                     }
@@ -679,6 +716,29 @@ impl LegatoApp {
             });
         });
     }
+}
+
+/// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,
+/// `Geng-fi · Music player lightweight` otherwise.
+pub fn window_title(track: Option<&legato_model::Track>) -> String {
+    use legato_model::{DISPLAY_NAME, TAGLINE};
+    match track {
+        Some(t) => {
+            let artists = t.artist_line();
+            if artists.is_empty() { format!("{} · {DISPLAY_NAME}", t.title) } else { format!("{} — {artists} · {DISPLAY_NAME}", t.title) }
+        }
+        None => format!("{DISPLAY_NAME} · {TAGLINE}"),
+    }
+}
+
+/// Opens an existing local folder in Explorer. Errors are user-facing sentences.
+fn open_folder(folder: &str) -> Result<(), String> {
+    let path = std::path::Path::new(folder);
+    if !path.is_dir() {
+        return Err(format!("The folder {folder} doesn't exist yet. Play a track once, then try again."));
+    }
+    let opener = if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(path).spawn().map(|_| ()).map_err(|e| format!("Couldn't open the folder ({e}). Copy the path instead."))
 }
 
 /// Back/forward buttons, the search box and the connection indicator.
@@ -712,7 +772,7 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
                         })
                         .response
                         .interact(egui::Sense::click())
-                        .on_hover_text("Lost the connection to the Legato service. Click to find or restart it.");
+                        .on_hover_text("Lost the connection to the Geng-fi service. Click to find or restart it.");
                     if pill.clicked() {
                         cx.emit(Intent::Reconnect);
                     }
@@ -748,7 +808,7 @@ impl eframe::App for LegatoApp {
                     _ => Phase::Connecting,
                 };
                 let mut retry = false;
-                CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| retry = connect::show(ui, &phase));
+                CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| retry = connect::show(ui, &phase, self.custom_logo.as_ref()));
                 if retry {
                     self.reconnect();
                 }
@@ -772,5 +832,19 @@ impl eframe::App for LegatoApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.track_geometry();
         self.save_prefs();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_titles() {
+        assert_eq!(window_title(None), "Geng-fi · Music player lightweight");
+        let mut t = legato_model::Track { title: "Song".into(), ..Default::default() };
+        assert_eq!(window_title(Some(&t)), "Song · Geng-fi");
+        t.artists = vec![legato_model::ArtistRef { name: "Band".into(), id: None }];
+        assert_eq!(window_title(Some(&t)), "Song — Band · Geng-fi");
     }
 }

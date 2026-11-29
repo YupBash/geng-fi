@@ -206,7 +206,7 @@ fn caches_card(ui: &mut Ui, d: &Diagnostics) {
         }
         egui::Grid::new("caches").num_columns(4).spacing(vec2(16.0, 6.0)).show(ui, |ui| {
             for h in ["Cache", "Entries", "Size", "Hit rate"] {
-                ui.label(RichText::new(h).font(theme::strong(12.5)).color(palette::text_dim()));
+                ui.label(RichText::new(h).font(theme::strong(theme::size::SECONDARY)).color(palette::text_dim()));
             }
             ui.end_row();
             for c in &d.caches {

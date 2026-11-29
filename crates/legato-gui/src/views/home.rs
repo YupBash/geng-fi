@@ -39,7 +39,9 @@ impl HomePage {
                 }
             }
             Loadable::Ready(shelves) if shelves.is_empty() => {
-                common::empty_state(ui, Icon::Home, "Nothing here yet", "Sign in from Settings to get personalised shelves.");
+                if common::empty_state_action(ui, Icon::Home, "Nothing here yet", "Sign in to get personalised shelves, or search for something to play.", "Open settings") {
+                    cx.navigate(crate::nav::Route::Settings);
+                }
             }
             Loadable::Ready(shelves) => {
                 for (i, shelf) in shelves.iter().enumerate() {

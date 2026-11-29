@@ -62,6 +62,12 @@ pub fn error_state(ui: &mut Ui, message: &str) -> bool {
         ui.add_space(8.0);
         ui.label(RichText::new("Something went wrong").font(theme::display(theme::size::SECTION)));
         ui.add(egui::Label::new(RichText::new(message).color(palette::text_dim())).wrap());
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("Check your internet connection, then retry. Details are in Diagnostics.")
+                .font(theme::regular(theme::size::CAPTION))
+                .color(palette::text_faint()),
+        );
         ui.add_space(12.0);
         retry = buttons::pill_button(ui, Some(Icon::Refresh), "Retry", true).clicked();
     });
@@ -70,13 +76,30 @@ pub fn error_state(ui: &mut Ui, message: &str) -> bool {
 
 /// Centered empty state.
 pub fn empty_state(ui: &mut Ui, icon: Icon, title: &str, text: &str) {
+    empty_state_inner(ui, icon, title, text, None);
+}
+
+/// Centered empty state with a helpful action; returns `true` when it was clicked.
+pub fn empty_state_action(ui: &mut Ui, icon: Icon, title: &str, text: &str, action: &str) -> bool {
+    empty_state_inner(ui, icon, title, text, Some(action))
+}
+
+fn empty_state_inner(ui: &mut Ui, icon: Icon, title: &str, text: &str, action: Option<&str>) -> bool {
+    let mut clicked = false;
     ui.add_space(56.0);
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(icon.glyph()).font(theme::icon_font(36.0)).color(palette::text_faint()));
         ui.add_space(10.0);
         ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)));
-        ui.add(egui::Label::new(RichText::new(text).color(palette::text_dim())).wrap());
+        if !text.is_empty() {
+            ui.add(egui::Label::new(RichText::new(text).color(palette::text_dim())).wrap());
+        }
+        if let Some(label) = action {
+            ui.add_space(14.0);
+            clicked = buttons::pill_button(ui, None, label, false).clicked();
+        }
     });
+    clicked
 }
 
 /// "Load more" button (or a spinner while loading). Returns `true` when clicked.

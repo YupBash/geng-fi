@@ -113,8 +113,8 @@ impl Default for OverlayModel {
     }
 }
 
-/// Default accent (`#ff4d6d`).
-pub const DEFAULT_ACCENT: [u8; 3] = [0xff, 0x4d, 0x6d];
+/// Default accent: the "Ghost" violet (`#a78bfa`).
+pub const DEFAULT_ACCENT: [u8; 3] = [0xa7, 0x8b, 0xfa];
 
 impl OverlayModel {
     /// Builds a model from a player snapshot at `now_ms` (unix ms, used to
@@ -212,7 +212,7 @@ impl Default for OverlayConfig {
             opacity: 0.94,
             auto_hide_secs: None,
             respect_taskbar: false,
-            accent: "#ff4d6d".into(),
+            accent: "#a78bfa".into(),
             topmost_interval_ms: 2000,
         }
     }

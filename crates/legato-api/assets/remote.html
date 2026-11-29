@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0f0f13">
-<title>Legato remote</title>
+<title>Geng-fi remote</title>
 <style>
-  /* Legato remote control: phone browsers and the Steam overlay browser.
+  /* Geng-fi remote control: phone browsers and the Steam overlay browser.
      Open /remote?token=... (the daemon token). */
   :root {
     --bg: #0f0f13;
@@ -17,8 +17,8 @@
     --fg: #f4f4f6;
     --dim: #a3a3ad;
     --faint: #6d6d78;
-    --accent: #ff3d5a;
-    --accent-ink: #ffffff;
+    --accent: #a78bfa;
+    --accent-ink: #160d2b;
     --radius: 14px;
     --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
   }
@@ -39,7 +39,7 @@
   .brand { font-weight: 700; letter-spacing: 0.02em; font-size: 15px; display: flex; align-items: center; gap: 8px; }
   .brand b { color: var(--accent); }
   .conn { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
-  .conn i { width: 8px; height: 8px; border-radius: 50%; background: #e0a100; }
+  .conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .conn.ok i { background: #29c46a; }
   .conn.bad i { background: #ef4444; }
 
@@ -141,7 +141,7 @@
 <div class="app">
   <section class="now" aria-label="Now playing">
     <header>
-      <div class="brand"><b>&#9835;</b> Legato</div>
+      <div class="brand"><b>&#9835;</b> Geng-fi</div>
       <div class="conn" id="conn"><i></i><span>Connecting</span></div>
     </header>
     <div class="cover">
@@ -320,7 +320,7 @@
     const t = st.item && st.item.track;
     $("title").textContent = t ? t.title : "Nothing playing";
     $("artist").textContent = t ? artistsOf(t) || (t.album && t.album.name) || "" : "Search for something to play";
-    document.title = t ? t.title + " – Legato" : "Legato remote";
+    document.title = t ? t.title + " – Geng-fi" : "Geng-fi remote";
     $("like").classList.toggle("on", !!(t && t.like_status === "like"));
     $("seek").disabled = !t;
     const th = t ? thumbOf(t.thumbnails, 544) : null;

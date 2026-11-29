@@ -62,7 +62,7 @@ const BROWSER_CANCEL_WAIT: Duration = Duration::from_secs(12);
 
 /// Message of the sign-in step.
 fn sign_in_message(browser: &str) -> String {
-    format!("Sign in to Google in the {browser} window that opened. Legato detects when YouTube Music has loaded and finishes on its own.")
+    format!("Sign in to Google in the {browser} window that opened. Geng-fi detects when YouTube Music has loaded and finishes on its own.")
 }
 
 /// State of a running flow after `event`.

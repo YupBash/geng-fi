@@ -1,7 +1,7 @@
 //! Connecting / offline screen shown until the daemon answers.
 
 use crate::theme::{self, Icon, palette};
-use crate::widgets::{buttons, slur};
+use crate::widgets::{buttons, logo};
 use egui::{RichText, Sense, Ui, vec2};
 
 /// Connection phase shown by [`show`].
@@ -12,16 +12,17 @@ pub enum Phase {
 }
 
 /// Draws the screen; returns `true` when the user asked to retry.
-pub fn show(ui: &mut Ui, phase: &Phase) -> bool {
+pub fn show(ui: &mut Ui, phase: &Phase, custom_logo: Option<&egui::TextureHandle>) -> bool {
     let mut retry = false;
     let height = ui.available_height();
     ui.vertical_centered(|ui| {
         ui.add_space((height * 0.28).max(24.0));
         let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-        slur::paint_logo(ui.painter(), rect, palette::accent());
+        logo::paint(ui, rect, custom_logo);
         ui.add_space(14.0);
-        ui.label(RichText::new("Legato").font(theme::display(34.0)));
-        ui.add_space(10.0);
+        ui.label(RichText::new(legato_model::DISPLAY_NAME).font(theme::display(34.0)));
+        ui.label(RichText::new(legato_model::TAGLINE).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
+        ui.add_space(14.0);
         match phase {
             Phase::Connecting => {
                 ui.add(egui::Spinner::new().size(22.0).color(palette::text_dim()));
@@ -35,8 +36,8 @@ pub fn show(ui: &mut Ui, phase: &Phase) -> bool {
                 ui.add(egui::Label::new(RichText::new(reason).color(palette::text_dim())).wrap());
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("legatod.exe must be installed next to legato.exe (or on PATH).")
-                        .font(theme::regular(12.5))
+                    RichText::new("Keep legatod.exe in the same folder as legato.exe (or on PATH), then click Retry.")
+                        .font(theme::regular(theme::size::CAPTION))
                         .color(palette::text_faint()),
                 );
                 ui.add_space(16.0);

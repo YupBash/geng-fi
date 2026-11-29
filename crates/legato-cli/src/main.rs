@@ -28,7 +28,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Parser)]
-#[command(name = "legatoctl", version, about = "Command-line remote for the Legato daemon (legatod)")]
+#[command(name = "legatoctl", version, about = "Command-line remote for the Geng-fi daemon (legatod). Geng-fi: music player lightweight")]
 struct Cli {
     /// Machine-readable JSON output.
     #[arg(long, global = true)]
@@ -225,7 +225,7 @@ fn run(command: Cmd, out: &Out) -> Result<ExitCode> {
                 match connect_existing() {
                     Some(c) => c,
                     None => {
-                        out.show(&serde_json::json!({ "running": false }), || "Legato daemon is not running.".into())?;
+                        out.show(&serde_json::json!({ "running": false }), || "Geng-fi daemon is not running.".into())?;
                         return Ok(ExitCode::from(3));
                     }
                 }
@@ -498,14 +498,14 @@ fn events(out: &Out) -> Result<()> {
 
 fn shutdown(out: &Out) -> Result<ExitCode> {
     let Some(client) = connect_existing() else {
-        out.show(&serde_json::json!({ "running": false }), || "Legato daemon is not running.".into())?;
+        out.show(&serde_json::json!({ "running": false }), || "Geng-fi daemon is not running.".into())?;
         return Ok(ExitCode::SUCCESS);
     };
     client.shutdown()?;
     let deadline = Instant::now() + SHUTDOWN_WAIT;
     while Instant::now() < deadline {
         if client.health().is_err() {
-            out.ok("Legato daemon stopped.")?;
+            out.ok("Geng-fi daemon stopped.")?;
             return Ok(ExitCode::SUCCESS);
         }
         std::thread::sleep(Duration::from_millis(200));

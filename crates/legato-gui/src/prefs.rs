@@ -1,5 +1,5 @@
 //! GUI preferences persisted in `<config_dir>/gui.toml` (theme, accent,
-//! sidebar, window geometry). A missing or invalid file yields defaults; a
+//! sidebar, window geometry, custom logo). A missing or invalid file yields defaults; a
 //! partially valid file keeps the fields it can read.
 
 use crate::theme::{AccentMode, ThemeKind};
@@ -24,17 +24,21 @@ pub struct GuiPrefs {
     /// Outer position of the mini player, in points.
     pub mini_position: Option<[f32; 2]>,
     pub mini_on_top: bool,
+    /// Custom logo image (PNG/JPEG/WebP) replacing the ghost mascot in the
+    /// sidebar and mini mode. `None` = the built-in mascot.
+    pub logo_path: Option<String>,
 }
 
 impl Default for GuiPrefs {
     fn default() -> Self {
         Self {
             theme: ThemeKind::TrueBlack,
-            accent: AccentMode::FromArtwork,
+            accent: AccentMode::Ghost,
             compact_sidebar: false,
             window_size: None,
             mini_position: None,
             mini_on_top: true,
+            logo_path: None,
         }
     }
 }
@@ -48,6 +52,7 @@ struct Loose {
     window_size: Option<toml::Value>,
     mini_position: Option<toml::Value>,
     mini_on_top: Option<toml::Value>,
+    logo_path: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -79,6 +84,7 @@ impl GuiPrefs {
             window_size: field(loose.window_size),
             mini_position: field(loose.mini_position),
             mini_on_top: field(loose.mini_on_top).unwrap_or(d.mini_on_top),
+            logo_path: field(loose.logo_path),
         }
         .sanitized()
     }
@@ -86,6 +92,7 @@ impl GuiPrefs {
     fn sanitized(mut self) -> Self {
         self.window_size = self.window_size.filter(|s| sane(*s, 200.0));
         self.mini_position = self.mini_position.filter(|p| sane(*p, -10_000.0));
+        self.logo_path = self.logo_path.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty() && p.len() <= 4096);
         self
     }
 
@@ -125,6 +132,7 @@ mod tests {
             window_size: Some([1400.0, 900.0]),
             mini_position: Some([-1200.0, 40.0]),
             mini_on_top: false,
+            logo_path: Some("C:/Pictures/my logo.png".into()),
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);
@@ -144,9 +152,35 @@ mod tests {
     fn partial_files_keep_valid_fields() {
         let p = GuiPrefs::parse("theme = \"dark\"\naccent = \"neon\"\ncompact_sidebar = 3\nwindow_size = [1000.0, 700.0]\n");
         assert_eq!(p.theme, ThemeKind::Dark);
-        assert_eq!(p.accent, AccentMode::FromArtwork, "unknown accent falls back");
+        assert_eq!(p.accent, AccentMode::Ghost, "unknown accent falls back to Ghost");
         assert!(!p.compact_sidebar);
         assert_eq!(p.window_size, Some([1000.0, 700.0]));
+    }
+
+    #[test]
+    fn migration_from_older_files() {
+        // A gui.toml written before the Ghost accent and the custom logo existed:
+        // no accent key means the user never chose one, so Ghost applies.
+        let p = GuiPrefs::parse("theme = \"dark\"
+compact_sidebar = true
+mini_on_top = false
+");
+        assert_eq!(p.accent, AccentMode::Ghost);
+        assert_eq!(p.logo_path, None);
+        assert!(p.compact_sidebar && !p.mini_on_top);
+        // Explicit choices are kept.
+        assert_eq!(GuiPrefs::parse("accent = \"rose\"
+").accent, AccentMode::Rose);
+        assert_eq!(GuiPrefs::parse("accent = \"brass\"
+").accent, AccentMode::Brass);
+        assert_eq!(GuiPrefs::parse("accent = \"from-artwork\"
+").accent, AccentMode::FromArtwork);
+        // Blank logo paths mean "no custom logo".
+        assert_eq!(GuiPrefs::parse("logo_path = \"   \"
+").logo_path, None);
+        assert_eq!(GuiPrefs::parse("logo_path = 5
+theme = \"dark\"
+").theme, ThemeKind::Dark);
     }
 
     #[test]
@@ -160,6 +194,6 @@ mod tests {
     fn default_file_uses_kebab_case() {
         let text = toml::to_string_pretty(&GuiPrefs::default()).expect("ser");
         assert!(text.contains("theme = \"true-black\""), "{text}");
-        assert!(text.contains("accent = \"from-artwork\""), "{text}");
+        assert!(text.contains("accent = \"ghost\""), "{text}");
     }
 }

@@ -38,5 +38,13 @@ pub use stream::*;
 /// Version of the local HTTP API exposed by the daemon (bumped on breaking changes).
 pub const API_VERSION: u32 = 1;
 
-/// Product name used for directories, window titles and user agents.
+/// Internal product name: data/config directory names (`%APPDATA%\Legato`,
+/// `%LOCALAPPDATA%\Legato`), mutex/window class names and user agents. Never
+/// change it: the signed-in session and credentials live under these folders.
 pub const APP_NAME: &str = "Legato";
+
+/// User-visible product name (window titles, tray, toasts, CLI help, web pages).
+pub const DISPLAY_NAME: &str = "Geng-fi";
+
+/// User-visible tagline shown next to [`DISPLAY_NAME`].
+pub const TAGLINE: &str = "Music player lightweight";

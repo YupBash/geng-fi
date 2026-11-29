@@ -60,8 +60,11 @@ const IMPORTS: &[(&str, &[&str])] = &[
     ("ole32", &["CoCreateFreeThreadedMarshaler"]),
     // Browser sign-in (legato-ytm): closing the sign-in window, default browser lookup.
     ("user32", &["EnumWindows", "GetWindowThreadProcessId", "IsWindowVisible", "PostMessageW", "GetWindowTextW"]),
+    // Tray icon from the bundled .ico (legato-win::tray).
+    ("user32", &["CreateIconFromResourceEx", "GetSystemMetrics"]),
     ("advapi32", &["RegCloseKey", "RegOpenKeyExW", "RegQueryValueExW"]),
-    ("shell32", &["SHGetKnownFolderPath", "ShellExecuteW", "Shell_NotifyIconW"]),
+    // SHQueryUserNotificationState: the Game companion's "any fullscreen app" probe.
+    ("shell32", &["SHGetKnownFolderPath", "SHQueryUserNotificationState", "ShellExecuteW", "Shell_NotifyIconW"]),
     ("oleaut32", &["GetErrorInfo", "SetErrorInfo", "SysAllocStringLen", "SysFreeString", "SysStringLen"]),
 ];
 

@@ -30,6 +30,43 @@ pub fn current_process_stats() -> Result<ProcessStats> {
 
 pub use imp::{process_stats, running_processes};
 
+/// Whether a full-screen app (typically a game) owns the screen, from the
+/// shell's notification state (`SHQueryUserNotificationState`): `true` for
+/// `QUNS_RUNNING_D3D_FULL_SCREEN` (exclusive full screen) and `QUNS_BUSY`
+/// (a borderless full-screen window). Read-only: no other process is touched.
+pub fn fullscreen_app_running() -> Result<bool> {
+    imp_fullscreen::query()
+}
+
+/// Maps a `QUERY_USER_NOTIFICATION_STATE` value to "a full-screen app runs".
+pub fn is_fullscreen_state(state: i32) -> bool {
+    // QUNS_BUSY = 2, QUNS_RUNNING_D3D_FULL_SCREEN = 3.
+    matches!(state, 2 | 3)
+}
+
+#[cfg(windows)]
+mod imp_fullscreen {
+    use legato_model::{LegatoError, Result};
+    use windows_sys::Win32::UI::Shell::{QUERY_USER_NOTIFICATION_STATE, SHQueryUserNotificationState};
+
+    pub fn query() -> Result<bool> {
+        let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
+        // SAFETY: `state` is a valid out pointer for the duration of the call.
+        let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+        if hr < 0 {
+            return Err(LegatoError::io(format!("SHQueryUserNotificationState failed (HRESULT {hr:#x})")));
+        }
+        Ok(super::is_fullscreen_state(state))
+    }
+}
+
+#[cfg(not(windows))]
+mod imp_fullscreen {
+    pub fn query() -> legato_model::Result<bool> {
+        Ok(false)
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::ProcessEntry;

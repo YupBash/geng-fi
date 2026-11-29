@@ -30,5 +30,5 @@ pub use misc::{SingleInstance, attach_parent_console, open_url, user_locale};
 pub use overlay::{
     Artwork, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, render_overlay,
 };
-pub use process::{current_process_stats, process_stats, running_process_names};
+pub use process::{current_process_stats, fullscreen_app_running, is_fullscreen_state, process_stats, running_process_names};
 pub use tray::{Tray, TrayAction};

@@ -81,7 +81,9 @@ impl QueueView {
             return;
         };
         if queue.items.is_empty() {
-            common::empty_state(ui, Icon::Queue, "The queue is empty", "Play something or add tracks with \"Add to queue\".");
+            if common::empty_state_action(ui, Icon::Queue, "The queue is empty", "Play something or add tracks with \"Add to queue\".", "Search for music") {
+                cx.navigate(crate::nav::Route::Search);
+            }
             return;
         }
         let count = queue.items.len();

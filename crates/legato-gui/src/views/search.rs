@@ -321,7 +321,7 @@ impl SearchPage {
                     .id(id)
                     .hint_text("Search songs, albums, artists, playlists")
                     .frame(Frame::NONE)
-                    .font(theme::regular(14.5))
+                    .font(theme::regular(theme::size::BODY))
                     .char_limit(MAX_QUERY_CHARS)
                     .desired_width(width - 90.0);
                 let response = ui.add(edit);
@@ -415,8 +415,8 @@ impl SearchPage {
                                         MediaItem::Artist(_) => "Artist".to_owned(),
                                         MediaItem::Playlist(_) => "Playlist".to_owned(),
                                     };
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y - 8.0), &s.text, theme::strong(13.5), palette::text(), rect.width() - 52.0);
-                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y + 9.0), &kind, theme::regular(12.0), palette::text_dim(), rect.width() - 52.0);
+                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y - 8.0), &s.text, theme::strong(theme::size::SECONDARY), palette::text(), rect.width() - 52.0);
+                                    common::paint_elided(ui, egui::pos2(text_x, rect.center().y + 9.0), &kind, theme::regular(theme::size::SECONDARY - 0.5), palette::text_dim(), rect.width() - 52.0);
                                 }
                                 None => {
                                     let icon = if s.from_history { Icon::History } else { Icon::Search };

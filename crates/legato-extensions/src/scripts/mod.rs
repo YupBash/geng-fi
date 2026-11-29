@@ -186,7 +186,7 @@ impl Extension for Scripts {
     fn manifest(&self) -> ExtensionManifest {
         ExtensionManifest::new(ID, "Rhai scripts", env!("CARGO_PKG_VERSION"))
             .description("Runs *.rhai automation scripts from the scripts folder")
-            .author("Legato")
+            .author("Geng-fi")
     }
 
     fn start(&mut self, ctx: &ExtensionContext) -> Result<()> {

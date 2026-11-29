@@ -260,7 +260,7 @@ impl Extension for Hooks {
     fn manifest(&self) -> ExtensionManifest {
         ExtensionManifest::new(ID, "Command hooks", env!("CARGO_PKG_VERSION"))
             .description("Runs configured programs when player events happen")
-            .author("Legato")
+            .author("Geng-fi")
     }
 
     fn start(&mut self, ctx: &ExtensionContext) -> Result<()> {

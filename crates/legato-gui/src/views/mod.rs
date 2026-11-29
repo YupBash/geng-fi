@@ -48,6 +48,10 @@ pub enum Intent {
     SetTheme(ThemeKind),
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
+    /// Custom logo file (`None` = back to the ghost mascot).
+    SetLogoPath(Option<String>),
+    /// Opens a local folder in Explorer.
+    OpenFolder(String),
 }
 
 /// Keyboard navigation request for the page's primary track list.
@@ -72,6 +76,8 @@ pub struct Cx<'a> {
     /// The window is visible (not minimized): small animations may run.
     pub visible: bool,
     pub prefs: &'a GuiPrefs,
+    /// The user's custom logo, when one is set and loadable.
+    pub logo: Option<&'a egui::TextureHandle>,
 }
 
 impl Cx<'_> {

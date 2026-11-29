@@ -485,7 +485,7 @@ mod imp {
         });
         place(&mut st);
         let (x, y, w, h) = (st.pos.0, st.pos.1, st.size.0 as i32, st.size.1 as i32);
-        let title = wide("Legato overlay");
+        let title = wide("Geng-fi overlay");
         let raw = Box::into_raw(st);
         // SAFETY: window creation with our boxed state (freed on WM_NCDESTROY).
         unsafe {

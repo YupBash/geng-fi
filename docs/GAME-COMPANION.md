@@ -1,26 +1,69 @@
-# Legato in game: the Deadlock companion
+# Geng-fi in game: the Game companion
 
-Legato can control your music while you play Valve's **Deadlock** (or any other
-game) without touching the game. This page explains what the companion does,
-why it is safe alongside Valve's anti-cheat, and how to set up hotkeys, the
-in-game overlay, the Steam overlay remote, OBS and a second screen.
+Geng-fi can control your music while you play **any game** (Deadlock, CS2,
+Valorant, League of Legends, Fortnite, Apex... or any fullscreen app) without
+touching the game. This page explains what the companion does, why it is safe
+alongside anti-cheats, and how to set up hotkeys, the in-game overlay, the
+Steam overlay remote, OBS and a second screen. A [Deadlock](#deadlock) section
+covers the game the companion was first built for.
 
 ## TL;DR
 
-1. Run Deadlock in **borderless** or **windowed** mode. Exclusive fullscreen
-   hides every other window, the overlay included.
-2. Keep the `deadlock` extension enabled (it is on by default). When
-   `deadlock.exe` starts, Legato lowers the music by 30 % and shows the overlay.
-   When the game exits, it puts both back.
-3. Use global hotkeys (e.g. `Ctrl+Alt+P`) or the media keys to control playback
-   without alt-tabbing.
-4. For more control, open `/remote` in the Steam overlay browser
-   (`Shift+Tab`) or on your phone.
+1. Keep the `game-companion` extension enabled (it is on by default; the old id
+   `deadlock` still works). When a known game starts, Geng-fi lowers the music
+   by 30 % and shows the overlay. When the game exits, it puts both back.
+2. Pick your games and the volume in the GUI: **Extensions → Game companion**
+   (known games with checkboxes, "Add a game" by executable name, "Any
+   fullscreen app", the duck slider and the overlay switch). Click **Save**.
+3. Run games in **borderless** or **windowed** mode if you want to see the
+   overlay. Exclusive fullscreen hides every other window, the overlay included.
+4. Use global hotkeys (e.g. `Ctrl+Alt+P`) or the media keys to control playback
+   without alt-tabbing. For more control, open `/remote` in the Steam overlay
+   browser (`Shift+Tab`) or on your phone.
+
+## Detection modes
+
+**Known games.** Every 3 seconds the companion lists the names of running
+programs (read-only) and compares them with:
+
+| id | game | executables |
+|---|---|---|
+| `deadlock` | Deadlock | `deadlock.exe` |
+| `cs2` | Counter-Strike 2 | `cs2.exe` |
+| `dota2` | Dota 2 | `dota2.exe` |
+| `valorant` | Valorant | `VALORANT-Win64-Shipping.exe` |
+| `league` | League of Legends | `League of Legends.exe` |
+| `fortnite` | Fortnite | `FortniteClient-Win64-Shipping.exe` |
+| `apex` | Apex Legends | `r5apex.exe`, `r5apex_dx12.exe` |
+| `overwatch` | Overwatch 2 | `Overwatch.exe` |
+| `rocket-league` | Rocket League | `RocketLeague.exe` |
+| `roblox` | Roblox | `RobloxPlayerBeta.exe` |
+| `gta5` | GTA V | `GTA5.exe` |
+| `elden-ring` | Elden Ring | `eldenring.exe` |
+| `marvel-rivals` | Marvel Rivals | `Marvel-Win64-Shipping.exe` |
+
+Plus your own games (`games = [...]`, or "Add a game" in the GUI). Minecraft is
+not in the list on purpose: `javaw.exe` is used by many other Java programs; add
+it yourself if you want it.
+
+**Any fullscreen app** (off by default). Asks Windows whether a fullscreen app
+owns the screen (`SHQueryUserNotificationState`: exclusive Direct3D fullscreen
+or a borderless fullscreen window). The game is reported as `Fullscreen app`.
+It also triggers for fullscreen videos and presentations. A known game, when
+one is running, wins over this generic label.
+
+## Settings saved from the GUI
+
+The Extensions page reads and writes the settings through the daemon
+(`GET`/`PUT /api/v1/ext/game-companion/config`). Saved settings go to
+`%LOCALAPPDATA%\Legato\data\extensions\game-companion\config.json` and
+**override** `[extensions.game-companion]` in `config.toml`. Delete that file to
+go back to `config.toml` only.
 
 ## What the companion does
 
-Every 3 seconds the `deadlock` extension lists the names of running programs.
-When a configured game appears, it applies the **on start** policy:
+When a watched game appears (or a fullscreen app, in that mode), the companion
+applies the **on start** policy:
 
 | setting | default | effect |
 |---|---|---|
@@ -44,13 +87,14 @@ Each transition publishes a `game_state` event (`{"game": "Deadlock",
 "running": true}`). Scripts (`on_game_state`), hooks (`event = "game_state"`)
 and anything listening on the event stream can react to it.
 
-Current state: `GET /api/v1/ext/deadlock/status`
+Current state: `GET /api/v1/ext/game-companion/status` (the old `/ext/deadlock/...` path is gone; use the new id)
 
 ```json
 {
   "running": { "game": "Deadlock", "since_ms": 1764412345000, "applied": { "...": "what was changed" } },
   "running_for_secs": 754,
-  "games": [{ "name": "Deadlock", "processes": ["deadlock.exe"] }],
+  "games": [{ "name": "Deadlock", "processes": ["deadlock.exe"], "enabled": true }, "..."],
+  "detect_fullscreen": false,
   "policy": {
     "on_start": { "volume": null, "duck_percent": 30, "show_overlay": true, "resume_playback": false },
     "on_stop": { "restore_volume": true, "hide_overlay": true, "pause": false }
@@ -61,33 +105,32 @@ Current state: `GET /api/v1/ext/deadlock/status`
 
 `running` is `null` when no watched game is running.
 
-## Why it is safe with Trusted Mode and anti-cheat
+## Why it is safe with anti-cheats (Trusted Mode, VAC, Vanguard, EAC...)
 
-Deadlock's launcher includes Valve's **Trusted Mode** machinery, the same one
-CS2 uses, which blocks software that **injects into the game process**. Legato
-never does that:
+Anti-cheats block software that **injects into the game process** or reads its
+memory. Geng-fi never does that:
 
-- **No injection.** Legato loads nothing into `deadlock.exe`. No DLLs, no
+- **No injection.** Geng-fi loads nothing into the game. No DLLs, no
   hooks, no graphics-API (DirectX/Vulkan) interception.
 - **No memory reading.** Game detection asks Windows for the list of process
-  *names* (a ToolHelp snapshot, the same list Task Manager shows). The game
+  *names* (a ToolHelp snapshot, the same list Task Manager shows), and the
+  fullscreen mode only asks the shell for its notification state. The game
   process is never opened.
 - **No input hooks.** Hotkeys use `RegisterHotKey`, the standard Windows API
-  for global shortcuts. Legato installs no low-level keyboard or mouse hooks and
+  for global shortcuts. Geng-fi installs no low-level keyboard or mouse hooks and
   never reads game input.
 - **The overlay is our own window.** The mini player is an ordinary top-most,
   transparent window owned by `legatod`. Windows composites it above the game.
   The game is not modified and is unaware of it. It never takes focus, so your
   mouse and keyboard stay in the game.
-- **No game data.** Deadlock has no Game State Integration (unlike CS2 or
-  Dota 2), so Legato does not try to read match state at all.
+- **No game data.** Geng-fi does not read match state from any game.
 
 Because of this design, the overlay is only visible over **borderless or
 windowed** games. Drawing inside an exclusive-fullscreen game would require
-injecting into it, and that is exactly what Legato refuses to do.
+injecting into it, and that is exactly what Geng-fi refuses to do.
 
-> Legato is not affiliated with Valve. Nobody can guarantee how any anti-cheat
-> will behave in the future. Legato limits itself to standard,
+> Geng-fi is not affiliated with Valve. Nobody can guarantee how any anti-cheat
+> will behave in the future. Geng-fi limits itself to standard,
 > non-invasive Windows features that many apps use (Discord, OBS, Spotify).
 
 ## Hotkeys
@@ -96,7 +139,7 @@ Global hotkeys work while the game has focus. Bindings map an action to a key
 combination in `config.toml`:
 
 ```toml
-[hotkeys]
+[hotkeys.bindings]
 toggle_play = "Ctrl+Alt+P"
 next = "Ctrl+Alt+Right"
 previous = "Ctrl+Alt+Left"
@@ -116,10 +159,10 @@ overlay_interactive = "Ctrl+Alt+I"
   `toggle_shuffle`, `cycle_repeat`, `toggle_like`, `overlay_toggle`,
   `overlay_show`, `overlay_hide`, `overlay_interactive`, `show_window`,
   `shutdown`.
-- A registered hotkey belongs to Legato system-wide: the game no longer receives
-  that combination. Pick combinations Deadlock does not use. Keys like `F13`-`F24`
+- A registered hotkey belongs to Geng-fi system-wide: the game no longer receives
+  that combination. Pick combinations your games do not use. Keys like `F13`-`F24`
   (often available as extra mouse or keyboard buttons) are ideal.
-- If another program already owns a combination, Legato logs it and keeps the
+- If another program already owns a combination, Geng-fi logs it and keeps the
   other hotkeys working.
 
 ## The in-game overlay
@@ -144,7 +187,7 @@ scale = 1.0             # on top of the monitor's DPI scaling
 opacity = 0.94
 auto_hide_secs = 8      # hide 8 s after each track change (omit to keep it visible)
 respect_taskbar = false
-accent = "#ff4d6d"
+accent = "#a78bfa"      # default: the Ghost violet
 ```
 
 The overlay is per-monitor DPI aware, stays above the game by periodically
@@ -190,23 +233,24 @@ http://127.0.0.1:38411/overlay?token=<token>&theme=card
 ```
 
 The page has a transparent background and updates live from the event stream.
-It interpolates the progress bar locally and reconnects automatically if Legato
+It interpolates the progress bar locally and reconnects automatically if Geng-fi
 restarts.
 
 | parameter | values | default |
 |---|---|---|
 | `theme` | `card` (artwork + details), `compact` (small pill), `bar` (full-width strip) | `card` |
 | `scale` | `0.5` - `4` | `1` |
-| `accent` | hex colour without `#`, e.g. `1db954` | `ff3d5a` |
+| `accent` | hex colour without `#`, e.g. `1db954` | `a78bfa` (Ghost violet) |
 | `hide_paused` | `1` to fade out while paused | off |
 | `align` | `left` / `right` | `left` |
 
 Suggested source sizes: `card` 460×140, `compact` 360×80, `bar` 1920×56
 (at scale 1).
 
-If you prefer OBS **text and image sources**, enable the `now-playing`
+If you prefer OBS **text and image sources**, use the `now-playing`
 extension: it keeps `now_playing.txt`, `now_playing.json` and `cover.jpg` up to
-date (see [EXTENSIONS.md](EXTENSIONS.md)).
+date. The GUI (Extensions → Now playing files) shows the folder, opens it, and
+walks you through the OBS setup (see also [EXTENSIONS.md](EXTENSIONS.md)).
 
 ## Second screen
 
@@ -216,29 +260,38 @@ for a touch remote.
 
 ## Configuration examples
 
-Default behaviour (Deadlock only, duck by 30 %, show the overlay):
+Default behaviour (every known game, duck by 30 %, show the overlay):
 
 ```toml
-[extensions.deadlock]
+[extensions.game-companion]
 # nothing needed
 ```
 
-Several games, fixed in-game volume, pause when you stop playing:
+Only some known games, plus your own, and any fullscreen app:
 
 ```toml
-[extensions.deadlock]
+[extensions.game-companion]
+disabled_presets = ["roblox", "gta5"]
+detect_fullscreen = true
+games = [{ name = "My game", processes = ["mygame.exe"] }]
+```
+
+Your games only, fixed in-game volume, pause when you stop playing:
+
+```toml
+[extensions.game-companion]
+detect_known_games = false
 games = [
   { name = "Deadlock", processes = ["deadlock.exe"] },
-  { name = "Roblox", processes = ["RobloxPlayerBeta.exe"] },
-  { name = "Counter-Strike 2", processes = ["cs2.exe"] },
+  { name = "Minecraft", processes = ["javaw.exe"] },
 ]
 
-[extensions.deadlock.on_start]
+[extensions.game-companion.on_start]
 volume = 25
 show_overlay = true
 resume_playback = true
 
-[extensions.deadlock.on_stop]
+[extensions.game-companion.on_stop]
 restore_volume = true
 hide_overlay = true
 pause = true
@@ -247,17 +300,23 @@ pause = true
 Music without the overlay, ducked by half:
 
 ```toml
-[extensions.deadlock.on_start]
+[extensions.game-companion.on_start]
 duck_percent = 50
 show_overlay = false
 ```
 
-Disable all game handling:
+Disable all game handling: remove `game-companion` from `[extensions] enabled`,
+or turn off both detection modes:
 
 ```toml
-[extensions.deadlock]
+[extensions.game-companion]
+detect_known_games = false
+detect_fullscreen = false
 games = []
 ```
+
+Old `[extensions.deadlock]` tables (and `"deadlock"` in `extensions.enabled`)
+are still read as `game-companion`. When both tables exist, the new one wins.
 
 React to game sessions from a script (`scripts/game.rhai`):
 
@@ -266,3 +325,15 @@ fn on_game_state(game, running) {
     if running { notify("GL HF in " + game); }
 }
 ```
+
+## Deadlock
+
+The companion started as the Deadlock companion, and Deadlock remains a
+first-class preset (`deadlock.exe`, id `deadlock`).
+
+- Deadlock's launcher includes Valve's **Trusted Mode** machinery, the same one
+  CS2 uses. Geng-fi only lists process names and draws its own window, which
+  is compatible with it.
+- Deadlock has no Game State Integration (verified), so match-aware features
+  (e.g. ducking only during fights) aren't possible.
+- Run it in **borderless** or **windowed** mode to see the overlay.

@@ -17,7 +17,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Extensions enabled when the config does not say otherwise.
-pub const DEFAULT_EXTENSIONS: &[&str] = &["deadlock", "now-playing", "scripts"];
+pub const DEFAULT_EXTENSIONS: &[&str] = &["game-companion", "now-playing", "scripts"];
+
+/// Former extension ids still accepted in `extensions.enabled` and as
+/// `[extensions.<old id>]` tables: `(old id, current id)`.
+pub const EXTENSION_ALIASES: &[(&str, &str)] = &[(legato_deadlock::LEGACY_ID, legato_deadlock::ID)];
+
+/// The current id for `id` (resolves [`EXTENSION_ALIASES`]).
+pub fn canonical_extension_id(id: &str) -> &str {
+    EXTENSION_ALIASES.iter().find(|(old, _)| *old == id).map_or(id, |(_, new)| new)
+}
 
 /// Default hotkey bindings (`action name` -> key combo).
 pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
@@ -248,13 +257,15 @@ fn parse_extensions(value: toml::Value, warnings: &mut Vec<String>) -> Extension
         warnings.push("[extensions] must be a table; using defaults".into());
         return cfg;
     };
+    // Current ids whose settings came from a legacy table (a current-id table replaces them).
+    let mut legacy: Vec<String> = Vec::new();
     for (key, v) in table {
         match (key.as_str(), v) {
             ("enabled", toml::Value::Array(items)) => {
                 cfg.enabled = items
                     .into_iter()
                     .filter_map(|item| match item {
-                        toml::Value::String(s) => Some(s),
+                        toml::Value::String(s) => Some(canonical_extension_id(&s).to_owned()),
                         other => {
                             warnings.push(format!("extensions.enabled: ignoring non-string entry {other}"));
                             None
@@ -265,7 +276,19 @@ fn parse_extensions(value: toml::Value, warnings: &mut Vec<String>) -> Extension
             ("enabled", _) => warnings.push("extensions.enabled must be an array of strings".into()),
             (id, toml::Value::Table(t)) => match serde_json::to_value(&t) {
                 Ok(json) => {
-                    cfg.settings.insert(id.to_owned(), json);
+                    let canonical = canonical_extension_id(id);
+                    if canonical == id {
+                        // A current-id table always wins over its legacy alias.
+                        if legacy.contains(&canonical.to_owned()) {
+                            warnings.push(format!("[extensions.{canonical}] replaces the older table with the same settings"));
+                        }
+                        cfg.settings.insert(canonical.to_owned(), json);
+                    } else if cfg.settings.contains_key(canonical) {
+                        warnings.push(format!("[extensions.{id}] is ignored: [extensions.{canonical}] replaces it"));
+                    } else {
+                        cfg.settings.insert(canonical.to_owned(), json);
+                        legacy.push(canonical.to_owned());
+                    }
                 }
                 Err(e) => warnings.push(format!("[extensions.{id}] cannot be converted: {e}")),
             },
@@ -295,7 +318,8 @@ struct DefaultFile<'a> {
 #[derive(Serialize)]
 struct DefaultExtensions {
     enabled: Vec<String>,
-    deadlock: legato_deadlock::CompanionConfig,
+    #[serde(rename = "game-companion")]
+    game_companion: legato_deadlock::CompanionConfig,
 }
 
 /// Section descriptions.
@@ -312,11 +336,17 @@ const SECTION_DOCS: &[(&str, &str)] = &[
          volume_up, volume_down, toggle_mute, toggle_shuffle, cycle_repeat, toggle_like, overlay_toggle,\n\
          overlay_show, overlay_hide, overlay_interactive, show_window, shutdown.",
     ),
-    ("overlay", "In-game overlay: a click-through, top-most mini player window owned by Legato."),
+    ("overlay", "In-game overlay: a click-through, top-most mini player window owned by Geng-fi."),
     ("overlay.position", "anchor = top_left | top_right | bottom_left | bottom_right | custom (with x, y)."),
     ("tray", "Notification-area icon."),
-    ("extensions", "Built-in extensions: deadlock, now-playing, hooks, scripts. Per-extension settings go in [extensions.<id>]."),
-    ("extensions.deadlock", "Deadlock (or any game) companion: game mode when a watched process runs."),
+    ("extensions", "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts. Per-extension settings go in [extensions.<id>]."),
+    (
+        "extensions.game-companion",
+        "Game companion: game mode while a known game (or any fullscreen app) runs. Settings saved from the GUI\n\
+         (Extensions page) are stored in <data>/extensions/game-companion/config.json and override this table.",
+    ),
+    ("extensions.game-companion.on_start", "When a game starts: duck_percent lowers the volume, volume sets it outright."),
+    ("extensions.game-companion.on_stop", "When the game stops."),
 ];
 
 /// Key descriptions (`section`, `key`, text).
@@ -358,7 +388,11 @@ const KEY_DOCS: &[(&str, &str, &str)] = &[
     ("overlay", "accent", "Accent color #rrggbb."),
     ("overlay", "topmost_interval_ms", "How often the top-most state is re-asserted."),
     ("extensions", "enabled", "Extensions to run."),
-    ("extensions.deadlock", "poll_secs", "Process list poll period (read-only, no game process is ever opened)."),
+    ("extensions.game-companion", "detect_known_games", "Watch the built-in list of known games (Deadlock, CS2, Dota 2, Valorant, LoL, Fortnite, Apex, ...)."),
+    ("extensions.game-companion", "disabled_presets", "Known games to ignore, by id (deadlock, cs2, dota2, valorant, league, fortnite, apex, overwatch, ...)."),
+    ("extensions.game-companion", "games", "Your own games: [{ name = \"My game\", processes = [\"mygame.exe\"] }]."),
+    ("extensions.game-companion", "detect_fullscreen", "Treat any fullscreen app as a game (\"Fullscreen app\"); uses the shell's notification state only."),
+    ("extensions.game-companion", "poll_secs", "Process list poll period (read-only, no game process is ever opened)."),
 ];
 
 const EXTRA_EXAMPLES: &str = "\
@@ -397,13 +431,13 @@ pub fn default_config_text() -> String {
         tray: &defaults.tray,
         extensions: DefaultExtensions {
             enabled: defaults.extensions.enabled.clone(),
-            deadlock: legato_deadlock::CompanionConfig::default(),
+            game_companion: legato_deadlock::CompanionConfig::default(),
         },
     };
     let body = toml::to_string(&file).unwrap_or_else(|e| format!("# (cannot render defaults: {e})\n"));
     let mut out = String::with_capacity(body.len() * 2);
     out.push_str(
-        "# Legato daemon configuration (legatod).\n\
+        "# Geng-fi daemon configuration (legatod).\n\
          #\n\
          # Every setting below is commented out and shows its default value.\n\
          # Uncomment and edit a line to change it; missing keys keep their defaults.\n\
@@ -492,7 +526,7 @@ mod tests {
         let (cfg, warnings) = parse(&text);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(cfg, Config::default());
-        assert!(text.contains("# [audio]") && text.contains("# [extensions.deadlock]"));
+        assert!(text.contains("# [audio]") && text.contains("# [extensions.game-companion]"));
         assert!(text.contains("toggle_play = \"MediaPlayPause\""));
     }
 
@@ -516,7 +550,7 @@ mod tests {
         assert_eq!(cfg.youtube, YtmConfig::default());
         assert_eq!(cfg.hotkeys, HotkeysConfig::default());
         assert_eq!(cfg.extensions.enabled, ExtensionsConfig::default().enabled);
-        assert!(cfg.extensions.settings.contains_key("deadlock"));
+        assert!(cfg.extensions.settings.contains_key("game-companion"));
     }
 
     #[test]
@@ -552,9 +586,9 @@ mod tests {
         assert_eq!(cfg.hotkeys.bindings["toggle_play"], "MediaPlayPause");
         assert!(!cfg.hotkeys.active_bindings().iter().any(|(a, _)| a == "previous"));
         assert!(!cfg.tray.enabled);
-        assert!(cfg.extensions.is_enabled("now-playing") && !cfg.extensions.is_enabled("deadlock"));
+        assert!(cfg.extensions.is_enabled("now-playing") && !cfg.extensions.is_enabled("game-companion"));
         assert_eq!(cfg.extensions.settings_for("now-playing")["template"], "{title}");
-        assert!(cfg.extensions.settings_for("deadlock").is_null());
+        assert!(cfg.extensions.settings_for("game-companion").is_null());
         let joined = warnings.join("\n");
         assert!(joined.contains("bogus"), "{joined}");
         assert!(joined.contains("audio.what"), "{joined}");
@@ -574,6 +608,41 @@ mod tests {
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         let (_, warnings) = parse("audio = 5");
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn legacy_deadlock_config_is_accepted() {
+        let (cfg, warnings) = parse(
+            r#"
+            [extensions]
+            enabled = ["deadlock", "now-playing"]
+            [extensions.deadlock]
+            poll_secs = 5
+            [[extensions.deadlock.games]]
+            name = "Roblox"
+            processes = ["RobloxPlayerBeta"]
+            "#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(cfg.extensions.is_enabled("game-companion"));
+        assert!(!cfg.extensions.is_enabled("deadlock"));
+        let table = cfg.extensions.settings_for("game-companion");
+        assert_eq!(table["poll_secs"], 5);
+        let parsed: legato_deadlock::CompanionConfig = serde_json::from_value(table).expect("old table still parses");
+        assert_eq!(parsed.games[0].name, "Roblox");
+        assert!(parsed.detect_known_games);
+
+        // Both tables: the new one wins (whatever the order), with a warning.
+        for text in [
+            "[extensions.deadlock]\npoll_secs = 5\n[extensions.game-companion]\npoll_secs = 9\n",
+            "[extensions.game-companion]\npoll_secs = 9\n[extensions.deadlock]\npoll_secs = 5\n",
+        ] {
+            let (cfg, warnings) = parse(text);
+            assert_eq!(cfg.extensions.settings_for("game-companion")["poll_secs"], 9, "{text}");
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+        }
+        assert_eq!(canonical_extension_id("deadlock"), "game-companion");
+        assert_eq!(canonical_extension_id("now-playing"), "now-playing");
     }
 
     #[test]

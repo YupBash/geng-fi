@@ -210,7 +210,9 @@ impl LibraryPages {
                         }
                     }
                     Loadable::Ready(sections) if sections.iter().all(|s| s.tracks.is_empty()) => {
-                        common::empty_state(ui, Icon::History, "No history", "Tracks you play while signed in show up here.");
+                        if common::empty_state_action(ui, Icon::History, "No history yet", "Tracks you play while signed in show up here.", "Search for music") {
+                            cx.navigate(crate::nav::Route::Search);
+                        }
                     }
                     Loadable::Ready(sections) => {
                         for (i, section) in sections.iter().enumerate() {
@@ -254,7 +256,9 @@ fn grid_page<'a, T>(
             false
         }
         Loadable::Ready(page) if page.items.is_empty() => {
-            common::empty_state(ui, icon, empty, "Sign in from Settings to see your library.");
+            if common::empty_state_action(ui, icon, empty, "Sign in to see your library. Already signed in? Save something on YouTube Music first.", "Open settings") {
+                cx.navigate(crate::nav::Route::Settings);
+            }
             false
         }
         Loadable::Ready(page) => {
