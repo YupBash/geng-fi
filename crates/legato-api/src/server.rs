@@ -36,6 +36,7 @@ struct Ctx {
     allow_lan: bool,
     max_body: usize,
     sse: Arc<SseHub>,
+    routes: routes::RouteState,
 }
 
 /// Entry point of the local API server.
@@ -81,6 +82,7 @@ impl ApiServer {
             allow_lan: config.allow_lan,
             max_body: config.max_body_bytes(),
             sse: sse.clone(),
+            routes: routes::RouteState::default(),
         });
         let mut workers = Vec::with_capacity(WORKERS);
         for i in 0..WORKERS {
@@ -275,7 +277,7 @@ fn process(ctx: &Ctx, req: &mut ApiRequest, request: &mut tiny_http::Request) ->
         }
         ["api", "v1", rest @ ..] => {
             req.body = read_body(request, ctx.max_body)?;
-            routes::route(&ctx.host, req, rest, ctx.sse.clients()).map(Outcome::Routed)
+            routes::route(&ctx.host, &ctx.routes, req, rest, ctx.sse.clients()).map(Outcome::Routed)
         }
         _ => Err(ApiError::not_found(&req.path)),
     }

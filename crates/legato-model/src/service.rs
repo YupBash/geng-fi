@@ -132,6 +132,45 @@ pub enum OAuthPoll {
     Denied,
 }
 
+/// Phase of the one-click browser sign-in ([`AccountService::browser_login_start`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserLoginPhase {
+    /// No browser sign-in was started (or the last one was acknowledged).
+    #[default]
+    Idle,
+    /// A browser window is open; waiting for the user to sign in there.
+    WaitingForUser,
+    /// Signed in: `status` carries the new account status.
+    Done,
+    /// The flow stopped with an error (`message`).
+    Failed,
+    /// Cancelled by the user (or the browser window was closed).
+    Cancelled,
+}
+
+/// State of the one-click browser sign-in, polled by the GUI / CLI.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserLoginState {
+    pub state: BrowserLoginPhase,
+    /// Display name of the browser used (`Microsoft Edge`, `Google Chrome`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<String>,
+    /// Human-readable progress or error message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The account status once `state` is `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AuthStatus>,
+}
+
+impl BrowserLoginState {
+    /// `true` while the flow runs (the browser window is open).
+    pub fn is_active(&self) -> bool {
+        self.state == BrowserLoginPhase::WaitingForUser
+    }
+}
+
 /// Credential management. Credentials are stored encrypted at rest (DPAPI on
 /// Windows) by the implementation and never exposed back through this trait.
 pub trait AccountService: Send + Sync {
@@ -146,6 +185,23 @@ pub trait AccountService: Send + Sync {
     /// Re-validates the stored credentials (e.g. at startup) and returns the status.
     fn refresh(&self) -> Result<AuthStatus>;
     fn logout(&self) -> Result<()>;
+
+    /// Starts the one-click browser sign-in: opens a Chromium browser window with
+    /// a fresh profile on the Google sign-in page and captures the YouTube cookies
+    /// once the user is signed in. Returns immediately; poll
+    /// [`AccountService::browser_login_status`]. Starting while a flow is already
+    /// running returns its state. `Unsupported` when no browser can be launched.
+    fn browser_login_start(&self) -> Result<BrowserLoginState> {
+        Err(LegatoError::unsupported("browser sign-in is not available with this backend"))
+    }
+    /// Current state of the browser sign-in.
+    fn browser_login_status(&self) -> Result<BrowserLoginState> {
+        Err(LegatoError::unsupported("browser sign-in is not available with this backend"))
+    }
+    /// Cancels a running browser sign-in (closes the browser window).
+    fn browser_login_cancel(&self) -> Result<BrowserLoginState> {
+        Err(LegatoError::unsupported("browser sign-in is not available with this backend"))
+    }
 }
 
 // ---------------------------------------------------------------------------

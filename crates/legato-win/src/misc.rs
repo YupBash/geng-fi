@@ -1,6 +1,7 @@
-//! Process-level helpers: single-instance guard, user locale, console attach.
+//! Process-level helpers: single-instance guard, user locale, console attach,
+//! opening a URL in the default browser.
 
-pub use imp::{SingleInstance, attach_parent_console, user_locale};
+pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale};
 
 #[cfg(windows)]
 mod imp {
@@ -68,6 +69,43 @@ mod imp {
         // SAFETY: no preconditions; fails harmlessly when there is no parent console.
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 }
     }
+    /// Opens `url` (`http(s)://` only) in the user's default browser with
+    /// `ShellExecuteW` (no shell / `cmd` parsing involved), on a short-lived
+    /// thread with its own COM apartment as the Shell requires.
+    pub fn open_url(url: &str) -> Result<()> {
+        use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::from(0)) {
+            return Err(LegatoError::invalid("only http(s) URLs can be opened"));
+        }
+        let (verb, file) = (wide("open"), wide(url));
+        let worker = std::thread::Builder::new().name("open-url".into()).spawn(move || {
+            // SAFETY: COM is initialised and uninitialised on this thread only; the
+            // strings are NUL-terminated and outlive the call.
+            unsafe {
+                let hr = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as _);
+                let code = ShellExecuteW(
+                    std::ptr::null_mut(),
+                    verb.as_ptr(),
+                    file.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                ) as isize;
+                if hr >= 0 {
+                    CoUninitialize();
+                }
+                code
+            }
+        });
+        let code = worker
+            .map_err(|e| LegatoError::internal(format!("cannot spawn the open-url thread: {e}")))?
+            .join()
+            .map_err(|_| LegatoError::internal("the open-url thread panicked"))?;
+        // ShellExecuteW returns a value > 32 on success.
+        if code > 32 { Ok(()) } else { Err(LegatoError::io(format!("cannot open the URL (ShellExecute error {code})"))) }
+    }
 }
 
 #[cfg(not(windows))]
@@ -97,6 +135,19 @@ mod imp {
 
     pub fn attach_parent_console() -> bool {
         false
+    }
+
+    /// Opens `url` with `xdg-open` / `open`.
+    pub fn open_url(url: &str) -> Result<()> {
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(legato_model::LegatoError::invalid("only http(s) URLs can be opened"));
+        }
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        std::process::Command::new(opener)
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| legato_model::LegatoError::io(format!("cannot run {opener}: {e}")))
     }
 }
 

@@ -26,7 +26,7 @@ mod sync;
 mod util;
 
 pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
-pub use misc::{SingleInstance, attach_parent_console, user_locale};
+pub use misc::{SingleInstance, attach_parent_console, open_url, user_locale};
 pub use overlay::{
     Artwork, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, render_overlay,
 };

@@ -18,12 +18,12 @@ pub mod sse;
 
 use legato_model::api::{
     encode_component, Ack, ApiErrorBody, CreatedPlaylist, Health, LoginCookiesRequest, LoginHeadersRequest,
-    OAuthStartRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest, VolumeRequest,
+    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest, VolumeRequest,
     API_PREFIX, TOKEN_QUERY_PARAM,
 };
 use legato_model::diagnostics::{Diagnostics, ExtensionStatus};
 use legato_model::paths::{AppPaths, RuntimeInfo};
-use legato_model::service::{AuthStatus, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef};
+use legato_model::service::{AuthStatus, BrowserLoginState, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef};
 use legato_model::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -420,6 +420,27 @@ impl Client {
 
     pub fn oauth_poll(&self) -> Result<OAuthPoll> {
         self.post_empty("/auth/oauth/poll")
+    }
+
+    /// Starts the one-click browser sign-in (opens a browser window on the daemon's PC).
+    pub fn browser_login_start(&self) -> Result<BrowserLoginState> {
+        self.post_empty("/auth/browser/start")
+    }
+
+    pub fn browser_login_status(&self) -> Result<BrowserLoginState> {
+        self.get("/auth/browser/status")
+    }
+
+    /// Cancels the browser sign-in and closes its window.
+    pub fn browser_login_cancel(&self) -> Result<()> {
+        let ack: Ack = self.post_empty("/auth/browser/cancel")?;
+        self.ack(ack)
+    }
+
+    /// Opens a music.youtube.com / accounts.google.com URL in the user's default browser.
+    pub fn open_url(&self, url: &str) -> Result<()> {
+        let ack: Ack = self.post("/open_url", &OpenUrlRequest { url: url.to_owned() })?;
+        self.ack(ack)
     }
 
     pub fn auth_refresh(&self) -> Result<AuthStatus> {

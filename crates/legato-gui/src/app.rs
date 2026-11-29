@@ -200,6 +200,17 @@ impl LegatoApp {
                     self.toast(ToastKind::Info, m);
                 }
             }
+            Msg::BrowserLogin(result) => match self.pages.settings.apply_browser_login(result) {
+                Some(Ok(m)) => self.toast(ToastKind::Info, m),
+                Some(Err(e)) => self.toast(ToastKind::Error, e),
+                None => {}
+            },
+            Msg::UrlOpened { url, result } => {
+                // The daemon could not open it (older daemon, no shell): open it from here.
+                if result.is_err() {
+                    self.ctx.open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
             Msg::Diagnostics(result) => self.pages.diagnostics.apply(result),
             Msg::Extensions(result) => self.pages.extensions.apply(result),
         }

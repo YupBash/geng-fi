@@ -1,9 +1,11 @@
-//! Authentication: browser credentials (raw headers / cookies.txt), the experimental
+//! Authentication: browser credentials (one-click browser sign-in, raw headers,
+//! cookies.txt), the experimental
 //! OAuth device flow, request header generation and the secret store.
 //!
 //! Secrets never appear in `Debug` output or logs: every type holding one has a
 //! redacting `Debug` implementation.
 
+pub mod browser_login;
 pub mod cookies_txt;
 pub mod headers;
 pub mod oauth;

@@ -45,6 +45,10 @@
 //! | POST | `/api/v1/auth/cookies` | [`LoginCookiesRequest`] | `AuthStatus` |
 //! | POST | `/api/v1/auth/oauth/start` | [`OAuthStartRequest`] | [`crate::service::DeviceCode`] |
 //! | POST | `/api/v1/auth/oauth/poll` | – | [`crate::service::OAuthPoll`] |
+//! | POST | `/api/v1/auth/browser/start` | – | [`crate::service::BrowserLoginState`] |
+//! | GET | `/api/v1/auth/browser/status` | – | `BrowserLoginState` |
+//! | POST | `/api/v1/auth/browser/cancel` | – | [`Ack`] |
+//! | POST | `/api/v1/open_url` | [`OpenUrlRequest`] | [`Ack`] (opens the URL in the user's default browser; only [`is_allowed_open_url`] URLs) |
 //! | POST | `/api/v1/auth/refresh` | – | `AuthStatus` |
 //! | POST | `/api/v1/auth/logout` | – | [`Ack`] |
 //! | GET | `/api/v1/diagnostics` | – | [`crate::diagnostics::Diagnostics`] |
@@ -135,6 +139,26 @@ pub struct OAuthStartRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenUrlRequest {
+    pub url: String,
+}
+
+/// Origins `POST /api/v1/open_url` may open.
+pub const OPEN_URL_ALLOWED_ORIGINS: &[&str] = &["https://music.youtube.com", "https://accounts.google.com"];
+
+/// `true` for an `https://music.youtube.com` / `https://accounts.google.com` URL
+/// without whitespace, quotes or control characters.
+pub fn is_allowed_open_url(url: &str) -> bool {
+    if url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>' | '^' | '`')) {
+        return false;
+    }
+    OPEN_URL_ALLOWED_ORIGINS.iter().any(|origin| match url.strip_prefix(origin) {
+        Some(rest) => rest.is_empty() || rest.starts_with(['/', '?', '#']),
+        None => false,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatedPlaylist {
     pub playlist_id: PlaylistId,
 }
@@ -219,6 +243,19 @@ mod tests {
         assert_eq!(decode_component(&enc), s);
         assert_eq!(decode_component("a+b%2"), "a b%2");
         assert_eq!(decode_component("%zz"), "%zz");
+    }
+
+    #[test]
+    fn open_url_allow_list() {
+        assert!(is_allowed_open_url("https://music.youtube.com"));
+        assert!(is_allowed_open_url("https://music.youtube.com/library"));
+        assert!(is_allowed_open_url("https://accounts.google.com/ServiceLogin?service=youtube&continue=x"));
+        assert!(!is_allowed_open_url("https://music.youtube.com.evil.example/"));
+        assert!(!is_allowed_open_url("http://music.youtube.com/"));
+        assert!(!is_allowed_open_url("https://example.com/"));
+        assert!(!is_allowed_open_url("https://music.youtube.com/\" & calc"));
+        assert!(!is_allowed_open_url("https://music.youtube.com/ x"));
+        assert!(!is_allowed_open_url("file:///C:/Windows"));
     }
 
     #[test]

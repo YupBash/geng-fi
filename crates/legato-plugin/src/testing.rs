@@ -6,7 +6,7 @@ use crate::{ArtworkBytes, EventReceiver, ExtHttpRequest, ExtHttpResponse, Host};
 use legato_model::diagnostics::{Diagnostics, ExtensionStatus};
 use legato_model::paths::AppPaths;
 use legato_model::service::{
-    AccountService, AuthMethod, AuthStatus, Catalog, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef,
+    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, Catalog, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef,
 };
 use legato_model::*;
 use parking_lot::Mutex;
@@ -281,6 +281,8 @@ impl Catalog for MockCatalog {
 #[derive(Default)]
 pub struct MockAccount {
     pub status: Mutex<AuthStatus>,
+    /// Browser sign-in state; tests may overwrite it (e.g. with `done`).
+    pub browser_login: Mutex<BrowserLoginState>,
 }
 
 impl AccountService for MockAccount {
@@ -318,6 +320,27 @@ impl AccountService for MockAccount {
     fn logout(&self) -> Result<()> {
         *self.status.lock() = AuthStatus::default();
         Ok(())
+    }
+    fn browser_login_start(&self) -> Result<BrowserLoginState> {
+        let mut st = self.browser_login.lock();
+        if !st.is_active() {
+            *st = BrowserLoginState {
+                state: BrowserLoginPhase::WaitingForUser,
+                browser: Some("Mock Browser".into()),
+                ..Default::default()
+            };
+        }
+        Ok(st.clone())
+    }
+    fn browser_login_status(&self) -> Result<BrowserLoginState> {
+        Ok(self.browser_login.lock().clone())
+    }
+    fn browser_login_cancel(&self) -> Result<BrowserLoginState> {
+        let mut st = self.browser_login.lock();
+        if st.is_active() {
+            st.state = BrowserLoginPhase::Cancelled;
+        }
+        Ok(st.clone())
     }
 }
 

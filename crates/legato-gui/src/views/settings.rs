@@ -1,5 +1,6 @@
-//! Settings: account (browser headers, cookies.txt, OAuth device flow,
-//! logout), daemon connection info and keyboard shortcuts.
+//! Settings: account (one-click browser sign-in, plus browser headers,
+//! cookies.txt and the OAuth device flow as other methods, logout), daemon
+//! connection info and keyboard shortcuts.
 
 use crate::net::{Msg, Net};
 use crate::shortcuts;
@@ -8,13 +9,17 @@ use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
 use egui::{Id, Modal, RichText, Ui, vec2};
-use legato_model::service::{AuthMethod, AuthStatus, DeviceCode, OAuthPoll};
+use legato_model::service::{AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, DeviceCode, OAuthPoll};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// Largest cookies.txt accepted.
 const MAX_COOKIES_FILE: u64 = 4 * 1024 * 1024;
 const MAX_HEADERS_CHARS: usize = 128 * 1024;
+/// Status poll interval of the browser sign-in.
+const BROWSER_POLL: Duration = Duration::from_millis(1500);
+/// Page opened by "Window didn't open?".
+const MUSIC_URL: &str = "https://music.youtube.com";
 
 /// Connection details of the daemon (filled when connected).
 #[derive(Clone, Debug, Default)]
@@ -35,6 +40,27 @@ struct OAuthFlow {
     polling: bool,
 }
 
+/// One-click browser sign-in, as seen by the GUI.
+#[derive(Debug, Default)]
+struct BrowserFlow {
+    /// Last state reported by the daemon.
+    state: Option<BrowserLoginState>,
+    next_poll: Option<Instant>,
+    polling: bool,
+    /// A start request is in flight.
+    starting: bool,
+    /// A cancel request is in flight.
+    cancelling: bool,
+    /// "Window didn't open?" was clicked or the flow failed: show the manual method.
+    fallback: bool,
+}
+
+impl BrowserFlow {
+    fn waiting(&self) -> bool {
+        self.state.as_ref().is_some_and(BrowserLoginState::is_active)
+    }
+}
+
 /// Settings page state.
 #[derive(Debug, Default)]
 pub struct SettingsPage {
@@ -43,6 +69,7 @@ pub struct SettingsPage {
     headers_text: String,
     cookies_path: String,
     oauth: OAuthFlow,
+    browser: BrowserFlow,
     busy: bool,
 }
 
@@ -70,6 +97,66 @@ impl SettingsPage {
             self.auth = Loadable::Loading;
         }
         net.fetch(|c| Msg::Auth(c.auth_status()));
+        if !self.browser.waiting() && !self.browser.starting {
+            // Picks up a sign-in started elsewhere (CLI, previous GUI session).
+            net.fetch(|c| Msg::BrowserLogin(c.browser_login_status()));
+        }
+    }
+
+    /// Applies a browser sign-in response. Returns a toast: `Ok` = info, `Err` = error.
+    pub fn apply_browser_login(&mut self, result: legato_model::Result<BrowserLoginState>) -> Option<Result<String, String>> {
+        let was_active = self.browser.waiting() || self.browser.starting;
+        let was_starting = std::mem::take(&mut self.browser.starting);
+        self.browser.polling = false;
+        self.browser.cancelling = false;
+        match result {
+            Ok(st) => {
+                self.browser.next_poll = st.is_active().then(|| Instant::now() + BROWSER_POLL);
+                let toast = match st.state {
+                    BrowserLoginPhase::Done if was_active => {
+                        if let Some(status) = st.status.clone() {
+                            self.auth = Loadable::Ready(status);
+                        }
+                        self.browser.fallback = false;
+                        Some(Ok(st.message.clone().unwrap_or_else(|| "Signed in".into())))
+                    }
+                    BrowserLoginPhase::Failed if was_active => {
+                        self.browser.fallback = true;
+                        Some(Err(st.message.clone().unwrap_or_else(|| "Browser sign-in failed".into())))
+                    }
+                    _ => None,
+                };
+                self.browser.state = Some(st);
+                toast
+            }
+            // Status polls retry quietly; a failed start is reported and reveals the manual method.
+            Err(e) if was_starting => {
+                self.browser.fallback = true;
+                Some(Err(e.message))
+            }
+            Err(_) => {
+                if self.browser.waiting() {
+                    self.browser.next_poll = Some(Instant::now() + BROWSER_POLL * 2);
+                }
+                None
+            }
+        }
+    }
+
+    fn poll_browser(&mut self, ui: &Ui, net: &Net) {
+        if !self.browser.waiting() || self.browser.polling {
+            return;
+        }
+        let now = Instant::now();
+        match self.browser.next_poll {
+            Some(at) if now >= at => {
+                self.browser.polling = true;
+                self.browser.next_poll = None;
+                net.fetch(|c| Msg::BrowserLogin(c.browser_login_status()));
+            }
+            Some(at) => ui.ctx().request_repaint_after(at.saturating_duration_since(now)),
+            None => {}
+        }
     }
 
     /// Applies an account status response (login, logout, refresh).
@@ -181,6 +268,7 @@ impl SettingsPage {
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         self.poll_oauth(ui, cx.net);
+        self.poll_browser(ui, cx.net);
         common::page_title(ui, "Settings", None);
         self.account_card(ui, cx);
         ui.add_space(theme::GAP);
@@ -197,7 +285,8 @@ impl SettingsPage {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Account").font(theme::strong(18.0)));
             ui.add_space(8.0);
-            match &self.auth {
+            let auth = self.auth.clone();
+            match &auth {
                 Loadable::Ready(status) => {
                     let method = match status.method {
                         AuthMethod::None => "anonymous",
@@ -216,13 +305,14 @@ impl SettingsPage {
                     if let Some(err) = &status.error {
                         ui.label(RichText::new(err).color(palette::DANGER));
                     }
+                    let signed_in = status.signed_in;
                     ui.add_space(10.0);
+                    if !signed_in || self.browser.waiting() {
+                        self.browser_sign_in(ui, cx);
+                    }
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(!self.busy, |ui| {
-                            if buttons::pill_button(ui, Some(Icon::Copy), "Paste browser headers", !status.signed_in).clicked() {
-                                self.headers_open = true;
-                            }
-                            if status.signed_in && buttons::pill_button(ui, Some(Icon::Refresh), "Check", false).clicked() {
+                            if signed_in && buttons::pill_button(ui, Some(Icon::Refresh), "Check", false).clicked() {
                                 self.busy = true;
                                 cx.net.fetch(|c| Msg::Auth(c.auth_refresh()));
                             }
@@ -248,73 +338,186 @@ impl SettingsPage {
 
             ui.add_space(14.0);
             ui.separator();
-            ui.add_space(8.0);
-            ui.label(RichText::new("Import a cookies.txt file").font(theme::strong(14.5)));
-            ui.label(RichText::new("Netscape format, exported from music.youtube.com with a browser extension.").color(palette::TEXT_DIM));
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.cookies_path).hint_text("C:\\Users\\you\\Downloads\\cookies.txt").desired_width(420.0));
-                let enabled = !self.busy && !self.cookies_path.trim().is_empty();
-                if ui.add_enabled(enabled, egui::Button::new("Import")).clicked() {
-                    self.busy = true;
-                    let path = clean_path(&self.cookies_path);
-                    cx.net.fetch(move |c| Msg::Auth(read_cookies_file(&path).and_then(|text| c.login_cookies(&text))));
-                }
-            });
+            ui.add_space(4.0);
+            let open_oauth = self.oauth.device.is_some();
+            egui::CollapsingHeader::new(RichText::new("Other methods").font(theme::strong(14.5)))
+                .id_salt("account-other-methods")
+                .default_open(open_oauth)
+                .show(ui, |ui| self.other_methods(ui, cx));
+        });
+    }
 
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.label(RichText::new("Sign in with Google (OAuth device flow)").font(theme::strong(14.5)));
-            ui.label(
-                RichText::new("Requires your own Google Cloud OAuth client of type \"TVs and Limited Input devices\".")
-                    .color(palette::TEXT_DIM),
-            );
-            match &self.oauth.device {
-                Some(device) => {
-                    let (code, url) = (device.user_code.clone(), device.verification_url.clone());
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("1. Open");
-                        if buttons::text_link(ui, &url, theme::strong(14.0), palette::ACCENT).clicked() {
-                            cx.emit(Intent::OpenUrl(url.clone()));
-                        }
-                        if buttons::icon_button(ui, Icon::Copy, 12.0, "Copy the URL").clicked() {
-                            cx.emit(Intent::Copy(url.clone()));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("2. Enter the code");
-                        ui.label(RichText::new(&code).font(theme::strong(22.0)).color(palette::ACCENT));
-                        if buttons::icon_button(ui, Icon::Copy, 12.0, "Copy the code").clicked() {
-                            cx.emit(Intent::Copy(code.clone()));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0).color(palette::ACCENT));
-                        ui.label(RichText::new("Waiting for approval…").color(palette::TEXT_DIM));
-                        if ui.button("Cancel").clicked() {
-                            self.oauth.device = None;
-                        }
-                    });
-                }
-                None => {
-                    egui::Grid::new("oauth-grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                        ui.label("Client ID");
-                        ui.add(egui::TextEdit::singleline(&mut self.oauth.client_id).desired_width(360.0));
-                        ui.end_row();
-                        ui.label("Client secret");
-                        ui.add(egui::TextEdit::singleline(&mut self.oauth.client_secret).password(true).desired_width(360.0));
-                        ui.end_row();
-                    });
-                    let ready = !self.busy && !self.oauth.client_id.trim().is_empty() && !self.oauth.client_secret.trim().is_empty();
-                    if ui.add_enabled(ready, egui::Button::new("Get a sign-in code")).clicked() {
-                        self.busy = true;
-                        let (id, secret) = (self.oauth.client_id.trim().to_owned(), self.oauth.client_secret.trim().to_owned());
-                        cx.net.fetch(move |c| Msg::OAuthStarted(c.oauth_start(&id, &secret)));
-                    }
-                }
+    /// Manual sign-in methods: browser headers, cookies.txt, OAuth device flow.
+    fn other_methods(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        ui.add_space(4.0);
+        ui.label(RichText::new("Paste browser headers").font(theme::strong(14.5)));
+        ui.label(
+            RichText::new("Copy the request headers of a signed-in music.youtube.com request from the browser developer tools.")
+                .color(palette::TEXT_DIM),
+        );
+        ui.add_enabled_ui(!self.busy, |ui| {
+            if buttons::pill_button(ui, Some(Icon::Copy), "Paste browser headers", false).clicked() {
+                self.headers_open = true;
             }
         });
+
+        ui.add_space(14.0);
+        ui.separator();
+        ui.add_space(8.0);
+        ui.label(RichText::new("Import a cookies.txt file").font(theme::strong(14.5)));
+        ui.label(RichText::new("Netscape format, exported from music.youtube.com with a browser extension.").color(palette::TEXT_DIM));
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.cookies_path).hint_text("C:\\Users\\you\\Downloads\\cookies.txt").desired_width(420.0));
+            let enabled = !self.busy && !self.cookies_path.trim().is_empty();
+            if ui.add_enabled(enabled, egui::Button::new("Import")).clicked() {
+                self.busy = true;
+                let path = clean_path(&self.cookies_path);
+                cx.net.fetch(move |c| Msg::Auth(read_cookies_file(&path).and_then(|text| c.login_cookies(&text))));
+            }
+        });
+
+        ui.add_space(14.0);
+        ui.separator();
+        ui.add_space(8.0);
+        ui.label(RichText::new("Sign in with Google (OAuth device flow)").font(theme::strong(14.5)));
+        ui.label(
+            RichText::new("Requires your own Google Cloud OAuth client of type \"TVs and Limited Input devices\".")
+                .color(palette::TEXT_DIM),
+        );
+        match &self.oauth.device {
+            Some(device) => {
+                let (code, url) = (device.user_code.clone(), device.verification_url.clone());
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("1. Open");
+                    if buttons::text_link(ui, &url, theme::strong(14.0), palette::ACCENT).clicked() {
+                        cx.emit(Intent::OpenUrl(url.clone()));
+                    }
+                    if buttons::icon_button(ui, Icon::Copy, 12.0, "Copy the URL").clicked() {
+                        cx.emit(Intent::Copy(url.clone()));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("2. Enter the code");
+                    ui.label(RichText::new(&code).font(theme::strong(22.0)).color(palette::ACCENT));
+                    if buttons::icon_button(ui, Icon::Copy, 12.0, "Copy the code").clicked() {
+                        cx.emit(Intent::Copy(code.clone()));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0).color(palette::ACCENT));
+                    ui.label(RichText::new("Waiting for approval…").color(palette::TEXT_DIM));
+                    if ui.button("Cancel").clicked() {
+                        self.oauth.device = None;
+                    }
+                });
+            }
+            None => {
+                egui::Grid::new("oauth-grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                    ui.label("Client ID");
+                    ui.add(egui::TextEdit::singleline(&mut self.oauth.client_id).desired_width(360.0));
+                    ui.end_row();
+                    ui.label("Client secret");
+                    ui.add(egui::TextEdit::singleline(&mut self.oauth.client_secret).password(true).desired_width(360.0));
+                    ui.end_row();
+                });
+                let ready = !self.busy && !self.oauth.client_id.trim().is_empty() && !self.oauth.client_secret.trim().is_empty();
+                if ui.add_enabled(ready, egui::Button::new("Get a sign-in code")).clicked() {
+                    self.busy = true;
+                    let (id, secret) = (self.oauth.client_id.trim().to_owned(), self.oauth.client_secret.trim().to_owned());
+                    cx.net.fetch(move |c| Msg::OAuthStarted(c.oauth_start(&id, &secret)));
+                }
+            }
+        }
+    }
+
+    /// The primary sign-in: one button, then a waiting panel while the browser window is open.
+    fn browser_sign_in(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        if self.browser.waiting() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(18.0).color(palette::ACCENT));
+                ui.label(
+                    RichText::new("A browser window opened, sign in to your Google account there…").font(theme::strong(15.5)),
+                );
+            });
+            let detail = self.browser.state.as_ref().and_then(|s| s.message.clone()).filter(|m| !m.starts_with("A browser window"));
+            if let Some(detail) = detail {
+                ui.label(RichText::new(detail).color(palette::TEXT_DIM));
+            } else if let Some(browser) = self.browser.state.as_ref().and_then(|s| s.browser.as_deref()) {
+                ui.label(
+                    RichText::new(format!("{browser} closes by itself once you are signed in. Your usual browser profile is not touched."))
+                        .color(palette::TEXT_DIM),
+                );
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!self.browser.cancelling, |ui| {
+                    if buttons::pill_button(ui, Some(Icon::Close), "Cancel", false).clicked() {
+                        self.browser.cancelling = true;
+                        cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_cancel().and_then(|()| c.browser_login_status())));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            if buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(13.5), palette::ACCENT).clicked() {
+                self.browser.fallback = true;
+                let url = MUSIC_URL.to_owned();
+                cx.net.fetch(move |c| {
+                    let result = c.open_url(&url);
+                    Msg::UrlOpened { url, result }
+                });
+            }
+        } else {
+            let starting = self.browser.starting;
+            ui.add_enabled_ui(!starting && !self.busy, |ui| {
+                if buttons::big_button(ui, Some(Icon::Music), "Sign in with browser").clicked() {
+                    self.browser.starting = true;
+                    cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_start()));
+                }
+            });
+            if starting {
+                ui.add(egui::Spinner::new().color(palette::ACCENT));
+            }
+            ui.label(
+                RichText::new("Opens a separate Edge / Chrome window on the Google sign-in page; Legato picks up the session automatically.")
+                    .font(theme::regular(12.5))
+                    .color(palette::TEXT_FAINT),
+            );
+            if let Some(st) = &self.browser.state {
+                let color = match st.state {
+                    BrowserLoginPhase::Failed => Some(palette::DANGER),
+                    BrowserLoginPhase::Cancelled => Some(palette::TEXT_DIM),
+                    _ => None,
+                };
+                if let (Some(color), Some(m)) = (color, st.message.as_deref()) {
+                    ui.label(RichText::new(m).color(color));
+                }
+            }
+        }
+        if self.browser.fallback {
+            ui.add_space(8.0);
+            common::card_frame().show(ui, |ui| {
+                ui.label(RichText::new("Sign in manually").font(theme::strong(14.5)));
+                let steps = [
+                    "Sign in at https://music.youtube.com in your browser.",
+                    "Press F12, open the Network tab and type \"browse\" in the filter box, then click Home.",
+                    "Right-click a \"browse\" request → Copy → Copy request headers (Firefox: Raw), then paste them here.",
+                ];
+                for (i, step) in steps.iter().enumerate() {
+                    ui.horizontal_top(|ui| {
+                        ui.label(RichText::new(format!("{}.", i + 1)).color(palette::ACCENT).font(theme::strong(13.5)));
+                        ui.add(egui::Label::new(*step).wrap());
+                    });
+                }
+                ui.add_space(6.0);
+                ui.add_enabled_ui(!self.busy, |ui| {
+                    if buttons::pill_button(ui, Some(Icon::Copy), "Paste browser headers", true).clicked() {
+                        self.headers_open = true;
+                    }
+                });
+            });
+        }
+        ui.add_space(10.0);
     }
 
     fn headers_dialog(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -442,6 +645,42 @@ mod tests {
     fn cookie_file_errors() {
         assert!(read_cookies_file(std::path::Path::new("definitely/not/here.txt")).is_err());
         assert!(read_cookies_file(&std::env::temp_dir()).is_err(), "directories are rejected");
+    }
+
+    #[test]
+    fn browser_login_transitions() {
+        let mut page = SettingsPage::default();
+        assert!(!page.browser.waiting());
+        let waiting = BrowserLoginState { state: BrowserLoginPhase::WaitingForUser, browser: Some("Microsoft Edge".into()), ..Default::default() };
+        page.browser.starting = true;
+        assert!(page.apply_browser_login(Ok(waiting.clone())).is_none());
+        assert!(page.browser.waiting() && page.browser.next_poll.is_some());
+        assert!(page.apply_browser_login(Err(legato_model::LegatoError::network("blip"))).is_none(), "poll errors are quiet");
+        assert!(page.browser.waiting());
+        let done = BrowserLoginState {
+            state: BrowserLoginPhase::Done,
+            message: Some("Signed in as Ada".into()),
+            status: Some(AuthStatus { signed_in: true, ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(page.apply_browser_login(Ok(done.clone())), Some(Ok("Signed in as Ada".into())));
+        assert!(!page.browser.waiting() && page.browser.next_poll.is_none());
+        assert!(page.auth.ready().is_some_and(|a| a.signed_in));
+        // A stale "done" seen on page entry does not toast again.
+        assert!(page.apply_browser_login(Ok(done)).is_none());
+
+        // A failed start reveals the manual method.
+        let mut page = SettingsPage::default();
+        page.browser.starting = true;
+        let r = page.apply_browser_login(Err(legato_model::LegatoError::unsupported("no browser")));
+        assert_eq!(r, Some(Err("no browser".into())));
+        assert!(page.browser.fallback && !page.browser.starting);
+        // A failed flow too.
+        page.apply_browser_login(Ok(waiting));
+        page.browser.fallback = false;
+        let failed = BrowserLoginState { state: BrowserLoginPhase::Failed, message: Some("policy".into()), ..Default::default() };
+        assert_eq!(page.apply_browser_login(Ok(failed)), Some(Err("policy".into())));
+        assert!(page.browser.fallback);
     }
 
     #[test]

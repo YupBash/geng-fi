@@ -2,15 +2,36 @@
 
 use crate::http::{ApiError, ApiRequest, Method, Reply};
 use legato_model::api::{
-    Ack, CreatedPlaylist, LoginCookiesRequest, LoginHeadersRequest, OAuthStartRequest, PlaylistAddRequest,
-    PlaylistRemoveRequest, RateRequest, SeekRequest, TOKEN_QUERY_PARAM, VolumeRequest,
+    Ack, CreatedPlaylist, LoginCookiesRequest, LoginHeadersRequest, OAuthStartRequest, OpenUrlRequest,
+    PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest, TOKEN_QUERY_PARAM, VolumeRequest,
+    is_allowed_open_url,
 };
-use legato_model::service::{CreatePlaylist, OAuthPoll};
+use legato_model::service::{BrowserLoginPhase, BrowserLoginState, CreatePlaylist, OAuthPoll};
 use legato_model::{
     AlbumId, ArtistId, Command, Event, OverlayAction, PlaylistId, SearchFilter, VideoId,
 };
 use legato_plugin::{ExtHttpRequest, Host};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// State shared by every request of one server.
+#[derive(Debug, Default)]
+pub(crate) struct RouteState {
+    /// `AuthChanged` was already emitted for the current browser sign-in.
+    browser_login_reported: AtomicBool,
+}
+
+impl RouteState {
+    /// Emits `AuthChanged` the first time a finished browser sign-in is observed.
+    fn report_browser_login(&self, host: &Arc<dyn Host>, state: &BrowserLoginState) {
+        if state.state == BrowserLoginPhase::Done
+            && let Some(status) = &state.status
+            && !self.browser_login_reported.swap(true, Ordering::SeqCst)
+        {
+            host.emit(Event::AuthChanged { status: status.clone() });
+        }
+    }
+}
 
 /// Outcome of routing a request.
 pub(crate) enum Routed {
@@ -42,7 +63,13 @@ fn continuation(req: &ApiRequest) -> Option<&str> {
 }
 
 /// Routes a request whose path starts with `/api/v1` (`segs` excludes the prefix).
-pub(crate) fn route(host: &Arc<dyn Host>, req: &ApiRequest, segs: &[&str], sse_clients: usize) -> RouteResult {
+pub(crate) fn route(
+    host: &Arc<dyn Host>,
+    state: &RouteState,
+    req: &ApiRequest,
+    segs: &[&str],
+    sse_clients: usize,
+) -> RouteResult {
     use Method::{Delete, Get, Post};
     let catalog = || host.catalog();
     let account = || host.account();
@@ -178,6 +205,36 @@ pub(crate) fn route(host: &Arc<dyn Host>, req: &ApiRequest, segs: &[&str], sse_c
                 host.emit(Event::AuthChanged { status: status.clone() });
             }
             ok(&poll)
+        }
+        ["auth", "browser", "start"] => {
+            need(req, Post)?;
+            let st = account().browser_login_start()?;
+            if st.is_active() {
+                state.browser_login_reported.store(false, Ordering::SeqCst);
+            }
+            ok(&st)
+        }
+        ["auth", "browser", "status"] => {
+            need(req, Get)?;
+            let st = account().browser_login_status()?;
+            state.report_browser_login(host, &st);
+            ok(&st)
+        }
+        ["auth", "browser", "cancel"] => {
+            need(req, Post)?;
+            let st = account().browser_login_cancel()?;
+            state.report_browser_login(host, &st);
+            ack()
+        }
+        ["open_url"] => {
+            need(req, Post)?;
+            let body: OpenUrlRequest = req.json()?;
+            let url = body.url.trim();
+            if !is_allowed_open_url(url) {
+                return Err(ApiError::bad_request("only https://music.youtube.com and https://accounts.google.com URLs can be opened"));
+            }
+            host.open_url(url)?;
+            ack()
         }
         ["auth", "refresh"] => need(req, Post).and_then(|_| ok(&account().refresh()?)),
         ["auth", "logout"] => {

@@ -15,6 +15,7 @@ ureq = { workspace = true }
 sha1_smol = { workspace = true }
 fastrand = { workspace = true }
 tracing = { workspace = true }
+tungstenite = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

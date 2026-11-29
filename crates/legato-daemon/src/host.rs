@@ -160,6 +160,13 @@ impl Host for DaemonHost {
         self.ytm.clone()
     }
 
+    fn open_url(&self, url: &str) -> Result<()> {
+        if !legato_model::api::is_allowed_open_url(url) {
+            return Err(LegatoError::invalid("this URL may not be opened"));
+        }
+        legato_win::open_url(url)
+    }
+
     fn diagnostics(&self) -> Diagnostics {
         let process = legato_win::current_process_stats().unwrap_or_else(|e| {
             tracing::debug!("process stats unavailable: {e}");

@@ -53,6 +53,10 @@ pub struct YtMusic {
     oauth_pending: Mutex<Option<account::PendingDeviceFlow>>,
     cache: Mutex<TtlCache<Cached>>,
     data_dir: PathBuf,
+    /// One-click browser sign-in state, shared with its worker thread.
+    browser_login: Arc<Mutex<account::BrowserLoginSlot>>,
+    /// Weak self reference (handed to background threads).
+    this: Weak<YtMusic>,
 }
 
 impl std::fmt::Debug for YtMusic {
@@ -71,7 +75,7 @@ impl YtMusic {
         let transport = Arc::new(InnerTubeClient::new(&config, Some(state_path))?);
         let auth = AuthState::load(secrets.as_ref());
         let cache = TtlCache::new(Duration::from_secs(config.cache_ttl_secs), config.cache_max_entries.min(4096));
-        Ok(Arc::new(YtMusic {
+        Ok(Arc::new_cyclic(|this| YtMusic {
             config,
             transport,
             secrets,
@@ -80,6 +84,8 @@ impl YtMusic {
             oauth_pending: Mutex::new(None),
             cache: Mutex::new(cache),
             data_dir: paths.data_dir.clone(),
+            browser_login: Arc::new(Mutex::new(account::BrowserLoginSlot::default())),
+            this: this.clone(),
         }))
     }
 
@@ -165,6 +171,9 @@ mod tests {
         ytm.report_playback(&legato_model::VideoId::new("J7p4bzqLvCw")).unwrap();
         assert_eq!(ytm.network_stats().requests, 0);
         assert_eq!(ytm.stream_resolver().name(), "chain");
+        // No browser flow running: status is idle and cancel is a no-op.
+        assert_eq!(ytm.browser_login_status().unwrap().state, legato_model::service::BrowserLoginPhase::Idle);
+        assert_eq!(ytm.browser_login_cancel().unwrap().state, legato_model::service::BrowserLoginPhase::Idle);
         ytm.logout().unwrap();
         let _ = std::fs::remove_dir_all(paths.data_dir.parent().unwrap_or(&paths.data_dir));
     }

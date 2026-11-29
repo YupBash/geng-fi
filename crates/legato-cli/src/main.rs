@@ -124,6 +124,8 @@ enum Cmd {
 
 #[derive(Debug, Subcommand)]
 enum AuthCmd {
+    /// Sign in with a browser window (Edge, Chrome or Brave) and wait until done.
+    Login,
     /// Sign in with raw request headers copied from a signed-in browser ("-" = stdin).
     Headers { file: String },
     /// Sign in with a Netscape cookies.txt export.
@@ -381,6 +383,7 @@ fn read_input(file: &str) -> Result<String> {
 
 fn auth(out: &Out, action: AuthCmd) -> Result<()> {
     match action {
+        AuthCmd::Login => browser_login(out),
         AuthCmd::Headers { file } => {
             let headers = read_input(&file)?;
             let st = connect()?.login_headers(&headers)?;
@@ -417,6 +420,52 @@ fn auth(out: &Out, action: AuthCmd) -> Result<()> {
             out.ok("Signed out.")
         }
     }
+}
+
+/// Runs the one-click browser sign-in and waits for it, printing progress on stderr.
+fn browser_login(out: &Out) -> Result<()> {
+    use legato_model::service::BrowserLoginPhase;
+    let client = connect()?;
+    let started = client.browser_login_start().map_err(|e| {
+        if e.kind == legato_model::ErrorKind::Unsupported {
+            let hint = "Alternatives: `legatoctl auth headers <file>` or `legatoctl auth cookies <file>`.";
+            LegatoError::new(e.kind, format!("{}\n{hint}", e.message))
+        } else {
+            e
+        }
+    })?;
+    let browser = started.browser.clone().unwrap_or_else(|| "the browser".to_owned());
+    eprintln!("A {browser} window opened: sign in to your Google account there (Ctrl+C to stop waiting).");
+    let mut last_message = started.message.clone();
+    let deadline = Instant::now() + Duration::from_secs(11 * 60);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1500));
+        let st = client.browser_login_status()?;
+        if st.message != last_message {
+            if let Some(m) = &st.message {
+                eprintln!("{m}");
+            }
+            last_message = st.message.clone();
+        }
+        match st.state {
+            BrowserLoginPhase::WaitingForUser | BrowserLoginPhase::Idle => continue,
+            BrowserLoginPhase::Done => {
+                let status = match st.status {
+                    Some(s) => s,
+                    None => client.auth_status()?,
+                };
+                return out.show(&status, || format::auth(&status));
+            }
+            BrowserLoginPhase::Cancelled => {
+                return Err(LegatoError::new(legato_model::ErrorKind::Cancelled, st.message.unwrap_or_else(|| "sign-in cancelled".into())));
+            }
+            BrowserLoginPhase::Failed => {
+                return Err(LegatoError::auth(st.message.unwrap_or_else(|| "browser sign-in failed".into())));
+            }
+        }
+    }
+    let _ = client.browser_login_cancel();
+    Err(LegatoError::auth("the browser sign-in timed out"))
 }
 
 fn events(out: &Out) -> Result<()> {
@@ -474,6 +523,8 @@ mod tests {
         assert!(matches!(cli.command, Cmd::Status { no_start: true }));
         let cli = Cli::try_parse_from(["legatoctl", "overlay", "interactive"]).unwrap();
         assert!(matches!(cli.command, Cmd::Overlay { action: OverlayCmd::Interactive }));
+        let cli = Cli::try_parse_from(["legatoctl", "auth", "login"]).unwrap();
+        assert!(matches!(cli.command, Cmd::Auth { action: AuthCmd::Login }));
         let cli = Cli::try_parse_from(["legatoctl", "auth", "oauth", "--client-id", "a", "--client-secret", "b"]).unwrap();
         assert!(matches!(cli.command, Cmd::Auth { action: AuthCmd::Oauth { .. } }));
     }

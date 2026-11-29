@@ -89,16 +89,31 @@ recompiling when YouTube changes something.
 
 ## Signing in to your account
 
-Recommended: **browser headers** (same method as ytmusicapi).
-1. Open a **private window**, sign in at https://music.youtube.com.
+### One click: sign in with your browser (recommended)
+GUI: Settings → Account → **Sign in with browser**. CLI: `legatoctl auth login`.
+
+Legato opens a separate Microsoft Edge window (or Google Chrome, then Brave, whichever is
+installed) on the Google sign-in page, using a **fresh temporary profile**: your usual browser
+profile, passwords and cookies are never read. Sign in there; as soon as music.youtube.com is
+reached, Legato reads the YouTube session cookies through the browser's local DevTools endpoint
+(`127.0.0.1`, random port), validates them, stores them encrypted, closes the window and deletes
+the temporary profile. Cancel at any time (or just close the window); the flow gives up after
+10 minutes. It fails cleanly (with a message) when no supported browser is installed or when
+remote debugging is disabled by a company policy: then use a manual method below.
+
+### Manual methods (fallback)
+**Browser headers** (same method as ytmusicapi):
+1. Open a **private window**, sign in at https://music.youtube.com (in the GUI, "Window didn't
+   open? Open the page in my browser" opens it in your default browser).
 2. F12 → Network tab → filter `browse` → click any request to `music.youtube.com/youtubei/v1/browse`.
 3. Copy the **request headers** (Chrome: right-click → Copy → Copy request headers; Firefox: Raw).
-4. GUI: Settings → Account → paste. Or CLI: `legatoctl auth headers headers.txt` (then delete the file).
+4. GUI: Settings → Account → Other methods → Paste browser headers. Or CLI:
+   `legatoctl auth headers headers.txt` (then delete the file).
 5. Close the private window **without logging out** (logging out invalidates the cookies).
 
-Alternatives: `legatoctl auth cookies cookies.txt` (Netscape export), or experimental OAuth
-device flow with your own Google Cloud "TV and Limited Input" client:
-`legatoctl auth oauth --client-id ... --client-secret ...`.
+Other alternatives (GUI: Settings → Account → Other methods): `legatoctl auth cookies cookies.txt`
+(Netscape export), or experimental OAuth device flow with your own Google Cloud "TV and Limited
+Input" client: `legatoctl auth oauth --client-id ... --client-secret ...`.
 
 Credentials are encrypted at rest with Windows DPAPI and never logged.
 

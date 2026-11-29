@@ -117,6 +117,10 @@ pub trait Host: Send + Sync {
     fn extension_http(&self, extension_id: &str, request: ExtHttpRequest) -> Result<ExtHttpResponse>;
     fn paths(&self) -> AppPaths;
     fn version(&self) -> String;
+    /// Opens an (already validated) URL in the user's default browser.
+    fn open_url(&self, _url: &str) -> Result<()> {
+        Err(legato_model::LegatoError::unsupported("opening URLs is not supported by this host"))
+    }
 }
 
 /// Image payload returned by [`Host::artwork`].

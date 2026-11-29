@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, TrySendError};
 use legato_client::{Client, ClientEvent};
 use legato_model::diagnostics::{Diagnostics, ExtensionStatus};
 use legato_model::paths::AppPaths;
-use legato_model::service::{AuthStatus, DeviceCode, OAuthPoll};
+use legato_model::service::{AuthStatus, BrowserLoginState, DeviceCode, OAuthPoll};
 use legato_model::{
     Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Command, HistorySection, Lyrics, Page, Playlist,
     PlaylistId, PlaylistSummary, QueueSnapshot, Result, SearchFilter, SearchResults, SearchSuggestion, Shelf,
@@ -54,6 +54,10 @@ pub enum Msg {
     Auth(Result<AuthStatus>),
     OAuthStarted(Result<DeviceCode>),
     OAuthPolled(Result<OAuthPoll>),
+    /// Browser sign-in state (start / status / cancel responses).
+    BrowserLogin(Result<BrowserLoginState>),
+    /// `open_url` through the daemon; on failure the GUI opens `url` itself.
+    UrlOpened { url: String, result: Result<()> },
     Diagnostics(Result<Diagnostics>),
     Extensions(Result<Vec<ExtensionStatus>>),
 }

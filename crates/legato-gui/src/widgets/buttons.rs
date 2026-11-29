@@ -50,10 +50,19 @@ pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
 
 /// Pill-shaped button with an optional leading icon. `primary` uses the accent fill.
 pub fn pill_button(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool) -> Response {
-    let font = theme::strong(14.0);
+    pill_button_sized(ui, icon, label, primary, 14.0, 38.0)
+}
+
+/// Large primary call-to-action pill (e.g. "Sign in with browser").
+pub fn big_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
+    pill_button_sized(ui, icon, label, true, 16.5, 48.0)
+}
+
+fn pill_button_sized(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool, font_size: f32, height: f32) -> Response {
+    let font = theme::strong(font_size);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    let icon_w = if icon.is_some() { 22.0 } else { 0.0 };
-    let size = vec2(galley.size().x + icon_w + 36.0, 38.0);
+    let icon_w = if icon.is_some() { font_size * 1.6 } else { 0.0 };
+    let size = vec2(galley.size().x + icon_w + height - 2.0, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let enabled = ui.is_enabled();
@@ -66,9 +75,9 @@ pub fn pill_button(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool) 
         };
         let fg = if enabled { fg } else { palette::TEXT_FAINT };
         ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
-        let mut x = rect.left() + 18.0;
+        let mut x = rect.left() + (height - 2.0) / 2.0;
         if let Some(icon) = icon {
-            ui.painter().text(egui::pos2(x + 8.0, rect.center().y), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(15.0), fg);
+            ui.painter().text(egui::pos2(x + 8.0, rect.center().y), Align2::CENTER_CENTER, icon.glyph(), theme::icon_font(font_size + 1.0), fg);
             x += icon_w;
         }
         ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);

@@ -192,6 +192,39 @@ fn auth_routes() {
 }
 
 #[test]
+fn browser_login_routes() {
+    use legato_model::service::{AuthStatus, BrowserLoginPhase, BrowserLoginState};
+    let (host, server, client) = start();
+    let events = host.subscribe();
+    assert_eq!(client.browser_login_status().unwrap().state, BrowserLoginPhase::Idle);
+    let st = client.browser_login_start().unwrap();
+    assert_eq!(st.state, BrowserLoginPhase::WaitingForUser);
+    assert_eq!(st.browser.as_deref(), Some("Mock Browser"));
+    client.browser_login_cancel().unwrap();
+    assert_eq!(client.browser_login_status().unwrap().state, BrowserLoginPhase::Cancelled);
+
+    // A finished flow emits AuthChanged exactly once.
+    client.browser_login_start().unwrap();
+    *host.account.browser_login.lock() = BrowserLoginState {
+        state: BrowserLoginPhase::Done,
+        status: Some(AuthStatus { signed_in: true, ..Default::default() }),
+        ..Default::default()
+    };
+    assert_eq!(client.browser_login_status().unwrap().state, BrowserLoginPhase::Done);
+    client.browser_login_status().unwrap();
+    let auth_events = std::iter::from_fn(|| events.recv_timeout(std::time::Duration::from_millis(200)).ok())
+        .filter(|e| matches!(e, Event::AuthChanged { .. }))
+        .count();
+    assert_eq!(auth_events, 1);
+
+    // open_url: allow-list enforced before the host is asked (the mock host cannot open URLs).
+    assert_eq!(client.open_url("https://example.com/").unwrap_err().kind, ErrorKind::InvalidInput);
+    assert_eq!(client.open_url("https://music.youtube.com.evil.example/").unwrap_err().kind, ErrorKind::InvalidInput);
+    assert_eq!(client.open_url("https://music.youtube.com").unwrap_err().kind, ErrorKind::Unsupported);
+    server.shutdown();
+}
+
+#[test]
 fn event_stream_delivers_events() {
     let (host, server, client) = start();
     let stream = client.events().unwrap();
