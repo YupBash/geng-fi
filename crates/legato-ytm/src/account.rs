@@ -2,19 +2,20 @@
 //! the experimental OAuth device flow, validation and logout.
 
 use crate::YtMusic;
-use crate::auth::browser_login::{self, BrowserSession, FlowEnd, WatchTiming};
+use crate::auth::browser_login::{self, BrowserSession, FlowControl, FlowEnd, FlowEvent, FlowTiming};
 use crate::auth::cookies_txt::parse_cookies_txt;
 use crate::auth::headers::parse_browser_headers;
 use crate::auth::oauth::{self, OAuthClient, PollOutcome};
 use crate::auth::{AuthHeaders, BrowserCredentials, SecretStore, StoredCredentials};
 use legato_innertube::{parse, request};
 use legato_model::service::{
-    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, DeviceCode, OAuthPoll,
+    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, DeviceCode,
+    OAuthPoll,
 };
 use legato_model::time::now_secs;
 use legato_model::{AccountInfo, ErrorKind, LegatoError, Result};
 use crate::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -49,47 +50,76 @@ impl AuthState {
     }
 }
 
-/// The one-click browser sign-in: last state plus the cancel flag of the running flow.
+/// The one-click browser sign-in: last state plus the controls of the running flow.
 #[derive(Debug, Default)]
 pub(crate) struct BrowserLoginSlot {
     state: BrowserLoginState,
-    cancel: Option<Arc<AtomicBool>>,
+    control: Option<Arc<FlowControl>>,
 }
 
 /// How long `browser_login_cancel` waits for the worker to close the browser.
-const BROWSER_CANCEL_WAIT: Duration = Duration::from_secs(10);
+const BROWSER_CANCEL_WAIT: Duration = Duration::from_secs(12);
 
-/// Final state of a browser sign-in whose watch loop ended with `end`.
-fn finish_state(browser: &str, end: Result<FlowEnd>, install: impl FnOnce(String) -> Result<AuthStatus>) -> BrowserLoginState {
+/// Message of the sign-in step.
+fn sign_in_message(browser: &str) -> String {
+    format!("Sign in to Google in the {browser} window that opened. When YouTube Music has loaded, close that window or click Done.")
+}
+
+/// State of a running flow after `event`.
+fn apply_event(state: &mut BrowserLoginState, browser: &str, event: FlowEvent) {
+    match event {
+        FlowEvent::CloseRequested { posted: true } => state.message = Some(format!("Closing the {browser} window…")),
+        FlowEvent::CloseRequested { posted: false } => {
+            state.message = Some(format!("Close the {browser} window to continue."));
+        }
+        FlowEvent::Harvesting => {
+            state.step = Some(BrowserLoginStep::Harvest);
+            state.message = Some("Reading your session…".to_owned());
+        }
+    }
+}
+
+/// Final state of a browser sign-in whose flow ended with `end`.
+fn finish_state(
+    browser: &str,
+    end: Result<FlowEnd>,
+    install: impl FnOnce(String, Option<String>) -> Result<AuthStatus>,
+) -> BrowserLoginState {
+    let name = browser;
     let browser = Some(browser.to_owned());
     let failed = |message: String| BrowserLoginState {
         state: BrowserLoginPhase::Failed,
         browser: browser.clone(),
         message: Some(message),
-        status: None,
+        ..Default::default()
     };
     let cancelled = |message: &str| BrowserLoginState {
         state: BrowserLoginPhase::Cancelled,
         browser: browser.clone(),
         message: Some(message.to_owned()),
-        status: None,
+        ..Default::default()
     };
     match end {
-        Ok(FlowEnd::SignedIn { cookie }) => match install(cookie) {
+        Ok(FlowEnd::SignedIn { cookie, user_agent }) => match install(cookie, user_agent) {
             Ok(status) => {
-                let name = status.account.as_ref().map_or_else(|| "your account".to_owned(), |a| a.name.clone());
+                let account = status.account.as_ref().map_or_else(|| "your account".to_owned(), |a| a.name.clone());
                 BrowserLoginState {
                     state: BrowserLoginPhase::Done,
                     browser: browser.clone(),
-                    message: Some(format!("Signed in as {name}")),
+                    message: Some(format!("Signed in as {account}")),
                     status: Some(status),
+                    ..Default::default()
                 }
             }
             Err(e) => failed(format!("Signed in, but YouTube Music rejected the session: {}", e.message)),
         },
+        Ok(FlowEnd::NoSession) => failed(browser_login::NO_SESSION_MESSAGE.to_owned()),
         Ok(FlowEnd::Cancelled) => cancelled("Sign-in cancelled"),
-        Ok(FlowEnd::BrowserClosed) => cancelled("The browser window was closed before the sign-in finished"),
         Ok(FlowEnd::TimedOut) => failed("The sign-in timed out (10 minutes): start again".to_owned()),
+        Ok(FlowEnd::ClosedImmediately) => failed(format!(
+            "{name} closed right after starting (is it blocked by a policy?). Use one of the manual sign-in methods."
+        )),
+        Err(e) if e.kind == ErrorKind::Cancelled => cancelled("Sign-in cancelled"),
         Err(e) => failed(e.message),
     }
 }
@@ -99,18 +129,20 @@ fn run_browser_login(
     ytm: Weak<YtMusic>,
     slot: Arc<Mutex<BrowserLoginSlot>>,
     mut session: BrowserSession,
-    cancel: Arc<AtomicBool>,
+    control: Arc<FlowControl>,
 ) {
     let browser = session.browser_name();
-    let end = session.wait_for_sign_in(&cancel, WatchTiming::default());
-    let user_agent = session.user_agent().map(str::to_owned);
-    // Close the window first: the user sees it disappear while we validate.
-    session.shutdown();
+    let end = {
+        let mut events = |event: FlowEvent| apply_event(&mut slot.lock().state, browser, event);
+        let mut sleep = |d: Duration| browser_login::sleep_cancellable(d, &control.cancel);
+        browser_login::run_flow(&mut session, &control, FlowTiming::default(), &Instant::now, &mut sleep, &mut events)
+    };
+    // Stops anything still running and deletes the temporary profile.
     drop(session);
     if matches!(end, Ok(FlowEnd::SignedIn { .. })) {
         slot.lock().state.message = Some("Signed in, checking the account…".to_owned());
     }
-    let state = finish_state(browser, end, |cookie| {
+    let state = finish_state(browser, end, |cookie, user_agent| {
         let ytm = ytm.upgrade().ok_or_else(|| LegatoError::internal("the backend is shutting down"))?;
         let mut creds = BrowserCredentials::from_cookie(cookie)?;
         creds.user_agent = user_agent;
@@ -119,7 +151,7 @@ fn run_browser_login(
     tracing::info!(state = ?state.state, "browser sign-in finished");
     let mut slot = slot.lock();
     slot.state = state;
-    slot.cancel = None;
+    slot.control = None;
 }
 
 /// An OAuth device flow waiting for the user's approval.
@@ -349,25 +381,27 @@ impl AccountService for YtMusic {
         }
         let exe = browser_login::find_browser().ok_or_else(|| {
             LegatoError::unsupported(
-                "No supported browser found (Microsoft Edge, Google Chrome or Brave). Use one of the manual sign-in methods instead.",
+                "No supported browser found (Microsoft Edge, Google Chrome, Brave, Vivaldi, Opera or Chromium). \
+                 Use one of the manual sign-in methods instead.",
             )
         })?;
         let profile = self.data_dir.join(browser_login::PROFILE_DIR_NAME);
         let session = BrowserSession::launch(&exe, &profile)?;
-        let cancel = Arc::new(AtomicBool::new(false));
+        let control = Arc::new(FlowControl::default());
         let state = BrowserLoginState {
             state: BrowserLoginPhase::WaitingForUser,
+            step: Some(BrowserLoginStep::SignIn),
             browser: Some(exe.name.to_owned()),
-            message: Some("A browser window opened, sign in to your Google account there…".to_owned()),
+            message: Some(sign_in_message(exe.name)),
             status: None,
         };
-        let (weak, shared, flag) = (self.this.clone(), self.browser_login.clone(), cancel.clone());
+        let (weak, shared, flags) = (self.this.clone(), self.browser_login.clone(), control.clone());
         std::thread::Builder::new()
             .name("browser-login".into())
-            .spawn(move || run_browser_login(weak, shared, session, flag))
+            .spawn(move || run_browser_login(weak, shared, session, flags))
             .map_err(|e| LegatoError::internal(format!("cannot start the browser sign-in thread: {e}")))?;
         slot.state = state.clone();
-        slot.cancel = Some(cancel);
+        slot.control = Some(control);
         Ok(state)
     }
 
@@ -376,15 +410,25 @@ impl AccountService for YtMusic {
     }
 
     fn browser_login_cancel(&self) -> Result<BrowserLoginState> {
-        let Some(cancel) = self.browser_login.lock().cancel.clone() else {
+        let Some(control) = self.browser_login.lock().control.clone() else {
             return self.browser_login_status();
         };
-        cancel.store(true, Ordering::SeqCst);
+        control.cancel.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + BROWSER_CANCEL_WAIT;
         while Instant::now() < deadline && self.browser_login.lock().state.is_active() {
             std::thread::sleep(Duration::from_millis(50));
         }
         self.browser_login_status()
+    }
+
+    fn browser_login_finish(&self) -> Result<BrowserLoginState> {
+        let slot = self.browser_login.lock();
+        if let Some(control) = slot.control.as_ref()
+            && slot.state.is_active()
+        {
+            control.finish.store(true, Ordering::SeqCst);
+        }
+        Ok(slot.state.clone())
     }
 
     fn logout(&self) -> Result<()> {
@@ -411,33 +455,55 @@ mod tests {
 
     #[test]
     fn browser_login_final_states() {
-        let done = finish_state("Microsoft Edge", Ok(FlowEnd::SignedIn { cookie: "SAPISID=x".into() }), |c| {
-            assert_eq!(c, "SAPISID=x");
+        let signed_in = || Ok(FlowEnd::SignedIn { cookie: "SAPISID=x".into(), user_agent: Some("UA".into()) });
+        let done = finish_state("Microsoft Edge", signed_in(), |c, ua| {
+            assert_eq!((c.as_str(), ua.as_deref()), ("SAPISID=x", Some("UA")));
             Ok(status("Ada"))
         });
         assert_eq!(done.state, BrowserLoginPhase::Done);
         assert_eq!(done.browser.as_deref(), Some("Microsoft Edge"));
         assert_eq!(done.message.as_deref(), Some("Signed in as Ada"));
+        assert!(done.step.is_none());
         assert!(done.status.is_some_and(|s| s.signed_in));
 
-        let rejected = finish_state("Brave", Ok(FlowEnd::SignedIn { cookie: "SAPISID=x".into() }), |_| {
-            Err(LegatoError::auth("expired"))
-        });
+        let rejected = finish_state("Brave", signed_in(), |_, _| Err(LegatoError::auth("expired")));
         assert_eq!(rejected.state, BrowserLoginPhase::Failed);
         assert!(rejected.message.unwrap().contains("expired"));
 
-        let never = |_: String| -> Result<AuthStatus> { panic!("must not install") };
+        let never = |_: String, _: Option<String>| -> Result<AuthStatus> { panic!("must not install") };
         assert_eq!(finish_state("b", Ok(FlowEnd::Cancelled), never).state, BrowserLoginPhase::Cancelled);
-        assert_eq!(finish_state("b", Ok(FlowEnd::BrowserClosed), never).state, BrowserLoginPhase::Cancelled);
+        let none = finish_state("b", Ok(FlowEnd::NoSession), never);
+        assert_eq!((none.state, none.message.as_deref()), (BrowserLoginPhase::Failed, Some(browser_login::NO_SESSION_MESSAGE)));
         assert_eq!(finish_state("b", Ok(FlowEnd::TimedOut), never).state, BrowserLoginPhase::Failed);
+        assert!(finish_state("Brave", Ok(FlowEnd::ClosedImmediately), never).message.unwrap().starts_with("Brave closed"));
         let err = finish_state("b", Err(LegatoError::unsupported("policy")), never);
         assert_eq!((err.state, err.message.as_deref()), (BrowserLoginPhase::Failed, Some("policy")));
+        let c = finish_state("b", Err(LegatoError::new(ErrorKind::Cancelled, "x")), never);
+        assert_eq!(c.state, BrowserLoginPhase::Cancelled);
+    }
+
+    #[test]
+    fn browser_login_progress() {
+        let mut st = BrowserLoginState {
+            state: BrowserLoginPhase::WaitingForUser,
+            step: Some(BrowserLoginStep::SignIn),
+            message: Some(sign_in_message("Brave")),
+            ..Default::default()
+        };
+        assert!(st.message.as_deref().unwrap().contains("Brave window"));
+        apply_event(&mut st, "Brave", FlowEvent::CloseRequested { posted: false });
+        assert_eq!(st.message.as_deref(), Some("Close the Brave window to continue."));
+        assert_eq!(st.step, Some(BrowserLoginStep::SignIn));
+        apply_event(&mut st, "Brave", FlowEvent::CloseRequested { posted: true });
+        apply_event(&mut st, "Brave", FlowEvent::Harvesting);
+        assert_eq!((st.step, st.message.as_deref()), (Some(BrowserLoginStep::Harvest), Some("Reading your session…")));
+        assert!(st.is_active());
     }
 
     #[test]
     fn idle_slot_and_cancel_without_flow() {
         let slot = BrowserLoginSlot::default();
         assert_eq!(slot.state.state, BrowserLoginPhase::Idle);
-        assert!(!slot.state.is_active() && slot.cancel.is_none());
+        assert!(!slot.state.is_active() && slot.control.is_none());
     }
 }

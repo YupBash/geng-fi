@@ -193,13 +193,17 @@ fn auth_routes() {
 
 #[test]
 fn browser_login_routes() {
-    use legato_model::service::{AuthStatus, BrowserLoginPhase, BrowserLoginState};
+    use legato_model::service::{AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep};
     let (host, server, client) = start();
     let events = host.subscribe();
     assert_eq!(client.browser_login_status().unwrap().state, BrowserLoginPhase::Idle);
     let st = client.browser_login_start().unwrap();
     assert_eq!(st.state, BrowserLoginPhase::WaitingForUser);
     assert_eq!(st.browser.as_deref(), Some("Mock Browser"));
+    assert_eq!(st.step, Some(BrowserLoginStep::SignIn));
+    client.browser_login_finish().unwrap();
+    let st = client.browser_login_status().unwrap();
+    assert_eq!((st.state, st.step), (BrowserLoginPhase::WaitingForUser, Some(BrowserLoginStep::Harvest)));
     client.browser_login_cancel().unwrap();
     assert_eq!(client.browser_login_status().unwrap().state, BrowserLoginPhase::Cancelled);
 

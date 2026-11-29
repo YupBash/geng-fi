@@ -48,6 +48,7 @@
 //! | POST | `/api/v1/auth/browser/start` | – | [`crate::service::BrowserLoginState`] |
 //! | GET | `/api/v1/auth/browser/status` | – | `BrowserLoginState` |
 //! | POST | `/api/v1/auth/browser/cancel` | – | [`Ack`] |
+//! | POST | `/api/v1/auth/browser/finish` | – | [`Ack`] ("Done": closes the sign-in window, then the session is read) |
 //! | POST | `/api/v1/open_url` | [`OpenUrlRequest`] | [`Ack`] (opens the URL in the user's default browser; only [`is_allowed_open_url`] URLs) |
 //! | POST | `/api/v1/auth/refresh` | – | `AuthStatus` |
 //! | POST | `/api/v1/auth/logout` | – | [`Ack`] |

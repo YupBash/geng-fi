@@ -9,7 +9,9 @@ use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
 use egui::{Id, Modal, RichText, Ui, vec2};
-use legato_model::service::{AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, DeviceCode, OAuthPoll};
+use legato_model::service::{
+    AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, DeviceCode, OAuthPoll,
+};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -51,6 +53,8 @@ struct BrowserFlow {
     starting: bool,
     /// A cancel request is in flight.
     cancelling: bool,
+    /// A "Done" request is in flight.
+    finishing: bool,
     /// "Window didn't open?" was clicked or the flow failed: show the manual method.
     fallback: bool,
 }
@@ -58,6 +62,11 @@ struct BrowserFlow {
 impl BrowserFlow {
     fn waiting(&self) -> bool {
         self.state.as_ref().is_some_and(BrowserLoginState::is_active)
+    }
+
+    /// `true` while the session is being read (the sign-in window is closed).
+    fn harvesting(&self) -> bool {
+        self.waiting() && self.state.as_ref().is_some_and(|s| s.step == Some(BrowserLoginStep::Harvest))
     }
 }
 
@@ -109,6 +118,7 @@ impl SettingsPage {
         let was_starting = std::mem::take(&mut self.browser.starting);
         self.browser.polling = false;
         self.browser.cancelling = false;
+        self.browser.finishing = false;
         match result {
             Ok(st) => {
                 self.browser.next_poll = st.is_active().then(|| Instant::now() + BROWSER_POLL);
@@ -434,23 +444,48 @@ impl SettingsPage {
     /// The primary sign-in: one button, then a waiting panel while the browser window is open.
     fn browser_sign_in(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if self.browser.waiting() {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(18.0).color(palette::ACCENT));
+            let state = self.browser.state.clone().unwrap_or_default();
+            let browser = state.browser.clone().unwrap_or_else(|| "browser".to_owned());
+            if self.browser.harvesting() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(18.0).color(palette::ACCENT));
+                    ui.label(RichText::new("Reading your session…").font(theme::strong(15.5)));
+                });
+                if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Reading your session")) {
+                    ui.label(RichText::new(m).color(palette::TEXT_DIM));
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(18.0).color(palette::ACCENT));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Sign in to Google in the {browser} window that opened."))
+                                .font(theme::strong(15.5)),
+                        )
+                        .wrap(),
+                    );
+                });
                 ui.label(
-                    RichText::new("A browser window opened, sign in to your Google account there…").font(theme::strong(15.5)),
+                    RichText::new(
+                        "When YouTube Music has loaded, close that window or click Done. Your usual browser profile is not touched.",
+                    )
+                    .color(palette::TEXT_DIM),
                 );
-            });
-            let detail = self.browser.state.as_ref().and_then(|s| s.message.clone()).filter(|m| !m.starts_with("A browser window"));
-            if let Some(detail) = detail {
-                ui.label(RichText::new(detail).color(palette::TEXT_DIM));
-            } else if let Some(browser) = self.browser.state.as_ref().and_then(|s| s.browser.as_deref()) {
-                ui.label(
-                    RichText::new(format!("{browser} closes by itself once you are signed in. Your usual browser profile is not touched."))
-                        .color(palette::TEXT_DIM),
-                );
+                // Progress notes of the daemon ("Close the … window to continue.").
+                if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Sign in to Google")) {
+                    ui.label(RichText::new(m).color(palette::TEXT_DIM));
+                }
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                if !self.browser.harvesting() {
+                    ui.add_enabled_ui(!self.browser.finishing && !self.browser.cancelling, |ui| {
+                        if buttons::pill_button(ui, Some(Icon::Check), "Done", true).clicked() {
+                            self.browser.finishing = true;
+                            cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_finish().and_then(|()| c.browser_login_status())));
+                        }
+                    });
+                }
                 ui.add_enabled_ui(!self.browser.cancelling, |ui| {
                     if buttons::pill_button(ui, Some(Icon::Close), "Cancel", false).clicked() {
                         self.browser.cancelling = true;
@@ -459,7 +494,10 @@ impl SettingsPage {
                 });
             });
             ui.add_space(6.0);
-            if buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(13.5), palette::ACCENT).clicked() {
+            if !self.browser.harvesting()
+                && buttons::text_link(ui, "Window didn't open? Open the page in my browser", theme::regular(13.5), palette::ACCENT)
+                    .clicked()
+            {
                 self.browser.fallback = true;
                 let url = MUSIC_URL.to_owned();
                 cx.net.fetch(move |c| {
@@ -479,7 +517,9 @@ impl SettingsPage {
                 ui.add(egui::Spinner::new().color(palette::ACCENT));
             }
             ui.label(
-                RichText::new("Opens a separate Edge / Chrome window on the Google sign-in page; Legato picks up the session automatically.")
+                RichText::new(
+                    "Opens a separate browser window (fresh profile) on the Google sign-in page; Legato reads the session once you close it.",
+                )
                     .font(theme::regular(12.5))
                     .color(palette::TEXT_FAINT),
             );
@@ -651,10 +691,25 @@ mod tests {
     fn browser_login_transitions() {
         let mut page = SettingsPage::default();
         assert!(!page.browser.waiting());
-        let waiting = BrowserLoginState { state: BrowserLoginPhase::WaitingForUser, browser: Some("Microsoft Edge".into()), ..Default::default() };
+        let waiting = BrowserLoginState {
+            state: BrowserLoginPhase::WaitingForUser,
+            step: Some(BrowserLoginStep::SignIn),
+            browser: Some("Brave".into()),
+            ..Default::default()
+        };
         page.browser.starting = true;
         assert!(page.apply_browser_login(Ok(waiting.clone())).is_none());
         assert!(page.browser.waiting() && page.browser.next_poll.is_some());
+        assert!(!page.browser.harvesting());
+        // "Done" -> harvest step: still waiting, still polled.
+        page.browser.finishing = true;
+        let harvest = BrowserLoginState { step: Some(BrowserLoginStep::Harvest), ..waiting.clone() };
+        assert!(page.apply_browser_login(Ok(harvest)).is_none());
+        assert!(page.browser.harvesting() && !page.browser.finishing && page.browser.next_poll.is_some());
+        // An older daemon without `step` still counts as signing in.
+        let legacy = BrowserLoginState { step: None, ..waiting.clone() };
+        page.apply_browser_login(Ok(legacy));
+        assert!(page.browser.waiting() && !page.browser.harvesting());
         assert!(page.apply_browser_login(Err(legato_model::LegatoError::network("blip"))).is_none(), "poll errors are quiet");
         assert!(page.browser.waiting());
         let done = BrowserLoginState {

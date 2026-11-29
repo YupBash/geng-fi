@@ -434,12 +434,24 @@ fn browser_login(out: &Out) -> Result<()> {
             e
         }
     })?;
-    let browser = started.browser.clone().unwrap_or_else(|| "the browser".to_owned());
-    eprintln!("A {browser} window opened: sign in to your Google account there (Ctrl+C to stop waiting).");
+    let browser = started.browser.clone().unwrap_or_else(|| "browser".to_owned());
+    eprintln!("Sign in to Google in the {browser} window that opened.");
+    eprintln!("When YouTube Music has loaded, close that window or press Enter here (Ctrl+C to stop waiting).");
+    // Enter = "Done". EOF (no console) never finishes the flow.
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+            let _ = done_tx.send(());
+        }
+    });
     let mut last_message = started.message.clone();
     let deadline = Instant::now() + Duration::from_secs(11 * 60);
     while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(1500));
+        if done_rx.recv_timeout(Duration::from_millis(1000)).is_ok() {
+            eprintln!("Closing the {browser} window…");
+            client.browser_login_finish()?;
+        }
         let st = client.browser_login_status()?;
         if st.message != last_message {
             if let Some(m) = &st.message {

@@ -6,7 +6,7 @@ use crate::{ArtworkBytes, EventReceiver, ExtHttpRequest, ExtHttpResponse, Host};
 use legato_model::diagnostics::{Diagnostics, ExtensionStatus};
 use legato_model::paths::AppPaths;
 use legato_model::service::{
-    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, Catalog, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef,
+    AccountService, AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, Catalog, CreatePlaylist, DeviceCode, OAuthPoll, PlaylistItemRef,
 };
 use legato_model::*;
 use parking_lot::Mutex;
@@ -326,6 +326,7 @@ impl AccountService for MockAccount {
         if !st.is_active() {
             *st = BrowserLoginState {
                 state: BrowserLoginPhase::WaitingForUser,
+                step: Some(BrowserLoginStep::SignIn),
                 browser: Some("Mock Browser".into()),
                 ..Default::default()
             };
@@ -339,6 +340,15 @@ impl AccountService for MockAccount {
         let mut st = self.browser_login.lock();
         if st.is_active() {
             st.state = BrowserLoginPhase::Cancelled;
+            st.step = None;
+        }
+        Ok(st.clone())
+    }
+    fn browser_login_finish(&self) -> Result<BrowserLoginState> {
+        let mut st = self.browser_login.lock();
+        if st.is_active() {
+            st.step = Some(BrowserLoginStep::Harvest);
+            st.message = Some("Reading your session…".into());
         }
         Ok(st.clone())
     }

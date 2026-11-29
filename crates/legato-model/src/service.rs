@@ -149,10 +149,23 @@ pub enum BrowserLoginPhase {
     Cancelled,
 }
 
+/// Step of a running browser sign-in (`state` = `waiting_for_user`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserLoginStep {
+    /// The browser window is open: the user signs in, then closes it (or clicks Done).
+    SignIn,
+    /// The window was closed; the session cookies are being read.
+    Harvest,
+}
+
 /// State of the one-click browser sign-in, polled by the GUI / CLI.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowserLoginState {
     pub state: BrowserLoginPhase,
+    /// Current step while the flow runs (absent from older daemons).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<BrowserLoginStep>,
     /// Display name of the browser used (`Microsoft Edge`, `Google Chrome`, ...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<String>,
@@ -187,8 +200,9 @@ pub trait AccountService: Send + Sync {
     fn logout(&self) -> Result<()>;
 
     /// Starts the one-click browser sign-in: opens a Chromium browser window with
-    /// a fresh profile on the Google sign-in page and captures the YouTube cookies
-    /// once the user is signed in. Returns immediately; poll
+    /// a fresh profile on the Google sign-in page; once the user closes it (or
+    /// calls [`AccountService::browser_login_finish`]) the YouTube cookies are
+    /// read from that profile. Returns immediately; poll
     /// [`AccountService::browser_login_status`]. Starting while a flow is already
     /// running returns its state. `Unsupported` when no browser can be launched.
     fn browser_login_start(&self) -> Result<BrowserLoginState> {
@@ -200,6 +214,11 @@ pub trait AccountService: Send + Sync {
     }
     /// Cancels a running browser sign-in (closes the browser window).
     fn browser_login_cancel(&self) -> Result<BrowserLoginState> {
+        Err(LegatoError::unsupported("browser sign-in is not available with this backend"))
+    }
+    /// "Done": the user finished signing in. Closes the sign-in window, which
+    /// moves the flow to the cookie harvest. No effect when no flow is waiting.
+    fn browser_login_finish(&self) -> Result<BrowserLoginState> {
         Err(LegatoError::unsupported("browser sign-in is not available with this backend"))
     }
 }

@@ -226,6 +226,12 @@ pub(crate) fn route(
             state.report_browser_login(host, &st);
             ack()
         }
+        ["auth", "browser", "finish"] => {
+            need(req, Post)?;
+            let st = account().browser_login_finish()?;
+            state.report_browser_login(host, &st);
+            ack()
+        }
         ["open_url"] => {
             need(req, Post)?;
             let body: OpenUrlRequest = req.json()?;

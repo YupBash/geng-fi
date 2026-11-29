@@ -437,6 +437,13 @@ impl Client {
         self.ack(ack)
     }
 
+    /// "Done": closes the sign-in window; the daemon then reads the session
+    /// (poll [`Client::browser_login_status`]).
+    pub fn browser_login_finish(&self) -> Result<()> {
+        let ack: Ack = self.post_empty("/auth/browser/finish")?;
+        self.ack(ack)
+    }
+
     /// Opens a music.youtube.com / accounts.google.com URL in the user's default browser.
     pub fn open_url(&self, url: &str) -> Result<()> {
         let ack: Ack = self.post("/open_url", &OpenUrlRequest { url: url.to_owned() })?;
