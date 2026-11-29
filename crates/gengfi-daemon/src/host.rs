@@ -3,6 +3,7 @@
 
 use crate::audio::SharedAudio;
 use gengfi_api::ApiServerHandle;
+use gengfi_core::lyrics::LyricsService;
 use gengfi_core::{ArtworkCache, EngineHandle, ExtensionHost, StatsStore};
 use gengfi_model::diagnostics::{CacheStats, Diagnostics, ExtensionStatus, ProcessStats};
 use gengfi_model::paths::AppPaths;
@@ -57,6 +58,7 @@ pub struct DaemonHost {
     shutdown: ShutdownSignal,
     paths: AppPaths,
     stats: StatsStore,
+    lyrics: LyricsService,
     started: Instant,
 }
 
@@ -85,6 +87,7 @@ impl DaemonHost {
             shutdown: parts.shutdown,
             paths: parts.paths,
             stats: parts.stats,
+            lyrics: LyricsService::new(),
             started: Instant::now(),
         })
     }
@@ -201,6 +204,22 @@ impl Host for DaemonHost {
 
     fn blocklist(&self) -> Result<gengfi_model::Blocklist> {
         Ok(self.engine.blocklist())
+    }
+
+    fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
+        let snapshot = self.engine.snapshot();
+        let use_lrclib = snapshot.settings.synced_lyrics;
+        // The current or a queued entry already has the metadata LRCLIB needs.
+        let known = snapshot
+            .current
+            .filter(|i| &i.track.video_id == id)
+            .map(|i| i.track)
+            .or_else(|| self.engine.queue().items.into_iter().find(|i| &i.track.video_id == id).map(|i| i.track));
+        let track = match known {
+            Some(t) => t,
+            None => self.ytm.track(id)?,
+        };
+        self.lyrics.lyrics(&track, self.ytm.as_ref(), use_lrclib)
     }
 
     fn extension_http(&self, extension_id: &str, request: ExtHttpRequest) -> Result<ExtHttpResponse> {

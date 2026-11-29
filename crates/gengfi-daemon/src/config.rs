@@ -379,7 +379,6 @@ const KEY_DOCS: &[(&str, &str, &str)] = &[
     ("playback", "autoplay", "Append radio recommendations when the queue runs out."),
     ("playback", "prefetch_secs", "Preload the next track this many seconds before the end."),
     ("playback", "report_history", "Report plays to the account history (see also youtube.report_history)."),
-    ("playback", "report_history", "Report plays to the account history (see also youtube.report_history)."),
     ("playback", "history_after_secs", "Seconds of playback after which a play is reported."),
     ("playback", "restore_session", "Restore the previous queue (paused) at start-up."),
     ("playback", "max_queue_len", "Upper bound on queue entries."),
@@ -395,6 +394,7 @@ const KEY_DOCS: &[(&str, &str, &str)] = &[
     ("overlay", "respect_taskbar", "Keep clear of the taskbar."),
     ("overlay", "accent", "Accent color #rrggbb."),
     ("overlay", "topmost_interval_ms", "How often the top-most state is re-asserted."),
+    ("overlay", "lyrics", "Show the current line of synced lyrics in place of the artists."),
     ("extensions", "enabled", "Extensions to run."),
     (
         "extensions.game-companion",

@@ -154,7 +154,7 @@ pub(crate) fn route(
         ["album", id] => need(req, Get).and_then(|_| ok(&catalog().album(&AlbumId::new(*id))?)),
         ["artist", id] => need(req, Get).and_then(|_| ok(&catalog().artist(&ArtistId::new(*id))?)),
         ["radio", id] => need(req, Get).and_then(|_| ok(&catalog().radio(&VideoId::new(*id), None)?)),
-        ["lyrics", id] => need(req, Get).and_then(|_| ok(&catalog().lyrics(&VideoId::new(*id))?)),
+        ["lyrics", id] => need(req, Get).and_then(|_| ok(&host.lyrics(&VideoId::new(*id))?)),
         ["library", "playlists"] => need(req, Get).and_then(|_| ok(&catalog().library_playlists(continuation(req))?)),
         ["library", "liked"] => need(req, Get).and_then(|_| ok(&catalog().liked_songs(continuation(req))?)),
         ["library", "albums"] => need(req, Get).and_then(|_| ok(&catalog().library_albums(continuation(req))?)),

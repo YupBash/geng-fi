@@ -41,7 +41,19 @@ pub(crate) fn paint(pix: &mut Pixmap, text: &mut TextRenderer, model: &OverlayMo
     let (title, artists) =
         if model.has_track() { (model.title.as_str(), model.artists.as_str()) } else { ("Nothing playing", "Geng-fi") };
     text.draw(pix, title, l.title, TextStyle { px: l.title_px, bold: true, color: FG, align: Align::Left });
-    text.draw(pix, artists, l.artists, TextStyle { px: l.artists_px, bold: false, color: MUTED, align: Align::Left });
+    match model.lyric.as_deref().filter(|_| model.has_track()) {
+        // Karaoke line: the lyric replaces the artists, tinted with the accent.
+        Some(line) => {
+            let color = Rgba::rgb(mix(model.accent, [245, 245, 247], 0.45), 255);
+            text.draw(pix, line, l.artists, TextStyle { px: l.artists_px, bold: true, color, align: Align::Left });
+        }
+        None => text.draw(
+            pix,
+            artists,
+            l.artists,
+            TextStyle { px: l.artists_px, bold: false, color: MUTED, align: Align::Left },
+        ),
+    }
 
     // Like heart.
     let (hx, hy) = l.like.center();
@@ -89,6 +101,12 @@ pub(crate) fn paint(pix: &mut Pixmap, text: &mut TextRenderer, model: &OverlayMo
             _ => draw_play(pix, rect, color),
         }
     }
+}
+
+/// `a` blended towards `b` by `t` (0..=1).
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round() as u8)
 }
 
 fn draw_play(pix: &mut Pixmap, r: Rect, color: Rgba) {

@@ -129,6 +129,10 @@ pub trait Host: Send + Sync {
     fn blocklist(&self) -> Result<gengfi_model::Blocklist> {
         Err(gengfi_model::GengfiError::unsupported("the blocklist is not available"))
     }
+    /// Lyrics of a track (time-synced when available). Defaults to the catalog's.
+    fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
+        self.catalog().lyrics(id)
+    }
 }
 
 /// Image payload returned by [`Host::artwork`].

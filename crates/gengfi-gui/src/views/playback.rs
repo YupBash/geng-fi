@@ -122,6 +122,15 @@ impl PlaybackCards {
                     s.prefer_opus,
                     |s, v| s.prefer_opus = v,
                 );
+                toggle_row(
+                    ui,
+                    cx,
+                    s,
+                    "Synced lyrics",
+                    "Looks up time-synced lyrics on LRCLIB (sends the song's title and artist to lrclib.net)",
+                    s.synced_lyrics,
+                    |s, v| s.synced_lyrics = v,
+                );
             });
         });
     }

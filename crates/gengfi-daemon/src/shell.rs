@@ -6,7 +6,7 @@
 
 use crate::config::Config;
 use crate::host::{DaemonHost, OverlayControl};
-use gengfi_model::{Command, Event, OverlayAction, PlaybackStatus, PlayerSnapshot, time};
+use gengfi_model::{Command, Event, LyricLine, OverlayAction, PlaybackStatus, PlayerSnapshot, VideoId, time};
 use gengfi_plugin::Host;
 use gengfi_win::{
     Artwork, HotkeyService, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, Tray,
@@ -182,6 +182,10 @@ impl Desktop {
             art: Arc::new(Mutex::new(ArtState::default())),
             fetching: Arc::new(AtomicBool::new(false)),
             tooltip: String::new(),
+            show_lyrics: config.overlay.lyrics,
+            lyrics: Arc::new(Mutex::new(LyricsState::default())),
+            lyrics_fetching: Arc::new(AtomicBool::new(false)),
+            next_line_in: None,
         };
         let feeder = match std::thread::Builder::new().name("gengfi-shell".into()).spawn(move || feeder.run()) {
             Ok(h) => Some(h),
@@ -226,6 +230,24 @@ struct ArtState {
     art: Option<Arc<Artwork>>,
 }
 
+/// Synced lyrics of the current track, for the overlay's karaoke line.
+#[derive(Default)]
+struct LyricsState {
+    /// Video id the lyrics belong to (or were attempted for).
+    key: String,
+    lines: Option<Arc<Vec<LyricLine>>>,
+}
+
+/// The lyric line at `position_ms` and the time until the next line starts.
+fn lyric_at(lines: &[LyricLine], position_ms: u64) -> (Option<String>, Option<Duration>) {
+    let next = lines.iter().find(|l| l.start_ms > position_ms).map(|l| Duration::from_millis(l.start_ms - position_ms));
+    let line = gengfi_core::lyrics::active_line(lines, position_ms)
+        .map(|i| lines[i].text.trim())
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned);
+    (line, next)
+}
+
 /// Feeds the overlay and the tray tooltip from engine events.
 struct Feeder {
     host: Arc<DaemonHost>,
@@ -236,14 +258,28 @@ struct Feeder {
     art: Arc<Mutex<ArtState>>,
     fetching: Arc<AtomicBool>,
     tooltip: String,
+    show_lyrics: bool,
+    lyrics: Arc<Mutex<LyricsState>>,
+    lyrics_fetching: Arc<AtomicBool>,
+    /// Time from the last refresh to the next lyric line (refresh then).
+    next_line_in: Option<Duration>,
 }
 
 impl Feeder {
+    /// How long to wait before the next periodic refresh.
+    fn wait(&self) -> Duration {
+        match self.next_line_in {
+            Some(d) => d.clamp(Duration::from_millis(30), REFRESH),
+            None => REFRESH,
+        }
+    }
+
     fn run(mut self) {
         let mut last_refresh = Instant::now();
         self.refresh();
         loop {
             let mut dirty = false;
+            let wait = self.wait();
             crossbeam_channel::select! {
                 recv(self.stop) -> _ => break,
                 recv(self.events) -> ev => match ev {
@@ -251,10 +287,10 @@ impl Feeder {
                     Ok(Event::Position { .. }) => {}
                     Ok(_) => dirty = true,
                 },
-                default(REFRESH) => {}
+                default(wait) => {}
             }
             let visible = self.overlay.as_ref().is_some_and(|o| o.is_visible());
-            if dirty || (visible && last_refresh.elapsed() >= REFRESH) {
+            if dirty || (visible && last_refresh.elapsed() >= wait) {
                 self.refresh();
                 last_refresh = Instant::now();
             }
@@ -277,9 +313,49 @@ impl Feeder {
             (state.key == key).then(|| state.art.clone()).flatten()
         };
         if !key.is_empty() && self.art.lock().key != key {
-            self.fetch_artwork(&snapshot, key);
+            self.fetch_artwork(&snapshot, key.clone());
         }
-        overlay.update(OverlayModel::from_snapshot(&snapshot, time::now_ms(), art));
+        let now = time::now_ms();
+        let mut model = OverlayModel::from_snapshot(&snapshot, now, art);
+        self.next_line_in = None;
+        if self.show_lyrics && !key.is_empty() {
+            let lines = {
+                let state = self.lyrics.lock();
+                (state.key == key).then(|| state.lines.clone()).flatten()
+            };
+            if self.lyrics.lock().key != key {
+                self.fetch_lyrics(key);
+            }
+            if let Some(lines) = lines {
+                let (line, next) = lyric_at(&lines, model.position_ms);
+                model.lyric = line;
+                self.next_line_in = next.filter(|_| model.playing);
+            }
+        }
+        overlay.update(model);
+    }
+
+    /// Fetches the synced lyrics of `key` on a short-lived thread (at most one
+    /// at a time); they show up on the next refresh.
+    fn fetch_lyrics(&self, key: String) {
+        if self.lyrics_fetching.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (host, state, fetching) = (self.host.clone(), self.lyrics.clone(), self.lyrics_fetching.clone());
+        let spawned = std::thread::Builder::new().name("gengfi-shell-lyrics".into()).spawn(move || {
+            let lines = host
+                .lyrics(&VideoId::new(&key))
+                .inspect_err(|e| tracing::debug!("overlay lyrics: {e}"))
+                .ok()
+                .flatten()
+                .filter(|l| !l.synced.is_empty())
+                .map(|l| Arc::new(l.synced));
+            *state.lock() = LyricsState { key, lines };
+            fetching.store(false, Ordering::Release);
+        });
+        if spawned.is_err() {
+            self.lyrics_fetching.store(false, Ordering::Release);
+        }
     }
 
     /// Fetches and decodes the artwork of the current track on a short-lived
@@ -316,6 +392,18 @@ mod tests {
     use super::*;
     use gengfi_model::QueueItem;
     use gengfi_plugin::testing::sample_track;
+
+    #[test]
+    fn lyric_line_and_next_change() {
+        let lines: Vec<LyricLine> = [(1_000, "made-up one"), (3_000, ""), (5_000, "made-up two")]
+            .iter()
+            .map(|(s, t)| LyricLine { start_ms: *s, text: (*t).to_owned() })
+            .collect();
+        assert_eq!(lyric_at(&lines, 500), (None, Some(Duration::from_millis(500))));
+        assert_eq!(lyric_at(&lines, 1_200), (Some("made-up one".into()), Some(Duration::from_millis(1_800))));
+        assert_eq!(lyric_at(&lines, 3_500).0, None, "instrumental gap shows the artists");
+        assert_eq!(lyric_at(&lines, 9_000), (Some("made-up two".into()), None));
+    }
 
     #[test]
     fn tooltips() {

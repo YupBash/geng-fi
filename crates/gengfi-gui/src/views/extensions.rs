@@ -654,6 +654,13 @@ impl ExtensionsPage {
                 if buttons::pill_button(ui, Some(Icon::Copy), "Copy overlay URL", false).clicked() {
                     cx.emit(Intent::Copy(overlay_url.to_owned()));
                 }
+                if buttons::pill_button(ui, Some(Icon::Copy), "With lyrics", false)
+                    .on_hover_text("The same card, showing the line being sung under the title")
+                    .clicked()
+                {
+                    let sep = if overlay_url.contains('?') { "&" } else { "?" };
+                    cx.emit(Intent::Copy(format!("{overlay_url}{sep}lyrics=1")));
+                }
             });
         });
 

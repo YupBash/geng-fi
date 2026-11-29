@@ -186,6 +186,8 @@ pub struct PlaybackSettings {
     pub spread_artists: bool,
     /// Prefer Opus streams (better quality at the same size) when available.
     pub prefer_opus: bool,
+    /// Look up time-synced lyrics on LRCLIB (sends the song title and artist to lrclib.net).
+    pub synced_lyrics: bool,
     pub equalizer: Equalizer,
     pub autoplay: AutoplayTuning,
 }
@@ -199,6 +201,7 @@ impl Default for PlaybackSettings {
             skip_non_music: true,
             spread_artists: true,
             prefer_opus: false,
+            synced_lyrics: true,
             equalizer: Equalizer::default(),
             autoplay: AutoplayTuning::default(),
         }

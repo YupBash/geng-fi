@@ -17,6 +17,7 @@ pub mod bus;
 pub mod config;
 pub mod engine;
 pub mod extensions;
+pub mod lyrics;
 pub mod queue;
 pub mod segments;
 pub mod session;

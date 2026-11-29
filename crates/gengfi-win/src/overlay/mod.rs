@@ -93,6 +93,8 @@ pub struct OverlayModel {
     pub hovered: Option<OverlayButton>,
     /// Stable identity of the current track (video id), used for auto-hide.
     pub track_key: String,
+    /// Line of the synced lyrics being sung (shown instead of the artists).
+    pub lyric: Option<String>,
 }
 
 impl Default for OverlayModel {
@@ -109,6 +111,7 @@ impl Default for OverlayModel {
             accent: DEFAULT_ACCENT,
             hovered: None,
             track_key: String::new(),
+            lyric: None,
         }
     }
 }
@@ -205,6 +208,8 @@ pub struct OverlayConfig {
     pub accent: String,
     /// How often `HWND_TOPMOST` is re-asserted, milliseconds.
     pub topmost_interval_ms: u32,
+    /// Show the current line of synced lyrics (in place of the artists).
+    pub lyrics: bool,
 }
 
 impl Default for OverlayConfig {
@@ -221,6 +226,7 @@ impl Default for OverlayConfig {
             respect_taskbar: false,
             accent: "#a78bfa".into(),
             topmost_interval_ms: 2000,
+            lyrics: true,
         }
     }
 }
