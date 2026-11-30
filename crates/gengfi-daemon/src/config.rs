@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Extensions enabled when the config does not say otherwise.
-pub const DEFAULT_EXTENSIONS: &[&str] = &["game-companion", "now-playing", "scripts"];
+/// `discord` stays idle (never contacts Discord) until an application id is set.
+pub const DEFAULT_EXTENSIONS: &[&str] = &["game-companion", "now-playing", "scripts", "discord"];
 
 /// Former extension ids still accepted in `extensions.enabled` and as
 /// `[extensions.<old id>]` tables: `(old id, current id)`.
@@ -347,7 +348,7 @@ const SECTION_DOCS: &[(&str, &str)] = &[
     ("tray", "Notification-area icon and Windows media controls."),
     (
         "extensions",
-        "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts. Per-extension settings go in [extensions.<id>].",
+        "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts, discord. Per-extension settings go in [extensions.<id>].",
     ),
     (
         "extensions.game-companion",
@@ -436,6 +437,15 @@ const EXTRA_EXAMPLES: &str = "\
 # json = true
 # cover = true
 # cover_size = 512
+
+# Discord status (\"Listening to Geng-fi\"), through the Discord app on this PC. Create an
+# application named Geng-fi at https://discord.com/developers/applications and paste its
+# Application ID (easier: GUI → Extensions → Discord status).
+# [extensions.discord]
+# client_id = \"123456789012345678\"
+# show_when_paused = false
+# show_cover = true
+# show_button = true
 
 # Sandboxed Rhai automation scripts (default folder: <config>/scripts).
 # [extensions.scripts]

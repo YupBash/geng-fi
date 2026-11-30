@@ -1,0 +1,456 @@
+//! `discord`: Discord Rich Presence ("Listening to Geng-fi" on your profile,
+//! with the title, the artist, the cover and a progress bar).
+//!
+//! It talks to the Discord app running on this PC through its local IPC pipe
+//! ([`ipc`]); nothing is sent over the Internet by Geng-fi. Discord needs an
+//! *application id*: create an application named "Geng-fi" in the Discord
+//! Developer Portal (its name is what Discord shows after "Listening to") and
+//! paste its id in the GUI (Extensions → Discord) or in `config.toml`:
+//!
+//! ```toml
+//! [extensions.discord]
+//! client_id = "123456789012345678"
+//! show_when_paused = false   # clear the status while paused
+//! show_cover = true          # album art (Discord downloads the image itself)
+//! show_button = true         # "Listen on YouTube Music" button
+//! ```
+//!
+//! Without an id the extension stays idle. While Discord is closed it retries
+//! every few seconds. Updates follow track, play/pause and seek changes only,
+//! at most one every few seconds (Discord rate-limits presence updates).
+//!
+//! HTTP (under `/api/v1/ext/discord`): `GET /status` returns the settings and
+//! the connection state ([`DiscordStatus`]); `PUT /config` with
+//! [`DiscordSettings`] saves them to `<data>/extensions/discord/settings.json`
+//! (which overrides the `config.toml` table) and reconnects if the id changed.
+
+pub mod ipc;
+
+use crate::info::NowInfo;
+use gengfi_model::paths::write_atomic;
+use gengfi_model::{Event, Result};
+use gengfi_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
+use ipc::{Connection, IpcError, Transport};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Extension id.
+pub const ID: &str = "discord";
+/// Settings saved from the GUI (in the extension's data directory).
+pub const SETTINGS_FILE: &str = "settings.json";
+/// Discord activity type "Listening".
+const LISTENING: u8 = 2;
+/// Longest `details` / `state` / `large_text` Discord accepts.
+const MAX_TEXT: usize = 128;
+/// Longest image URL Discord accepts.
+const MAX_IMAGE_URL: usize = 256;
+/// Start timestamps further apart than this mean a seek.
+const SEEK_DRIFT_MS: u64 = 3_000;
+/// Minimum time between two updates (Discord allows 5 per 20 s).
+const MIN_GAP: Duration = Duration::from_secs(4);
+/// Delay before trying again to reach Discord.
+const RETRY: Duration = Duration::from_secs(10);
+const TICK: Duration = Duration::from_secs(2);
+
+/// `[extensions.discord]` table, also the body of `PUT /config`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordSettings {
+    /// Id of your Discord application. Empty: the extension stays idle.
+    pub client_id: String,
+    /// Keep the status (marked "paused") while playback is paused.
+    pub show_when_paused: bool,
+    /// Album art as the large image.
+    pub show_cover: bool,
+    /// A "Listen on YouTube Music" button linking to the track.
+    pub show_button: bool,
+}
+
+impl Default for DiscordSettings {
+    fn default() -> Self {
+        Self { client_id: String::new(), show_when_paused: false, show_cover: true, show_button: true }
+    }
+}
+
+impl DiscordSettings {
+    /// Error sentence when the id is unusable (empty is fine: it turns it off).
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let id = self.client_id.as_str();
+        if id.is_empty() || (id.len() >= 17 && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())) {
+            Ok(())
+        } else {
+            Err("The application ID is a long number (17 to 20 digits). Copy it from the Discord Developer Portal, General Information page.".into())
+        }
+    }
+}
+
+/// Body of `GET /status`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DiscordStatus {
+    #[serde(flatten)]
+    pub settings: DiscordSettings,
+    /// `off` (no application id), `waiting` (Discord is not running),
+    /// `connected` or `error`.
+    pub state: &'static str,
+    /// Discord user name once connected.
+    pub user: Option<String>,
+    /// Why the last attempt failed (with `state == "error"`).
+    pub error: Option<String>,
+}
+
+/// `text` within Discord's 2..=128 characters.
+fn text_field(text: &str) -> String {
+    let text = text.trim();
+    let mut out: String = if text.chars().count() > MAX_TEXT {
+        text.chars().take(MAX_TEXT - 1).chain(['…']).collect()
+    } else {
+        text.to_owned()
+    };
+    // Discord refuses one-character fields; pad with an invisible character.
+    while out.chars().count() < 2 {
+        out.push('\u{2800}');
+    }
+    out
+}
+
+/// Cover URL Discord can show: the track thumbnail, or YouTube's video
+/// thumbnail when the former is too long.
+fn cover_url(info: &NowInfo) -> Option<String> {
+    let thumb = info.thumbnail.as_str();
+    if thumb.starts_with("https://") && thumb.len() <= MAX_IMAGE_URL {
+        return Some(thumb.to_owned());
+    }
+    (!info.video_id.is_empty()).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", info.video_id))
+}
+
+/// The activity to show for `info` (`None` = nothing / clear).
+pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Option<Value> {
+    if !info.has_track() {
+        return None;
+    }
+    let playing = matches!(info.status, "playing" | "buffering" | "loading");
+    if !playing && !(info.status == "paused" && settings.show_when_paused) {
+        return None;
+    }
+    let artist = if info.artist.trim().is_empty() { "YouTube Music" } else { info.artist.as_str() };
+    let state = if playing { artist.to_owned() } else { format!("{artist} · paused") };
+    let mut a = json!({
+        "type": LISTENING,
+        "details": text_field(&info.title),
+        "state": text_field(&state),
+        "instance": false,
+    });
+    if playing {
+        let start = now_ms.saturating_sub(info.position_ms);
+        a["timestamps"] = match info.duration_ms.filter(|d| *d > 0) {
+            Some(d) => json!({ "start": start, "end": start + d }),
+            None => json!({ "start": start }),
+        };
+    }
+    if settings.show_cover
+        && let Some(url) = cover_url(info)
+    {
+        a["assets"] = json!({ "large_image": url });
+        if !info.album.trim().is_empty() {
+            a["assets"]["large_text"] = json!(text_field(&info.album));
+        }
+    }
+    if settings.show_button && info.url.starts_with("https://") {
+        a["buttons"] = json!([{ "label": "Listen on YouTube Music", "url": info.url }]);
+    }
+    Some(a)
+}
+
+/// Start timestamp of an activity (ms).
+fn start_of(activity: &Value) -> Option<u64> {
+    activity["timestamps"]["start"].as_u64()
+}
+
+/// `true` when Discord shows `shown` and should show `next` instead (a seek
+/// moves the start timestamp; the normal progress does not).
+pub fn needs_update(shown: Option<&Value>, next: Option<&Value>) -> bool {
+    match (shown, next) {
+        (None, None) => false,
+        (Some(a), Some(b)) => {
+            let without_time = |v: &Value| {
+                let mut v = v.clone();
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("timestamps");
+                }
+                v
+            };
+            if without_time(a) != without_time(b) {
+                return true;
+            }
+            match (start_of(a), start_of(b)) {
+                (Some(x), Some(y)) => x.abs_diff(y) > SEEK_DRIFT_MS,
+                (x, y) => x.is_some() != y.is_some(),
+            }
+        }
+        _ => true,
+    }
+}
+
+type Connector = Box<dyn Fn() -> std::result::Result<Box<dyn Transport>, IpcError> + Send>;
+
+/// The `discord` extension.
+pub struct Discord {
+    settings: DiscordSettings,
+    connector: Connector,
+    conn: Option<Connection>,
+    user: Option<String>,
+    error: Option<String>,
+    /// Discord refused the application id: wait for new settings.
+    refused: bool,
+    next_attempt: Instant,
+    /// What Discord shows for us (`None` = nothing).
+    shown: Option<Value>,
+    last_send: Option<Instant>,
+    /// The activity may be out of date (re-evaluated on the next tick).
+    dirty: bool,
+    min_gap: Duration,
+    retry: Duration,
+    pid: u32,
+}
+
+impl Default for Discord {
+    fn default() -> Self {
+        Self::with_connector(Box::new(ipc::connect))
+    }
+}
+
+impl Discord {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// [`gengfi_plugin::ExtensionFactory`] for the built-in registry.
+    pub fn factory() -> Box<dyn Extension> {
+        Box::new(Self::new())
+    }
+
+    fn with_connector(connector: Connector) -> Self {
+        Self {
+            settings: DiscordSettings::default(),
+            connector,
+            conn: None,
+            user: None,
+            error: None,
+            refused: false,
+            next_attempt: Instant::now(),
+            shown: None,
+            last_send: None,
+            dirty: true,
+            min_gap: MIN_GAP,
+            retry: RETRY,
+            pid: std::process::id(),
+        }
+    }
+
+    pub fn status(&self) -> DiscordStatus {
+        let state = if self.settings.client_id.is_empty() {
+            "off"
+        } else if self.conn.is_some() {
+            "connected"
+        } else if self.error.is_some() {
+            "error"
+        } else {
+            "waiting"
+        };
+        DiscordStatus { settings: self.settings.clone(), state, user: self.user.clone(), error: self.error.clone() }
+    }
+
+    /// Connects when configured, not refused and due.
+    fn ensure_connected(&mut self) {
+        if self.conn.is_some() || self.settings.client_id.is_empty() || self.refused {
+            return;
+        }
+        if Instant::now() < self.next_attempt {
+            return;
+        }
+        let result = (self.connector)().and_then(|t| Connection::handshake(t, &self.settings.client_id));
+        match result {
+            Ok(conn) => {
+                tracing::info!(
+                    "discord: connected{}",
+                    conn.user.as_deref().map(|u| format!(" as {u}")).unwrap_or_default()
+                );
+                self.user = conn.user.clone();
+                self.error = None;
+                self.conn = Some(conn);
+                self.shown = None;
+                self.dirty = true;
+            }
+            Err(IpcError::NotRunning) => {
+                self.error = None;
+                self.next_attempt = Instant::now() + self.retry;
+            }
+            Err(IpcError::Rejected(m)) => {
+                tracing::warn!("discord: the application id was refused: {m}");
+                self.error = Some(format!("Discord refused the application ID: {m}"));
+                self.refused = true;
+            }
+            Err(e) => {
+                tracing::debug!("discord: {e}");
+                self.error = Some(e.to_string());
+                self.next_attempt = Instant::now() + self.retry;
+            }
+        }
+    }
+
+    /// Sends the current activity if it changed (respecting the rate limit).
+    fn sync(&mut self, ctx: &ExtensionContext) {
+        self.ensure_connected();
+        if !self.dirty || self.conn.is_none() {
+            return;
+        }
+        let info = NowInfo::from_snapshot(&ctx.snapshot());
+        let next = activity(&info, &self.settings, gengfi_model::time::now_ms());
+        if !needs_update(self.shown.as_ref(), next.as_ref()) {
+            self.dirty = false;
+            return;
+        }
+        if self.last_send.is_some_and(|t| t.elapsed() < self.min_gap) {
+            return; // the next tick sends the newest state
+        }
+        let Some(conn) = self.conn.as_mut() else { return };
+        self.last_send = Some(Instant::now());
+        match conn.set_activity(self.pid, next.as_ref()) {
+            Ok(()) => {
+                self.shown = next;
+                self.dirty = false;
+            }
+            Err(IpcError::Rejected(m)) => {
+                // Not retried until something changes (it would fail the same way).
+                tracing::warn!("discord: activity refused: {m}");
+                self.dirty = false;
+            }
+            Err(e) => {
+                tracing::info!("discord: {e}; reconnecting");
+                self.disconnect(false);
+            }
+        }
+    }
+
+    /// Drops the connection (clearing the activity first when `clear`).
+    fn disconnect(&mut self, clear: bool) {
+        if let Some(mut conn) = self.conn.take() {
+            if clear && self.shown.is_some() {
+                let _ = conn.set_activity(self.pid, None);
+            }
+            conn.close();
+        }
+        self.shown = None;
+        self.user = None;
+        self.dirty = true;
+        self.next_attempt = Instant::now() + self.retry;
+    }
+
+    /// A position update: only a seek (or the end of a track) matters.
+    fn on_position(&mut self, position_ms: u64) {
+        if let Some(start) = self.shown.as_ref().and_then(start_of) {
+            let expected = gengfi_model::time::now_ms().saturating_sub(start);
+            if expected.abs_diff(position_ms) > SEEK_DRIFT_MS {
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn put_config(&mut self, ctx: &ExtensionContext, body: &[u8]) -> std::result::Result<(), String> {
+        let mut s: DiscordSettings = serde_json::from_slice(body).map_err(|e| format!("Invalid settings: {e}"))?;
+        s.client_id = s.client_id.trim().to_owned();
+        s.validate()?;
+        let json = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
+        write_atomic(&ctx.data_dir().join(SETTINGS_FILE), &json)
+            .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
+        let id_changed = s.client_id != self.settings.client_id;
+        self.settings = s;
+        if id_changed {
+            // Reconnect on the next tick with the new id (or stay off).
+            self.disconnect(true);
+            self.refused = false;
+            self.error = None;
+            self.next_attempt = Instant::now();
+        }
+        self.dirty = true;
+        Ok(())
+    }
+}
+
+/// Reads the GUI-saved settings, if any.
+fn saved_settings(data_dir: &Path) -> Option<DiscordSettings> {
+    let bytes = std::fs::read(data_dir.join(SETTINGS_FILE)).ok()?;
+    serde_json::from_slice(&bytes).map_err(|e| tracing::warn!("discord: ignoring unreadable {SETTINGS_FILE}: {e}")).ok()
+}
+
+impl Extension for Discord {
+    fn manifest(&self) -> ExtensionManifest {
+        ExtensionManifest::new(ID, "Discord status", env!("CARGO_PKG_VERSION"))
+            .description("Shows what you're listening to on your Discord profile (Rich Presence)")
+            .author("Geng-fi")
+    }
+
+    fn start(&mut self, ctx: &ExtensionContext) -> Result<()> {
+        self.settings = ctx.config_as()?;
+        if let Some(saved) = saved_settings(ctx.data_dir()) {
+            self.settings = saved;
+        }
+        self.settings.client_id = self.settings.client_id.trim().to_owned();
+        if let Err(e) = self.settings.validate() {
+            self.error = Some(e);
+            self.refused = true;
+        }
+        self.sync(ctx);
+        Ok(())
+    }
+
+    fn on_event(&mut self, ctx: &ExtensionContext, event: &Event) {
+        match event {
+            Event::Snapshot { .. } | Event::TrackChanged { .. } | Event::StatusChanged { .. } => {
+                self.dirty = true;
+                self.sync(ctx);
+            }
+            Event::Position { position_ms, .. } => {
+                self.on_position(*position_ms);
+                if self.dirty {
+                    self.sync(ctx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tick_interval(&self) -> Option<Duration> {
+        Some(TICK)
+    }
+
+    fn on_tick(&mut self, ctx: &ExtensionContext) {
+        self.sync(ctx);
+    }
+
+    fn on_http(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/status" | "/") => Some(ExtHttpResponse::json(&self.status())),
+            ("PUT" | "POST", "/config") => Some(match self.put_config(ctx, &req.body) {
+                Ok(()) => ExtHttpResponse::json(&self.status()),
+                Err(e) => {
+                    let mut resp = ExtHttpResponse::json(&gengfi_model::api::ApiErrorBody {
+                        error: gengfi_model::GengfiError::invalid(e),
+                    });
+                    resp.status = 400;
+                    resp
+                }
+            }),
+            _ => None,
+        }
+    }
+
+    fn stop(&mut self, _ctx: &ExtensionContext) {
+        self.disconnect(true);
+    }
+}
+
+#[cfg(test)]
+mod tests;

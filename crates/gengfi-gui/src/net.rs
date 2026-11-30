@@ -110,6 +110,11 @@ pub enum Msg {
         saved: bool,
         result: Result<crate::views::extensions::NowPlayingDoc>,
     },
+    /// Discord status extension settings and connection (`saved` = answer to a save).
+    Discord {
+        saved: bool,
+        result: Result<crate::views::extensions::DiscordDoc>,
+    },
 }
 
 type Job = Box<dyn FnOnce(&Client) -> Option<Msg> + Send>;

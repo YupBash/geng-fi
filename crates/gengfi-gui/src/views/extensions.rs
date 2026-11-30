@@ -15,6 +15,14 @@ use serde::{Deserialize, Serialize};
 pub const COMPANION_ID: &str = "game-companion";
 /// Id of the now-playing files extension.
 pub const NOW_PLAYING_ID: &str = "now-playing";
+/// Id of the Discord status extension.
+pub const DISCORD_ID: &str = "discord";
+/// Where Discord applications are created.
+const DISCORD_PORTAL: &str = "https://discord.com/developers/applications";
+/// Status re-check after a save (the service connects on its next tick).
+const DISCORD_RECHECK_AFTER_SAVE: std::time::Duration = std::time::Duration::from_secs(3);
+/// Status re-check while waiting for the Discord app.
+const DISCORD_RECHECK_WHILE_WAITING: std::time::Duration = std::time::Duration::from_secs(5);
 /// Largest duck percentage offered by the slider.
 const MAX_DUCK: u8 = 90;
 
@@ -155,6 +163,34 @@ impl TextSettings {
     }
 }
 
+/// Settings of the Discord extension (body of `PUT /ext/discord/config`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordSettings {
+    pub client_id: String,
+    pub show_when_paused: bool,
+    pub show_cover: bool,
+    pub show_button: bool,
+}
+
+/// `GET /ext/discord/status`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct DiscordDoc {
+    #[serde(flatten)]
+    pub settings: DiscordSettings,
+    /// `off`, `waiting`, `connected` or `error`.
+    pub state: String,
+    pub user: Option<String>,
+    pub error: Option<String>,
+}
+
+/// An application id Discord could accept (empty turns the status off).
+pub fn valid_app_id(id: &str) -> bool {
+    let id = id.trim();
+    id.is_empty() || ((17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Game companion section state.
 #[derive(Debug, Default)]
 struct CompanionUi {
@@ -173,12 +209,23 @@ struct NowPlayingUi {
     saving: bool,
 }
 
+/// Discord section state.
+#[derive(Debug, Default)]
+struct DiscordUi {
+    doc: Loadable<DiscordDoc>,
+    draft: Option<DiscordSettings>,
+    saving: bool,
+    /// When to ask the service for the connection state again.
+    recheck_at: Option<std::time::Instant>,
+}
+
 /// Extensions page state.
 #[derive(Debug, Default)]
 pub struct ExtensionsPage {
     pub list: Loadable<Vec<ExtensionStatus>>,
     companion: CompanionUi,
     now_playing: NowPlayingUi,
+    discord: DiscordUi,
 }
 
 /// Label and color of an extension state.
@@ -282,6 +329,39 @@ impl ExtensionsPage {
         }
     }
 
+    /// Result of a Discord status load or save.
+    pub fn apply_discord(
+        &mut self,
+        saved: bool,
+        result: gengfi_model::Result<DiscordDoc>,
+    ) -> Option<Result<String, String>> {
+        let d = &mut self.discord;
+        d.saving = false;
+        match result {
+            Ok(doc) => {
+                let now = std::time::Instant::now();
+                d.recheck_at = if saved {
+                    Some(now + DISCORD_RECHECK_AFTER_SAVE)
+                } else if doc.state == "waiting" {
+                    Some(now + DISCORD_RECHECK_WHILE_WAITING)
+                } else {
+                    None
+                };
+                // A background re-check keeps what the user is typing.
+                if saved || d.draft.is_none() || d.draft.as_ref() == d.doc.ready().map(|old| &old.settings) {
+                    d.draft = Some(doc.settings.clone());
+                }
+                d.doc = Loadable::Ready(doc);
+                saved.then(|| Ok("Discord settings saved".to_owned()))
+            }
+            Err(e) if saved => Some(Err(format!("Couldn't save the Discord settings: {}", e.message))),
+            Err(e) => {
+                d.doc = Loadable::Failed(e.message);
+                None
+            }
+        }
+    }
+
     fn ensure_details(&mut self, net: &Net, list: &[ExtensionStatus]) {
         let running = |id: &str| list.iter().any(|e| e.id == id && e.state == ExtensionState::Running);
         if running(COMPANION_ID) && matches!(self.companion.doc, Loadable::Idle) {
@@ -291,6 +371,15 @@ impl ExtensionsPage {
         if running(NOW_PLAYING_ID) && matches!(self.now_playing.doc, Loadable::Idle) {
             self.now_playing.doc = Loadable::Loading;
             net.fetch(|c| Msg::NowPlaying { saved: false, result: c.ext_get(NOW_PLAYING_ID, "/status") });
+        }
+        let d = &mut self.discord;
+        let due = d.recheck_at.is_some_and(|t| std::time::Instant::now() >= t) && !d.saving;
+        if running(DISCORD_ID) && (matches!(d.doc, Loadable::Idle) || due) {
+            if matches!(d.doc, Loadable::Idle) {
+                d.doc = Loadable::Loading;
+            }
+            d.recheck_at = None;
+            net.fetch(|c| Msg::Discord { saved: false, result: c.ext_get(DISCORD_ID, "/status") });
         }
     }
 
@@ -330,9 +419,12 @@ impl ExtensionsPage {
                     match ext.id.as_str() {
                         COMPANION_ID => self.companion_section(ui, cx),
                         NOW_PLAYING_ID => self.now_playing_section(ui, cx, overlay_url),
+                        DISCORD_ID => self.discord_section(ui, cx),
                         _ => {}
                     }
-                } else if matches!(ext.id.as_str(), COMPANION_ID | NOW_PLAYING_ID) && ext.state != ExtensionState::Failed {
+                } else if matches!(ext.id.as_str(), COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID)
+                    && ext.state != ExtensionState::Failed
+                {
                     ui.add_space(6.0);
                     caption_wrapped(
                         ui,
@@ -346,6 +438,7 @@ impl ExtensionsPage {
         if buttons::pill_button(ui, Some(Icon::Refresh), "Refresh", false).clicked() {
             self.companion.doc = Loadable::Idle;
             self.now_playing.doc = Loadable::Idle;
+            self.discord.doc = Loadable::Idle;
             cx.emit(Intent::Reload);
         }
     }
@@ -716,6 +809,143 @@ impl ExtensionsPage {
             );
         }
     }
+
+    fn discord_section(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let d = &mut self.discord;
+        if let Some(at) = d.recheck_at {
+            ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
+        }
+        ui.add_space(8.0);
+        body_wrapped(
+            ui,
+            "Shows what you're listening to on your Discord profile, with the cover and a progress bar. Geng-fi only talks to the Discord app on this PC.",
+        );
+        let doc = match &d.doc {
+            Loadable::Ready(doc) => doc.clone(),
+            Loadable::Failed(e) => {
+                ui.add_space(8.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Couldn't ask the player service about Discord: {e}"))
+                            .color(palette::danger()),
+                    )
+                    .wrap(),
+                );
+                if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                    d.doc = Loadable::Idle;
+                }
+                return;
+            }
+            Loadable::Idle | Loadable::Loading => {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
+                    ui.label(RichText::new("Checking Discord…").color(palette::text_dim()));
+                });
+                return;
+            }
+        };
+
+        ui.add_space(8.0);
+        let (dot, text) = match doc.state.as_str() {
+            "connected" => (
+                palette::success(),
+                match &doc.user {
+                    Some(user) => format!("Connected to Discord as {user}."),
+                    None => "Connected to Discord.".to_owned(),
+                },
+            ),
+            "waiting" => (palette::text_dim(), "Waiting for Discord: open the Discord app on this PC.".to_owned()),
+            "error" => (palette::danger(), doc.error.clone().unwrap_or_else(|| "Couldn't reach Discord.".to_owned())),
+            _ => (palette::text_faint(), "Off. Add your application ID below to turn it on.".to_owned()),
+        };
+        ui.horizontal_top(|ui| {
+            ui.label(RichText::new("●").color(dot));
+            ui.add(egui::Label::new(RichText::new(text).color(palette::text())).wrap());
+        });
+
+        let Some(draft) = d.draft.as_mut() else { return };
+        if doc.settings.client_id.is_empty() {
+            subheading(ui, "Set it up (about 2 minutes)");
+            for (i, step) in [
+                "Open the Discord Developer Portal and sign in with your Discord account.",
+                "Click New Application and name it Geng-fi: Discord shows that name after \"Listening to\".",
+                "On the General Information page, copy the Application ID and paste it below, then Save.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(palette::accent()));
+                    body_wrapped(ui, step);
+                });
+            }
+            ui.add_space(4.0);
+            if buttons::pill_button(ui, None, "Open the Developer Portal", false).clicked() {
+                cx.emit(Intent::OpenUrl(DISCORD_PORTAL.to_owned()));
+            }
+        }
+
+        subheading(ui, "Application ID");
+        ui.add(egui::TextEdit::singleline(&mut draft.client_id).hint_text("123456789012345678").desired_width(260.0));
+        let valid = valid_app_id(&draft.client_id);
+        if valid {
+            caption_wrapped(ui, "Leave it empty to turn the Discord status off.");
+        } else {
+            ui.label(
+                RichText::new(
+                    "The application ID is a long number (17 to 20 digits) from the General Information page.",
+                )
+                .font(theme::regular(theme::size::CAPTION))
+                .color(palette::danger()),
+            );
+        }
+
+        subheading(ui, "On your profile");
+        if switch_row(
+            ui,
+            draft.show_when_paused,
+            "While paused",
+            "Keep the status, marked paused, instead of clearing it.",
+        ) {
+            draft.show_when_paused = !draft.show_when_paused;
+        }
+        if switch_row(ui, draft.show_cover, "Album art", "Discord downloads the cover from YouTube's image servers.") {
+            draft.show_cover = !draft.show_cover;
+        }
+        if switch_row(ui, draft.show_button, "\"Listen on YouTube Music\" button", "Lets your friends open the song.") {
+            draft.show_button = !draft.show_button;
+        }
+        ui.add_space(4.0);
+        caption_wrapped(
+            ui,
+            "Connected but nothing on your profile? In Discord, open User Settings → Activity Privacy and turn on \"Share your detected activities with others\".",
+        );
+
+        ui.add_space(8.0);
+        let mut body = draft.clone();
+        body.client_id = body.client_id.trim().to_owned();
+        let dirty = body != doc.settings;
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(dirty && valid && !d.saving, |ui| {
+                if buttons::pill_button(ui, Some(Icon::Check), "Save", true).clicked() {
+                    d.saving = true;
+                    cx.net.fetch(move |client| Msg::Discord {
+                        saved: true,
+                        result: client.ext_put(DISCORD_ID, "/config", &body),
+                    });
+                }
+            });
+            ui.add_enabled_ui(dirty && !d.saving, |ui| {
+                if buttons::pill_button(ui, None, "Revert", false).clicked() {
+                    *draft = doc.settings.clone();
+                }
+            });
+            if d.saving {
+                ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
+            }
+        });
+    }
 }
 
 /// Name, version, state badge, id, description and errors of an extension.
@@ -811,5 +1041,33 @@ mod tests {
         cfg.set_duck(200);
         assert_eq!(cfg.duck(), MAX_DUCK);
         assert_eq!(cfg.on_start.volume, None, "the slider replaces an absolute volume");
+    }
+
+    #[test]
+    fn discord_application_ids() {
+        assert!(valid_app_id("") && valid_app_id(" 123456789012345678 "));
+        assert!(!valid_app_id("1234") && !valid_app_id("my geng-fi app") && !valid_app_id("123456789012345678901"));
+    }
+
+    #[test]
+    fn discord_status_matches_the_extension() {
+        // What gengfi-extensions' `discord` serves on GET /status.
+        let json = serde_json::json!({
+            "client_id": "123456789012345678",
+            "show_when_paused": false,
+            "show_cover": true,
+            "show_button": true,
+            "state": "connected",
+            "user": "Ghost Fan",
+            "error": null,
+        });
+        let doc: DiscordDoc = serde_json::from_value(json).unwrap();
+        assert_eq!(doc.settings.client_id, "123456789012345678");
+        assert!(doc.settings.show_cover && !doc.settings.show_when_paused);
+        assert_eq!((doc.state.as_str(), doc.user.as_deref()), ("connected", Some("Ghost Fan")));
+        // The save body has exactly the extension's settings fields.
+        let body = serde_json::to_value(&doc.settings).unwrap();
+        let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["client_id", "show_button", "show_cover", "show_when_paused"]);
     }
 }

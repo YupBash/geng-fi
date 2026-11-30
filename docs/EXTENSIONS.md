@@ -110,6 +110,38 @@ shows the overlay. Formerly `deadlock` (old config tables still work). Settings
 can be edited from the GUI (Extensions → Game companion). See
 [GAME-COMPANION.md](GAME-COMPANION.md).
 
+### `discord`: Discord status (Rich Presence)
+
+Shows "Listening to Geng-fi" on your Discord profile, with the title, the
+artist, the cover, a progress bar and a "Listen on YouTube Music" button.
+Geng-fi talks to the Discord app running on the same PC through its local pipe
+(`\\.\pipe\discord-ipc-0`); nothing goes through the Internet, and Discord
+clears the status by itself when Geng-fi stops.
+
+Discord needs an application id, which you create once:
+
+1. Open https://discord.com/developers/applications and sign in.
+2. **New Application**, name it `Geng-fi` (Discord shows that name after
+   "Listening to").
+3. Copy the **Application ID** (General Information page) into the GUI
+   (Extensions → Discord status), or into `config.toml`:
+
+```toml
+[extensions.discord]
+client_id = "123456789012345678"
+show_when_paused = false   # keep the status, marked "paused", while paused
+show_cover = true          # album art (Discord downloads it from YouTube's image servers)
+show_button = true         # "Listen on YouTube Music"
+```
+
+- Enabled by default, but idle (Discord is never contacted) until an id is set.
+- While Discord is closed it checks again every 10 s. Updates follow track
+  changes, play/pause and seeks only, at most one every 4 s (Discord's limit).
+- Nothing on your profile while connected? In Discord: User Settings →
+  Activity Privacy → "Share your detected activities with others".
+- Settings saved from the GUI go to `<data>/extensions/discord/settings.json`
+  and override the `config.toml` table.
+
 ---
 
 ## Rhai scripts
@@ -316,6 +348,8 @@ query, headers and body. Return `None` for 404. Built-in routes:
 | `GET /api/v1/ext/hooks/status` | hook count, running processes, counters |
 | `GET /api/v1/ext/scripts/status` | loaded scripts, disabled flags, last errors |
 | `POST /api/v1/ext/scripts/reload` | reloads all scripts |
+| `GET /api/v1/ext/discord/status` | settings, `state` (`off`, `waiting`, `connected`, `error`), Discord user, last error |
+| `PUT /api/v1/ext/discord/config` | application id and display options (reconnects when the id changes) |
 
 ---
 

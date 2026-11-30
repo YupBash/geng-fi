@@ -69,7 +69,7 @@ Set `GENGFI_HOME=<dir>` (or `--home`) for a portable layout.
 | `gengfi-client` | blocking API client (GUI, CLI) |
 | `gengfi-win` | Win32: hotkeys, tray, Windows media controls (SMTC), overlay window, process list, memory stats, DPAPI |
 | `gengfi-deadlock` | Game companion extension (`game-companion`, formerly `deadlock`) |
-| `gengfi-extensions` | `now-playing`, `hooks`, `scripts` (Rhai) |
+| `gengfi-extensions` | `now-playing`, `hooks`, `scripts` (Rhai), `discord` (Rich Presence) |
 | `gengfi-daemon` / `gengfi-gui` / `gengfi-cli` | binaries `geng-fi-service` / `gengfi` / `geng-fi-cli` |
 
 ### RAM strategy
@@ -150,7 +150,9 @@ auth, overlay, urls, diagnostics, events, shutdown; `--json` for scripts).
 ## Extensions
 
 See [docs/EXTENSIONS.md](docs/EXTENSIONS.md). Built-in: `game-companion`, `now-playing` (txt/json/cover
-files for OBS, explained step by step in the GUI's Extensions page), `hooks` (run commands on events), `scripts` (Rhai scripts in
+files for OBS, explained step by step in the GUI's Extensions page), `discord` ("Listening to Geng-fi"
+on your Discord profile, through the local Discord app; paste your application ID in the GUI's Extensions
+page), `hooks` (run commands on events), `scripts` (Rhai scripts in
 `%APPDATA%\Geng-fi\config\scripts`, examples in `extensions/examples`). Extensions can expose HTTP
 routes under `/api/v1/ext/<id>/...`. External programs use the REST API + `GET /api/v1/events` (SSE).
 
