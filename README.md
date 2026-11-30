@@ -17,6 +17,9 @@ mischievous violet ghost holding a music note (an original character, drawn in c
 - **Autoplay tuner** (Settings → Playback → Autoplay): Balanced, Familiar (your most played
   artists first, from the local stats), Discover, Popular or Deep cuts (YouTube Music's own
   tuned radios), plus "songs only".
+- **Offline playlists**: "Keep offline" on a playlist downloads every song in the background
+  (original AAC/Opus stream, no re-encoding); they then play from disk, with or without a
+  connection. See [docs/EXTENSIONS.md](docs/EXTENSIONS.md#offline-playlists-kept-offline).
 - **Extensions**: Rust trait, Rhai scripts, or any language through the HTTP API + SSE.
 - **Game companion** (every game: Deadlock, CS2, Valorant, LoL, Fortnite, Apex... or any
   fullscreen app): auto volume ducking and an overlay that does not inject into the game.

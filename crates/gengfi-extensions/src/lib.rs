@@ -13,11 +13,13 @@ pub mod discord;
 pub mod hooks;
 pub mod info;
 pub mod now_playing;
+pub mod offline;
 pub mod scripts;
 
 pub use discord::Discord;
 pub use hooks::Hooks;
 pub use now_playing::NowPlaying;
+pub use offline::Offline;
 pub use scripts::Scripts;
 
 use gengfi_plugin::ExtensionFactory;
@@ -29,6 +31,7 @@ pub fn builtin_extensions() -> Vec<(&'static str, ExtensionFactory)> {
         (hooks::ID, Hooks::factory),
         (scripts::ID, Scripts::factory),
         (discord::ID, Discord::factory),
+        (offline::ID, Offline::factory),
     ]
 }
 
@@ -39,7 +42,7 @@ mod tests {
     #[test]
     fn registry_ids_match_manifests() {
         let list = builtin_extensions();
-        assert_eq!(list.len(), 4);
+        assert_eq!(list.len(), 5);
         for (id, factory) in list {
             assert_eq!(factory().manifest().id, id);
         }

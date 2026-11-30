@@ -45,6 +45,10 @@ pub struct MockHost {
     /// Response returned by `extension_http` (None → NotFound error).
     pub ext_http_response: Mutex<Option<ExtHttpResponse>>,
     pub ext_http_requests: Mutex<Vec<(String, ExtHttpRequest)>>,
+    /// Video ids passed to `download_stream`, in order.
+    pub downloads: Mutex<Vec<String>>,
+    /// Video ids whose download fails.
+    pub failing_downloads: Mutex<Vec<String>>,
 }
 
 impl MockHost {
@@ -60,6 +64,8 @@ impl MockHost {
             paths: AppPaths::portable(root),
             ext_http_response: Mutex::new(None),
             ext_http_requests: Mutex::new(Vec::new()),
+            downloads: Mutex::new(Vec::new()),
+            failing_downloads: Mutex::new(Vec::new()),
         })
     }
 
@@ -88,6 +94,26 @@ impl MockHost {
 }
 
 impl Host for MockHost {
+    fn resolve_stream(&self, id: &VideoId) -> Result<StreamInfo> {
+        Ok(StreamInfo {
+            video_id: id.clone(),
+            url: format!("https://mock.invalid/{id}"),
+            codec: AudioCodec::Aac,
+            container: Container::Mp4,
+            itag: Some(140),
+            content_length: Some(4),
+            ..Default::default()
+        })
+    }
+    fn download_stream(&self, stream: &StreamInfo, dest: &std::path::Path) -> Result<u64> {
+        let id = stream.video_id.as_str().to_owned();
+        self.downloads.lock().push(id.clone());
+        if self.failing_downloads.lock().contains(&id) {
+            return Err(GengfiError::network("mock download failed"));
+        }
+        std::fs::write(dest, b"data")?;
+        Ok(4)
+    }
     fn dispatch(&self, command: Command) -> Result<()> {
         {
             let mut s = self.snapshot.lock();

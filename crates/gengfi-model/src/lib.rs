@@ -19,6 +19,7 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod media;
+pub mod offline;
 pub mod paths;
 pub mod player;
 pub mod search;

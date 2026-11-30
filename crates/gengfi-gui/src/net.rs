@@ -110,6 +110,11 @@ pub enum Msg {
         saved: bool,
         result: Result<crate::views::extensions::NowPlayingDoc>,
     },
+    /// Offline playlists status (`done` = toast text of a finished action).
+    Offline {
+        done: Option<String>,
+        result: Result<crate::offline::OfflineDoc>,
+    },
     /// Match-aware volume status (`done` = toast text of a finished install / removal).
     Gsi {
         done: Option<String>,

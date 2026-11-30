@@ -54,6 +54,8 @@ pub enum Intent {
     SetLogoPath(Option<String>),
     /// Opens a local folder in Explorer.
     OpenFolder(String),
+    /// Offline playlists: pin, unpin, play, sync.
+    Offline(crate::offline::OfflineAction),
 }
 
 /// Keyboard navigation request for the page's primary track list.
@@ -80,6 +82,8 @@ pub struct Cx<'a> {
     pub prefs: &'a GuiPrefs,
     /// The user's custom logo, when one is set and loadable.
     pub logo: Option<&'a egui::TextureHandle>,
+    /// Offline playlists status.
+    pub offline: &'a crate::offline::OfflineState,
 }
 
 impl Cx<'_> {

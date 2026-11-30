@@ -166,3 +166,32 @@ fn dropping_the_loader_cancels_and_cleans_up() {
     assert!(!path.exists(), "partial file not deleted");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn download_to_file_for_offline_and_local_path_streams() {
+    let data = random_bytes(400_000, 7);
+    let server = TestServer::start(data.clone(), ServerOptions::default());
+    let dir = temp_dir("offline-dl");
+    let ctx = LoaderContext::new(&config(None, 0));
+    let mut info = stream_info("offline", server.url("a"), Container::Mp4, Some(data.len() as u64));
+    let dest = dir.join("offline-140.m4a");
+    assert_eq!(ctx.download_to(&info, &dest, Duration::from_secs(10)).unwrap(), data.len() as u64);
+    assert!(std::fs::read(&dest).unwrap() == data, "content differs");
+    assert!(!dir.join("offline-140.part").exists());
+
+    // A stream with a local path is read from disk, without any request.
+    let before = server.requests.load(Ordering::Relaxed);
+    info.url = String::new();
+    info.local_path = Some(dest.clone());
+    let loader = ctx.open(&info).unwrap();
+    assert!(read_all(loader.reader().unwrap()).unwrap() == data);
+    assert_eq!(server.requests.load(Ordering::Relaxed), before);
+
+    // A failing download leaves nothing behind.
+    let bad = TestServer::start(data.clone(), ServerOptions { forbid_from: Some(0), ..Default::default() });
+    let info = stream_info("bad", bad.url("a"), Container::Mp4, Some(data.len() as u64));
+    let dest = dir.join("bad-140.m4a");
+    assert!(ctx.download_to(&info, &dest, Duration::from_secs(10)).is_err());
+    assert!(!dest.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

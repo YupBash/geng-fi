@@ -1296,6 +1296,7 @@ dependencies = [
 name = "gengfi-extensions"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-channel",
  "gengfi-model",
  "gengfi-plugin",
  "image",

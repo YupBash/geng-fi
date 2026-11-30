@@ -133,6 +133,14 @@ pub trait Host: Send + Sync {
     fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
         self.catalog().lyrics(id)
     }
+    /// Resolves the audio stream of a track from the network (never an offline copy).
+    fn resolve_stream(&self, _id: &gengfi_model::VideoId) -> Result<gengfi_model::StreamInfo> {
+        Err(gengfi_model::GengfiError::unsupported("stream resolution is not available"))
+    }
+    /// Downloads a resolved stream completely into `dest` (blocking). Returns its size.
+    fn download_stream(&self, _stream: &gengfi_model::StreamInfo, _dest: &Path) -> Result<u64> {
+        Err(gengfi_model::GengfiError::unsupported("downloads are not available"))
+    }
 }
 
 /// Image payload returned by [`Host::artwork`].

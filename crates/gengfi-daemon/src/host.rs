@@ -47,6 +47,9 @@ impl ShutdownSignal {
 }
 
 /// Everything the daemon wires together.
+/// Longest time one offline download may take.
+const OFFLINE_DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub struct DaemonHost {
     engine: EngineHandle,
     ytm: Arc<YtMusic>,
@@ -60,6 +63,8 @@ pub struct DaemonHost {
     stats: StatsStore,
     lyrics: LyricsService,
     started: Instant,
+    /// Downloads of tracks kept offline (created on first use).
+    offline_loader: OnceLock<gengfi_audio::LoaderContext>,
 }
 
 /// Constructor arguments of [`DaemonHost`].
@@ -89,6 +94,7 @@ impl DaemonHost {
             stats: parts.stats,
             lyrics: LyricsService::new(),
             started: Instant::now(),
+            offline_loader: OnceLock::new(),
         })
     }
 
@@ -204,6 +210,16 @@ impl Host for DaemonHost {
 
     fn blocklist(&self) -> Result<gengfi_model::Blocklist> {
         Ok(self.engine.blocklist())
+    }
+
+    fn resolve_stream(&self, id: &gengfi_model::VideoId) -> Result<gengfi_model::StreamInfo> {
+        self.ytm.stream_resolver().resolve(id, &gengfi_model::StreamPreferences::default())
+    }
+
+    fn download_stream(&self, stream: &gengfi_model::StreamInfo, dest: &std::path::Path) -> Result<u64> {
+        let loader =
+            self.offline_loader.get_or_init(|| gengfi_audio::LoaderContext::new(&gengfi_audio::AudioConfig::default()));
+        loader.download_to(stream, dest, OFFLINE_DOWNLOAD_TIMEOUT)
     }
 
     fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {

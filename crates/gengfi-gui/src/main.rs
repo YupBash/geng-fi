@@ -12,6 +12,7 @@ mod format;
 mod lru;
 mod nav;
 mod net;
+mod offline;
 #[cfg(all(test, windows))]
 mod pecheck;
 mod prefs;

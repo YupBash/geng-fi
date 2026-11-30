@@ -90,6 +90,10 @@ impl AppPaths {
     pub fn audio_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("audio")
     }
+    /// Tracks kept for offline listening (never evicted, unlike the audio cache).
+    pub fn offline_dir(&self) -> PathBuf {
+        self.data_dir.join("offline")
+    }
 
     /// Creates all directories (idempotent).
     pub fn ensure(&self) -> Result<()> {

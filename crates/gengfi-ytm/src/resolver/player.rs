@@ -201,6 +201,7 @@ pub fn parse_player_response(
         loudness_db,
         expires_at,
         resolver: ctx.resolver.to_owned(),
+        local_path: None,
         url,
     })
 }

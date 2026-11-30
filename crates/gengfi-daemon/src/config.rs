@@ -17,8 +17,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Extensions enabled when the config does not say otherwise.
-/// `discord` stays idle (never contacts Discord) until an application id is set.
-pub const DEFAULT_EXTENSIONS: &[&str] = &["game-companion", "now-playing", "scripts", "discord"];
+/// `discord` stays idle (never contacts Discord) until an application id is set;
+/// `offline` downloads nothing until a playlist is pinned.
+pub const DEFAULT_EXTENSIONS: &[&str] = &["game-companion", "now-playing", "scripts", "discord", "offline"];
 
 /// Former extension ids still accepted in `extensions.enabled` and as
 /// `[extensions.<old id>]` tables: `(old id, current id)`.
@@ -348,7 +349,7 @@ const SECTION_DOCS: &[(&str, &str)] = &[
     ("tray", "Notification-area icon and Windows media controls."),
     (
         "extensions",
-        "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts, discord. Per-extension settings go in [extensions.<id>].",
+        "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts, discord, offline. Per-extension settings go in [extensions.<id>].",
     ),
     (
         "extensions.game-companion",
@@ -457,6 +458,10 @@ const EXTRA_EXAMPLES: &str = "\
 # show_when_paused = false
 # show_cover = true
 # show_button = true
+
+# Playlists kept for offline listening (pin them in the GUI: playlist page → Keep offline).
+# [extensions.offline]
+# max_gb = 10               # space the downloads may take
 
 # Sandboxed Rhai automation scripts (default folder: <config>/scripts).
 # [extensions.scripts]

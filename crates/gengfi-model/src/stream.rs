@@ -118,6 +118,9 @@ pub struct StreamInfo {
     /// Name of the resolver that produced this stream.
     #[serde(default)]
     pub resolver: String,
+    /// Complete local copy (a track kept offline): played from disk, `url` is unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<PathBuf>,
 }
 
 impl StreamInfo {
@@ -154,6 +157,8 @@ impl Default for StreamPreferences {
 /// What the audio engine should play.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// One per track load: boxing the stream would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 pub enum AudioSource {
     /// Remote stream (downloaded progressively through the disk-backed loader).
     Stream(StreamInfo),

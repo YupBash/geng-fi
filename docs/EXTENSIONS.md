@@ -142,6 +142,37 @@ show_button = true         # "Listen on YouTube Music"
 - Settings saved from the GUI go to `<data>/extensions/discord/settings.json`
   and override the `config.toml` table.
 
+### `offline`: playlists kept offline
+
+Open a playlist (or Liked songs) and press **Keep offline**. Every song is
+downloaded in the background, one at a time and spaced out, into
+`<data>/offline/` (one audio file per song plus `index.json`). From then on
+those songs play from your disk, with or without a connection: the engine's
+resolver checks the offline index before asking YouTube. Without a connection,
+open GUI → Extensions → Offline playlists and press **Play**.
+
+- Downloaded songs are never evicted (unlike the audio cache). **Remove** deletes
+  a playlist's files, except songs another kept playlist also contains.
+- Pinned playlists are read again every 6 hours: added songs are downloaded,
+  removed ones deleted ("Check for new songs" does it now).
+- A song that fails (unavailable in your region, network error) is retried later,
+  10 minutes first, then less and less often.
+- The original stream is kept as is (AAC or Opus, no re-encoding), so quality
+  matches streaming. About 3–4 MB per song.
+
+```toml
+[extensions.offline]
+max_gb = 10               # downloads stop with a message when this is reached
+```
+
+| route | |
+|---|---|
+| `GET /api/v1/ext/offline/status` | kept playlists, progress, space used, current download, last error |
+| `PUT /api/v1/ext/offline/pin` | `{"id": "PL…", "title": "…"}` |
+| `PUT /api/v1/ext/offline/unpin` | `{"id": "PL…"}` |
+| `PUT /api/v1/ext/offline/play` | `{"id": "PL…"}`: plays the downloaded songs |
+| `PUT /api/v1/ext/offline/sync` | read every kept playlist again now |
+
 ---
 
 ## Rhai scripts

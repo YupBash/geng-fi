@@ -4,6 +4,7 @@
 use crate::format;
 use crate::nav::Route;
 use crate::net::{Msg, Net};
+use crate::offline::OfflineAction;
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, PlayContext};
@@ -22,6 +23,8 @@ pub enum HeaderAction {
     Play,
     Shuffle,
     Enqueue,
+    /// Keep offline / stop keeping offline.
+    Offline,
 }
 
 /// Data shown in a detail page header.
@@ -34,6 +37,8 @@ pub struct Header<'a> {
     pub meta: Vec<String>,
     pub description: Option<&'a str>,
     pub round: bool,
+    /// Offline button: `None` = not offered, `Some(pinned)`.
+    pub offline: Option<bool>,
 }
 
 /// Draws a detail header and returns the button pressed.
@@ -105,6 +110,20 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
                 }
                 if buttons::pill_button(ui, Some(Icon::Add), "Add to queue", false).clicked() {
                     action = HeaderAction::Enqueue;
+                }
+                if let Some(pinned) = h.offline {
+                    let (icon, label, tip) = if pinned {
+                        (
+                            Icon::Check,
+                            "Kept offline",
+                            "Downloaded for offline listening. Click to remove the downloads.",
+                        )
+                    } else {
+                        (Icon::Add, "Keep offline", "Download every song to listen without a connection.")
+                    };
+                    if buttons::pill_button(ui, Some(icon), label, false).on_hover_text(tip).clicked() {
+                        action = HeaderAction::Offline;
+                    }
                 }
             });
         });
@@ -240,6 +259,7 @@ pub fn playlist_body(
             meta,
             description: playlist.description.as_deref(),
             round: false,
+            offline: cx.offline.doc.is_some().then(|| cx.offline.pinned(&playlist.id)),
         },
     );
     match action {
@@ -252,7 +272,23 @@ pub fn playlist_body(
             tracks: playlist.tracks.iter().take(crate::views::MAX_ADHOC_TRACKS).cloned().collect(),
             position: EnqueuePosition::End,
         }),
+        HeaderAction::Offline if !cx.offline.busy => {
+            let action = if cx.offline.pinned(&playlist.id) {
+                OfflineAction::Unpin(playlist.id.clone())
+            } else {
+                OfflineAction::Pin {
+                    id: playlist.id.clone(),
+                    title: if playlist.title.is_empty() { kind.to_owned() } else { playlist.title.clone() },
+                    thumbnail: playlist.thumbnails.last().map(|t| t.url.clone()),
+                }
+            };
+            cx.emit(crate::views::Intent::Offline(action));
+        }
         _ => {}
+    }
+    if let Some(p) = cx.offline.doc.as_ref().and_then(|d| d.playlist(&playlist.id)) {
+        common::caption(ui, &crate::offline::progress_text(p));
+        ui.add_space(6.0);
     }
     if playlist.tracks.is_empty() {
         common::empty_state(
@@ -339,6 +375,7 @@ impl AlbumPage {
                 meta,
                 description: album.description.as_deref(),
                 round: false,
+                offline: None,
             },
         );
         match action {

@@ -228,6 +228,8 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     let ytm = YtMusic::new(cfg.youtube.clone(), paths, secrets::platform_store(paths.credentials_file()))?;
     let resolver = ytm.stream_resolver();
     tracing::info!(resolver = resolver.name(), "YouTube Music backend ready");
+    // Tracks kept offline (offline extension) play from disk.
+    let resolver = gengfi_core::OfflineResolver::new(resolver, paths.offline_dir());
     let audio = SharedAudio::new(start_audio(&cfg)?);
     let engine = Engine::spawn(cfg.playback.clone(), ytm.clone(), resolver, Box::new(audio.clone()), paths.clone());
     let stats = StatsStore::new(paths.data_dir.join("stats"));

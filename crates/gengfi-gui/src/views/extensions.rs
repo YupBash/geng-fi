@@ -523,9 +523,10 @@ impl ExtensionsPage {
                         COMPANION_ID => self.companion_section(ui, cx),
                         NOW_PLAYING_ID => self.now_playing_section(ui, cx, overlay_url),
                         DISCORD_ID => self.discord_section(ui, cx),
+                        crate::offline::OFFLINE_ID => offline_section(ui, cx),
                         _ => {}
                     }
-                } else if matches!(ext.id.as_str(), COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID)
+                } else if matches!(ext.id.as_str(), COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID | crate::offline::OFFLINE_ID)
                     && ext.state != ExtensionState::Failed
                 {
                     ui.add_space(6.0);
@@ -1131,6 +1132,74 @@ impl ExtensionsPage {
 }
 
 /// Name, version, state badge, id, description and errors of an extension.
+/// Offline playlists: what is kept, progress, play / remove.
+fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
+    use crate::offline::{OfflineAction, progress_text, size_text};
+    ui.add_space(8.0);
+    body_wrapped(
+        ui,
+        "Playlists you keep offline are downloaded in the background and play from your disk, even without a connection. Open a playlist and press Keep offline.",
+    );
+    let Some(doc) = cx.offline.doc.clone() else {
+        ui.add_space(6.0);
+        match &cx.offline.unavailable {
+            Some(e) => caption_wrapped(ui, &format!("Couldn't read the offline playlists: {e}")),
+            None => caption_wrapped(ui, "Loading…"),
+        }
+        return;
+    };
+    ui.add_space(8.0);
+    if doc.playlists.is_empty() {
+        caption_wrapped(ui, "No playlist kept offline yet.");
+    }
+    let busy = cx.offline.busy;
+    for p in &doc.playlists {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                let title = if p.title.is_empty() { p.id.as_str() } else { p.title.as_str() };
+                if buttons::text_link(ui, title, theme::strong(theme::size::BODY), palette::text()).clicked() {
+                    cx.navigate(crate::nav::Route::Playlist(p.id.clone()));
+                }
+                common::caption(ui, &progress_text(p));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    if buttons::pill_button(ui, None, "Remove", false).clicked() {
+                        cx.emit(Intent::Offline(OfflineAction::Unpin(p.id.clone())));
+                    }
+                    if p.downloaded > 0 && buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
+                        cx.emit(Intent::Offline(OfflineAction::Play(p.id.clone())));
+                    }
+                });
+            });
+        });
+        ui.add_space(6.0);
+    }
+    ui.add_space(4.0);
+    let mut line = format!("{} used of {}", size_text(doc.total_bytes), size_text(doc.max_bytes));
+    if let Some(current) = &doc.current {
+        line.push_str(&format!(" · {current}"));
+    } else if doc.pending > 0 {
+        line.push_str(&format!(" · {} songs waiting", doc.pending));
+    }
+    caption_wrapped(ui, &line);
+    if let Some(e) = &doc.error {
+        ui.add(egui::Label::new(RichText::new(e).color(palette::danger())).wrap());
+    }
+    if !doc.playlists.is_empty() {
+        ui.add_space(6.0);
+        ui.add_enabled_ui(!busy, |ui| {
+            if buttons::pill_button(ui, Some(Icon::Refresh), "Check for new songs", false).clicked() {
+                cx.emit(Intent::Offline(OfflineAction::Sync));
+            }
+        });
+        caption_wrapped(
+            ui,
+            "Pinned playlists are checked every 6 hours: added songs are downloaded, removed ones deleted. The space limit is max_gb in [extensions.offline] of the config file (10 GB by default).",
+        );
+    }
+}
+
 fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(&ext.name).font(theme::display(16.0)));

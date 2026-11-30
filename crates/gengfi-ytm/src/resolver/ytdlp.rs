@@ -192,6 +192,7 @@ pub fn parse_ytdlp_json(v: &Value, id: &VideoId, resolver: &str, now: u64) -> Re
         loudness_db: None,
         expires_at: query_param(&url, "expire").and_then(|e| e.parse().ok()).or(Some(now + 6 * 3600)),
         resolver: resolver.to_owned(),
+        local_path: None,
         url,
     })
 }

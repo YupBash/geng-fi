@@ -66,6 +66,60 @@ impl LoaderContext {
         Self { agent: download::make_agent(), cache, temp_dir, chunk: config.chunk_bytes() }
     }
 
+    /// Downloads `info` completely into `dest` (through a `.part` file next
+    /// to it, renamed at the end), bypassing the cache. Blocks; returns the size.
+    pub fn download_to(&self, info: &StreamInfo, dest: &Path, timeout: Duration) -> Result<u64> {
+        if info.url.is_empty() {
+            return Err(GengfiError::invalid("stream has no URL"));
+        }
+        let part = dest.with_extension("part");
+        fs::File::create(&part).map_err(|e| GengfiError::io(format!("cannot create {}: {e}", part.display())))?;
+        let total = info.content_length.filter(|&l| l > 0);
+        let shared = Arc::new(Shared::new(part.clone(), total, true));
+        let job = download::Job {
+            shared: shared.clone(),
+            agent: self.agent.clone(),
+            url: info.url.clone(),
+            headers: info.headers.clone(),
+            chunk: self.chunk,
+            cache: None,
+        };
+        let loader = StreamLoader { shared, thread: None, cached: false };
+        let result = std::thread::Builder::new()
+            .name("gengfi-offline-dl".into())
+            .stack_size(DOWNLOAD_STACK)
+            .spawn(move || download::run(job))
+            .map_err(|e| GengfiError::internal(format!("cannot spawn download thread: {e}")))
+            .and_then(|thread| {
+                let done = loader.wait_complete(timeout);
+                if done.is_ok() {
+                    // Complete: the thread is returning, release its file handle.
+                    let _ = thread.join();
+                }
+                done
+            });
+        let len = loader.total_bytes().unwrap_or(0);
+        // Dropping the loader cancels a failed download (never joined, so a
+        // stalled connection cannot block the caller).
+        drop(loader);
+        let finished = result.and_then(|()| match fs::metadata(&part) {
+            Ok(m) if m.len() > 0 && total.is_none_or(|t| t == m.len()) => Ok(m.len()),
+            Ok(m) => Err(GengfiError::network(format!("incomplete download ({} of {len} bytes)", m.len()))),
+            Err(e) => Err(GengfiError::io(format!("cannot read {}: {e}", part.display()))),
+        });
+        match finished {
+            Ok(n) => {
+                fs::rename(&part, dest)
+                    .map_err(|e| GengfiError::io(format!("cannot move {} into place: {e}", dest.display())))?;
+                Ok(n)
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&part);
+                Err(e)
+            }
+        }
+    }
+
     /// The persistent cache, when enabled.
     pub fn cache(&self) -> Option<&Arc<AudioCache>> {
         self.cache.as_ref()
@@ -74,6 +128,9 @@ impl LoaderContext {
     /// Opens `info`: a cache hit returns a complete loader over the cached file;
     /// otherwise a download thread is started. Never blocks on the network.
     pub fn open(&self, info: &StreamInfo) -> Result<StreamLoader> {
+        if let Some(path) = &info.local_path {
+            return StreamLoader::from_file(path);
+        }
         if info.url.is_empty() {
             return Err(GengfiError::invalid("stream has no URL"));
         }

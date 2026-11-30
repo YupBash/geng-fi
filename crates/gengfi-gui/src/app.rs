@@ -102,6 +102,7 @@ pub struct GengfiApp {
     window_title: String,
     /// The custom logo texture (`prefs.logo_path` decoded), if any.
     custom_logo: Option<egui::TextureHandle>,
+    offline: crate::offline::OfflineState,
 }
 
 impl GengfiApp {
@@ -148,6 +149,7 @@ impl GengfiApp {
             intents: Vec::new(),
             window_title: String::new(),
             custom_logo,
+            offline: Default::default(),
         }
     }
 
@@ -173,6 +175,7 @@ impl GengfiApp {
                     }
                 }));
                 self.conn = Conn::Online;
+                self.offline.reset();
                 self.link_down_since = None;
                 self.pages.settings.refresh_auth(&self.net);
                 let route = self.nav.current().clone();
@@ -246,6 +249,11 @@ impl GengfiApp {
                 None => {}
             },
             Msg::NowPlaying { saved, result } => match self.pages.extensions.apply_now_playing(saved, result) {
+                Some(Ok(m)) => self.toast(ToastKind::Info, m),
+                Some(Err(e)) => self.toast(ToastKind::Error, e),
+                None => {}
+            },
+            Msg::Offline { done, result } => match self.offline.apply(done, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
@@ -328,7 +336,10 @@ impl GengfiApp {
                 p.settings.playback.invalidate_blocklist();
             }
             Route::Stats => p.stats.load(net),
-            Route::Extensions => p.extensions.reload(net),
+            Route::Extensions => {
+                p.extensions.reload(net);
+                self.offline.reset();
+            }
             Route::Diagnostics => p.diagnostics.reload(),
             Route::Search => p.search.request_focus(),
             Route::Queue | Route::NowPlaying => {}
@@ -348,7 +359,10 @@ impl GengfiApp {
             Route::LibraryAlbums => p.library.reload(Shelf::Albums, net),
             Route::LibraryArtists => p.library.reload(Shelf::Artists, net),
             Route::History => p.library.reload(Shelf::History, net),
-            Route::Playlist(_) => p.playlist.reload(net),
+            Route::Playlist(_) => {
+                p.playlist.reload(net);
+                self.offline.reset();
+            }
             Route::Album(_) => p.album.reload(net),
             Route::Artist(_) => p.artist.reload(net),
             Route::Queue => p.queue.invalidate(),
@@ -483,6 +497,7 @@ impl GengfiApp {
                 }
                 Intent::OpenUrl(url) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Intent::Reload => self.reload_current(),
+                Intent::Offline(action) => self.offline.send(&self.net, action),
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
@@ -634,6 +649,12 @@ impl GengfiApp {
             let video = self.player.current_video().cloned();
             self.pages.now_playing.ensure(&self.net, video.as_ref());
         }
+        if matches!(self.conn, Conn::Online)
+            && matches!(route, Route::Playlist(_) | Route::LikedSongs | Route::Extensions)
+            && let Some(at) = self.offline.ensure(&self.net)
+        {
+            self.ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+        }
         let (textures, texture_bytes) = self.art.stats();
         let gui = GuiStats { textures, texture_bytes, fonts: self.fonts.clone() };
         let account = self.pages.settings.account_name().map(str::to_owned);
@@ -661,6 +682,7 @@ impl GengfiApp {
             visible,
             prefs: &self.prefs,
             logo: self.custom_logo.as_ref(),
+            offline: &self.offline,
         };
 
         if self.mini.is_some() {
