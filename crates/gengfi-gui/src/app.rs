@@ -122,7 +122,10 @@ impl GengfiApp {
             let tx = net.sender();
             let repaint = ctx.clone();
             let started = std::thread::Builder::new().name("gengfi-update".into()).spawn(move || {
-                let _ = tx.send(Msg::Update(crate::updater::check_and_install()));
+                // A panic must not leave the settings on "Looking for a new version" forever.
+                let result = std::panic::catch_unwind(crate::updater::check_and_install)
+                    .unwrap_or_else(|_| Err("the updater stopped unexpectedly".to_owned()));
+                let _ = tx.send(Msg::Update(result));
                 repaint.request_repaint();
             });
             if started.is_ok() { crate::updater::UpdateState::Checking } else { crate::updater::UpdateState::Idle }

@@ -82,7 +82,14 @@ fn newer_release(doc: &serde_json::Value, current: &str) -> Result<Option<Releas
 }
 
 fn agent() -> ureq::Agent {
+    // Windows TLS and certificate store: rustls is not compiled in, and ureq
+    // panics on its first https request if left on the default provider.
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
     ureq::Agent::config_builder()
+        .tls_config(tls)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(600)))
         .user_agent(format!("Geng-fi-updater/{}", env!("CARGO_PKG_VERSION")))
@@ -237,5 +244,36 @@ mod tests {
         assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"MZ old");
         assert!(!exe.with_extension("exe.new").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live: the real GitHub release seen from an older version, downloaded
+    /// and verified through the updater agent (everything but the file swap).
+    #[test]
+    #[ignore = "network"]
+    fn live_latest_release_downloads_and_verifies() {
+        let started = std::time::Instant::now();
+        let url = format!("https://api.github.com/repos/{}/releases/latest", gengfi_model::GITHUB_REPO);
+        let doc: serde_json::Value = agent()
+            .get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .expect("GitHub API")
+            .body_mut()
+            .read_json()
+            .expect("release JSON");
+        let release = newer_release(&doc, "0.0.0").expect("valid release").expect("newer than 0.0.0");
+        assert!(release.sha256.is_some(), "GitHub publishes a digest");
+        let bytes = agent()
+            .get(&release.url)
+            .call()
+            .expect("download")
+            .body_mut()
+            .with_config()
+            .limit(MAX_DOWNLOAD)
+            .read_to_vec()
+            .expect("body");
+        verify(&bytes, &release).expect("size, digest and MZ header match");
+        eprintln!("v{} ({} bytes) checked in {:?}", release.version, bytes.len(), started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(60), "the update should not take minutes");
     }
 }
