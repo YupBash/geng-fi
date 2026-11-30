@@ -66,7 +66,8 @@ mod imp {
     /// Current local UTC offset in minutes (e.g. 60 for CET, 120 for CEST),
     /// daylight saving time included.
     pub fn utc_offset_minutes() -> i32 {
-        use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+        use crate::ffi::GetTimeZoneInformation;
+        use windows_sys::Win32::System::Time::TIME_ZONE_INFORMATION;
         const TIME_ZONE_ID_STANDARD: u32 = 1;
         const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
         // SAFETY: TIME_ZONE_INFORMATION is plain data; the pointer is valid for the call.
@@ -184,6 +185,13 @@ mod imp {
 
 #[cfg(all(test, windows))]
 mod tests {
+    #[test]
+    fn utc_offset_is_a_real_time_zone() {
+        // UTC-12 .. UTC+14, in minutes.
+        let offset = super::utc_offset_minutes();
+        assert!((-720..=840).contains(&offset), "offset {offset}");
+    }
+
     use super::*;
 
     #[test]

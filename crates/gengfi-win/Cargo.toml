@@ -15,7 +15,12 @@ serde = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
+windows = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
 image = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Reads the media session back in the media_controls tests.
+windows = { workspace = true, features = ["Media_Control"] }

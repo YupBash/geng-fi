@@ -18,6 +18,7 @@ pub mod dpapi;
 #[cfg(windows)]
 mod ffi;
 pub mod hotkey;
+pub mod media_controls;
 pub mod misc;
 pub mod overlay;
 pub mod process;
@@ -26,6 +27,7 @@ pub mod tray;
 mod util;
 
 pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
+pub use media_controls::{MediaButton, MediaControls, MediaInfo, MediaStatus};
 pub use misc::{SingleInstance, attach_parent_console, open_url, user_locale, utc_offset_minutes};
 pub use overlay::{
     Artwork, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, render_overlay,

@@ -1,15 +1,18 @@
-//! Desktop shell: global hotkeys, tray icon and the in-game overlay, fed from
-//! engine events. Skipped entirely with `--no-desktop`.
+//! Desktop shell: global hotkeys, tray icon, Windows media controls and the
+//! in-game overlay, fed from engine events. Skipped entirely with `--no-desktop`.
 //!
 //! Callbacks running on the shell threads hold only a `Weak` reference to the
 //! host so the host can own the overlay without a reference cycle.
 
 use crate::config::Config;
 use crate::host::{DaemonHost, OverlayControl};
-use gengfi_model::{Command, Event, LyricLine, OverlayAction, PlaybackStatus, PlayerSnapshot, VideoId, time};
+use gengfi_model::{
+    Command, Event, LyricLine, OverlayAction, PlaybackStatus, PlayerSnapshot, RepeatMode, VideoId, time,
+};
 use gengfi_plugin::Host;
 use gengfi_win::{
-    Artwork, HotkeyService, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, Tray,
+    Artwork, HotkeyService, MediaButton, MediaControls, MediaInfo, MediaStatus, OverlayConfig, OverlayEvent,
+    OverlayModel, OverlayPosition, OverlayService, Tray, parse_hotkey,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -25,6 +28,19 @@ const OVERLAY_STATE_FILE: &str = "overlay_state.json";
 const OVERLAY_ART_PX: u32 = 256;
 /// Overlay refresh period while visible.
 const REFRESH: Duration = Duration::from_secs(1);
+/// Artwork size handed to the Windows media controls (Windows downloads it).
+const MEDIA_ART_PX: u32 = 300;
+/// A reported position this far from the extrapolated one is a seek.
+const SEEK_DRIFT: Duration = Duration::from_secs(2);
+/// Windows extrapolates the position while playing; resync it this often.
+const MEDIA_RESYNC: Duration = Duration::from_secs(30);
+/// `(action, key)` bindings Windows delivers to the media controls instead.
+const MEDIA_KEYS: &[(&str, &str)] = &[
+    ("toggle_play", "MediaPlayPause"),
+    ("next", "MediaNextTrack"),
+    ("previous", "MediaPrevTrack"),
+    ("stop", "MediaStop"),
+];
 
 impl OverlayControl for OverlayService {
     fn apply(&self, action: OverlayAction) {
@@ -95,6 +111,99 @@ fn dispatch_weak(host: &Weak<DaemonHost>, command: Command) {
     }
 }
 
+/// Hotkeys to register: while the media controls run, the bare media keys
+/// bound to their usual actions are left to Windows.
+fn hotkey_bindings(config: &Config, media_controls: bool) -> Vec<(String, String)> {
+    let mut bindings = config.hotkeys.active_bindings();
+    if media_controls {
+        bindings.retain(|(action, combo)| {
+            !parse_hotkey(combo).is_ok_and(|h| h.modifiers.is_empty() && MEDIA_KEYS.contains(&(action.as_str(), h.key)))
+        });
+    }
+    bindings
+}
+
+/// What the Windows media controls show for `snapshot`.
+fn media_info(snapshot: &PlayerSnapshot, now_ms: u64) -> MediaInfo {
+    let Some(item) = &snapshot.current else { return MediaInfo::default() };
+    let track = &item.track;
+    MediaInfo {
+        title: track.title.clone(),
+        artist: track.artist_line(),
+        album: track.album.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+        thumbnail_url: track.thumbnail(MEDIA_ART_PX).map(|t| t.url.clone()),
+        duration_ms: snapshot.duration_ms.or(track.duration_ms),
+        position_ms: snapshot.position_at(now_ms),
+        status: match snapshot.status {
+            // A stall mid-track keeps showing "playing".
+            PlaybackStatus::Playing | PlaybackStatus::Buffering => MediaStatus::Playing,
+            PlaybackStatus::Paused => MediaStatus::Paused,
+            PlaybackStatus::Loading => MediaStatus::Changing,
+            PlaybackStatus::Stopped => MediaStatus::Stopped,
+        },
+        can_next: snapshot.index.is_some_and(|i| i + 1 < snapshot.queue_len)
+            || snapshot.autoplay
+            || snapshot.repeat != RepeatMode::Off,
+        // Previous restarts the current track when there is nothing before it.
+        can_previous: true,
+    }
+}
+
+/// The command for a button pressed in the media flyout / Game Bar.
+fn media_command(button: MediaButton) -> Command {
+    match button {
+        MediaButton::Play => Command::Play,
+        MediaButton::Pause => Command::Pause,
+        MediaButton::Stop => Command::Stop,
+        MediaButton::Next => Command::Next,
+        MediaButton::Previous => Command::Previous,
+        MediaButton::Seek(position_ms) => Command::Seek { position_ms },
+    }
+}
+
+/// `true` when `position_ms` no longer matches what Windows extrapolates from
+/// the last update `since` ago (a seek), or a periodic resync is due.
+fn media_position_stale(shown: &MediaInfo, since: Duration, position_ms: u64) -> bool {
+    if !matches!(shown.status, MediaStatus::Playing | MediaStatus::Paused) {
+        return false;
+    }
+    let playing = shown.status == MediaStatus::Playing;
+    let expected = shown.position_ms + if playing { since.as_millis() as u64 } else { 0 };
+    expected.abs_diff(position_ms) > SEEK_DRIFT.as_millis() as u64 || (playing && since >= MEDIA_RESYNC)
+}
+
+/// `true` when Windows should be told about `next`.
+fn media_needs_update(shown: Option<&MediaInfo>, since: Duration, next: &MediaInfo) -> bool {
+    let Some(shown) = shown else { return true };
+    !shown.same_metadata(next)
+        || shown.status != next.status
+        || shown.duration_ms != next.duration_ms
+        || shown.can_next != next.can_next
+        || shown.can_previous != next.can_previous
+        || media_position_stale(shown, since, next.position_ms)
+}
+
+/// The Windows media controls and what they currently show.
+struct MediaFeed {
+    controls: MediaControls,
+    shown: Option<MediaInfo>,
+    sent_at: Instant,
+}
+
+impl MediaFeed {
+    fn push(&mut self, info: MediaInfo) {
+        if media_needs_update(self.shown.as_ref(), self.sent_at.elapsed(), &info) {
+            self.controls.update(info.clone());
+            self.shown = Some(info);
+            self.sent_at = Instant::now();
+        }
+    }
+
+    fn position_stale(&self, position_ms: u64) -> bool {
+        self.shown.as_ref().is_some_and(|s| media_position_stale(s, self.sent_at.elapsed(), position_ms))
+    }
+}
+
 /// The running desktop shell.
 pub struct Desktop {
     hotkeys: Option<HotkeyService>,
@@ -105,15 +214,31 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    /// Starts hotkeys, tray and overlay according to `config`. Failures of one
-    /// component are logged and do not prevent the others.
+    /// Starts media controls, hotkeys, tray and overlay according to `config`.
+    /// Failures of one component are logged and do not prevent the others.
     pub fn start(host: &Arc<DaemonHost>, config: &Config) -> Desktop {
         let weak = Arc::downgrade(host);
         let data_dir = host.paths().data_dir;
 
+        let media = if config.tray.media_controls {
+            let w = weak.clone();
+            match MediaControls::start(move |button| dispatch_weak(&w, media_command(button))) {
+                Ok(controls) => {
+                    tracing::info!("Windows media controls registered");
+                    Some(MediaFeed { controls, shown: None, sent_at: Instant::now() })
+                }
+                Err(e) => {
+                    tracing::warn!("Windows media controls unavailable: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let hotkeys = if config.hotkeys.enabled {
             let w = weak.clone();
-            let started = HotkeyService::start(config.hotkeys.active_bindings(), move |action| {
+            let started = HotkeyService::start(hotkey_bindings(config, media.is_some()), move |action| {
                 match Command::from_action_name(&action) {
                     Some(cmd) => dispatch_weak(&w, cmd),
                     None => tracing::warn!("hotkey bound to unknown action {action:?}"),
@@ -179,6 +304,7 @@ impl Desktop {
             stop: stop_rx,
             overlay: overlay.clone(),
             tray: tray.clone(),
+            media,
             art: Arc::new(Mutex::new(ArtState::default())),
             fetching: Arc::new(AtomicBool::new(false)),
             tooltip: String::new(),
@@ -248,13 +374,15 @@ fn lyric_at(lines: &[LyricLine], position_ms: u64) -> (Option<String>, Option<Du
     (line, next)
 }
 
-/// Feeds the overlay and the tray tooltip from engine events.
+/// Feeds the overlay, the tray tooltip and the Windows media controls from
+/// engine events (the media controls are dropped, hence removed, with it).
 struct Feeder {
     host: Arc<DaemonHost>,
     events: crossbeam_channel::Receiver<Event>,
     stop: crossbeam_channel::Receiver<()>,
     overlay: Option<Arc<OverlayService>>,
     tray: Option<Arc<Tray>>,
+    media: Option<MediaFeed>,
     art: Arc<Mutex<ArtState>>,
     fetching: Arc<AtomicBool>,
     tooltip: String,
@@ -279,12 +407,13 @@ impl Feeder {
         self.refresh();
         loop {
             let mut dirty = false;
+            let mut position = None;
             let wait = self.wait();
             crossbeam_channel::select! {
                 recv(self.stop) -> _ => break,
                 recv(self.events) -> ev => match ev {
                     Ok(Event::Shutdown) | Err(_) => break,
-                    Ok(Event::Position { .. }) => {}
+                    Ok(Event::Position { position_ms, .. }) => position = Some(position_ms),
                     Ok(_) => dirty = true,
                 },
                 default(wait) => {}
@@ -293,12 +422,25 @@ impl Feeder {
             if dirty || (visible && last_refresh.elapsed() >= wait) {
                 self.refresh();
                 last_refresh = Instant::now();
+            } else if let Some(pos) = position
+                && self.media.as_ref().is_some_and(|m| m.position_stale(pos))
+            {
+                // A seek (or a periodic resync): only the media controls need it.
+                let snapshot = self.host.snapshot();
+                self.refresh_media(&snapshot);
             }
+        }
+    }
+
+    fn refresh_media(&mut self, snapshot: &PlayerSnapshot) {
+        if let Some(media) = &mut self.media {
+            media.push(media_info(snapshot, time::now_ms()));
         }
     }
 
     fn refresh(&mut self) {
         let snapshot = self.host.snapshot();
+        self.refresh_media(&snapshot);
         if let Some(tray) = &self.tray {
             let tip = tooltip_text(&snapshot);
             if tip != self.tooltip {
@@ -414,6 +556,85 @@ mod tests {
         assert_eq!(tooltip_text(&snap), "Geng-fi: Band — Song");
         snap.status = PlaybackStatus::Paused;
         assert!(tooltip_text(&snap).contains("paused"));
+    }
+
+    #[test]
+    fn media_keys_are_left_to_windows_only_with_media_controls() {
+        let mut config = Config::default();
+        config.hotkeys.bindings.insert("volume_up".into(), "MediaNextTrack".into());
+        config.hotkeys.bindings.insert("stop".into(), "Ctrl+MediaStop".into());
+        let all = hotkey_bindings(&config, false);
+        assert_eq!(all.len(), config.hotkeys.active_bindings().len());
+        let kept = hotkey_bindings(&config, true);
+        let actions: Vec<&str> = kept.iter().map(|(a, _)| a.as_str()).collect();
+        for gone in ["toggle_play", "next", "previous"] {
+            assert!(!actions.contains(&gone), "{gone} should go through Windows");
+        }
+        // Other actions on media keys, and media keys with modifiers, stay.
+        assert!(actions.contains(&"volume_up") && actions.contains(&"stop") && actions.contains(&"toggle_like"));
+    }
+
+    #[test]
+    fn media_info_from_snapshot() {
+        let mut snap = PlayerSnapshot::default();
+        assert_eq!(media_info(&snap, 0).status, MediaStatus::Closed);
+        let mut track = sample_track("abcdefghijk", "Song", "Band");
+        track.duration_ms = Some(200_000);
+        snap.current = Some(QueueItem { id: 1, track, origin: None });
+        snap.status = PlaybackStatus::Playing;
+        snap.position_ms = 10_000;
+        snap.captured_at_ms = 1_000;
+        snap.index = Some(0);
+        snap.queue_len = 1;
+        let info = media_info(&snap, 3_000);
+        assert_eq!((info.title.as_str(), info.artist.as_str()), ("Song", "Band"));
+        assert_eq!((info.status, info.position_ms, info.duration_ms), (MediaStatus::Playing, 12_000, Some(200_000)));
+        assert!(!info.can_next && info.can_previous, "last track, no autoplay, no repeat");
+        snap.autoplay = true;
+        assert!(media_info(&snap, 3_000).can_next);
+        snap.status = PlaybackStatus::Buffering;
+        assert_eq!(media_info(&snap, 3_000).status, MediaStatus::Playing);
+        snap.status = PlaybackStatus::Loading;
+        assert_eq!(media_info(&snap, 3_000).status, MediaStatus::Changing);
+    }
+
+    #[test]
+    fn media_updates_on_changes_seeks_and_resyncs() {
+        let shown = MediaInfo {
+            title: "Song".into(),
+            position_ms: 10_000,
+            duration_ms: Some(200_000),
+            status: MediaStatus::Playing,
+            ..Default::default()
+        };
+        let at = |position_ms| MediaInfo { position_ms, ..shown.clone() };
+        let secs = Duration::from_secs;
+        assert!(media_needs_update(None, secs(0), &shown));
+        // Normal progress: Windows extrapolates, nothing to send.
+        assert!(!media_needs_update(Some(&shown), secs(5), &at(15_000)));
+        // Seek forward / backward.
+        assert!(media_needs_update(Some(&shown), secs(5), &at(60_000)));
+        assert!(media_needs_update(Some(&shown), secs(5), &at(1_000)));
+        // Periodic resync while playing.
+        assert!(media_needs_update(Some(&shown), MEDIA_RESYNC, &at(10_000 + MEDIA_RESYNC.as_millis() as u64)));
+        // Pause, new track.
+        assert!(media_needs_update(Some(&shown), secs(1), &MediaInfo { status: MediaStatus::Paused, ..at(11_000) }));
+        assert!(media_needs_update(Some(&shown), secs(1), &MediaInfo { title: "Other".into(), ..at(0) }));
+        // Paused: the position does not move.
+        let paused = MediaInfo { status: MediaStatus::Paused, ..shown.clone() };
+        assert!(!media_needs_update(Some(&paused), secs(60), &paused));
+        // Nothing loaded stays quiet.
+        let closed = MediaInfo::default();
+        assert!(!media_needs_update(Some(&closed), secs(60), &closed));
+    }
+
+    #[test]
+    fn media_buttons_map_to_commands() {
+        assert_eq!(media_command(MediaButton::Play), Command::Play);
+        assert_eq!(media_command(MediaButton::Pause), Command::Pause);
+        assert_eq!(media_command(MediaButton::Next), Command::Next);
+        assert_eq!(media_command(MediaButton::Previous), Command::Previous);
+        assert_eq!(media_command(MediaButton::Seek(42_000)), Command::Seek { position_ms: 42_000 });
     }
 
     #[test]

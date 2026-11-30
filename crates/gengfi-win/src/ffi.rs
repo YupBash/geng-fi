@@ -32,6 +32,7 @@ unsafe extern "system" {
     pub(crate) fn CreateMutexW(attributes: *const c_void, initial_owner: BOOL, name: *const u16) -> HANDLE;
     pub(crate) fn GetUserDefaultLocaleName(buffer: *mut u16, len: i32) -> i32;
     pub(crate) fn AttachConsole(pid: u32) -> BOOL;
+    pub(crate) fn GetTimeZoneInformation(info: *mut windows_sys::Win32::System::Time::TIME_ZONE_INFORMATION) -> u32;
 }
 
 /// Pseudo handle of the current process (what `GetCurrentProcess` returns).

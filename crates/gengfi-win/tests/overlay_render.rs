@@ -1,6 +1,16 @@
 //! Offscreen rendering of the overlay card (memory DC + DIB, no window). The
 //! rendered images are written as PNG to the cargo target tmp dir for review.
 
+// Link workaround (see build.rs): make the MinGW import libraries native
+// libraries of this test crate itself, so the linker searches them before any
+// dependency rlib that embeds a raw-dylib import library for the same DLLs
+// (otherwise the binary crashes with STATUS_ACCESS_VIOLATION before main).
+#[cfg(all(windows, target_env = "gnu"))]
+#[link(name = "kernel32")]
+#[link(name = "ole32")]
+#[link(name = "oleaut32")]
+unsafe extern "system" {}
+
 use gengfi_win::overlay::{Artwork, OverlayModel, render_overlay};
 use std::sync::Arc;
 

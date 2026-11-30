@@ -76,6 +76,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 rhai = { version = "1.27.0", features = ["sync", "serde"] }
 
 # windows
+windows = { version = "0.62.2", default-features = false, features = ["std", "Media", "Foundation", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",

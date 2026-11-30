@@ -18,8 +18,9 @@ covers the game the companion was first built for.
 3. Run games in **borderless** or **windowed** mode if you want to see the
    overlay. Exclusive fullscreen hides every other window, the overlay included.
 4. Use global hotkeys (e.g. `Ctrl+Alt+P`) or the media keys to control playback
-   without alt-tabbing. For more control, open `/remote` in the Steam overlay
-   browser (`Shift+Tab`) or on your phone.
+   without alt-tabbing. In exclusive fullscreen, press `Win+G`: Geng-fi is in the
+   Game Bar **Media** widget (Windows media controls). For more control, open
+   `/remote` in the Steam overlay browser (`Shift+Tab`) or on your phone.
 
 ## Detection modes
 
@@ -153,7 +154,10 @@ overlay_interactive = "Ctrl+Alt+I"
 - Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`. Keys: letters, digits, `F1`-`F24`,
   arrows, `Numpad0`-`Numpad9`, punctuation, and the media keys
   `MediaPlayPause`, `MediaNextTrack`, `MediaPrevTrack`, `MediaStop`,
-  `VolumeUp`, `VolumeDown`, `VolumeMute` (usable without modifiers).
+  `VolumeUp`, `VolumeDown`, `VolumeMute` (usable without modifiers). While the
+  Windows media controls run (`[tray] media_controls = true`, the default), the
+  bare media keys bound to `toggle_play`, `next`, `previous` and `stop` are left
+  to Windows instead of being registered.
 - Actions: `play`, `pause`, `toggle_play`, `stop`, `next`, `previous`,
   `seek_forward`, `seek_backward`, `volume_up`, `volume_down`, `toggle_mute`,
   `toggle_shuffle`, `cycle_repeat`, `toggle_like`, `overlay_toggle`,

@@ -82,15 +82,18 @@ impl HotkeysConfig {
     }
 }
 
-/// `[tray]`: notification-area icon.
+/// `[tray]`: notification-area icon and Windows media controls.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TrayConfig {
     pub enabled: bool,
+    /// Windows media controls (media flyout, lock screen, Game Bar). While they
+    /// run, the bare media keys go through Windows instead of global hotkeys.
+    pub media_controls: bool,
 }
 
 impl Default for TrayConfig {
     fn default() -> Self {
-        Self { enabled: true }
+        Self { enabled: true, media_controls: true }
     }
 }
 
@@ -245,6 +248,7 @@ fn parse_tray(value: toml::Value, warnings: &mut Vec<String>) -> TrayConfig {
     for (key, v) in table {
         match (key.as_str(), v) {
             ("enabled", toml::Value::Boolean(b)) => cfg.enabled = b,
+            ("media_controls", toml::Value::Boolean(b)) => cfg.media_controls = b,
             (other, _) => warnings.push(format!("unknown or invalid key `tray.{other}` (ignored)")),
         }
     }
@@ -340,7 +344,7 @@ const SECTION_DOCS: &[(&str, &str)] = &[
     ),
     ("overlay", "In-game overlay: a click-through, top-most mini player window owned by Geng-fi."),
     ("overlay.position", "anchor = top_left | top_right | bottom_left | bottom_right | custom (with x, y)."),
-    ("tray", "Notification-area icon."),
+    ("tray", "Notification-area icon and Windows media controls."),
     (
         "extensions",
         "Built-in extensions: game-companion (formerly deadlock), now-playing, hooks, scripts. Per-extension settings go in [extensions.<id>].",
@@ -395,6 +399,14 @@ const KEY_DOCS: &[(&str, &str, &str)] = &[
     ("overlay", "accent", "Accent color #rrggbb."),
     ("overlay", "topmost_interval_ms", "How often the top-most state is re-asserted."),
     ("overlay", "lyrics", "Show the current line of synced lyrics in place of the artists."),
+    ("tray", "enabled", "Show the notification-area icon."),
+    (
+        "tray",
+        "media_controls",
+        "Show Geng-fi in the Windows media flyout, on the lock screen and in the Game Bar Media widget (Win+G).\n\
+         The media keys then go through Windows, which sends them to the player it considers current;\n\
+         set to false to have Geng-fi grab them as global hotkeys instead.",
+    ),
     ("extensions", "enabled", "Extensions to run."),
     (
         "extensions.game-companion",
@@ -484,9 +496,11 @@ pub fn default_config_text() -> String {
         } else if let Some((key, _)) = trimmed.split_once(" = ")
             && let Some((_, _, doc)) = KEY_DOCS.iter().find(|(s, k, _)| *s == current && *k == key)
         {
-            out.push_str("## ");
-            out.push_str(doc);
-            out.push('\n');
+            for d in doc.lines() {
+                out.push_str("## ");
+                out.push_str(d.trim_start());
+                out.push('\n');
+            }
         }
         if trimmed.is_empty() {
             continue;
@@ -592,6 +606,7 @@ mod tests {
             nonsense = "F1"
             [tray]
             enabled = false
+            media_controls = false
             [extensions]
             enabled = ["now-playing"]
             [extensions.now-playing]
@@ -605,7 +620,7 @@ mod tests {
         assert_eq!(cfg.hotkeys.bindings["next"], "Ctrl+Alt+N");
         assert_eq!(cfg.hotkeys.bindings["toggle_play"], "MediaPlayPause");
         assert!(!cfg.hotkeys.active_bindings().iter().any(|(a, _)| a == "previous"));
-        assert!(!cfg.tray.enabled);
+        assert!(!cfg.tray.enabled && !cfg.tray.media_controls);
         assert!(cfg.extensions.is_enabled("now-playing") && !cfg.extensions.is_enabled("game-companion"));
         assert_eq!(cfg.extensions.settings_for("now-playing")["template"], "{title}");
         assert!(cfg.extensions.settings_for("game-companion").is_null());

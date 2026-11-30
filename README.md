@@ -5,9 +5,9 @@ play music in the background while you game, with very little RAM. Its mascot is
 mischievous violet ghost holding a music note (an original character, drawn in code:
 `crates/gengfi-gui/src/theme/logo.rs`).
 
-> Geng-fi was called Geng-fi before. The internal names stay: crates `gengfi-*`, binaries
-> `geng-fi.exe` / `geng-fi-service.exe` / `geng-fi-cli.exe`, data folders `%APPDATA%\Geng-fi` and
-> `%LOCALAPPDATA%\Geng-fi` (your session and settings are kept), `GENGFI_*` variables and API paths.
+> Geng-fi was called Legato before. The old data folders (`%APPDATA%\Legato`,
+> `%LOCALAPPDATA%\Legato`) are moved to `Geng-fi` on first start, so your session and settings are
+> kept, and `LEGATO_HOME` is still honored.
 
 - **Headless daemon** (`geng-fi-service`, ~25 MB working set when idle and ~37 MB while playing,
   measured on a debug build) holds the engine, audio, YouTube backend, local API and extensions.
@@ -67,7 +67,7 @@ Set `GENGFI_HOME=<dir>` (or `--home`) for a portable layout.
 | `gengfi-core` | player engine, queue/shuffle/repeat, autoplay radio, prefetch, session restore, extension host, artwork cache |
 | `gengfi-api` | local REST + SSE server, `/overlay` and `/remote` web pages |
 | `gengfi-client` | blocking API client (GUI, CLI) |
-| `gengfi-win` | Win32: hotkeys, tray, overlay window, process list, memory stats, DPAPI |
+| `gengfi-win` | Win32: hotkeys, tray, Windows media controls (SMTC), overlay window, process list, memory stats, DPAPI |
 | `gengfi-deadlock` | Game companion extension (`game-companion`, formerly `deadlock`) |
 | `gengfi-extensions` | `now-playing`, `hooks`, `scripts` (Rhai) |
 | `gengfi-daemon` / `gengfi-gui` / `gengfi-cli` | binaries `geng-fi-service` / `gengfi` / `geng-fi-cli` |
@@ -131,9 +131,15 @@ Credentials are encrypted at rest with Windows DPAPI and never logged.
 
 ## Keyboard & control
 
-Global hotkeys (daemon, `[hotkeys.bindings]`): media keys (play/pause, next, previous),
-`Ctrl+Shift+Alt+Up/Down` volume, `Ctrl+Shift+Alt+L` like, `Ctrl+Shift+Alt+O` overlay,
-`Ctrl+Shift+Alt+I` overlay interactive mode. They use `RegisterHotKey`, not keyboard hooks.
+Windows media controls (daemon, `[tray] media_controls`, on by default): Geng-fi shows up in the
+media flyout of the volume keys, on the lock screen and in the Game Bar **Media** widget (`Win+G`),
+with the cover, the title and working play/pause/next/previous buttons and timeline. This also works
+over exclusive-fullscreen games, where the overlay cannot be seen. The media keys then go through
+Windows, which sends them to the player it considers current (the one that played last).
+
+Global hotkeys (daemon, `[hotkeys.bindings]`): `Ctrl+Shift+Alt+Up/Down` volume,
+`Ctrl+Shift+Alt+L` like, `Ctrl+Shift+Alt+O` overlay, `Ctrl+Shift+Alt+I` overlay interactive mode,
+and the media keys when `media_controls = false`. They use `RegisterHotKey`, not keyboard hooks.
 
 GUI: `Space` play/pause, `Ctrl+F` or `/` search, `Ctrl+←/→` prev/next, `Ctrl+↑/↓` volume,
 `Ctrl+L` like, `Ctrl+Q` queue panel, `Ctrl+M` mini mode, `Alt+←/→` back/forward, `Esc`.
@@ -177,10 +183,10 @@ dlltool, and several crates have a `build.rs` linker workaround for raw-dylib im
 
 ## Known limitations
 - Library/history/account parsers were written without a signed-in fixture: verify with your account.
-- Synced lyrics are not available (plain text only). Opus streams are not decoded (AAC 128 kbps is used).
+- Synced lyrics come from LRCLIB; songs it does not know fall back to YouTube Music's plain text.
+- Opus (`Prefer Opus`, off by default) uses a young pure-Rust decoder: switch back to AAC if a track glitches.
 - Age-restricted videos need yt-dlp + cookies.
-- No Windows media flyout (SMTC) integration yet; media keys work through hotkeys.
-- The overlay is not visible over exclusive fullscreen games.
+- The overlay is not visible over exclusive fullscreen games: use the Game Bar Media widget instead.
 - Opening the GUI from the tray starts a new window each time (no single-instance GUI yet).
 - On Windows logoff the session is only saved if you quit Geng-fi first.
 - The exe files have no embedded icon: this windows-gnu toolchain has no `windres`/`llvm-rc`.
