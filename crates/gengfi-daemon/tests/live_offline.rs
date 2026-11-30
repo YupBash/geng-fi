@@ -13,6 +13,18 @@ use gengfi_model::{MediaItem, SearchFilter, StreamPreferences};
 use gengfi_ytm::{FileSecretStore, YtDlpMode, YtMusic, YtmConfig};
 use std::time::Duration;
 
+// The import libraries of `link_imports.rs`, linked right after this
+// target's own objects (a build script's `rustc-link-lib` only reaches the
+// library target of this package, which comes too late in the link order).
+#[cfg(all(windows, target_env = "gnu"))]
+#[link(name = "kernel32")]
+#[link(name = "ole32")]
+#[link(name = "user32")]
+#[link(name = "advapi32")]
+#[link(name = "shell32")]
+#[link(name = "oleaut32")]
+unsafe extern "system" {}
+
 #[test]
 #[ignore = "network"]
 fn live_offline_download_plays_from_disk() {

@@ -13,7 +13,7 @@
 //! client_id = ""             # empty: Geng-fi's application
 //! show_when_paused = false   # clear the status while paused
 //! show_cover = true          # album art (Discord downloads the image itself)
-//! show_button = true         # "Listen on YouTube Music" button
+//! show_button = true         # "Listen on YouTube Music" + "Also listen on Geng-fi" buttons
 //! ```
 //!
 //! Turned off, the extension stays idle. While Discord is closed it retries
@@ -170,8 +170,14 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
             a["assets"]["large_text"] = json!(text_field(&info.album));
         }
     }
-    if settings.show_button && info.url.starts_with("https://") {
-        a["buttons"] = json!([{ "label": "Listen on YouTube Music", "url": info.url }]);
+    if settings.show_button {
+        let mut buttons = Vec::new();
+        if info.url.starts_with("https://") {
+            buttons.push(json!({ "label": "Listen on YouTube Music", "url": info.url }));
+        }
+        // Discord shows at most two buttons (to the people looking at your profile).
+        buttons.push(json!({ "label": "Also listen on Geng-fi", "url": gengfi_model::project_url() }));
+        a["buttons"] = Value::Array(buttons);
     }
     Some(a)
 }

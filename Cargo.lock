@@ -1316,12 +1316,15 @@ dependencies = [
  "eframe",
  "egui",
  "gengfi-client",
+ "gengfi-daemon",
  "gengfi-model",
  "image",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
+ "sha2",
  "toml",
+ "ureq",
  "windows-sys 0.61.2",
 ]
 

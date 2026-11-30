@@ -85,7 +85,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
     } else {
         Rect::from_min_size(pos2(header.left() + 9.0, header.top() + 2.0), vec2(26.0, 26.0))
     };
-    crate::widgets::logo::paint(ui, mark, cx.logo);
+    crate::widgets::logo::paint(ui, mark);
     if !compact {
         let name_w = header.right() - 30.0 - (mark.right() + 9.0);
         common::paint_elided(

@@ -245,7 +245,7 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniActio
                 egui::Stroke::new(1.0, palette::hairline()),
                 egui::StrokeKind::Inside,
             );
-            crate::widgets::logo::paint(ui, art_rect.shrink(art_side * 0.18), cx.logo);
+            crate::widgets::logo::paint(ui, art_rect.shrink(art_side * 0.18));
         }
     }
     let right = Rect::from_min_max(pos2(art_rect.right() + 12.0, rect.top()), rect.max);

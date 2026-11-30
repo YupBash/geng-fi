@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420">
+  <title>Geng-fi, music player lightweight</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07050C"/>
+      <stop offset="0.55" stop-color="#120B22"/>
+      <stop offset="1" stop-color="#1E1238"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#A78BFA" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#A78BFA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="slur" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#A78BFA"/>
+      <stop offset="0.45" stop-color="#C4B5FD"/>
+      <stop offset="1" stop-color="#A78BFA" stop-opacity="0.15"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="420" rx="28" fill="url(#bg)"/>
+  <g fill="#F7F3FF" opacity="0.5">
+    <circle cx="520" cy="60" r="1.6"/><circle cx="640" cy="120" r="1.1"/><circle cx="880" cy="70" r="1.4"/>
+    <circle cx="1010" cy="140" r="1"/><circle cx="1180" cy="90" r="1.7"/><circle cx="1220" cy="360" r="1.2"/>
+    <circle cx="430" cy="360" r="1.1"/><circle cx="760" cy="380" r="1.5"/><circle cx="90" cy="70" r="1.2"/>
+  </g>
+  <circle cx="230" cy="215" r="210" fill="url(#glow)"/>
+  <g>
+    <line x1="151" y1="243" x2="114.6" y2="220.6" stroke="#8E6CF0" stroke-width="32.48" stroke-linecap="round"/>
+    <line x1="285.4" y1="237.4" x2="321.8" y2="206.6" stroke="#8E6CF0" stroke-width="32.48" stroke-linecap="round"/>
+    <circle cx="162.2" cy="299" r="28" fill="#8E6CF0"/>
+    <circle cx="218.2" cy="299" r="28" fill="#8E6CF0"/>
+    <circle cx="274.2" cy="299" r="28" fill="#8E6CF0"/>
+    <polygon points="218.2,86.2 240.6,125.4 195.8,125.4" fill="#A78BFA"/>
+    <polygon points="153.8,103 181.8,125.4 151,153.4" fill="#A78BFA"/>
+    <polygon points="282.6,103 285.4,153.4 254.6,125.4" fill="#A78BFA"/>
+    <circle cx="218.2" cy="198.2" r="84" fill="#A78BFA"/>
+    <polygon points="134.2,198.2 302.2,198.2 302.2,299 134.2,299" fill="#A78BFA"/>
+    <polygon points="167.8,174.4 209.8,187 207,199.6 173.4,189.8" fill="#F7F3FF"/>
+    <polygon points="268.6,174.4 263,189.8 229.4,199.6 226.6,187" fill="#F7F3FF"/>
+    <path d="M260.385 225.439 A46.2 46.2 0 0 1 176.045 225.506" fill="none" stroke="#1E1433" stroke-width="12.6" stroke-linecap="round"/>
+    <ellipse cx="334.4" cy="195.4" rx="19.04" ry="14" fill="#F2F2F2"/>
+    <line x1="350.36" y1="192.6" x2="350.36" y2="103" stroke="#F2F2F2" stroke-width="11.2" stroke-linecap="round"/>
+    <line x1="350.36" y1="103" x2="368" y2="133.8" stroke="#F2F2F2" stroke-width="12.32" stroke-linecap="round"/>
+  </g>
+  <text x="450" y="200" font-family="'Bricolage Grotesque','Segoe UI',Helvetica,Arial,sans-serif" font-size="112" font-weight="800" fill="#F7F3FF" letter-spacing="-3">Geng-fi</text>
+  <text x="456" y="250" font-family="'Segoe UI',Helvetica,Arial,sans-serif" font-size="27" fill="#C4B5FD" letter-spacing="1">music player lightweight</text>
+  <path d="M456 318 Q 820 250 1200 318" fill="none" stroke="url(#slur)" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="742" cy="282" r="9" fill="#F7F3FF"/>
+  <g transform="translate(760 300) scale(0.9)" fill="#C4B5FD" opacity="0.55">
+      <ellipse cx="0" cy="0" rx="11" ry="8" transform="rotate(-20)"/>
+      <rect x="8" y="-46" width="3.6" height="46" rx="1.8"/>
+      <path d="M10 -46 q16 6 14 24 q-4 -12 -14 -14z"/>
+    </g>
+  <g transform="translate(905 262) scale(0.7)" fill="#C4B5FD" opacity="0.55">
+      <ellipse cx="0" cy="0" rx="11" ry="8" transform="rotate(-20)"/>
+      <rect x="8" y="-46" width="3.6" height="46" rx="1.8"/>
+      <path d="M10 -46 q16 6 14 24 q-4 -12 -14 -14z"/>
+    </g>
+  <g transform="translate(1030 286) scale(1)" fill="#C4B5FD" opacity="0.55">
+      <ellipse cx="0" cy="0" rx="11" ry="8" transform="rotate(-20)"/>
+      <rect x="8" y="-46" width="3.6" height="46" rx="1.8"/>
+      <path d="M10 -46 q16 6 14 24 q-4 -12 -14 -14z"/>
+    </g>
+  <g transform="translate(1150 250) scale(0.65)" fill="#C4B5FD" opacity="0.55">
+      <ellipse cx="0" cy="0" rx="11" ry="8" transform="rotate(-20)"/>
+      <rect x="8" y="-46" width="3.6" height="46" rx="1.8"/>
+      <path d="M10 -46 q16 6 14 24 q-4 -12 -14 -14z"/>
+    </g>
+</svg>

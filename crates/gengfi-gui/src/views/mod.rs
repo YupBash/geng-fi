@@ -50,10 +50,10 @@ pub enum Intent {
     SetTheme(ThemeKind),
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
-    /// Custom logo file (`None` = back to the ghost mascot).
-    SetLogoPath(Option<String>),
     /// Opens a local folder in Explorer.
     OpenFolder(String),
+    /// Automatic updates on / off (persisted in gui.toml).
+    SetAutoUpdate(bool),
     /// Offline playlists: pin, unpin, play, sync.
     Offline(crate::offline::OfflineAction),
 }
@@ -80,10 +80,12 @@ pub struct Cx<'a> {
     /// The window is visible (not minimized): small animations may run.
     pub visible: bool,
     pub prefs: &'a GuiPrefs,
-    /// The user's custom logo, when one is set and loadable.
-    pub logo: Option<&'a egui::TextureHandle>,
     /// Offline playlists status.
     pub offline: &'a crate::offline::OfflineState,
+    /// Automatic update status.
+    pub update: &'a crate::updater::UpdateState,
+    /// Updates were turned back on during this session (a restart applies them).
+    pub update_reenabled: bool,
 }
 
 impl Cx<'_> {

@@ -34,6 +34,9 @@ fn activity_for_a_playing_track() {
     assert_eq!(a["assets"]["large_image"], "https://lh3.googleusercontent.com/cover=w544-h544");
     assert_eq!(a["assets"]["large_text"], "Record");
     assert_eq!(a["buttons"][0]["url"], "https://music.youtube.com/watch?v=abcdefghijk");
+    assert_eq!(a["buttons"][1]["label"], "Also listen on Geng-fi");
+    assert_eq!(a["buttons"][1]["url"], gengfi_model::project_url());
+    assert_eq!(a["buttons"].as_array().unwrap().len(), 2, "Discord allows two buttons");
 }
 
 #[test]

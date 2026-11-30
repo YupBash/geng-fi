@@ -148,7 +148,7 @@ pub fn seek(
                 let size = galley.size() + vec2(14.0, 6.0);
                 let x = (dot.x - size.x / 2.0)
                     .clamp(screen.left() + 2.0, (screen.right() - size.x - 2.0).max(screen.left() + 2.0));
-                let bubble = Rect::from_min_size(pos2(x, dot.y - 10.0 - size.y), size);
+                let bubble = Rect::from_min_size(pos2(x, bubble_top(dot.y, size.y, screen)), size);
                 layer.rect(
                     bubble,
                     egui::CornerRadius::same(theme::RADIUS_PILL),
@@ -164,6 +164,14 @@ pub fn seek(
         response.on_hover_cursor(CursorIcon::PointingHand);
     }
     change
+}
+
+/// Top of the hover time bubble: above the dot, or below it when the window
+/// has no room above (mini player, where the bar touches the window top).
+fn bubble_top(dot_y: f32, height: f32, screen: Rect) -> f32 {
+    const GAP: f32 = 10.0;
+    let above = dot_y - GAP - height;
+    if above >= screen.top() + 2.0 { above } else { (dot_y + GAP).min(screen.bottom() - height - 2.0) }
 }
 
 /// Short slur under the active navigation item, centered on `center_x`.
@@ -194,6 +202,16 @@ mod tests {
 
     fn slur() -> Slur {
         Slur { left: 100.0, baseline: 50.0, width: 800.0, height: 12.0 }
+    }
+
+    #[test]
+    fn time_bubble_stays_inside_the_window() {
+        let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0));
+        // Room above: above the dot.
+        assert_eq!(bubble_top(200.0, 20.0, screen), 170.0);
+        // Bar at the very top (mini player): below the dot, fully visible.
+        let top = bubble_top(12.0, 20.0, screen);
+        assert!(top >= 22.0 && top + 20.0 <= 300.0, "{top}");
     }
 
     #[test]

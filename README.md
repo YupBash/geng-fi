@@ -1,204 +1,152 @@
-# Geng-fi
+<p align="center">
+  <img src="assets/banner.svg" alt="Geng-fi, music player lightweight" width="100%">
+</p>
 
-**Music player lightweight.** A YouTube Music client for Windows, written in Rust, built to
-play music in the background while you game, with very little RAM. Its mascot is a small
-mischievous violet ghost holding a music note (an original character, drawn in code:
-`crates/gengfi-gui/src/theme/logo.rs`).
+<p align="center">
+  <b>YouTube Music for people who game.</b><br>
+  A tiny Windows player that stays out of your way, sips RAM, and turns the music down when the round goes live.
+</p>
 
-> Geng-fi was called Legato before. The old data folders (`%APPDATA%\Legato`,
-> `%LOCALAPPDATA%\Legato`) are moved to `Geng-fi` on first start, so your session and settings are
-> kept, and `LEGATO_HOME` is still honored.
+<p align="center">
+  <a href="https://github.com/YupBash/geng-fi/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/YupBash/geng-fi?label=download&style=for-the-badge&color=A78BFA&labelColor=120B22"></a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-C4B5FD?style=for-the-badge&labelColor=120B22">
+  <img alt="Rust" src="https://img.shields.io/badge/made%20with-Rust-C4B5FD?style=for-the-badge&labelColor=120B22">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-C4B5FD?style=for-the-badge&labelColor=120B22"></a>
+</p>
 
-- **Headless daemon** (`geng-fi-service`, ~25 MB working set when idle and ~37 MB while playing,
-  measured on a debug build) holds the engine, audio, YouTube backend, local API and extensions.
-- **Desktop GUI** (`gengfi`, egui). It is a client of the daemon, so you can close it
-  while gaming and the music keeps playing.
-- **CLI** (`geng-fi-cli`) for scripts, Stream Deck, AutoHotkey...
-- **Autoplay tuner** (Settings → Playback → Autoplay): Balanced, Familiar (your most played
-  artists first, from the local stats), Discover, Popular or Deep cuts (YouTube Music's own
-  tuned radios), plus "songs only".
-- **Offline playlists**: "Keep offline" on a playlist downloads every song in the background
-  (original AAC/Opus stream, no re-encoding); they then play from disk, with or without a
-  connection. See [docs/EXTENSIONS.md](docs/EXTENSIONS.md#offline-playlists-kept-offline).
-- **Extensions**: Rust trait, Rhai scripts, or any language through the HTTP API + SSE.
-- **Game companion** (every game: Deadlock, CS2, Valorant, LoL, Fortnite, Apex... or any
-  fullscreen app): auto volume ducking and an overlay that does not inject into the game.
+<p align="center">
+  <a href="#-get-it">Get it</a> ·
+  <a href="#-what-it-does">What it does</a> ·
+  <a href="#-while-you-play">While you play</a> ·
+  <a href="#-under-the-hood">Under the hood</a> ·
+  <a href="#-build-it-yourself">Build</a>
+</p>
 
-> Third-party client using YouTube's internal API (InnerTube). Not affiliated with Google.
-> Use at your own risk; see "Account safety" below.
+---
 
-## Quick start
+## 👻 Get it
+
+1. Download **[`geng-fi.exe`](https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe)** (one file, nothing to install).
+2. Put it wherever you like (a `Geng-fi` folder in Documents works great) and double-click it.
+3. Search a song, press play. Sign in to your YouTube Music account from **Settings → Account** to get your playlists, likes and history.
+
+Geng-fi **updates itself**: at each start it quietly checks this page for a new release, downloads it in
+the background and uses it the next time you open it. You can turn that off (and back on) in
+**Settings → Updates**.
+
+> Windows SmartScreen may warn about an unknown publisher the first time: click **More info → Run anyway**.
+> The whole source code is here, and every release is built from it.
+
+## 🎧 What it does
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**A real player, featherweight**
+- Search, albums, artists, playlists, your library, likes and history
+- Gapless playback, crossfade, 10-band equalizer, loudness normalization
+- Synced lyrics, in the app and on the overlays
+- Sleep timer, smart shuffle that spreads artists out, blocklist
+- About **25 MB of RAM** idle; close the window and it keeps playing
+
+</td>
+<td width="50%" valign="top">
+
+**Tuned to you**
+- **Autoplay tuner**: Balanced, Familiar, Discover, Popular or Deep cuts
+- **Offline playlists**: press *Keep offline*, listen without a connection
+- **Local stats**: your top artists and songs, by day and by game
+- SponsorBlock skips the non-music parts of music videos
+- Windows media keys, lock screen and Game Bar media widget
+
+</td>
+</tr>
+</table>
+
+## 🎮 While you play
+
+- **Game mode** for Deadlock, CS2, Valorant, League, Fortnite, Apex, or any fullscreen app: the
+  volume goes down when the game starts and comes back when it closes.
+- **Match-aware volume** for **CS2** and **Dota 2**, through Valve's official Game State Integration:
+  quieter during live rounds, back up for buy time, when you die and on pauses.
+- **Overlay**: a small click-through now-playing card on top of borderless games. No injection, no
+  memory reading, no input hooks: safe with VAC, Trusted Mode, Vanguard and EAC.
+- **Discord**: *Listening to Geng-fi* on your profile, with the cover and a progress bar. On by
+  default, one switch to turn it off.
+- **OBS and second screens**: a browser-source overlay, a phone remote and now-playing text files.
+
+Details: [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md).
+
+## 🧩 Make it yours
+
+Extensions in Rust, sandboxed **Rhai** scripts, or any language through the local HTTP API and its
+live event stream. The built-in ones (game companion, Discord status, offline playlists, OBS files,
+hooks) are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 
 ```powershell
-# Build (Rust stable, x86_64-pc-windows-gnu works without Visual Studio)
-cargo build --release
-# Run the GUI (it starts the daemon automatically)
+geng-fi-cli search "daft punk" --play 1
+geng-fi-cli vol +5
+geng-fi-cli events --json     # every player event, live
+```
+
+## 🔧 Under the hood
+
+```
+   geng-fi window     geng-fi-cli     OBS · phone · Steam overlay     your scripts
+          \               |                     |                        /
+           +------ local HTTP API (127.0.0.1 + token) and live events ------+
+                                       |
+                             the Geng-fi service
+     engine & queue · YouTube Music backend · audio pipeline · Windows integration
+```
+
+- One download, two roles: `geng-fi.exe` is the window, and it starts itself again as the
+  background service (`geng-fi.exe --service`) that actually plays. Close the window while gaming:
+  the music goes on.
+- No browser engine, no async runtime: a few small threads, streams read in small HTTP ranges into a
+  disk-backed buffer, only ~400 ms of decoded audio in memory.
+- Your account cookies are encrypted with Windows DPAPI and never leave your PC.
+
+> Geng-fi is an independent, unofficial client of YouTube Music. It is not affiliated with Google or
+> YouTube. Use it for personal listening.
+
+<details>
+<summary><b>Signing in, data folders, keyboard shortcuts</b></summary>
+
+**Sign in**: Settings → Account → *Sign in with browser*. A separate browser window opens on a fresh,
+temporary profile (your usual browser is never read); sign in to Google and it closes by itself.
+Manual methods (browser headers, cookies.txt) are in the same menu.
+
+**Folders**: settings in `%APPDATA%\Geng-fi\config` (`config.toml`, fully commented), data in
+`%LOCALAPPDATA%\Geng-fi\data`, caches in `%LOCALAPPDATA%\Geng-fi\cache`. Set `GENGFI_HOME` for a
+portable install.
+
+**Shortcuts**: `Space` play/pause · `Ctrl+F` search · `Ctrl+←/→` previous/next · `Ctrl+↑/↓` volume ·
+`Ctrl+L` like · `Ctrl+Q` queue · `Ctrl+M` mini player. Global: `Ctrl+Shift+Alt+↑/↓` volume,
+`Ctrl+Shift+Alt+O` overlay.
+
+</details>
+
+## 🛠 Build it yourself
+
+```powershell
+cargo build --release            # Rust stable, Windows
 target\release\geng-fi.exe
-# Or headless
-target\release\geng-fi-service.exe
-target\release\geng-fi-cli.exe search "daft punk" --play 1
+cargo test --workspace           # offline tests: fixtures, mocks, silent audio
 ```
 
-Data locations: config `%APPDATA%\Geng-fi\config\config.toml` (created on first run,
-fully commented; `geng-fi-service --print-default-config` prints it), data/session/logs/token in
-`%LOCALAPPDATA%\Geng-fi\data`, caches in `%LOCALAPPDATA%\Geng-fi\cache`.
-Set `GENGFI_HOME=<dir>` (or `--home`) for a portable layout.
+The workspace is split into small crates: `gengfi-model` (contracts), `gengfi-innertube` and
+`gengfi-ytm` (YouTube Music), `gengfi-audio` (loader, decoders, DSP, output), `gengfi-core` (engine),
+`gengfi-api` / `gengfi-client` (local API), `gengfi-win` (Windows integration), `gengfi-deadlock`
+and `gengfi-extensions` (built-in extensions), and the `gengfi-daemon`, `gengfi-gui` and `gengfi-cli`
+programs. Research notes: [docs/research/FINDINGS.md](docs/research/FINDINGS.md).
 
-## Architecture
+**Publishing a release** (updates everyone): bump `version` in `Cargo.toml`, then run
+`scripts\release.ps1`. It builds, tags `vX.Y.Z` and uploads `geng-fi.exe` to GitHub Releases, where
+every copy of Geng-fi picks it up at its next start.
 
-```
- gengfi (egui GUI)   geng-fi-cli (CLI)   browser / OBS / Steam overlay   your scripts
-          \               |                      |                       /
-           +--------- local HTTP API (127.0.0.1, token) + SSE events ---+
-                                   |
-                              geng-fi-service (daemon)
-   +----------+-------------+---------------+-----------------+-------------+
-   | gengfi-core            | gengfi-ytm    | gengfi-audio    | gengfi-win  |
-   | engine, queue, events, | InnerTube     | range loader -> | hotkeys,    |
-   | session, extensions,   | transport,    | symphonia AAC ->| tray, GDI   |
-   | artwork cache          | auth, stream  | rubato -> cpal  | overlay,    |
-   |                        | resolvers     |                 | DPAPI       |
-   +------------------------+---------------+-----------------+-------------+
-   gengfi-innertube (pure request builders + parsers)  gengfi-api (tiny_http server)
-   gengfi-deadlock, gengfi-extensions (built-in extensions)  gengfi-model / gengfi-plugin (contracts)
-```
+## 💜 License
 
-| crate | role |
-|---|---|
-| `gengfi-model` | contracts: domain types, `Command`, `Event`, service traits, API DTOs, paths |
-| `gengfi-plugin` | `Extension` + `Host` traits, test doubles |
-| `gengfi-innertube` | InnerTube request bodies + response parsers (no I/O, fixture-tested) |
-| `gengfi-ytm` | HTTP transport, visitor data, auth (browser headers, cookies.txt, OAuth), catalog, stream resolvers |
-| `gengfi-audio` | disk-backed HTTP range loader, decode, resample, output, audio cache |
-| `gengfi-core` | player engine, queue/shuffle/repeat, autoplay radio, prefetch, session restore, extension host, artwork cache |
-| `gengfi-api` | local REST + SSE server, `/overlay` and `/remote` web pages |
-| `gengfi-client` | blocking API client (GUI, CLI) |
-| `gengfi-win` | Win32: hotkeys, tray, Windows media controls (SMTC), overlay window, process list, memory stats, DPAPI |
-| `gengfi-deadlock` | Game companion extension (`game-companion`, formerly `deadlock`) |
-| `gengfi-extensions` | `now-playing`, `hooks`, `scripts` (Rhai), `discord` (Rich Presence) |
-| `gengfi-daemon` / `gengfi-gui` / `gengfi-cli` | binaries `geng-fi-service` / `gengfi` / `geng-fi-cli` |
-
-### RAM strategy
-- No async runtime, no WebView: blocking I/O on a few named threads with small stacks.
-- Audio is streamed with HTTP `Range` requests into a sparse temp file and read back in small
-  chunks; only ~400 ms of decoded audio lives in RAM (lock-free ring buffer). Finished tracks go
-  to an LRU disk cache (512 MB default) for instant replays.
-- The output device is closed after 30 s of pause.
-- Bounded caches everywhere (metadata TTL cache, artwork disk LRU, GUI texture LRU).
-- The GUI repaints only on events/input and is optional: close it while gaming.
-
-### Catalog & streams: options considered
-| option | used? | notes |
-|---|---|---|
-| InnerTube `WEB_REMIX` (music.youtube.com) | **yes**, catalog/library | same API as the website; full search/library/playlists |
-| InnerTube player, `VISIONOS` / `IOS_PRODUCER` clients | **yes**, streams | direct AAC URLs, no signature deciphering, no throttling (verified 2026-11) |
-| yt-dlp subprocess | fallback (if installed) | most robust long term; needs `yt-dlp` on PATH (`winget install yt-dlp.yt-dlp`) |
-| YouTube Data API v3 (official) | no | quotas, no streams, no YT Music library/history |
-| Embedded WebView | no | hundreds of MB of RAM |
-
-Client constants live in config (`[[youtube.stream_clients]]`) so you can update them without
-recompiling when YouTube changes something.
-
-## Signing in to your account
-
-### One click: sign in with your browser (recommended)
-GUI: Settings → Account → **Sign in with browser**. CLI: `geng-fi-cli auth login`.
-
-Geng-fi opens a separate Microsoft Edge window (or Google Chrome, then Brave, whichever is
-installed) on the Google sign-in page, using a **fresh temporary profile**: your usual browser
-profile, passwords and cookies are never read. Sign in there; as soon as music.youtube.com is
-reached, Geng-fi reads the YouTube session cookies through the browser's local DevTools endpoint
-(`127.0.0.1`, random port), validates them, stores them encrypted, closes the window and deletes
-the temporary profile. Cancel at any time (or just close the window); the flow gives up after
-10 minutes. It fails cleanly (with a message) when no supported browser is installed or when
-remote debugging is disabled by a company policy: then use a manual method below.
-
-### Manual methods (fallback)
-**Browser headers** (same method as ytmusicapi):
-1. Open a **private window**, sign in at https://music.youtube.com (in the GUI, "Window didn't
-   open? Open the page in my browser" opens it in your default browser).
-2. F12 → Network tab → filter `browse` → click any request to `music.youtube.com/youtubei/v1/browse`.
-3. Copy the **request headers** (Chrome: right-click → Copy → Copy request headers; Firefox: Raw).
-4. GUI: Settings → Account → Other methods → Paste browser headers. Or CLI:
-   `geng-fi-cli auth headers headers.txt` (then delete the file).
-5. Close the private window **without logging out** (logging out invalidates the cookies).
-
-Other alternatives (GUI: Settings → Account → Other methods): `geng-fi-cli auth cookies cookies.txt`
-(Netscape export), or experimental OAuth device flow with your own Google Cloud "TV and Limited
-Input" client: `geng-fi-cli auth oauth --client-id ... --client-secret ...`.
-
-Credentials are encrypted at rest with Windows DPAPI and never logged.
-
-### Account safety
-- Cookies give full access to your Google account: never share them or the `credentials.bin` file.
-- Geng-fi rate-limits itself (5 req/s), caches aggressively and resolves streams **without** your
-  account, which limits the exposure. Third-party clients are against YouTube's ToS; account action
-  is unlikely for personal use, but if in doubt use a secondary account.
-
-## Keyboard & control
-
-Windows media controls (daemon, `[tray] media_controls`, on by default): Geng-fi shows up in the
-media flyout of the volume keys, on the lock screen and in the Game Bar **Media** widget (`Win+G`),
-with the cover, the title and working play/pause/next/previous buttons and timeline. This also works
-over exclusive-fullscreen games, where the overlay cannot be seen. The media keys then go through
-Windows, which sends them to the player it considers current (the one that played last).
-
-Global hotkeys (daemon, `[hotkeys.bindings]`): `Ctrl+Shift+Alt+Up/Down` volume,
-`Ctrl+Shift+Alt+L` like, `Ctrl+Shift+Alt+O` overlay, `Ctrl+Shift+Alt+I` overlay interactive mode,
-and the media keys when `media_controls = false`. They use `RegisterHotKey`, not keyboard hooks.
-
-GUI: `Space` play/pause, `Ctrl+F` or `/` search, `Ctrl+←/→` prev/next, `Ctrl+↑/↓` volume,
-`Ctrl+L` like, `Ctrl+Q` queue panel, `Ctrl+M` mini mode, `Alt+←/→` back/forward, `Esc`.
-
-CLI: `geng-fi-cli --help` (status, toggle, next, vol +5, seek 1:23, search, play-id, queue, radio,
-auth, overlay, urls, diagnostics, events, shutdown; `--json` for scripts).
-
-## Extensions
-
-See [docs/EXTENSIONS.md](docs/EXTENSIONS.md). Built-in: `game-companion`, `now-playing` (txt/json/cover
-files for OBS, explained step by step in the GUI's Extensions page), `discord` ("Listening to Geng-fi"
-on your Discord profile, through the local Discord app; on by default, with a switch in the GUI's
-Extensions page), `hooks` (run commands on events), `scripts` (Rhai scripts in
-`%APPDATA%\Geng-fi\config\scripts`, examples in `extensions/examples`). Extensions can expose HTTP
-routes under `/api/v1/ext/<id>/...`. External programs use the REST API + `GET /api/v1/events` (SSE).
-
-## Game companion
-
-See [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md) (with a Deadlock section). Summary:
-- It detects known games (13 presets) and your own executables by reading the process list
-  only, or any fullscreen app through the shell's notification state. On game start it ducks
-  the volume (−30 % by default) and shows the overlay; on exit it restores both.
-- Settings live in the GUI: Extensions → Game companion (checkboxes, "Add a game", duck slider,
-  overlay switch). They are saved by the daemon and override `config.toml`.
-- The overlay is a separate top-most, click-through window that never takes focus: no injection,
-  no memory reading, no input hooks, compatible with Valve's Trusted Mode. Visible in
-  **borderless / windowed** mode only.
-- Alternatives: `geng-fi-cli urls` → `/overlay` page as an OBS browser source or on a second screen,
-  `/remote` page in the Steam overlay browser (Shift+Tab) or on your phone.
-- CS2 and Dota 2: match-aware volume through Valve's official Game State Integration (set up in one
-  click from the GUI): the music goes down during live rounds and comes back during buy time, when you
-  die and on pauses. Deadlock has no Game State Integration (verified).
-
-## Development
-
-```powershell
-cargo test --workspace      # ~400 tests, offline (fixtures + mocks + null audio)
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p gengfi-ytm -- --ignored live_   # live YouTube checks (network)
-```
-
-Toolchain notes (windows-gnu without MSVC): `~/.cargo/config.toml` points `-C dlltool=` at an LLVM
-dlltool, and several crates have a `build.rs` linker workaround for raw-dylib import libraries
-(documented in `crates/gengfi-daemon/build.rs`). Research notes: `docs/research/FINDINGS.md`.
-
-## Known limitations
-- Library/history/account parsers were written without a signed-in fixture: verify with your account.
-- Synced lyrics come from LRCLIB; songs it does not know fall back to YouTube Music's plain text.
-- Opus (`Prefer Opus`, off by default) uses a young pure-Rust decoder: switch back to AAC if a track glitches.
-- Age-restricted videos need yt-dlp + cookies.
-- The overlay is not visible over exclusive fullscreen games: use the Game Bar Media widget instead.
-- Opening the GUI from the tray starts a new window each time (no single-instance GUI yet).
-- On Windows logoff the session is only saved if you quit Geng-fi first.
-- The exe files have no embedded icon: this windows-gnu toolchain has no `windres`/`llvm-rc`.
-  The window, taskbar, tray and shortcuts still show the ghost (`assets/geng-fi.ico`, generated
-  by `GENGFI_WRITE_ICO=1 cargo test -p gengfi-gui ico_asset_is_current`).
+[MIT](LICENSE). The ghost is an original character, drawn in code
+(`crates/gengfi-gui/src/theme/logo.rs`, exported as [`assets/logo.svg`](assets/logo.svg)).

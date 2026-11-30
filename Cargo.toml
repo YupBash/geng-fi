@@ -21,7 +21,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 
 # All third-party versions below were verified to build on x86_64-pc-windows-gnu without a
 # C compiler (see docs/research/FINDINGS.md). Crates depend on them with `workspace = true`.
@@ -38,6 +38,7 @@ gengfi-client = { path = "crates/gengfi-client" }
 gengfi-win = { path = "crates/gengfi-win" }
 gengfi-deadlock = { path = "crates/gengfi-deadlock" }
 gengfi-extensions = { path = "crates/gengfi-extensions" }
+gengfi-daemon = { path = "crates/gengfi-daemon" }
 
 # plumbing
 serde = { version = "1.0.229", features = ["derive"] }

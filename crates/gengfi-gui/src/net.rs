@@ -33,6 +33,12 @@ const WORKER_STACK: usize = 512 * 1024;
 #[derive(Debug)]
 pub enum Msg {
     Connected(Client),
+    /// Automatic update check finished.
+    Update(std::result::Result<crate::updater::Outcome, String>),
+    /// Version of the daemon this window connected to.
+    DaemonVersion(String),
+    /// The outdated daemon stopped (after an update): connect again.
+    DaemonRestarted,
     ConnectFailed(String),
     Event(ClientEvent),
     /// A background request failed; shown as a toast.
@@ -162,6 +168,11 @@ impl Net {
     /// The shared client slot (for the artwork loader).
     pub fn slot(&self) -> ClientSlot {
         self.slot.clone()
+    }
+
+    /// The connected client, if any.
+    pub fn client(&self) -> Option<Client> {
+        self.slot.read().clone()
     }
 
     /// Installs (or replaces) the connected client.

@@ -574,7 +574,7 @@ impl DecoderThread {
                     a.opening = Some(Opening::Direct);
                     return Step::Busy;
                 }
-                Err(e) => return Step::Fail(e.into_legato()),
+                Err(e) => return Step::Fail(e.into_gengfi()),
             };
             // Adopt: blocked reads now watch this thread's interrupt flag.
             prepared.slot.replace(interrupt.clone());
@@ -604,7 +604,7 @@ impl DecoderThread {
             match reopened.map_err(|e| src.refine_error(e)) {
                 Ok(()) => a.dirty = false,
                 Err(DecodeError::Interrupted) => return Step::Busy,
-                Err(e) => return Step::Fail(e.into_legato()),
+                Err(e) => return Step::Fail(e.into_gengfi()),
             }
         }
         if let Some(ms) = a.want_seek {
@@ -629,7 +629,7 @@ impl DecoderThread {
                     a.dirty = true;
                     Step::Busy
                 }
-                Err(e) => Step::Fail(e.into_legato()),
+                Err(e) => Step::Fail(e.into_gengfi()),
             };
         }
 
@@ -720,7 +720,7 @@ impl DecoderThread {
                 *dirty = true;
                 Step::Busy
             }
-            Err(e) => Step::Fail(e.into_legato()),
+            Err(e) => Step::Fail(e.into_gengfi()),
         };
         if matches!(step, Step::Busy) && pending.len() > start {
             post_process(&mut pending[start..], *gain, tail, eq, rch, out_rate, quality);

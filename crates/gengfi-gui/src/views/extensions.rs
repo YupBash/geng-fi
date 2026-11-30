@@ -1093,7 +1093,12 @@ impl ExtensionsPage {
         if switch_row(ui, draft.show_cover, "Album art", "Discord downloads the cover from YouTube's image servers.") {
             draft.show_cover = !draft.show_cover;
         }
-        if switch_row(ui, draft.show_button, "\"Listen on YouTube Music\" button", "Lets your friends open the song.") {
+        if switch_row(
+            ui,
+            draft.show_button,
+            "Buttons",
+            "\"Listen on YouTube Music\" opens the song, \"Also listen on Geng-fi\" opens the Geng-fi download page.",
+        ) {
             draft.show_button = !draft.show_button;
         }
         ui.add_space(4.0);

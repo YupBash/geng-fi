@@ -81,8 +81,6 @@ pub struct SettingsPage {
     oauth: OAuthFlow,
     browser: BrowserFlow,
     busy: bool,
-    /// "Custom logo…" text field (`None` until first shown: then filled from the prefs).
-    logo_input: Option<String>,
     /// Playback, equalizer, autoplay and blocklist cards.
     pub playback: crate::views::playback::PlaybackCards,
 }
@@ -294,10 +292,11 @@ impl SettingsPage {
         self.poll_oauth(ui, cx.net);
         self.poll_browser(ui, cx.net);
         common::page_title(ui, "Settings", None);
-        about_header(ui, cx);
+        about_header(ui);
         ui.add_space(theme::GAP);
-        let logo_input = self.logo_input.get_or_insert_with(|| cx.prefs.logo_path.clone().unwrap_or_default());
-        appearance_card(ui, cx, logo_input);
+        appearance_card(ui, cx);
+        ui.add_space(theme::GAP);
+        updates_card(ui, cx);
         ui.add_space(theme::GAP);
         self.playback.show(ui, cx);
         ui.add_space(theme::GAP);
@@ -674,10 +673,10 @@ impl SettingsPage {
 }
 
 /// The app's identity: logo, name, tagline and version.
-fn about_header(ui: &mut Ui, cx: &mut Cx<'_>) {
+fn about_header(ui: &mut Ui) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-        crate::widgets::logo::paint(ui, rect, cx.logo);
+        crate::widgets::logo::paint(ui, rect);
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.add_space(6.0);
@@ -695,8 +694,64 @@ fn about_header(ui: &mut Ui, cx: &mut Cx<'_>) {
     });
 }
 
-/// Theme, accent, sidebar and logo preferences (applied live, persisted in gui.toml).
-fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>, logo_input: &mut String) {
+/// Automatic updates from GitHub.
+fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
+    use crate::updater::{Outcome, UpdateState};
+    let on = cx.prefs.auto_update;
+    common::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        common::card_title(ui, "Updates");
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if buttons::switch(ui, on).clicked() {
+                cx.emit(Intent::SetAutoUpdate(!on));
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("Automatic updates").color(palette::text()));
+        });
+        let caption = |ui: &mut Ui, text: &str, color: egui::Color32| {
+            ui.add(
+                egui::Label::new(RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(color)).wrap(),
+            );
+        };
+        if !on {
+            caption(
+                ui,
+                "Off: Geng-fi no longer checks GitHub for new versions. Turn it back on anytime.",
+                palette::text_faint(),
+            );
+            return;
+        }
+        if cx.update_reenabled {
+            caption(ui, "Back on. Restart Geng-fi to get the updates published in the meantime.", palette::accent());
+            return;
+        }
+        let version = env!("CARGO_PKG_VERSION");
+        let (text, color) = match cx.update {
+            UpdateState::Idle => {
+                (format!("Checked each time Geng-fi starts. Version {version}."), palette::text_faint())
+            }
+            UpdateState::Checking => ("Looking for a new version…".to_owned(), palette::text_faint()),
+            UpdateState::Done(Outcome::UpToDate) => {
+                (format!("Version {version} is the latest."), palette::text_faint())
+            }
+            UpdateState::Done(Outcome::Installed(v)) => {
+                (format!("Version {v} is installed: restart Geng-fi to use it."), palette::accent())
+            }
+            UpdateState::Done(Outcome::Skipped) => (
+                format!("Development build ({version}): updates only apply to geng-fi.exe from GitHub."),
+                palette::text_faint(),
+            ),
+            UpdateState::Failed(e) => {
+                (format!("Couldn't check for updates: {e}. Next try at the next start."), palette::text_faint())
+            }
+        };
+        caption(ui, &text, color);
+    });
+}
+
+/// Theme, accent and sidebar preferences (applied live, persisted in gui.toml).
+fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     let prefs = cx.prefs.clone();
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -729,7 +784,8 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>, logo_input: &mut String) {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for mode in AccentMode::SWATCHES {
                     let color = mode.fixed().unwrap_or(palette::GHOST);
-                    if buttons::swatch(ui, color, prefs.accent == mode, mode.label()).clicked() && prefs.accent != mode {
+                    if buttons::swatch(ui, color, prefs.accent == mode, mode.label()).clicked() && prefs.accent != mode
+                    {
                         cx.emit(Intent::SetAccent(mode));
                     }
                 }
@@ -744,35 +800,6 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>, logo_input: &mut String) {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("Icons only. Also automatic when the window is narrow.")
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
-
-            ui.label(RichText::new("Custom logo…").color(palette::text_dim()));
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    let field = egui::TextEdit::singleline(logo_input)
-                        .hint_text("C:\\Pictures\\logo.png")
-                        .desired_width((ui.available_width() - 190.0).clamp(160.0, 420.0));
-                    let response = ui.add(field);
-                    let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let has_text = !logo_input.trim().is_empty();
-                    ui.add_enabled_ui(has_text, |ui| {
-                        if (buttons::pill_button(ui, None, "Apply", true).clicked() || submitted) && has_text {
-                            cx.emit(Intent::SetLogoPath(Some(logo_input.trim().to_owned())));
-                        }
-                    });
-                    ui.add_enabled_ui(prefs.logo_path.is_some(), |ui| {
-                        if buttons::pill_button(ui, None, "Reset", false).clicked() {
-                            logo_input.clear();
-                            cx.emit(Intent::SetLogoPath(None));
-                        }
-                    });
-                });
-                ui.label(
-                    RichText::new("PNG, JPEG or WebP. Replaces the ghost in the sidebar and mini player. Tip: Shift+right-click a file → Copy as path.")
                         .font(theme::regular(theme::size::CAPTION))
                         .color(palette::text_faint()),
                 );

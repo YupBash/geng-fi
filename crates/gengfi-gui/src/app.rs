@@ -27,8 +27,8 @@ use crate::views::search::SearchPage;
 use crate::views::settings::{DaemonInfo, SettingsPage};
 use crate::views::stats::StatsPage;
 use crate::views::{Cx, Intent, ListKey, sidebar};
+use crate::widgets::buttons;
 use crate::widgets::toast::{ToastKind, Toasts};
-use crate::widgets::{self, buttons};
 use egui::{Align, CentralPanel, Frame, Layout, Margin, Panel, ScrollArea, Stroke, Ui, ViewportCommand, WindowLevel};
 use gengfi_client::{ClientEvent, ListenerHandle};
 use gengfi_model::paths::AppPaths;
@@ -100,9 +100,9 @@ pub struct GengfiApp {
     fonts: FontReport,
     intents: Vec<Intent>,
     window_title: String,
-    /// The custom logo texture (`prefs.logo_path` decoded), if any.
-    custom_logo: Option<egui::TextureHandle>,
     offline: crate::offline::OfflineState,
+    update: crate::updater::UpdateState,
+    update_reenabled: bool,
 }
 
 impl GengfiApp {
@@ -118,12 +118,17 @@ impl GengfiApp {
             ..Default::default()
         };
         net.connect();
-        // A custom logo that no longer loads silently falls back to the mascot.
-        let custom_logo = prefs
-            .logo_path
-            .as_deref()
-            .and_then(|p| widgets::logo::decode_custom(std::path::Path::new(p)).ok())
-            .map(|img| widgets::logo::upload(&ctx, img));
+        let update = if prefs.auto_update {
+            let tx = net.sender();
+            let repaint = ctx.clone();
+            let started = std::thread::Builder::new().name("gengfi-update".into()).spawn(move || {
+                let _ = tx.send(Msg::Update(crate::updater::check_and_install()));
+                repaint.request_repaint();
+            });
+            if started.is_ok() { crate::updater::UpdateState::Checking } else { crate::updater::UpdateState::Idle }
+        } else {
+            crate::updater::UpdateState::Idle
+        };
         Self {
             ctx,
             net,
@@ -148,8 +153,9 @@ impl GengfiApp {
             fonts,
             intents: Vec::new(),
             window_title: String::new(),
-            custom_logo,
             offline: Default::default(),
+            update,
+            update_reenabled: false,
         }
     }
 
@@ -176,6 +182,10 @@ impl GengfiApp {
                 }));
                 self.conn = Conn::Online;
                 self.offline.reset();
+                self.net.fetch(|c| match c.health() {
+                    Ok(h) => Msg::DaemonVersion(h.version),
+                    Err(_) => Msg::DaemonVersion(String::new()),
+                });
                 self.link_down_since = None;
                 self.pages.settings.refresh_auth(&self.net);
                 let route = self.nav.current().clone();
@@ -253,6 +263,22 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::Update(result) => {
+                self.update = match result {
+                    Ok(outcome) => {
+                        if let crate::updater::Outcome::Installed(version) = &outcome {
+                            self.toast(
+                                ToastKind::Info,
+                                format!("Geng-fi {version} is installed: it starts the next time you open Geng-fi."),
+                            );
+                        }
+                        crate::updater::UpdateState::Done(outcome)
+                    }
+                    Err(e) => crate::updater::UpdateState::Failed(e),
+                };
+            }
+            Msg::DaemonVersion(version) => self.restart_outdated_daemon(&version),
+            Msg::DaemonRestarted => self.reconnect(),
             Msg::Offline { done, result } => match self.offline.apply(done, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
@@ -302,6 +328,33 @@ impl GengfiApp {
         }
         self.net.set_client(None);
         self.conn = Conn::Offline(reason.to_owned());
+    }
+
+    /// After an update the background service may still run the previous
+    /// version: when nothing is playing, stop it so the new one starts.
+    fn restart_outdated_daemon(&mut self, daemon_version: &str) {
+        let ours = env!("CARGO_PKG_VERSION");
+        if daemon_version.is_empty() || !crate::updater::is_newer(ours, daemon_version) {
+            return;
+        }
+        if self.player.snapshot.status == gengfi_model::PlaybackStatus::Playing {
+            return;
+        }
+        let Some(client) = self.net.client() else { return };
+        let tx = self.net.sender();
+        let repaint = self.ctx.clone();
+        let _ = std::thread::Builder::new().name("gengfi-daemon-restart".into()).spawn(move || {
+            let _ = client.command(&gengfi_model::Command::Shutdown);
+            // Wait (bounded) until the old service is gone.
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(100));
+                if client.health().is_err() {
+                    break;
+                }
+            }
+            let _ = tx.send(Msg::DaemonRestarted);
+            repaint.request_repaint();
+        });
     }
 
     fn reconnect(&mut self) {
@@ -498,6 +551,13 @@ impl GengfiApp {
                 Intent::OpenUrl(url) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Intent::Reload => self.reload_current(),
                 Intent::Offline(action) => self.offline.send(&self.net, action),
+                Intent::SetAutoUpdate(on) => {
+                    if on && !self.prefs.auto_update {
+                        self.update_reenabled = true;
+                    }
+                    self.prefs.auto_update = on;
+                    self.save_prefs();
+                }
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
@@ -510,24 +570,6 @@ impl GengfiApp {
                     self.prefs.accent = accent;
                     self.ctx.request_repaint();
                     self.save_prefs();
-                }
-                Intent::SetLogoPath(None) => {
-                    self.custom_logo = None;
-                    self.prefs.logo_path = None;
-                    self.save_prefs();
-                    self.toast(ToastKind::Info, "Logo reset to the Geng-fi ghost");
-                }
-                Intent::SetLogoPath(Some(path)) => {
-                    let path = path.trim().trim_matches('"').to_owned();
-                    match widgets::logo::decode_custom(std::path::Path::new(&path)) {
-                        Ok(image) => {
-                            self.custom_logo = Some(widgets::logo::upload(&self.ctx, image));
-                            self.prefs.logo_path = Some(path);
-                            self.save_prefs();
-                            self.toast(ToastKind::Info, "Custom logo applied");
-                        }
-                        Err(e) => self.toast(ToastKind::Error, format!("Couldn't use that logo. {e}")),
-                    }
                 }
                 Intent::OpenFolder(folder) => {
                     if let Err(e) = open_folder(&folder) {
@@ -681,8 +723,9 @@ impl GengfiApp {
             now_ms,
             visible,
             prefs: &self.prefs,
-            logo: self.custom_logo.as_ref(),
             offline: &self.offline,
+            update: &self.update,
+            update_reenabled: self.update_reenabled,
         };
 
         if self.mini.is_some() {
@@ -876,7 +919,7 @@ impl eframe::App for GengfiApp {
                 let mut retry = false;
                 CentralPanel::default()
                     .frame(Frame::new().fill(palette::bg()))
-                    .show(ui, |ui| retry = connect::show(ui, &phase, self.custom_logo.as_ref()));
+                    .show(ui, |ui| retry = connect::show(ui, &phase));
                 if retry {
                     self.reconnect();
                 }

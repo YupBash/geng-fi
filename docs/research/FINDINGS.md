@@ -51,7 +51,7 @@ spec the implementation follows. Raw material: `innertube_player_clients.js`
   featured playlists `EgeKAQQoADgBagwQDhAKEAMQBBAJEAU%3D`, podcasts `EgWKAQJQAWoMEA4QChADEAQQCRAF`,
   episodes `EgWKAQJIAWoMEA4QChADEAQQCRAF`, profiles `EgWKAQJYAWoMEA4QChADEAQQCRAF` (*the last four unverified*).
 - Fixtures (sanitized: tracking params + responseContext removed, minified) in
-  `crates/legato-innertube/tests/fixtures/`: search_all, search_all_fr (hl=fr), search_songs,
+  `crates/gengfi-innertube/tests/fixtures/`: search_all, search_all_fr (hl=fr), search_songs,
   search_songs_continuation, search_videos, search_albums, search_artists, search_playlists,
   suggestions, album, artist, artist_albums, user_channel, playlist, playlist_continuation,
   next, next_continuation, lyrics, home, home_continuation, yt_search (WEB client).

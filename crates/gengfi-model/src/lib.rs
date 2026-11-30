@@ -56,3 +56,11 @@ pub const DISPLAY_NAME: &str = "Geng-fi";
 
 /// User-visible tagline shown next to [`DISPLAY_NAME`].
 pub const TAGLINE: &str = "Music player lightweight";
+
+/// GitHub repository (`owner/name`): source code, releases and the updater.
+pub const GITHUB_REPO: &str = "YupBash/geng-fi";
+
+/// Web page of the project.
+pub fn project_url() -> String {
+    format!("https://github.com/{GITHUB_REPO}")
+}

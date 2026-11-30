@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 gengfi-model = { workspace = true }
 gengfi-client = { workspace = true }
+gengfi-daemon = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 image = { workspace = true }
@@ -21,6 +22,8 @@ parking_lot = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+ureq = { workspace = true }
+sha2 = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

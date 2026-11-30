@@ -12,13 +12,13 @@ pub enum Phase {
 }
 
 /// Draws the screen; returns `true` when the user asked to retry.
-pub fn show(ui: &mut Ui, phase: &Phase, custom_logo: Option<&egui::TextureHandle>) -> bool {
+pub fn show(ui: &mut Ui, phase: &Phase) -> bool {
     let mut retry = false;
     let height = ui.available_height();
     ui.vertical_centered(|ui| {
         ui.add_space((height * 0.28).max(24.0));
         let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-        logo::paint(ui, rect, custom_logo);
+        logo::paint(ui, rect);
         ui.add_space(14.0);
         ui.label(RichText::new(gengfi_model::DISPLAY_NAME).font(theme::display(34.0)));
         ui.label(
@@ -41,7 +41,7 @@ pub fn show(ui: &mut Ui, phase: &Phase, custom_logo: Option<&egui::TextureHandle
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Keep geng-fi-service.exe in the same folder as geng-fi.exe (or on PATH), then click Retry.",
+                        "The background service starts from this same geng-fi.exe. If an antivirus blocked it, allow geng-fi.exe, then click Retry.",
                     )
                     .font(theme::regular(theme::size::CAPTION))
                     .color(palette::text_faint()),

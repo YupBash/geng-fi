@@ -12,65 +12,11 @@
 //! regular MinGW import libraries first resolves them from unique descriptors.
 //! The `pecheck` unit test guards against new orphaned imports.
 
-/// `(import library, functions)` imported through `raw-dylib` by dependencies.
-const IMPORTS: &[(&str, &[&str])] = &[
-    (
-        "kernel32",
-        &[
-            "AttachConsole",
-            "CloseHandle",
-            "CreateEventW",
-            "CreateFileW",
-            "CreateMutexW",
-            "CreateToolhelp32Snapshot",
-            "CreateWaitableTimerExW",
-            "FormatMessageW",
-            "FreeLibrary",
-            "GetConsoleMode",
-            "GetConsoleScreenBufferInfo",
-            "GetCurrentProcess",
-            "GetCurrentProcessId",
-            "GetCurrentThread",
-            "GetCurrentThreadId",
-            "GetLastError",
-            "GetLocalTime",
-            "GetTimeZoneInformation",
-            "GetModuleHandleA",
-            "GetModuleHandleW",
-            "GetProcAddress",
-            "GetProcessHeap",
-            "GetStdHandle",
-            "GetUserDefaultLocaleName",
-            "HeapAlloc",
-            "HeapFree",
-            "K32GetProcessMemoryInfo",
-            "LoadLibraryExA",
-            "LocalFree",
-            "OpenProcess",
-            "Process32FirstW",
-            "Process32NextW",
-            "SetConsoleMode",
-            "SetConsoleTextAttribute",
-            "SetLastError",
-            "Sleep",
-            "TlsGetValue",
-            "TlsSetValue",
-            "lstrlenW",
-        ],
-    ),
-    ("ole32", &["CoCreateFreeThreadedMarshaler"]),
-    // Browser sign-in (gengfi-ytm): closing the sign-in window, default browser lookup.
-    ("user32", &["EnumWindows", "GetWindowThreadProcessId", "IsWindowVisible", "PostMessageW", "GetWindowTextW"]),
-    // Tray icon from the bundled .ico (gengfi-win::tray).
-    ("user32", &["CreateIconFromResourceEx", "GetSystemMetrics"]),
-    ("advapi32", &["RegCloseKey", "RegOpenKeyExW", "RegQueryValueExW"]),
-    // SHQueryUserNotificationState: the Game companion's "any fullscreen app" probe.
-    ("shell32", &["SHGetKnownFolderPath", "SHQueryUserNotificationState", "ShellExecuteW", "Shell_NotifyIconW"]),
-    ("oleaut32", &["GetErrorInfo", "SetErrorInfo", "SysAllocStringLen", "SysFreeString", "SysStringLen"]),
-];
+include!("link_imports.rs");
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=link_imports.rs");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if os != "windows" || env != "gnu" {

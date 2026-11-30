@@ -33,7 +33,7 @@ pub enum DecodeError {
 
 impl DecodeError {
     /// Converts into the error reported to the engine.
-    pub fn into_legato(self) -> GengfiError {
+    pub fn into_gengfi(self) -> GengfiError {
         match self {
             DecodeError::Interrupted => GengfiError::new(ErrorKind::Cancelled, "decoding interrupted"),
             DecodeError::Source(e) | DecodeError::Fatal(e) => e,
