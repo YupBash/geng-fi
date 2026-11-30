@@ -208,13 +208,24 @@ fn refused_id_is_reported_and_not_retried() {
 }
 
 #[test]
-fn idle_without_an_id() {
-    let (f, mut ext) = fixture("idle", Value::Null);
+fn idle_when_turned_off() {
+    let (f, mut ext) = fixture("idle", json!({ "enabled": false, "client_id": APP_ID }));
     f.host.set_playing(sample_track("abcdefghijk", "Song", "Band"));
     ext.start(&f.ctx).unwrap();
     ext.on_tick(&f.ctx);
     assert_eq!(ext.status().state, "off");
     assert!(f.discord.lock().received.is_empty(), "Discord is never contacted");
+}
+
+#[test]
+fn geng_fi_application_by_default() {
+    let (f, mut ext) = fixture("default-id", Value::Null);
+    ext.start(&f.ctx).unwrap();
+    ext.on_tick(&f.ctx);
+    assert_eq!(ext.status().state, "connected");
+    let d = f.discord.lock();
+    let (_, hello) = d.received.iter().find(|(op, _)| *op == ipc::OP_HANDSHAKE).expect("handshake");
+    assert_eq!(hello["client_id"], DEFAULT_CLIENT_ID);
 }
 
 #[test]
@@ -225,7 +236,8 @@ fn settings_from_the_gui() {
     let v: Value = serde_json::from_slice(&ext.on_http(&f.ctx, &get).unwrap().body).unwrap();
     assert_eq!(
         (v["state"].as_str(), v["client_id"].as_str(), v["show_cover"].as_bool()),
-        (Some("off"), Some(""), Some(true))
+        (Some("connected"), Some(""), Some(true)),
+        "Geng-fi's application out of the box"
     );
 
     let put = |body: Value| ExtHttpRequest {
@@ -244,6 +256,17 @@ fn settings_from_the_gui() {
     ext.on_tick(&f.ctx);
     assert_eq!(ext.status().state, "connected", "connects on the next tick");
     assert_eq!(ext.status().settings.client_id, APP_ID);
+
+    // The switch turns it off (and back on).
+    assert_eq!(ext.on_http(&f.ctx, &put(json!({ "enabled": false, "client_id": APP_ID }))).unwrap().status, 200);
+    ext.on_tick(&f.ctx);
+    assert_eq!(ext.status().state, "off");
+    assert_eq!(
+        ext.on_http(&f.ctx, &put(json!({ "client_id": APP_ID, "show_when_paused": true }))).unwrap().status,
+        200
+    );
+    ext.on_tick(&f.ctx);
+    assert_eq!(ext.status().state, "connected");
 
     // Saved settings win over the config table after a restart.
     let saved = std::fs::read(f.dir.join(SETTINGS_FILE)).unwrap();

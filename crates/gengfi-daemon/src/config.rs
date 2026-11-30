@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Extensions enabled when the config does not say otherwise.
-/// `discord` stays idle (never contacts Discord) until an application id is set;
+/// `discord` only talks to the local Discord app (switch it off in the GUI);
 /// `offline` downloads nothing until a playlist is pinned.
 pub const DEFAULT_EXTENSIONS: &[&str] = &["game-companion", "now-playing", "scripts", "discord", "offline"];
 
@@ -450,11 +450,11 @@ const EXTRA_EXAMPLES: &str = "\
 # cover = true
 # cover_size = 512
 
-# Discord status (\"Listening to Geng-fi\"), through the Discord app on this PC. Create an
-# application named Geng-fi at https://discord.com/developers/applications and paste its
-# Application ID (easier: GUI → Extensions → Discord status).
+# Discord status (\"Listening to Geng-fi\"), through the Discord app on this PC. On by
+# default with Geng-fi's own Discord application (GUI → Extensions → Discord status).
 # [extensions.discord]
-# client_id = \"123456789012345678\"
+# enabled = true
+# client_id = \"\"              # your own application id, to show another name
 # show_when_paused = false
 # show_cover = true
 # show_button = true

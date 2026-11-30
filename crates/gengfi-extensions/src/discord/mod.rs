@@ -2,20 +2,21 @@
 //! with the title, the artist, the cover and a progress bar).
 //!
 //! It talks to the Discord app running on this PC through its local IPC pipe
-//! ([`ipc`]); nothing is sent over the Internet by Geng-fi. Discord needs an
-//! *application id*: create an application named "Geng-fi" in the Discord
-//! Developer Portal (its name is what Discord shows after "Listening to") and
-//! paste its id in the GUI (Extensions → Discord) or in `config.toml`:
+//! ([`ipc`]); nothing is sent over the Internet by Geng-fi. It works out of
+//! the box with Geng-fi's own Discord application ([`DEFAULT_CLIENT_ID`]);
+//! `client_id` replaces it with your own application (its name is what Discord
+//! shows after "Listening to"):
 //!
 //! ```toml
 //! [extensions.discord]
-//! client_id = "123456789012345678"
+//! enabled = true             # false: never show anything on Discord
+//! client_id = ""             # empty: Geng-fi's application
 //! show_when_paused = false   # clear the status while paused
 //! show_cover = true          # album art (Discord downloads the image itself)
 //! show_button = true         # "Listen on YouTube Music" button
 //! ```
 //!
-//! Without an id the extension stays idle. While Discord is closed it retries
+//! Turned off, the extension stays idle. While Discord is closed it retries
 //! every few seconds. Updates follow track, play/pause and seek changes only,
 //! at most one every few seconds (Discord rate-limits presence updates).
 //!
@@ -53,12 +54,16 @@ const MIN_GAP: Duration = Duration::from_secs(4);
 /// Delay before trying again to reach Discord.
 const RETRY: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_secs(2);
+/// Geng-fi's Discord application (public id, shown as "Listening to Geng-fi").
+pub const DEFAULT_CLIENT_ID: &str = "1577012536895602771";
 
 /// `[extensions.discord]` table, also the body of `PUT /config`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DiscordSettings {
-    /// Id of your Discord application. Empty: the extension stays idle.
+    /// Show the status at all.
+    pub enabled: bool,
+    /// Id of your own Discord application. Empty: Geng-fi's ([`DEFAULT_CLIENT_ID`]).
     pub client_id: String,
     /// Keep the status (marked "paused") while playback is paused.
     pub show_when_paused: bool,
@@ -70,12 +75,20 @@ pub struct DiscordSettings {
 
 impl Default for DiscordSettings {
     fn default() -> Self {
-        Self { client_id: String::new(), show_when_paused: false, show_cover: true, show_button: true }
+        Self { enabled: true, client_id: String::new(), show_when_paused: false, show_cover: true, show_button: true }
     }
 }
 
 impl DiscordSettings {
-    /// Error sentence when the id is unusable (empty is fine: it turns it off).
+    /// The application id to connect with, `None` when turned off.
+    pub fn effective_id(&self) -> Option<&str> {
+        if !self.enabled {
+            return None;
+        }
+        Some(if self.client_id.is_empty() { DEFAULT_CLIENT_ID } else { &self.client_id })
+    }
+
+    /// Error sentence when the id is unusable (empty is fine: Geng-fi's own).
     pub fn validate(&self) -> std::result::Result<(), String> {
         let id = self.client_id.as_str();
         if id.is_empty() || (id.len() >= 17 && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())) {
@@ -91,7 +104,7 @@ impl DiscordSettings {
 pub struct DiscordStatus {
     #[serde(flatten)]
     pub settings: DiscordSettings,
-    /// `off` (no application id), `waiting` (Discord is not running),
+    /// `off` (turned off), `waiting` (Discord is not running),
     /// `connected` or `error`.
     pub state: &'static str,
     /// Discord user name once connected.
@@ -250,7 +263,7 @@ impl Discord {
     }
 
     pub fn status(&self) -> DiscordStatus {
-        let state = if self.settings.client_id.is_empty() {
+        let state = if self.settings.effective_id().is_none() {
             "off"
         } else if self.conn.is_some() {
             "connected"
@@ -264,13 +277,14 @@ impl Discord {
 
     /// Connects when configured, not refused and due.
     fn ensure_connected(&mut self) {
-        if self.conn.is_some() || self.settings.client_id.is_empty() || self.refused {
+        let Some(id) = self.settings.effective_id().map(str::to_owned) else { return };
+        if self.conn.is_some() || self.refused {
             return;
         }
         if Instant::now() < self.next_attempt {
             return;
         }
-        let result = (self.connector)().and_then(|t| Connection::handshake(t, &self.settings.client_id));
+        let result = (self.connector)().and_then(|t| Connection::handshake(t, &id));
         match result {
             Ok(conn) => {
                 tracing::info!(
@@ -365,7 +379,7 @@ impl Discord {
         let json = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
         write_atomic(&ctx.data_dir().join(SETTINGS_FILE), &json)
             .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
-        let id_changed = s.client_id != self.settings.client_id;
+        let id_changed = s.effective_id() != self.settings.effective_id();
         self.settings = s;
         if id_changed {
             // Reconnect on the next tick with the new id (or stay off).

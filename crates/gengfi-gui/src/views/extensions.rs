@@ -233,6 +233,8 @@ impl TextSettings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DiscordSettings {
+    pub enabled: bool,
+    /// Empty: Geng-fi's own Discord application.
     pub client_id: String,
     pub show_when_paused: bool,
     pub show_cover: bool,
@@ -251,7 +253,7 @@ pub struct DiscordDoc {
     pub error: Option<String>,
 }
 
-/// An application id Discord could accept (empty turns the status off).
+/// An application id Discord could accept (empty = Geng-fi's own).
 pub fn valid_app_id(id: &str) -> bool {
     let id = id.trim();
     id.is_empty() || ((17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
@@ -1040,7 +1042,7 @@ impl ExtensionsPage {
             ),
             "waiting" => (palette::text_dim(), "Waiting for Discord: open the Discord app on this PC.".to_owned()),
             "error" => (palette::danger(), doc.error.clone().unwrap_or_else(|| "Couldn't reach Discord.".to_owned())),
-            _ => (palette::text_faint(), "Off. Add your application ID below to turn it on.".to_owned()),
+            _ => (palette::text_faint(), "Off: nothing is shown on Discord.".to_owned()),
         };
         ui.horizontal_top(|ui| {
             ui.label(RichText::new("●").color(dot));
@@ -1048,32 +1050,27 @@ impl ExtensionsPage {
         });
 
         let Some(draft) = d.draft.as_mut() else { return };
-        if doc.settings.client_id.is_empty() {
-            subheading(ui, "Set it up (about 2 minutes)");
-            for (i, step) in [
-                "Open the Discord Developer Portal and sign in with your Discord account.",
-                "Click New Application and name it Geng-fi: Discord shows that name after \"Listening to\".",
-                "On the General Information page, copy the Application ID and paste it below, then Save.",
-            ]
-            .iter()
-            .enumerate()
-            {
-                ui.horizontal_top(|ui| {
-                    ui.label(RichText::new(format!("{}.", i + 1)).color(palette::accent()));
-                    body_wrapped(ui, step);
-                });
-            }
-            ui.add_space(4.0);
+        ui.add_space(6.0);
+        if switch_row(
+            ui,
+            draft.enabled,
+            "Show on Discord",
+            "Your Discord friends see \"Listening to Geng-fi\" with the song. Turn it off to keep it private.",
+        ) {
+            draft.enabled = !draft.enabled;
+        }
+
+        subheading(ui, "Custom application (optional)");
+        ui.add(egui::TextEdit::singleline(&mut draft.client_id).hint_text("Empty: Geng-fi's own").desired_width(260.0));
+        let valid = valid_app_id(&draft.client_id);
+        if valid {
+            caption_wrapped(
+                ui,
+                "Leave it empty. To show another name after \"Listening to\", create an application in the Discord Developer Portal and paste its Application ID here.",
+            );
             if buttons::pill_button(ui, None, "Open the Developer Portal", false).clicked() {
                 cx.emit(Intent::OpenUrl(DISCORD_PORTAL.to_owned()));
             }
-        }
-
-        subheading(ui, "Application ID");
-        ui.add(egui::TextEdit::singleline(&mut draft.client_id).hint_text("123456789012345678").desired_width(260.0));
-        let valid = valid_app_id(&draft.client_id);
-        if valid {
-            caption_wrapped(ui, "Leave it empty to turn the Discord status off.");
         } else {
             ui.label(
                 RichText::new(
@@ -1335,6 +1332,7 @@ mod tests {
     fn discord_status_matches_the_extension() {
         // What gengfi-extensions' `discord` serves on GET /status.
         let json = serde_json::json!({
+            "enabled": true,
             "client_id": "123456789012345678",
             "show_when_paused": false,
             "show_cover": true,
@@ -1350,6 +1348,6 @@ mod tests {
         // The save body has exactly the extension's settings fields.
         let body = serde_json::to_value(&doc.settings).unwrap();
         let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["client_id", "show_button", "show_cover", "show_when_paused"]);
+        assert_eq!(keys, ["client_id", "enabled", "show_button", "show_cover", "show_when_paused"]);
     }
 }

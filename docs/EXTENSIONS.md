@@ -118,23 +118,22 @@ Geng-fi talks to the Discord app running on the same PC through its local pipe
 (`\\.\pipe\discord-ipc-0`); nothing goes through the Internet, and Discord
 clears the status by itself when Geng-fi stops.
 
-Discord needs an application id, which you create once:
-
-1. Open https://discord.com/developers/applications and sign in.
-2. **New Application**, name it `Geng-fi` (Discord shows that name after
-   "Listening to").
-3. Copy the **Application ID** (General Information page) into the GUI
-   (Extensions → Discord status), or into `config.toml`:
+It works out of the box: Geng-fi ships with its own Discord application, so
+there is nothing to set up. Turn it off with the **Show on Discord** switch in
+the GUI (Extensions → Discord status), or in `config.toml`:
 
 ```toml
 [extensions.discord]
-client_id = "123456789012345678"
+enabled = true             # false: nothing is ever sent to Discord
+client_id = ""             # empty: Geng-fi's application; your own id shows another name
 show_when_paused = false   # keep the status, marked "paused", while paused
 show_cover = true          # album art (Discord downloads it from YouTube's image servers)
 show_button = true         # "Listen on YouTube Music"
 ```
 
-- Enabled by default, but idle (Discord is never contacted) until an id is set.
+- To show another name after "Listening to", create an application at
+  https://discord.com/developers/applications and paste its **Application ID**
+  (General Information page, digits only) as `client_id`.
 - While Discord is closed it checks again every 10 s. Updates follow track
   changes, play/pause and seeks only, at most one every 4 s (Discord's limit).
 - Nothing on your profile while connected? In Discord: User Settings →

@@ -157,8 +157,8 @@ auth, overlay, urls, diagnostics, events, shutdown; `--json` for scripts).
 
 See [docs/EXTENSIONS.md](docs/EXTENSIONS.md). Built-in: `game-companion`, `now-playing` (txt/json/cover
 files for OBS, explained step by step in the GUI's Extensions page), `discord` ("Listening to Geng-fi"
-on your Discord profile, through the local Discord app; paste your application ID in the GUI's Extensions
-page), `hooks` (run commands on events), `scripts` (Rhai scripts in
+on your Discord profile, through the local Discord app; on by default, with a switch in the GUI's
+Extensions page), `hooks` (run commands on events), `scripts` (Rhai scripts in
 `%APPDATA%\Geng-fi\config\scripts`, examples in `extensions/examples`). Extensions can expose HTTP
 routes under `/api/v1/ext/<id>/...`. External programs use the REST API + `GET /api/v1/events` (SSE).
 

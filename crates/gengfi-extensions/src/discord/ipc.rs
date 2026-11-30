@@ -400,6 +400,17 @@ mod tests {
         }
     }
 
+    /// Geng-fi's own application id is accepted (handshake only: nothing is
+    /// shown on the profile).
+    #[test]
+    #[ignore = "needs the Discord app running on this PC"]
+    fn live_discord_accepts_geng_fi_application() {
+        let transport = connect().expect("Discord is running");
+        let conn = Connection::handshake(transport, super::super::DEFAULT_CLIENT_ID).expect("accepted");
+        eprintln!("connected as {:?}", conn.user);
+        conn.close();
+    }
+
     #[test]
     fn refusals_and_silence() {
         let (discord, t) = fake();
