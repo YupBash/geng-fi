@@ -67,6 +67,7 @@ fn main() {
     if os != "windows" || env != "gnu" {
         return;
     }
+    embed_icon();
     println!("cargo:rustc-link-lib=dylib=kernel32");
     for name in KERNEL32 {
         println!("cargo:rustc-link-arg=-Wl,-u,__imp_{name}");
@@ -76,5 +77,179 @@ fn main() {
         for name in *names {
             println!("cargo:rustc-link-arg=-Wl,-u,__imp_{name}");
         }
+    }
+}
+
+/// Embeds `assets/geng-fi.ico` as the executable icon (shown by Explorer, the
+/// desktop and the taskbar for `geng-fi.exe`). No resource compiler needed:
+/// this writes the COFF object one would produce (a `.rsrc` section with the
+/// RT_ICON images and one RT_GROUP_ICON) and passes it to the linker.
+fn embed_icon() {
+    let ico_path = std::path::Path::new("../../assets/geng-fi.ico");
+    println!("cargo:rerun-if-changed={}", ico_path.display());
+    let ico = std::fs::read(ico_path).expect("assets/geng-fi.ico");
+    let images = icon_resource::parse_ico(&ico).expect("valid .ico");
+    let (section, relocs) = icon_resource::section(&images);
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("geng-fi-icon.o");
+    std::fs::write(&out, icon_resource::coff(&section, &relocs)).expect("write icon object");
+    println!("cargo:rustc-link-arg-bins={}", out.display());
+}
+
+mod icon_resource {
+    const RT_ICON: u32 = 3;
+    const RT_GROUP_ICON: u32 = 14;
+    const LANG_EN_US: u32 = 0x0409;
+
+    /// One image of a `.ico` file: its directory fields and its bytes.
+    pub struct Image {
+        width: u8,
+        height: u8,
+        colors: u8,
+        planes: u16,
+        bits: u16,
+        data: Vec<u8>,
+    }
+
+    pub fn parse_ico(ico: &[u8]) -> Result<Vec<Image>, String> {
+        let bytes = |i: usize, n: usize| ico.get(i..i + n).ok_or_else(|| "truncated .ico".to_owned());
+        let u16_at = |i: usize| bytes(i, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let u32_at = |i: usize| bytes(i, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if u16_at(0)? != 0 || u16_at(2)? != 1 {
+            return Err("not an .ico file".to_owned());
+        }
+        (0..usize::from(u16_at(4)?))
+            .map(|k| {
+                let e = 6 + 16 * k;
+                let head = bytes(e, 4)?;
+                Ok(Image {
+                    width: head[0],
+                    height: head[1],
+                    colors: head[2],
+                    planes: u16_at(e + 4)?,
+                    bits: u16_at(e + 6)?,
+                    data: bytes(u32_at(e + 12)? as usize, u32_at(e + 8)? as usize)?.to_vec(),
+                })
+            })
+            .collect()
+    }
+
+    fn push16(out: &mut Vec<u8>, v: u16) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn push32(out: &mut Vec<u8>, v: u32) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    /// A resource directory header with `ids` id entries.
+    fn directory(out: &mut Vec<u8>, ids: usize) {
+        push32(out, 0); // characteristics
+        push32(out, 0); // time stamp
+        push32(out, 0); // major + minor version
+        push16(out, 0); // named entries
+        push16(out, ids as u16);
+    }
+
+    /// The `.rsrc` section and the offsets of its data-entry RVA fields, which
+    /// need image-relative relocations.
+    pub fn section(images: &[Image]) -> (Vec<u8>, Vec<u32>) {
+        let n = images.len();
+        // Layout: root | RT_ICON names | RT_GROUP_ICON names | language dirs |
+        // data entries | data.
+        let icon_names = 16 + 2 * 8;
+        let group_names = icon_names + 16 + n * 8;
+        let languages = group_names + 16 + 8;
+        let language_size = 16 + 8;
+        let entries = languages + (n + 1) * language_size;
+        let data_start = entries + (n + 1) * 16;
+        let sub = |offset: usize| 0x8000_0000 | offset as u32;
+
+        let mut group = Vec::new();
+        push16(&mut group, 0);
+        push16(&mut group, 1);
+        push16(&mut group, n as u16);
+        for (k, img) in images.iter().enumerate() {
+            group.extend_from_slice(&[img.width, img.height, img.colors, 0]);
+            push16(&mut group, img.planes);
+            push16(&mut group, img.bits);
+            push32(&mut group, img.data.len() as u32);
+            push16(&mut group, k as u16 + 1);
+        }
+        let blobs: Vec<&[u8]> = images.iter().map(|i| i.data.as_slice()).chain([group.as_slice()]).collect();
+
+        let mut out = Vec::new();
+        directory(&mut out, 2);
+        push32(&mut out, RT_ICON);
+        push32(&mut out, sub(icon_names));
+        push32(&mut out, RT_GROUP_ICON);
+        push32(&mut out, sub(group_names));
+        directory(&mut out, n);
+        for k in 0..n {
+            push32(&mut out, k as u32 + 1);
+            push32(&mut out, sub(languages + k * language_size));
+        }
+        directory(&mut out, 1);
+        push32(&mut out, 1);
+        push32(&mut out, sub(languages + n * language_size));
+        for k in 0..=n {
+            directory(&mut out, 1);
+            push32(&mut out, LANG_EN_US);
+            push32(&mut out, (entries + k * 16) as u32);
+        }
+        assert_eq!(out.len(), entries);
+        let mut relocs = Vec::new();
+        let mut at = data_start;
+        for blob in &blobs {
+            relocs.push(out.len() as u32);
+            push32(&mut out, at as u32); // offset in the section (the addend)
+            push32(&mut out, blob.len() as u32);
+            push32(&mut out, 0); // code page
+            push32(&mut out, 0);
+            at = (at + blob.len()).next_multiple_of(8);
+        }
+        for blob in &blobs {
+            out.extend_from_slice(blob);
+            out.resize(out.len().next_multiple_of(8), 0);
+        }
+        (out, relocs)
+    }
+
+    /// An x86-64 COFF object holding `section` as `.rsrc`.
+    pub fn coff(section: &[u8], relocs: &[u32]) -> Vec<u8> {
+        let raw = 20 + 40;
+        let reloc_at = raw + section.len();
+        let symbols_at = reloc_at + relocs.len() * 10;
+        let mut out = Vec::new();
+        push16(&mut out, 0x8664); // machine: x86-64
+        push16(&mut out, 1); // sections
+        push32(&mut out, 0); // time stamp
+        push32(&mut out, symbols_at as u32);
+        push32(&mut out, 1); // symbols
+        push16(&mut out, 0); // optional header size
+        push16(&mut out, 0); // characteristics
+        out.extend_from_slice(b".rsrc\0\0\0");
+        push32(&mut out, 0); // virtual size
+        push32(&mut out, 0); // virtual address
+        push32(&mut out, section.len() as u32);
+        push32(&mut out, raw as u32);
+        push32(&mut out, reloc_at as u32);
+        push32(&mut out, 0); // line numbers
+        push16(&mut out, relocs.len() as u16);
+        push16(&mut out, 0);
+        push32(&mut out, 0x4000_0040); // initialized data, readable
+        out.extend_from_slice(section);
+        for &offset in relocs {
+            push32(&mut out, offset);
+            push32(&mut out, 0); // symbol 0: the section
+            push16(&mut out, 3); // IMAGE_REL_AMD64_ADDR32NB
+        }
+        out.extend_from_slice(b".rsrc\0\0\0");
+        push32(&mut out, 0); // value
+        out.extend_from_slice(&1i16.to_le_bytes()); // section number
+        push16(&mut out, 0); // type
+        out.push(3); // storage class: static
+        out.push(0); // aux symbols
+        push32(&mut out, 4); // empty string table
+        out
     }
 }
