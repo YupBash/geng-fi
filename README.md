@@ -14,6 +14,9 @@ mischievous violet ghost holding a music note (an original character, drawn in c
 - **Desktop GUI** (`gengfi`, egui). It is a client of the daemon, so you can close it
   while gaming and the music keeps playing.
 - **CLI** (`geng-fi-cli`) for scripts, Stream Deck, AutoHotkey...
+- **Autoplay tuner** (Settings → Playback → Autoplay): Balanced, Familiar (your most played
+  artists first, from the local stats), Discover, Popular or Deep cuts (YouTube Music's own
+  tuned radios), plus "songs only".
 - **Extensions**: Rust trait, Rhai scripts, or any language through the HTTP API + SSE.
 - **Game companion** (every game: Deadlock, CS2, Valorant, LoL, Fortnite, Apex... or any
   fullscreen app): auto volume ducking and an overlay that does not inject into the game.

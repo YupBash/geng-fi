@@ -183,6 +183,10 @@ impl Host for MockHost {
 pub struct MockCatalog {
     pub signed_in: Mutex<bool>,
     pub rated: Mutex<Vec<(VideoId, LikeStatus)>>,
+    /// Playlist of every `radio` call (`None` = the regular radio).
+    pub radio_requests: Mutex<Vec<Option<String>>>,
+    /// Tuned radios (`RDAT…` playlists) fail when set.
+    pub tuned_radio_fails: Mutex<bool>,
 }
 
 impl MockCatalog {
@@ -242,7 +246,13 @@ impl Catalog for MockCatalog {
     fn track(&self, id: &VideoId) -> Result<Track> {
         Ok(sample_track(id.as_str(), "Mock track", "Mock artist"))
     }
-    fn radio(&self, _seed: &VideoId, _playlist: Option<&PlaylistId>) -> Result<Vec<Track>> {
+    fn radio(&self, _seed: &VideoId, playlist: Option<&PlaylistId>) -> Result<Vec<Track>> {
+        let playlist = playlist.map(|p| p.as_str().to_owned());
+        let tuned = playlist.as_deref().is_some_and(|p| p.starts_with("RDAT"));
+        self.radio_requests.lock().push(playlist);
+        if tuned && *self.tuned_radio_fails.lock() {
+            return Err(GengfiError::new(ErrorKind::Http, "tuned radio unavailable"));
+        }
         Ok(Self::tracks())
     }
     fn lyrics(&self, _id: &VideoId) -> Result<Option<Lyrics>> {

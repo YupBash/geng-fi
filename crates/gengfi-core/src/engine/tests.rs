@@ -594,3 +594,32 @@ fn stale_preload_is_cancelled_and_sleep_disables_transitions() {
     r.engine.dispatch(Command::SetRepeat { mode: gengfi_model::RepeatMode::One }).unwrap();
     wait_for("cancelled", || r.audio.calls().contains(&AudioCall::CancelPreload));
 }
+
+#[test]
+fn autoplay_modes_pick_the_tuned_radio_and_fall_back() {
+    use super::runner::tuned_radio;
+    use gengfi_model::AutoplayMode;
+    let root = temp_root("tuned-radio");
+    let store = crate::StatsStore::new(root.join("stats"));
+    let catalog = MockCatalog::default();
+    let seed = VideoId::from("SXoQHp2cQQc".to_owned());
+
+    let got = tuned_radio(&catalog, &store, &seed, AutoplayMode::Discover).unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!(*catalog.radio_requests.lock(), vec![Some("RDATiXvSXoQHp2cQQc".to_owned())]);
+
+    // A tuned radio YouTube refuses falls back to the regular one.
+    catalog.radio_requests.lock().clear();
+    *catalog.tuned_radio_fails.lock() = true;
+    assert_eq!(tuned_radio(&catalog, &store, &seed, AutoplayMode::DeepCuts).unwrap().len(), 2);
+    assert_eq!(*catalog.radio_requests.lock(), vec![Some("RDATpXvSXoQHp2cQQc".to_owned()), None]);
+
+    // Balanced and Familiar use the regular radio (Familiar re-ranks it; no
+    // history = unchanged).
+    for mode in [AutoplayMode::Balanced, AutoplayMode::Familiar] {
+        catalog.radio_requests.lock().clear();
+        assert_eq!(tuned_radio(&catalog, &store, &seed, mode).unwrap().len(), 2);
+        assert_eq!(*catalog.radio_requests.lock(), vec![None]);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

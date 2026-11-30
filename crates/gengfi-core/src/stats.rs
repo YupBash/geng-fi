@@ -23,6 +23,27 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 const TOP_N: usize = 20;
 const DAY_MS: u64 = 86_400_000;
 
+/// "Familiar" autoplay: radio tracks by artists you already play come first
+/// (most played first, radio order otherwise); tracks by new artists follow,
+/// at most half as many as the familiar ones. With fewer than
+/// [`FAMILIAR_MIN`] familiar tracks, the radio is kept as it is but reordered.
+pub fn familiar_first(tracks: Vec<gengfi_model::Track>, counts: &HashMap<String, u32>) -> Vec<gengfi_model::Track> {
+    let score = |t: &gengfi_model::Track| -> u32 {
+        t.artists.iter().filter_map(|a| counts.get(&a.name.trim().to_lowercase())).copied().max().unwrap_or(0)
+    };
+    let mut scored: Vec<(u32, gengfi_model::Track)> = tracks.into_iter().map(|t| (score(&t), t)).collect();
+    // Stable: equal scores keep the radio's order.
+    scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+    let known = scored.iter().filter(|(s, _)| *s > 0).count();
+    let keep = if known >= FAMILIAR_MIN { known + known / 2 } else { scored.len() };
+    scored.into_iter().take(keep).map(|(_, t)| t).collect()
+}
+
+/// Familiar tracks needed before new artists get trimmed.
+pub const FAMILIAR_MIN: usize = 6;
+/// History looked at for "Familiar" (a year).
+pub const FAMILIAR_HISTORY_MS: u64 = 365 * DAY_MS;
+
 /// Returns the local UTC offset in minutes (injected: the platform layer knows it).
 pub type UtcOffsetFn = Arc<dyn Fn() -> i32 + Send + Sync>;
 
@@ -95,6 +116,20 @@ impl StatsStore {
                 }
             }
         }
+    }
+
+    /// How many times each artist (lower-cased name) was played since `since_ms`.
+    pub fn artist_play_counts(&self, since_ms: u64) -> HashMap<String, u32> {
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        self.for_each_since(since_ms, |rec| {
+            for artist in &rec.artists {
+                let key = artist.trim().to_lowercase();
+                if !key.is_empty() {
+                    *counts.entry(key).or_default() += 1;
+                }
+            }
+        });
+        counts
     }
 
     /// First recorded play overall.
@@ -404,6 +439,59 @@ impl Recorder {
 mod tests {
     use super::*;
     use gengfi_model::{ArtistRef, Track};
+
+    fn by(id: &str, artist: &str) -> Track {
+        Track {
+            video_id: id.into(),
+            title: format!("Title {id}"),
+            artists: vec![ArtistRef { name: artist.into(), id: None }],
+            ..Default::default()
+        }
+    }
+
+    fn ids(tracks: &[Track]) -> Vec<&str> {
+        tracks.iter().map(|t| t.video_id.as_str()).collect()
+    }
+
+    #[test]
+    fn familiar_puts_known_artists_first() {
+        let counts: HashMap<String, u32> = [("daft punk".to_owned(), 9), ("justice".to_owned(), 2)].into();
+        // Few known tracks: everything kept, known artists first, ties in radio order.
+        let radio = vec![by("n1", "New One"), by("j1", "Justice"), by("d1", "Daft Punk"), by("n2", "Other")];
+        assert_eq!(ids(&familiar_first(radio, &counts)), ["d1", "j1", "n1", "n2"]);
+
+        // Enough known tracks: new artists trimmed to half as many.
+        let mut radio: Vec<Track> = (0..8).map(|i| by(&format!("n{i}"), &format!("New {i}"))).collect();
+        radio.extend((0..6).map(|i| by(&format!("d{i}"), " DAFT PUNK ")));
+        let out = familiar_first(radio, &counts);
+        assert_eq!(out.len(), 9);
+        assert_eq!(ids(&out[..6]), ["d0", "d1", "d2", "d3", "d4", "d5"]);
+        assert_eq!(ids(&out[6..]), ["n0", "n1", "n2"]);
+    }
+
+    #[test]
+    fn artist_counts_from_the_log() {
+        let dir = std::env::temp_dir().join(format!("gengfi-stats-familiar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = StatsStore::new(dir.clone());
+        for (i, artists) in
+            [vec!["Daft Punk"], vec!["Daft Punk", "Pharrell Williams"], vec!["Justice"]].into_iter().enumerate()
+        {
+            let rec = ListenRecord {
+                at_ms: 1_700_000_000_000 + i as u64,
+                video_id: format!("v{i}").into(),
+                artists: artists.into_iter().map(String::from).collect(),
+                played_ms: 60_000,
+                ..Default::default()
+            };
+            store.append(&rec).unwrap();
+        }
+        let counts = store.artist_play_counts(0);
+        assert_eq!(counts.get("daft punk"), Some(&2));
+        assert_eq!(counts.get("pharrell williams"), Some(&1));
+        assert!(store.artist_play_counts(1_800_000_000_000).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn item(id: u64, vid: &str, artist: &str) -> QueueItem {
         QueueItem {

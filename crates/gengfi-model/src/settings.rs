@@ -1,7 +1,7 @@
 //! User-tunable playback settings (changed at runtime from the GUI/API and
 //! persisted by the engine), the sleep timer state and the blocklist.
 
-use crate::ids::{ArtistId, VideoId};
+use crate::ids::{ArtistId, PlaylistId, VideoId};
 use crate::media::Track;
 use serde::{Deserialize, Serialize};
 
@@ -147,6 +147,20 @@ impl AutoplayMode {
         AutoplayMode::Popular,
         AutoplayMode::DeepCuts,
     ];
+
+    /// YouTube Music radio tuned for this mode, seeded by `seed`: the queue
+    /// chips ("Popular", "Discover", "Deep cuts") of the player are radio
+    /// playlists with a fixed prefix in front of the video id (same prefixes in
+    /// every language). `None` = the regular radio (Familiar re-ranks it locally).
+    pub fn radio_playlist(self, seed: &VideoId) -> Option<PlaylistId> {
+        let prefix = match self {
+            AutoplayMode::Balanced | AutoplayMode::Familiar => return None,
+            AutoplayMode::Popular => "RDATpYv",
+            AutoplayMode::Discover => "RDATiXv",
+            AutoplayMode::DeepCuts => "RDATpXv",
+        };
+        Some(PlaylistId::from_browse_id(&format!("{prefix}{}", seed.as_str())))
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -364,6 +378,18 @@ impl Blocklist {
 mod tests {
     use super::*;
     use crate::media::ArtistRef;
+
+    #[test]
+    fn autoplay_modes_map_to_radio_chips() {
+        let seed = VideoId::from("4D7u5KF7SP8".to_owned());
+        let id = |m: AutoplayMode| m.radio_playlist(&seed).map(|p| p.as_str().to_owned());
+        assert_eq!(id(AutoplayMode::Balanced), None);
+        assert_eq!(id(AutoplayMode::Familiar), None);
+        // Taken from a real `next` response (fixture next.json of gengfi-innertube).
+        assert_eq!(id(AutoplayMode::Popular).as_deref(), Some("RDATpYv4D7u5KF7SP8"));
+        assert_eq!(id(AutoplayMode::Discover).as_deref(), Some("RDATiXv4D7u5KF7SP8"));
+        assert_eq!(id(AutoplayMode::DeepCuts).as_deref(), Some("RDATpXv4D7u5KF7SP8"));
+    }
 
     fn track(id: &str, artist: &str, artist_id: Option<&str>) -> Track {
         Track {

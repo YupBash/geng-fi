@@ -322,7 +322,7 @@ fn autoplay_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
             for mode in AutoplayMode::ALL {
                 let tip = match mode {
                     AutoplayMode::Balanced => "YouTube Music's usual mix",
-                    AutoplayMode::Familiar => "Songs and artists you already know",
+                    AutoplayMode::Familiar => "Artists you play often first (from your listening stats)",
                     AutoplayMode::Discover => "Artists you have not heard yet",
                     AutoplayMode::Popular => "The hits of similar artists",
                     AutoplayMode::DeepCuts => "Lesser-known songs",
@@ -336,6 +336,8 @@ fn autoplay_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
                 }
             }
         });
+        ui.add_space(4.0);
+        hint(ui, autoplay_mode_help(s.autoplay.mode));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if buttons::switch(ui, s.autoplay.songs_only).clicked() {
@@ -362,6 +364,19 @@ fn blocked_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: &str, text: &str, target: Blo
         });
     });
     common::hairline(ui);
+}
+
+/// What the selected autoplay mode does, under the chips.
+fn autoplay_mode_help(mode: AutoplayMode) -> &'static str {
+    match mode {
+        AutoplayMode::Balanced => "YouTube Music's regular radio, seeded by the last song of the queue.",
+        AutoplayMode::Familiar => {
+            "The regular radio, with the artists you play most moved to the front and fewer new names.              Based on your local listening stats of the past year."
+        }
+        AutoplayMode::Discover => "YouTube Music's Discover radio: mostly artists you have not heard yet.",
+        AutoplayMode::Popular => "YouTube Music's Popular radio: the big songs around the last one you played.",
+        AutoplayMode::DeepCuts => "YouTube Music's Deep cuts radio: lesser-known songs and B-sides.",
+    }
 }
 
 #[cfg(test)]

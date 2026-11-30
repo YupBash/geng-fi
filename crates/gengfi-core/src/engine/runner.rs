@@ -8,6 +8,7 @@ use crate::config::{EngineConfig, volume_to_gain};
 use crate::queue::{Queue, Step};
 use crate::segments::{self, Segment};
 use crate::session::Session;
+use crate::stats::{self, StatsStore};
 use crate::store;
 use crate::stream_cache::StreamCache;
 use crossbeam_channel::{Receiver, Sender, select};
@@ -15,10 +16,10 @@ use gengfi_model::diagnostics::AudioDiagnostics;
 use gengfi_model::service::{AudioBackend, AudioEvent, AudioState, Catalog, StreamResolver};
 use gengfi_model::time::{now_ms, now_secs};
 use gengfi_model::{
-    AudioCodec, AudioEffects, AudioSource, BlockTarget, Blocklist, Command, EnqueuePosition, Equalizer, ErrorKind,
-    Event, GengfiError, LikeStatus, LoadRequest, OriginKind, PlaybackSettings, PlaybackStatus, PlayerSnapshot,
-    QueueOrigin, RepeatMode, Result, SleepTimer, StreamInfo, StreamPreferences, StreamSummary, Track, TrackKind,
-    VideoId,
+    AudioCodec, AudioEffects, AudioSource, AutoplayMode, BlockTarget, Blocklist, Command, EnqueuePosition, Equalizer,
+    ErrorKind, Event, GengfiError, LikeStatus, LoadRequest, OriginKind, PlaybackSettings, PlaybackStatus,
+    PlayerSnapshot, QueueOrigin, RepeatMode, Result, SleepTimer, StreamInfo, StreamPreferences, StreamSummary, Track,
+    TrackKind, VideoId,
 };
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -133,6 +134,8 @@ pub(crate) struct Runner {
     skip_at: Option<Instant>,
     autoplay_inflight: bool,
     autoplay_attempted_for: Option<u64>,
+    /// Listening history, read by the "Familiar" autoplay mode.
+    stats: StatsStore,
     advance_after_autoplay: bool,
     tracks_request: u64,
     played: Duration,
@@ -198,6 +201,7 @@ impl Runner {
             dirty: false,
             position_dirty: false,
             last_save: now,
+            stats: StatsStore::new(data_dir.join("stats")),
             settings_path: data_dir.join(SETTINGS_FILE),
             blocklist: Blocklist::default(),
             blocklist_path: data_dir.join(BLOCKLIST_FILE),
@@ -827,7 +831,10 @@ impl Runner {
         let Some(seed) = seed else { return };
         self.autoplay_inflight = true;
         let catalog = self.catalog.clone();
-        if !self.submit(Box::new(move || WorkResult::Autoplay { result: catalog.radio(&seed, None) })) {
+        let mode = self.snap.settings.autoplay.mode;
+        let store = self.stats.clone();
+        if !self.submit(Box::new(move || WorkResult::Autoplay { result: tuned_radio(&*catalog, &store, &seed, mode) }))
+        {
             self.autoplay_inflight = false;
         }
     }
@@ -1492,4 +1499,27 @@ impl Runner {
 /// "repeat all" so Next/Previous still move.
 fn manual_repeat(repeat: RepeatMode) -> RepeatMode {
     if repeat == RepeatMode::One { RepeatMode::All } else { repeat }
+}
+
+/// Autoplay recommendations for `mode` (runs on a worker). A tuned radio that
+/// fails or comes back empty falls back to the regular one.
+pub(super) fn tuned_radio(
+    catalog: &dyn Catalog,
+    store: &StatsStore,
+    seed: &VideoId,
+    mode: AutoplayMode,
+) -> Result<Vec<Track>> {
+    if let Some(playlist) = mode.radio_playlist(seed) {
+        match catalog.radio(seed, Some(&playlist)) {
+            Ok(tracks) if !tracks.is_empty() => return Ok(tracks),
+            Ok(_) => tracing::debug!("{} radio is empty, using the regular one", mode.label()),
+            Err(e) => tracing::debug!("{} radio failed ({e}), using the regular one", mode.label()),
+        }
+    }
+    let tracks = catalog.radio(seed, None)?;
+    if mode != AutoplayMode::Familiar {
+        return Ok(tracks);
+    }
+    let since = now_ms().saturating_sub(stats::FAMILIAR_HISTORY_MS);
+    Ok(stats::familiar_first(tracks, &store.artist_play_counts(since)))
 }
