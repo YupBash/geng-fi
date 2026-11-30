@@ -81,7 +81,10 @@ fn face(u: f32, v: f32, base: Rgb) -> Rgb {
     add(hex(0xD946EF), ((-out / 0.040).exp() * 0.75 + (-out / 0.11).exp() * 0.25) * 0.85);
     add(hex(0xE879F9), wisps(u, v) * 0.85);
     let gd = grin(u, v);
-    add(hex(0xC4B5FD), (-(gd.max(0.0)) / 0.028).exp() * 0.28);
+    // The crescent lies below y = 0.003 (where its two circles meet): without
+    // that bound the glow would follow the outer circle all around the head.
+    let glow_d = gd.max(0.003 - v).max(0.0);
+    add(hex(0xC4B5FD), (-glow_d / 0.028).exp() * 0.28);
     if ed <= 0.0 {
         let t = (ex / EYE_W).abs();
         let mut col = lerp(hex(0xFFE8F7), hex(0xF472B6), t * 1.4);
