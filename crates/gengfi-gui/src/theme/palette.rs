@@ -367,8 +367,6 @@ mod tests {
         assert!(color::contrast(GHOST, Color32::BLACK) >= ACCENT_MIN_CONTRAST);
         assert!(color::contrast(GHOST, LIGHTEST_PANEL) >= ACCENT_MIN_CONTRAST);
         assert_eq!(Palette::default().accent, GHOST);
-        // The mascot is drawn in the same violet.
-        assert_eq!(crate::theme::logo::BODY, GHOST);
     }
 
     #[test]

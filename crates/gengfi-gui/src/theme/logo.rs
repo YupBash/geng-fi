@@ -1,252 +1,199 @@
-//! The Geng-fi mascot: an original, friendly-mischievous violet ghost blob
-//! with three soft spikes, two stubby arms, narrow glowing eyes and a wide
-//! grin, holding an eighth note.
-//!
-//! The shape is a union of a few convex primitives in a unit square, so the
-//! same geometry is painted with epaint (sidebar, connect screen, mini mode)
-//! and rasterized to RGBA (window icon, `assets/geng-fi.ico`). It stays
-//! simple on purpose: it must read at 16-32 px.
+//! The Geng-fi logo: two glowing violet eyes and a wide grin in the dark, with
+//! smoky wisps trailing from the eyes. An original drawing, defined here as
+//! signed distance fields and rasterized (supersampled) for the app logo, the
+//! window icon, `assets/geng-fi.ico` and the README images.
 
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+type Rgb = [f32; 3];
 
-/// Body color of the mascot (the "Ghost" violet).
-pub const BODY: Color32 = Color32::from_rgb(0xA7, 0x8B, 0xFA);
-/// The slightly darker side of the body (tail scallops and arms).
-pub const BODY_SHADE: Color32 = Color32::from_rgb(0x8E, 0x6C, 0xF0);
-/// Narrow glowing eyes.
-pub const EYE: Color32 = Color32::from_rgb(0xF7, 0xF3, 0xFF);
-/// The grin.
-pub const MOUTH: Color32 = Color32::from_rgb(0x1E, 0x14, 0x33);
-/// The music note it holds.
-pub const NOTE: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
-    Body,
-    Shade,
-    Eye,
-    Mouth,
-    Note,
+fn hex(h: u32) -> Rgb {
+    [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0]
 }
 
-impl Part {
-    fn color(self) -> Color32 {
-        match self {
-            Part::Body => BODY,
-            Part::Shade => BODY_SHADE,
-            Part::Eye => EYE,
-            Part::Mouth => MOUTH,
-            Part::Note => NOTE,
+fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+fn len(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
+}
+
+/// Left eye placement (the right eye is mirrored): center, half-width,
+/// half-height and tilt (the inner corner lower, for a mischievous look).
+const EYE_C: (f32, f32) = (-0.150, -0.050);
+const EYE_W: f32 = 0.112;
+const EYE_H: f32 = 0.052;
+const EYE_ROT: f32 = 0.32;
+
+/// Distance to the eye (negative inside) and the point in eye coordinates.
+fn eye(u: f32, v: f32) -> (f32, f32, f32) {
+    let u = -u.abs();
+    let (dx, dy) = (u - EYE_C.0, v - EYE_C.1);
+    let (s, c) = EYE_ROT.sin_cos();
+    let x = dx * c + dy * s;
+    let y = -dx * s + dy * c;
+    // A lens (two circles), its top cut by a brow that drops toward the nose.
+    let r = (EYE_H + EYE_W * EYE_W / EYE_H) / 2.0;
+    let k = (EYE_W * EYE_W / EYE_H - EYE_H) / 2.0;
+    let lens = (len(x, y - k) - r).max(len(x, y + k) - r);
+    let brow = -0.30 * EYE_H + 0.42 * x;
+    (lens.max(brow - y), x, y)
+}
+
+/// The grin: a crescent between two circles (center x, center y, radius).
+const GRIN_OUTER: (f32, f32, f32) = (0.0, -0.035, 0.265);
+const GRIN_INNER: (f32, f32, f32) = (0.0, -0.125, 0.292);
+
+fn grin(u: f32, v: f32) -> f32 {
+    let a = len(u - GRIN_OUTER.0, v - GRIN_OUTER.1) - GRIN_OUTER.2;
+    let b = GRIN_INNER.2 - len(u - GRIN_INNER.0, v - GRIN_INNER.1);
+    a.max(b)
+}
+
+/// Smoke trailing from the outer eye corners (0..1).
+fn wisps(u: f32, v: f32) -> f32 {
+    let t = (-0.255 + u.abs()) / 0.24;
+    if !(0.0..=1.0).contains(&t) {
+        return 0.0;
+    }
+    let mut acc: f32 = 0.0;
+    for (off, amp, freq, phase, width) in
+        [(0.0f32, 0.020f32, 9.0f32, 0.3f32, 0.011f32), (0.028, 0.014, 12.0, 1.9, 0.007), (-0.030, 0.017, 7.5, 3.4, 0.008)]
+    {
+        let center = -0.085 - 0.10 * t + off * t + amp * (t * freq + phase).sin() * t.sqrt();
+        let d = (v - center) / (width * (1.0 - t) + 0.0025);
+        acc += (1.0 - t).powf(1.6) * (-d * d).exp();
+    }
+    acc.min(1.0)
+}
+
+/// Color of the face at (u, v) in [-0.5, 0.5]² (y down), drawn over `base`.
+/// Glows add light; the eyes and the grin are opaque.
+fn face(u: f32, v: f32, base: Rgb) -> Rgb {
+    let mut rgb = base;
+    let mut add = |col: Rgb, k: f32| {
+        for i in 0..3 {
+            rgb[i] = (rgb[i] + col[i] * k).min(1.0);
         }
-    }
-}
-
-/// Convex primitives in unit coordinates (x right, y down).
-#[derive(Clone, Copy, Debug)]
-enum Prim {
-    Circle {
-        c: [f32; 2],
-        r: f32,
-    },
-    Ellipse {
-        c: [f32; 2],
-        rx: f32,
-        ry: f32,
-    },
-    /// Convex polygon, any winding.
-    Poly(&'static [[f32; 2]]),
-    /// Segment with round caps.
-    Capsule {
-        a: [f32; 2],
-        b: [f32; 2],
-        r: f32,
-    },
-    /// Circular arc stroke `w` wide, angles in radians (y down).
-    Arc {
-        c: [f32; 2],
-        r: f32,
-        a0: f32,
-        a1: f32,
-        w: f32,
-    },
-}
-
-/// Painting order: later parts cover earlier ones.
-const PRIMS: &[(Part, Prim)] = &[
-    // Stubby arms (behind the body).
-    (Part::Shade, Prim::Capsule { a: [0.20, 0.60], b: [0.07, 0.52], r: 0.058 }),
-    (Part::Shade, Prim::Capsule { a: [0.68, 0.58], b: [0.81, 0.47], r: 0.058 }),
-    // Scalloped tail.
-    (Part::Shade, Prim::Circle { c: [0.24, 0.80], r: 0.10 }),
-    (Part::Shade, Prim::Circle { c: [0.44, 0.80], r: 0.10 }),
-    (Part::Shade, Prim::Circle { c: [0.64, 0.80], r: 0.10 }),
-    // Three soft spikes on top.
-    (Part::Body, Prim::Poly(&[[0.44, 0.04], [0.52, 0.18], [0.36, 0.18]])),
-    (Part::Body, Prim::Poly(&[[0.21, 0.10], [0.31, 0.18], [0.20, 0.28]])),
-    (Part::Body, Prim::Poly(&[[0.67, 0.10], [0.68, 0.28], [0.57, 0.18]])),
-    // Round head and body.
-    (Part::Body, Prim::Circle { c: [0.44, 0.44], r: 0.30 }),
-    (Part::Body, Prim::Poly(&[[0.14, 0.44], [0.74, 0.44], [0.74, 0.80], [0.14, 0.80]])),
-    // Narrow slanted eyes (inner ends lower: mischievous).
-    (Part::Eye, Prim::Poly(&[[0.26, 0.355], [0.41, 0.40], [0.40, 0.445], [0.28, 0.41]])),
-    (Part::Eye, Prim::Poly(&[[0.62, 0.355], [0.60, 0.41], [0.48, 0.445], [0.47, 0.40]])),
-    // Wide grin.
-    (Part::Mouth, Prim::Arc { c: [0.44, 0.47], r: 0.165, a0: 0.42, a1: 2.72, w: 0.045 }),
-    // The eighth note held up by the right arm.
-    (Part::Note, Prim::Ellipse { c: [0.855, 0.43], rx: 0.068, ry: 0.05 }),
-    (Part::Note, Prim::Capsule { a: [0.912, 0.42], b: [0.912, 0.10], r: 0.02 }),
-    (Part::Note, Prim::Capsule { a: [0.912, 0.10], b: [0.975, 0.21], r: 0.022 }),
-];
-
-fn arc_point(c: [f32; 2], r: f32, a: f32) -> [f32; 2] {
-    [c[0] + r * a.cos(), c[1] + r * a.sin()]
-}
-
-fn dist_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (abx, aby) = (b[0] - a[0], b[1] - a[1]);
-    let (apx, apy) = (p[0] - a[0], p[1] - a[1]);
-    let len2 = (abx * abx + aby * aby).max(1e-9);
-    let t = ((apx * abx + apy * aby) / len2).clamp(0.0, 1.0);
-    let (dx, dy) = (apx - abx * t, apy - aby * t);
-    (dx * dx + dy * dy).sqrt()
-}
-
-impl Prim {
-    fn contains(&self, p: [f32; 2]) -> bool {
-        match *self {
-            Prim::Circle { c, r } => (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) <= r * r,
-            Prim::Ellipse { c, rx, ry } => ((p[0] - c[0]) / rx).powi(2) + ((p[1] - c[1]) / ry).powi(2) <= 1.0,
-            Prim::Poly(pts) => {
-                let mut sign = 0.0f32;
-                for i in 0..pts.len() {
-                    let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-                    let cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-                    if cross != 0.0 {
-                        if sign != 0.0 && cross.signum() != sign {
-                            return false;
-                        }
-                        sign = cross.signum();
-                    }
-                }
-                true
-            }
-            Prim::Capsule { a, b, r } => dist_segment(p, a, b) <= r,
-            Prim::Arc { c, r, a0, a1, w } => {
-                let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
-                let angle = dy.atan2(dx);
-                let on_ring = ((dx * dx + dy * dy).sqrt() - r).abs() <= w / 2.0;
-                let caps = [a0, a1].iter().any(|&a| {
-                    let e = arc_point(c, r, a);
-                    (p[0] - e[0]).powi(2) + (p[1] - e[1]).powi(2) <= (w / 2.0).powi(2)
-                });
-                (on_ring && (a0..=a1).contains(&angle)) || caps
-            }
+    };
+    let (ed, ex, ey) = eye(u, v);
+    let out = ed.max(0.0);
+    add(hex(0xD946EF), ((-out / 0.040).exp() * 0.75 + (-out / 0.11).exp() * 0.25) * 0.85);
+    add(hex(0xE879F9), wisps(u, v) * 0.85);
+    let gd = grin(u, v);
+    add(hex(0xC4B5FD), (-(gd.max(0.0)) / 0.028).exp() * 0.28);
+    if ed <= 0.0 {
+        let t = (ex / EYE_W).abs();
+        let mut col = lerp(hex(0xFFE8F7), hex(0xF472B6), t * 1.4);
+        col = lerp(col, hex(0xA855F7), (t - 0.55) * 2.2);
+        // Slit pupil near the inner corner.
+        let (px, py) = (ex - 0.032, ey + 0.006);
+        if (px / 0.010).powi(2) + (py / 0.030).powi(2) <= 1.0 {
+            col = hex(0x16081F);
         }
+        return col;
     }
-
-    fn paint(&self, painter: &Painter, map: &impl Fn([f32; 2]) -> Pos2, scale: f32, color: Color32) {
-        match *self {
-            Prim::Circle { c, r } => {
-                painter.circle_filled(map(c), r * scale, color);
-            }
-            Prim::Ellipse { c, rx, ry } => {
-                let pts = (0..24)
-                    .map(|i| {
-                        let a = i as f32 / 24.0 * std::f32::consts::TAU;
-                        map([c[0] + rx * a.cos(), c[1] + ry * a.sin()])
-                    })
-                    .collect();
-                painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-            }
-            Prim::Poly(pts) => {
-                painter.add(Shape::convex_polygon(pts.iter().map(|p| map(*p)).collect(), color, Stroke::NONE));
-            }
-            Prim::Capsule { a, b, r } => {
-                painter.line_segment([map(a), map(b)], Stroke::new(2.0 * r * scale, color));
-                painter.circle_filled(map(a), r * scale, color);
-                painter.circle_filled(map(b), r * scale, color);
-            }
-            Prim::Arc { c, r, a0, a1, w } => {
-                let n = 16;
-                let pts: Vec<Pos2> =
-                    (0..=n).map(|i| map(arc_point(c, r, a0 + (a1 - a0) * i as f32 / n as f32))).collect();
-                painter.add(Shape::line(pts, Stroke::new(w * scale, color)));
-                for a in [a0, a1] {
-                    painter.circle_filled(map(arc_point(c, r, a)), w * scale / 2.0, color);
-                }
-            }
+    if gd <= 0.0 {
+        let mut col = lerp(hex(0xFBF8FF), hex(0xD9CCF7), (v - 0.03) / 0.21);
+        let pitch = 0.047;
+        let k = (u / pitch).round();
+        if u.abs() < 0.0035 || (k != 0.0 && k.abs() <= 5.0 && (u - k * pitch).abs() < 0.0045) {
+            col = hex(0x2B1745);
         }
+        return col;
     }
+    rgb
 }
 
-/// The largest square centered in `rect`.
-fn square(rect: Rect) -> Rect {
-    let s = rect.width().min(rect.height());
-    Rect::from_center_size(rect.center(), vec2(s, s))
+/// Is (u, v) inside the rounded square of the icon? And its background color.
+fn icon_background(u: f32, v: f32) -> Option<Rgb> {
+    let r = 0.20;
+    let (qx, qy) = ((u.abs() - (0.5 - r)).max(0.0), (v.abs() - (0.5 - r)).max(0.0));
+    (u.abs() <= 0.5 && v.abs() <= 0.5 && len(qx, qy) <= r)
+        .then(|| lerp(hex(0x1E0C33), hex(0x050309), len(u, v + 0.04) / 0.72))
 }
 
-/// Paints the mascot as vector shapes, fitted in `rect`.
-pub fn paint(painter: &Painter, rect: Rect) {
-    let sq = square(rect);
-    let s = sq.width();
-    let map = |p: [f32; 2]| pos2(sq.left() + p[0] * s, sq.top() + p[1] * s);
-    for (part, prim) in PRIMS {
-        prim.paint(painter, &map, s, part.color());
-    }
-}
-
-/// The part covering unit point `p`, if any (the top-most one).
-fn part_at(p: [f32; 2]) -> Option<Part> {
-    PRIMS.iter().rev().find(|(_, prim)| prim.contains(p)).map(|(part, _)| *part)
-}
-
-/// Rasterizes the mascot to `size`×`size` straight-alpha RGBA (4×4 supersampled).
+/// Rasterizes the logo (face on its rounded dark square) to `size`×`size`
+/// straight-alpha RGBA, 4×4 supersampled.
 pub fn rasterize(size: u32) -> Vec<u8> {
     const SS: u32 = 4;
     let n = size.max(1);
     let mut out = vec![0u8; (n * n * 4) as usize];
-    // A small margin so the shape never touches the icon edge.
-    let (margin, span) = (0.02, 0.96);
     for y in 0..n {
         for x in 0..n {
-            let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let (mut acc, mut covered) = ([0.0f32; 3], 0.0f32);
             for sy in 0..SS {
                 for sx in 0..SS {
-                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) / n as f32;
-                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) / n as f32;
-                    let p = [(u - margin) / span, (v - margin) / span];
-                    if let Some(part) = part_at(p) {
-                        let c = part.color();
-                        r += f32::from(c.r());
-                        g += f32::from(c.g());
-                        b += f32::from(c.b());
-                        a += 1.0;
+                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) / n as f32 - 0.5;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) / n as f32 - 0.5;
+                    if let Some(bg) = icon_background(u, v) {
+                        let c = face(u, v, bg);
+                        for i in 0..3 {
+                            acc[i] += c[i];
+                        }
+                        covered += 1.0;
                     }
                 }
             }
-            if a > 0.0 {
+            if covered > 0.0 {
                 let i = ((y * n + x) * 4) as usize;
-                out[i] = (r / a).round() as u8;
-                out[i + 1] = (g / a).round() as u8;
-                out[i + 2] = (b / a).round() as u8;
-                out[i + 3] = (a / (SS * SS) as f32 * 255.0).round() as u8;
+                for c in 0..3 {
+                    out[i + c] = (acc[c] / covered * 255.0).round() as u8;
+                }
+                out[i + 3] = (covered / (SS * SS) as f32 * 255.0).round() as u8;
             }
         }
     }
     out
 }
 
-/// Encodes a multi-size `.ico` (PNG-compressed entries, Vista+). Test-only:
-/// `assets/geng-fi.ico` is (re)generated by the `ico_asset_is_current` test.
+/// README banner background (`width`×`height` RGBA): a dark violet gradient
+/// with the face on the left. The README puts the title under it.
+#[cfg(test)]
+pub fn banner(width: u32, height: u32) -> Vec<u8> {
+    const SS: u32 = 3;
+    let (fx, fy, fs) = (235.0f32, 212.0f32, 430.0f32);
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    for py in 0..height {
+        for px in 0..width {
+            let mut acc = [0.0f32; 3];
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let x = px as f32 + (sx as f32 + 0.5) / SS as f32;
+                    let y = py as f32 + (sy as f32 + 0.5) / SS as f32;
+                    let t = (x / width as f32) * 0.7 + (y / height as f32) * 0.3;
+                    let base = lerp(lerp(hex(0x07050C), hex(0x150C27), t * 1.6), hex(0x22123E), (t - 0.62) * 2.6);
+                    let c = face((x - fx) / fs, (y - fy) / fs, base);
+                    for i in 0..3 {
+                        acc[i] += c[i];
+                    }
+                }
+            }
+            let i = ((py * width + px) * 4) as usize;
+            for c in 0..3 {
+                out[i + c] = (acc[c] / (SS * SS) as f32 * 255.0).round() as u8;
+            }
+            out[i + 3] = 255;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+fn png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::write_image(encoder, rgba, width, height, image::ExtendedColorType::Rgba8)
+        .map_err(|e| e.to_string())?;
+    Ok(png)
+}
+
+/// Encodes a multi-size `.ico` (PNG-compressed entries, Vista+).
 #[cfg(test)]
 pub fn ico_bytes(sizes: &[u32]) -> Result<Vec<u8>, String> {
     let mut images = Vec::with_capacity(sizes.len());
     for &size in sizes {
-        let mut png = Vec::new();
-        let encoder = image::codecs::png::PngEncoder::new(&mut png);
-        image::ImageEncoder::write_image(encoder, &rasterize(size), size, size, image::ExtendedColorType::Rgba8)
-            .map_err(|e| e.to_string())?;
-        images.push((size, png));
+        images.push((size, png(&rasterize(size), size, size)?));
     }
     let count = u16::try_from(images.len()).map_err(|_| "too many sizes".to_owned())?;
     let mut out = Vec::new();
@@ -276,61 +223,59 @@ pub const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 mod tests {
     use super::*;
 
-    fn alpha_at(rgba: &[u8], n: u32, x: u32, y: u32) -> u8 {
-        rgba[((y * n + x) * 4 + 3) as usize]
+    fn pixel(rgba: &[u8], n: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * n + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
     }
 
     #[test]
-    fn rasterization_is_not_empty_at_every_icon_size() {
+    fn icons_have_rounded_corners_and_a_face() {
         for size in ICO_SIZES {
             let rgba = rasterize(size);
             assert_eq!(rgba.len(), (size * size * 4) as usize);
-            let opaque = rgba.chunks(4).filter(|p| p[3] > 128).count();
-            let total = (size * size) as usize;
-            assert!(opaque * 4 > total, "{size}px: the ghost covers over a quarter of the icon ({opaque}/{total})");
-            assert_eq!(alpha_at(&rgba, size, 0, size - 1), 0, "{size}px: corners stay transparent");
+            assert_eq!(pixel(&rgba, size, 0, 0)[3], 0, "{size}px: rounded corner");
+            assert_eq!(pixel(&rgba, size, size / 2, size / 8)[3], 255, "{size}px: opaque square");
         }
-    }
-
-    #[test]
-    fn parts_land_where_expected() {
-        let n = 128;
+        let n = 256;
         let rgba = rasterize(n);
-        let px = |u: f32, v: f32| {
-            let (x, y) = (((u * 0.96 + 0.02) * n as f32) as u32, ((v * 0.96 + 0.02) * n as f32) as u32);
-            let i = ((y * n + x) * 4) as usize;
-            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
-        };
-        assert_eq!(px(0.44, 0.30), [BODY.r(), BODY.g(), BODY.b(), 255], "body");
-        assert_eq!(px(0.34, 0.40)[..3], [EYE.r(), EYE.g(), EYE.b()], "left eye glows");
-        assert_eq!(px(0.44, 0.635)[..3], [MOUTH.r(), MOUTH.g(), MOUTH.b()], "grin");
-        assert_eq!(px(0.912, 0.25)[..3], [NOTE.r(), NOTE.g(), NOTE.b()], "note stem");
-        assert_eq!(px(0.44, 0.02)[3], 0, "above the center spike");
+        let at = |u: f32, v: f32| pixel(&rgba, n, ((u + 0.5) * n as f32) as u32, ((v + 0.5) * n as f32) as u32);
+        let tooth = at(0.023, 0.20);
+        assert!(tooth[..3].iter().all(|&c| c > 200), "the grin is light: {tooth:?}");
+        let eye = at(-0.15, -0.045);
+        assert!(eye[0] > 200 && eye[2] > 150, "the eyes glow pink-violet: {eye:?}");
+        let dark = at(0.0, -0.32);
+        assert!(dark[..3].iter().all(|&c| c < 90), "the forehead stays dark: {dark:?}");
     }
 
     #[test]
     fn ico_container() {
         let ico = ico_bytes(&ICO_SIZES).expect("ico");
         assert_eq!(&ico[..6], &[0, 0, 1, 0, 6, 0]);
-        // First entry: 16 px, PNG payload.
         assert_eq!(ico[6], 16);
         let offset = u32::from_le_bytes([ico[18], ico[19], ico[20], ico[21]]) as usize;
         assert_eq!(&ico[offset..offset + 4], b"\x89PNG");
-        // The 256 px entry is stored as 0.
-        assert_eq!(ico[6 + 5 * 16], 0);
+        assert_eq!(ico[6 + 5 * 16], 0, "the 256 px entry is stored as 0");
     }
 
-    /// The committed `assets/geng-fi.ico` matches the generator. Set
-    /// `GENGFI_WRITE_ICO=1` to (re)write it.
+    /// The committed images match the generator: `assets/geng-fi.ico`,
+    /// `assets/logo.png` and `assets/banner.png`. Set `GENGFI_WRITE_ICO=1` to
+    /// (re)write them.
     #[test]
     fn ico_asset_is_current() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/geng-fi.ico");
-        let bytes = ico_bytes(&ICO_SIZES).expect("ico");
-        if std::env::var_os("GENGFI_WRITE_ICO").is_some() {
-            std::fs::create_dir_all(path.parent().expect("dir")).expect("mkdir");
-            std::fs::write(&path, &bytes).expect("write ico");
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let files = [
+            ("geng-fi.ico", ico_bytes(&ICO_SIZES).expect("ico")),
+            ("logo.png", png(&rasterize(512), 512, 512).expect("logo")),
+            ("banner.png", png(&banner(1280, 420), 1280, 420).expect("banner")),
+        ];
+        let write = std::env::var_os("GENGFI_WRITE_ICO").is_some();
+        for (name, bytes) in files {
+            let path = assets.join(name);
+            if write {
+                std::fs::write(&path, &bytes).expect("write asset");
+            }
+            let on_disk = std::fs::read(&path).unwrap_or_default();
+            assert!(on_disk == bytes, "assets/{name} is stale: run the test with GENGFI_WRITE_ICO=1");
         }
-        let on_disk = std::fs::read(&path).expect("assets/geng-fi.ico exists (run with GENGFI_WRITE_ICO=1)");
-        assert_eq!(on_disk, bytes, "assets/geng-fi.ico is stale: run the test with GENGFI_WRITE_ICO=1");
     }
 }

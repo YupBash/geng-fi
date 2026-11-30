@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Geng-fi" width="100%">
+  <img src="assets/banner.png" alt="" width="100%">
 </p>
+
+<h1 align="center">Geng-fi</h1>
 
 <p align="center">
   A small YouTube Music player for Windows that I use while gaming.<br>
