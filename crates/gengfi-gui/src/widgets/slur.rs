@@ -139,11 +139,9 @@ pub fn seek(
                 let label = crate::format::duration(Some((f64::from(t) * d as f64) as u64));
                 // Above everything, unclipped by the bar.
                 let screen = ui.ctx().content_rect();
-                let layer = ui
-                    .painter()
-                    .clone()
-                    .with_layer_id(LayerId::new(Order::Tooltip, id.with("time")))
-                    .with_clip_rect(screen);
+                // A painter of its own: `Painter::with_clip_rect` intersects with the
+                // bar's clip rect, which cut the bubble at the top of the bar.
+                let layer = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, id.with("time")));
                 let galley = layer.layout_no_wrap(label, theme::regular(theme::size::CAPTION), palette::text());
                 let size = galley.size() + vec2(14.0, 6.0);
                 let x = (dot.x - size.x / 2.0)
