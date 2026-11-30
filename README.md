@@ -1,96 +1,70 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Geng-fi, music player lightweight" width="100%">
+  <img src="assets/banner.svg" alt="Geng-fi" width="100%">
 </p>
 
 <p align="center">
-  <b>YouTube Music for people who game.</b><br>
-  A tiny Windows player that stays out of your way, sips RAM, and turns the music down when the round goes live.
+  A small YouTube Music player for Windows that I use while gaming.<br>
+  It takes about 25 MB of RAM and lowers the music when a game or a round starts.
 </p>
 
 <p align="center">
-  <a href="https://github.com/YupBash/geng-fi/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/YupBash/geng-fi?label=download&style=for-the-badge&color=A78BFA&labelColor=120B22"></a>
-  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-C4B5FD?style=for-the-badge&labelColor=120B22">
+  <a href="https://github.com/YupBash/geng-fi/releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/YupBash/geng-fi/total?label=downloads&style=for-the-badge&color=A78BFA&labelColor=120B22"></a>
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-C4B5FD?style=for-the-badge&labelColor=120B22">
   <img alt="Rust" src="https://img.shields.io/badge/made%20with-Rust-C4B5FD?style=for-the-badge&labelColor=120B22">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-C4B5FD?style=for-the-badge&labelColor=120B22"></a>
 </p>
 
-<p align="center">
-  <a href="#-get-it">Get it</a> ·
-  <a href="#-what-it-does">What it does</a> ·
-  <a href="#-while-you-play">While you play</a> ·
-  <a href="#-under-the-hood">Under the hood</a> ·
-  <a href="#-build-it-yourself">Build</a>
-</p>
+## Download
 
----
+Get [`geng-fi.exe`](https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe). It is a single file with nothing to install: put it in a folder of your choice and run it.
 
-## 👻 Get it
+The first time, Windows SmartScreen will probably say the publisher is unknown, because the exe isn't signed. Click "More info", then "Run anyway". Every release is built from the code in this repo.
 
-1. Download **[`geng-fi.exe`](https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe)** (one file, nothing to install).
-2. Put it wherever you like (a `Geng-fi` folder in Documents works great) and double-click it.
-3. Search a song, press play. Sign in to your YouTube Music account from **Settings → Account** to get your playlists, likes and history.
+To see your playlists, likes and history, sign in from Settings → Account. You can search and play without an account.
 
-Geng-fi **updates itself**: at each start it quietly checks this page for a new release, downloads it in
-the background and uses it the next time you open it. You can turn that off (and back on) in
-**Settings → Updates**.
+Geng-fi checks for a new release each time it starts. If there is one, it downloads it in the background and you get it the next time you open the app. You can switch this off in Settings → Updates.
 
-> Windows SmartScreen may warn about an unknown publisher the first time: click **More info → Run anyway**.
-> The whole source code is here, and every release is built from it.
+## Features
 
-## 🎧 What it does
+Playback:
+- search, albums, artists, playlists, library, likes and history
+- gapless playback, crossfade, a 10-band equalizer and volume normalization
+- synced lyrics
+- sleep timer, a shuffle that keeps the same artist from playing twice in a row, and a blocklist
+- autoplay you can tune: Balanced, Familiar, Discover, Popular or Deep cuts
+- offline playlists: press "Keep offline" on a playlist and it plays without a connection
+- local listening stats (top artists and songs, per day and per game)
+- SponsorBlock, to skip the talking parts of music videos
+- media keys, the Windows volume flyout, the lock screen and the Game Bar media widget
 
-<table>
-<tr>
-<td width="50%" valign="top">
+The window is optional. Close it while you play and the music keeps going in the background.
 
-**A real player, featherweight**
-- Search, albums, artists, playlists, your library, likes and history
-- Gapless playback, crossfade, 10-band equalizer, loudness normalization
-- Synced lyrics, in the app and on the overlays
-- Sleep timer, smart shuffle that spreads artists out, blocklist
-- About **25 MB of RAM** idle; close the window and it keeps playing
+## In games
 
-</td>
-<td width="50%" valign="top">
+When a game starts (Deadlock, CS2, Valorant, League, Fortnite, Apex, or anything fullscreen), Geng-fi lowers the volume, and puts it back when the game closes.
 
-**Tuned to you**
-- **Autoplay tuner**: Balanced, Familiar, Discover, Popular or Deep cuts
-- **Offline playlists**: press *Keep offline*, listen without a connection
-- **Local stats**: your top artists and songs, by day and by game
-- SponsorBlock skips the non-music parts of music videos
-- Windows media keys, lock screen and Game Bar media widget
+In CS2 and Dota 2 it can go further, using Valve's Game State Integration: the music drops during live rounds and comes back during buy time, when you die, and when the game is paused.
 
-</td>
-</tr>
-</table>
+There is also a small now-playing overlay for games in borderless or windowed mode. It's a separate click-through window. Geng-fi never injects anything into the game, never reads its memory and doesn't hook your keyboard, so it's fine with VAC, Trusted Mode, Vanguard and EAC.
 
-## 🎮 While you play
+Discord shows "Listening to Geng-fi" on your profile, with the cover and a progress bar. You can turn it off in Extensions.
 
-- **Game mode** for Deadlock, CS2, Valorant, League, Fortnite, Apex, or any fullscreen app: the
-  volume goes down when the game starts and comes back when it closes.
-- **Match-aware volume** for **CS2** and **Dota 2**, through Valve's official Game State Integration:
-  quieter during live rounds, back up for buy time, when you die and on pauses.
-- **Overlay**: a small click-through now-playing card on top of borderless games. No injection, no
-  memory reading, no input hooks: safe with VAC, Trusted Mode, Vanguard and EAC.
-- **Discord**: *Listening to Geng-fi* on your profile, with the cover and a progress bar. On by
-  default, one switch to turn it off.
-- **OBS and second screens**: a browser-source overlay, a phone remote and now-playing text files.
+For streaming, there's an OBS overlay page, a remote you can open on your phone, and now-playing text files.
 
-Details: [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md).
+More in [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md).
 
-## 🧩 Make it yours
+## Extensions and scripting
 
-Extensions in Rust, sandboxed **Rhai** scripts, or any language through the local HTTP API and its
-live event stream. The built-in ones (game companion, Discord status, offline playlists, OBS files,
-hooks) are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
+You can extend Geng-fi in Rust, with Rhai scripts, or from any language through its local HTTP API and event stream. The built-in extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
+
+There's also a command-line remote, `geng-fi-cli.exe`, attached to each release:
 
 ```powershell
 geng-fi-cli search "daft punk" --play 1
 geng-fi-cli vol +5
-geng-fi-cli events --json     # every player event, live
+geng-fi-cli events --json
 ```
 
-## 🔧 Under the hood
+## How it works
 
 ```
    geng-fi window     geng-fi-cli     OBS · phone · Steam overlay     your scripts
@@ -101,52 +75,33 @@ geng-fi-cli events --json     # every player event, live
      engine & queue · YouTube Music backend · audio pipeline · Windows integration
 ```
 
-- One download, two roles: `geng-fi.exe` is the window, and it starts itself again as the
-  background service (`geng-fi.exe --service`) that actually plays. Close the window while gaming:
-  the music goes on.
-- No browser engine, no async runtime: a few small threads, streams read in small HTTP ranges into a
-  disk-backed buffer, only ~400 ms of decoded audio in memory.
-- Your account cookies are encrypted with Windows DPAPI and never leave your PC.
+`geng-fi.exe` is both the window and the background service: when you open it, it starts a second copy of itself with `--service`, and that copy does the playing. The window is just a remote control.
 
-> Geng-fi is an independent, unofficial client of YouTube Music. It is not affiliated with Google or
-> YouTube. Use it for personal listening.
+There's no embedded browser and no async runtime. Audio is fetched in small HTTP range requests into a file on disk, and only about 400 ms of decoded sound sits in memory. Your account cookies are encrypted with Windows DPAPI and stay on your PC.
+
+Geng-fi is an unofficial YouTube Music client, not affiliated with Google or YouTube.
 
 <details>
-<summary><b>Signing in, data folders, keyboard shortcuts</b></summary>
+<summary>Signing in, data folders and shortcuts</summary>
 
-**Sign in**: Settings → Account → *Sign in with browser*. A separate browser window opens on a fresh,
-temporary profile (your usual browser is never read); sign in to Google and it closes by itself.
-Manual methods (browser headers, cookies.txt) are in the same menu.
+Sign in: Settings → Account → "Sign in with browser". A separate browser window opens with a new, empty profile, so your usual browser data is never read. Once you're signed in to Google, it closes on its own. If that doesn't work, the same menu has manual options (browser headers or a cookies.txt file).
 
-**Folders**: settings in `%APPDATA%\Geng-fi\config` (`config.toml`, fully commented), data in
-`%LOCALAPPDATA%\Geng-fi\data`, caches in `%LOCALAPPDATA%\Geng-fi\cache`. Set `GENGFI_HOME` for a
-portable install.
+Folders: settings are in `%APPDATA%\Geng-fi\config` (`config.toml` explains every option), data in `%LOCALAPPDATA%\Geng-fi\data` and caches in `%LOCALAPPDATA%\Geng-fi\cache`. Set `GENGFI_HOME` to keep everything in one folder instead.
 
-**Shortcuts**: `Space` play/pause · `Ctrl+F` search · `Ctrl+←/→` previous/next · `Ctrl+↑/↓` volume ·
-`Ctrl+L` like · `Ctrl+Q` queue · `Ctrl+M` mini player. Global: `Ctrl+Shift+Alt+↑/↓` volume,
-`Ctrl+Shift+Alt+O` overlay.
+Shortcuts in the window: `Space` play/pause, `Ctrl+F` search, `Ctrl+←/→` previous/next, `Ctrl+↑/↓` volume, `Ctrl+L` like, `Ctrl+Q` queue, `Ctrl+M` mini player. Anywhere in Windows: `Ctrl+Shift+Alt+↑/↓` volume and `Ctrl+Shift+Alt+O` for the overlay.
 
 </details>
 
-## 🛠 Build it yourself
+## Building
 
 ```powershell
-cargo build --release            # Rust stable, Windows
+cargo build --release
 target\release\geng-fi.exe
-cargo test --workspace           # offline tests: fixtures, mocks, silent audio
+cargo test --workspace
 ```
 
-The workspace is split into small crates: `gengfi-model` (contracts), `gengfi-innertube` and
-`gengfi-ytm` (YouTube Music), `gengfi-audio` (loader, decoders, DSP, output), `gengfi-core` (engine),
-`gengfi-api` / `gengfi-client` (local API), `gengfi-win` (Windows integration), `gengfi-deadlock`
-and `gengfi-extensions` (built-in extensions), and the `gengfi-daemon`, `gengfi-gui` and `gengfi-cli`
-programs. Research notes: [docs/research/FINDINGS.md](docs/research/FINDINGS.md).
+The tests run offline, against saved YouTube responses, mocks and a silent audio output.
 
-**Publishing a release** (updates everyone): bump `version` in `Cargo.toml`, then run
-`scripts\release.ps1`. It builds, tags `vX.Y.Z` and uploads `geng-fi.exe` to GitHub Releases, where
-every copy of Geng-fi picks it up at its next start.
+The code is split into crates: `gengfi-model` holds the shared types, `gengfi-innertube` and `gengfi-ytm` talk to YouTube Music, `gengfi-audio` loads, decodes and plays the sound, `gengfi-core` is the player engine, `gengfi-api` and `gengfi-client` are the local API, `gengfi-win` covers Windows integration, `gengfi-deadlock` and `gengfi-extensions` are the built-in extensions, and `gengfi-daemon`, `gengfi-gui` and `gengfi-cli` are the programs. Notes on how YouTube Music's API was worked out are in [docs/research/FINDINGS.md](docs/research/FINDINGS.md).
 
-## 💜 License
-
-[MIT](LICENSE). The ghost is an original character, drawn in code
-(`crates/gengfi-gui/src/theme/logo.rs`, exported as [`assets/logo.svg`](assets/logo.svg)).
+To publish a release, raise `version` in `Cargo.toml`, commit, then run `scripts\release.ps1`. It builds the exe, tags the version and uploads `geng-fi.exe` to GitHub Releases, and installed copies update themselves at their next start.
