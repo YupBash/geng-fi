@@ -18,8 +18,21 @@ if (git status --porcelain) { throw 'Commit your changes first (the release is b
 git fetch --tags --quiet
 if (git tag --list $tag) { throw "Tag $tag already exists: bump the version in Cargo.toml." }
 
-cargo build --release
+# Keep local folder names (user name, project path, cargo cache) out of the
+# executables: source paths are embedded for error messages.
+$repo = (Get-Location).Path
+$userDir = $env:USERPROFILE
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $userDir '.cargo' }
+$triple = (rustc -vV | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
+$remap = "target.$triple.rustflags=['--remap-path-prefix=$userDir=~','--remap-path-prefix=$cargoHome=cargo','--remap-path-prefix=$repo=geng-fi']"
+
+cargo build --release --config $remap
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+foreach ($exe in 'geng-fi.exe', 'geng-fi-cli.exe') {
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path 'target\release' $exe))
+    $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+    if ($text.Contains($env:USERNAME)) { throw "$exe still contains the local user name: release stopped." }
+}
 
 New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item target\release\geng-fi.exe dist\geng-fi.exe -Force
