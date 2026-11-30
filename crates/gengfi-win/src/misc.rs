@@ -1,7 +1,7 @@
 //! Process-level helpers: single-instance guard, user locale, console attach,
-//! opening a URL in the default browser.
+//! opening a URL in the default browser, reading a per-user registry string.
 
-pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale, utc_offset_minutes};
+pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, utc_offset_minutes};
 
 #[cfg(windows)]
 mod imp {
@@ -61,6 +61,52 @@ mod imp {
         }
         let s = from_wide(&buf);
         (!s.is_empty()).then_some(s)
+    }
+
+    /// A string value (`REG_SZ`) under `HKEY_CURRENT_USER<subkey>`, e.g.
+    /// `user_registry_string(r"Software\Valve\Steam", "SteamPath")`.
+    pub fn user_registry_string(subkey: &str, value: &str) -> Option<String> {
+        use crate::ffi::RegGetValueW;
+        /// `HKEY_CURRENT_USER` (a sign-extended predefined handle).
+        const HKEY_CURRENT_USER: isize = -2_147_483_647;
+        const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+        let (subkey, value) = (wide(subkey), wide(value));
+        let hkcu = HKEY_CURRENT_USER as *mut core::ffi::c_void;
+        let mut size = 0u32;
+        // SAFETY: NUL-terminated strings; a null data pointer asks for the size.
+        let rc = unsafe {
+            RegGetValueW(
+                hkcu,
+                subkey.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
+        };
+        if rc != 0 || size == 0 || size > 64 * 1024 {
+            return None;
+        }
+        let mut buf = vec![0u16; (size as usize).div_ceil(2) + 1];
+        let mut bytes = (buf.len() * 2) as u32;
+        // SAFETY: `buf` is writable for `bytes` bytes.
+        let rc = unsafe {
+            RegGetValueW(
+                hkcu,
+                subkey.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        let s = from_wide(&buf);
+        (!s.trim().is_empty()).then_some(s)
     }
 
     /// Current local UTC offset in minutes (e.g. 60 for CET, 120 for CEST),
@@ -164,6 +210,10 @@ mod imp {
         false
     }
 
+    pub fn user_registry_string(_subkey: &str, _value: &str) -> Option<String> {
+        None
+    }
+
     /// UTC offset is unknown off Windows (UTC is assumed).
     pub fn utc_offset_minutes() -> i32 {
         0
@@ -185,6 +235,14 @@ mod imp {
 
 #[cfg(all(test, windows))]
 mod tests {
+    #[test]
+    fn registry_strings() {
+        // Present on every Windows installation.
+        let locale = user_registry_string(r"Control Panel\International", "LocaleName").expect("LocaleName");
+        assert!(locale.len() >= 2, "{locale}");
+        assert_eq!(user_registry_string(r"Software\Geng-fi\No such key", "Nothing"), None);
+    }
+
     #[test]
     fn utc_offset_is_a_real_time_zone() {
         // UTC-12 .. UTC+14, in minutes.

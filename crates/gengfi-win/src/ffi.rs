@@ -35,6 +35,21 @@ unsafe extern "system" {
     pub(crate) fn GetTimeZoneInformation(info: *mut windows_sys::Win32::System::Time::TIME_ZONE_INFORMATION) -> u32;
 }
 
+// advapi32 through the regular import library too (gengfi-ytm imports other
+// registry functions through windows-sys; the daemon's build.rs reconciles them).
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    pub(crate) fn RegGetValueW(
+        key: *mut c_void,
+        subkey: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> u32;
+}
+
 /// Pseudo handle of the current process (what `GetCurrentProcess` returns).
 pub(crate) const CURRENT_PROCESS: HANDLE = -1isize as HANDLE;
 

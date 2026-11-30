@@ -124,7 +124,9 @@ memory. Geng-fi never does that:
   transparent window owned by `geng-fi-service`. Windows composites it above the game.
   The game is not modified and is unaware of it. It never takes focus, so your
   mouse and keyboard stay in the game.
-- **No game data.** Geng-fi does not read match state from any game.
+- **No game data taken.** Geng-fi never reads match state out of a game. The
+  only match state it knows is what CS2 and Dota 2 *send* through Valve's own
+  Game State Integration, once you set it up (see below).
 
 Because of this design, the overlay is only visible over **borderless or
 windowed** games. Drawing inside an exclusive-fullscreen game would require
@@ -133,6 +135,42 @@ injecting into it, and that is exactly what Geng-fi refuses to do.
 > Geng-fi is not affiliated with Valve. Nobody can guarantee how any anti-cheat
 > will behave in the future. Geng-fi limits itself to standard,
 > non-invasive Windows features that many apps use (Discord, OBS, Spotify).
+
+## Match-aware volume: CS2 and Dota 2
+
+Counter-Strike 2 and Dota 2 can report their state to other programs through
+Valve's official **Game State Integration** (GSI), the feature SteelSeries GG,
+Medal and RGB keyboards use. With it, the music follows the match:
+
+| moment | music |
+|---|---|
+| CS2: round live and you're alive | lowered by `duck_percent` (50 % by default) |
+| CS2: buy time, round over, dead or spectating, warmup, end of match | back to normal |
+| Dota 2: game in progress, your hero alive | lowered |
+| Dota 2: hero dead, game paused, draft, pre-game horn | back to normal |
+| main menu | normal, match over |
+
+Set it up once per game in the GUI: **Extensions → Game companion →
+Match-aware volume → Set up**. Geng-fi finds the game in your Steam libraries
+and writes `gamestate_integration_gengfi.cfg` into its `cfg` folder (CS2:
+`game\csgo\cfg`, Dota 2: `game\dota\cfg\gamestate_integration`). The file tells
+the game to post its state to Geng-fi's local API (`127.0.0.1`, with the API
+token); **Remove** deletes it. Restart the game after setting it up.
+
+- **Dota 2** only reads these files when started with `-gamestateintegration`:
+  Steam → right-click Dota 2 → Properties → Launch options.
+- Moving the volume yourself during the action leaves it alone until the end of
+  the match; moving it during a calm moment sets the new "normal" level.
+- If the game stops posting for 30 s (crash, closed), the music comes back.
+- Works on top of the game mode above: the game mode volume is the "normal"
+  level, and the companion still restores your own volume when the game closes.
+- If Geng-fi's API ever moves to another port, the installed files are
+  rewritten at the next start.
+- Settings: `[extensions.game-companion.match_volume]` (`enabled`,
+  `duck_percent`), or the switch and slider in the GUI.
+- HTTP: `GET /api/v1/ext/game-companion/gsi` (games found / set up, last state
+  received), `PUT .../gsi/install` and `.../gsi/uninstall` with
+  `{"game": "cs2"}` or `{"game": "dota2"}`.
 
 ## Hotkeys
 
@@ -338,6 +376,6 @@ first-class preset (`deadlock.exe`, id `deadlock`).
 - Deadlock's launcher includes Valve's **Trusted Mode** machinery, the same one
   CS2 uses. Geng-fi only lists process names and draws its own window, which
   is compatible with it.
-- Deadlock has no Game State Integration (verified), so match-aware features
-  (e.g. ducking only during fights) aren't possible.
+- Deadlock has no Game State Integration (verified), so the match-aware volume
+  (CS2 and Dota 2 only) isn't possible for it yet.
 - Run it in **borderless** or **windowed** mode to see the overlay.

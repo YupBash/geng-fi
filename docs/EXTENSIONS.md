@@ -343,6 +343,9 @@ query, headers and body. Return `None` for 404. Built-in routes:
 |---|---|
 | `GET /api/v1/ext/game-companion/status` | running game, since when, policy |
 | `GET` / `PUT /api/v1/ext/game-companion/config` | companion settings + known games (saved settings override `config.toml`) |
+| `POST /api/v1/ext/game-companion/gsi` | Game State Integration posts from CS2 / Dota 2 |
+| `GET /api/v1/ext/game-companion/gsi` | games found / set up, last game state received |
+| `PUT /api/v1/ext/game-companion/gsi/install` / `.../uninstall` | write or remove the GSI cfg (`{"game": "cs2"}`) |
 | `GET /api/v1/ext/now-playing/status` | output folder, file paths, templates |
 | `PUT /api/v1/ext/now-playing/config` | edit the text templates |
 | `GET /api/v1/ext/hooks/status` | hook count, running processes, counters |

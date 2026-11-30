@@ -1,5 +1,6 @@
 //! Extensions: status of every extension registered in the daemon, plus the
-//! settings of the Game companion and a how-to for the now-playing files.
+//! settings of the Game companion (with the CS2 / Dota 2 match-aware volume),
+//! a how-to for the now-playing files and the Discord status setup.
 //! Both read and write through the extensions' own HTTP routes.
 
 use crate::net::{Msg, Net};
@@ -21,6 +22,10 @@ pub const DISCORD_ID: &str = "discord";
 const DISCORD_PORTAL: &str = "https://discord.com/developers/applications";
 /// Status re-check after a save (the service connects on its next tick).
 const DISCORD_RECHECK_AFTER_SAVE: std::time::Duration = std::time::Duration::from_secs(3);
+/// Refresh of the match-aware volume status while a game is set up.
+const GSI_RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
+/// Largest extra duck offered for the match-aware volume.
+const MAX_MATCH_DUCK: u8 = 90;
 /// Status re-check while waiting for the Discord app.
 const DISCORD_RECHECK_WHILE_WAITING: std::time::Duration = std::time::Duration::from_secs(5);
 /// Largest duck percentage offered by the slider.
@@ -61,8 +66,69 @@ pub struct CompanionCfg {
     pub games: Vec<GameEntry>,
     pub detect_fullscreen: bool,
     pub on_start: OnStartCfg,
+    pub match_volume: MatchVolumeCfg,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `match_volume` of the companion settings (CS2 / Dota 2 game state).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatchVolumeCfg {
+    pub enabled: bool,
+    pub duck_percent: u8,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for MatchVolumeCfg {
+    fn default() -> Self {
+        Self { enabled: true, duck_percent: 50, extra: serde_json::Map::new() }
+    }
+}
+
+/// One game of `GET /ext/game-companion/gsi`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct GsiGameDoc {
+    pub id: String,
+    pub name: String,
+    pub found: bool,
+    pub installed: bool,
+    pub cfg_path: Option<String>,
+    pub launch_option: Option<String>,
+}
+
+/// Last game state received.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct GsiLastDoc {
+    pub game: String,
+    /// `action`, `calm` or `idle`.
+    pub moment: String,
+}
+
+/// `GET /ext/game-companion/gsi`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct GsiDoc {
+    pub games: Vec<GsiGameDoc>,
+    pub last: Option<GsiLastDoc>,
+    pub last_secs_ago: Option<u64>,
+}
+
+/// Sentence about the last game state received, if any.
+pub fn gsi_last_text(doc: &GsiDoc) -> Option<String> {
+    let last = doc.last.as_ref()?;
+    let game = doc.games.iter().find(|g| g.id == last.game).map_or(last.game.as_str(), |g| g.name.as_str());
+    let what = match last.moment.as_str() {
+        "action" => "in action, music lowered",
+        "calm" => "calm moment, music back",
+        _ => "not in a match",
+    };
+    let ago = doc.last_secs_ago.unwrap_or(0);
+    let when = if ago < 2 { "just now".to_owned() } else { format!("{ago} s ago") };
+    Some(format!("Last news from {game}: {what} ({when})."))
 }
 
 impl CompanionCfg {
@@ -199,6 +265,10 @@ struct CompanionUi {
     new_game: String,
     add_error: Option<String>,
     saving: bool,
+    gsi: Loadable<GsiDoc>,
+    /// An install / removal is in flight.
+    gsi_busy: bool,
+    gsi_recheck_at: Option<std::time::Instant>,
 }
 
 /// Now-playing section state.
@@ -329,6 +399,30 @@ impl ExtensionsPage {
         }
     }
 
+    /// Result of a match-aware volume status load, install or removal
+    /// (`done` = the toast for a successful action).
+    pub fn apply_gsi(
+        &mut self,
+        done: Option<String>,
+        result: gengfi_model::Result<GsiDoc>,
+    ) -> Option<Result<String, String>> {
+        let c = &mut self.companion;
+        c.gsi_busy = false;
+        match result {
+            Ok(doc) => {
+                c.gsi_recheck_at =
+                    doc.games.iter().any(|g| g.installed).then(|| std::time::Instant::now() + GSI_RECHECK);
+                c.gsi = Loadable::Ready(doc);
+                done.map(Ok)
+            }
+            Err(e) if done.is_some() => Some(Err(e.message)),
+            Err(e) => {
+                c.gsi = Loadable::Failed(e.message);
+                None
+            }
+        }
+    }
+
     /// Result of a Discord status load or save.
     pub fn apply_discord(
         &mut self,
@@ -367,6 +461,15 @@ impl ExtensionsPage {
         if running(COMPANION_ID) && matches!(self.companion.doc, Loadable::Idle) {
             self.companion.doc = Loadable::Loading;
             net.fetch(|c| Msg::Companion { saved: false, result: c.ext_get(COMPANION_ID, "/config") });
+        }
+        let c = &mut self.companion;
+        let gsi_due = c.gsi_recheck_at.is_some_and(|t| std::time::Instant::now() >= t) && !c.gsi_busy;
+        if running(COMPANION_ID) && (matches!(c.gsi, Loadable::Idle) || gsi_due) {
+            if matches!(c.gsi, Loadable::Idle) {
+                c.gsi = Loadable::Loading;
+            }
+            c.gsi_recheck_at = None;
+            net.fetch(|c| Msg::Gsi { done: None, result: c.ext_get(COMPANION_ID, "/gsi") });
         }
         if running(NOW_PLAYING_ID) && matches!(self.now_playing.doc, Loadable::Idle) {
             self.now_playing.doc = Loadable::Loading;
@@ -437,6 +540,7 @@ impl ExtensionsPage {
         ui.add_space(4.0);
         if buttons::pill_button(ui, Some(Icon::Refresh), "Refresh", false).clicked() {
             self.companion.doc = Loadable::Idle;
+            self.companion.gsi = Loadable::Idle;
             self.now_playing.doc = Loadable::Idle;
             self.discord.doc = Loadable::Idle;
             cx.emit(Intent::Reload);
@@ -615,6 +719,84 @@ impl ExtensionsPage {
         caption_wrapped(
             ui,
             "Competitive turns down the music's mids, where footsteps and voice chat are. Your equalizer comes back when the game closes.",
+        );
+
+        subheading(ui, "Match-aware volume (CS2, Dota 2)");
+        if switch_row(
+            ui,
+            draft.match_volume.enabled,
+            "Lower the music during rounds",
+            "The game tells Geng-fi when a round is live (or your hero is alive): the music goes down, then comes back during buy time, when you die, on pauses and between rounds.",
+        ) {
+            draft.match_volume.enabled = !draft.match_volume.enabled;
+        }
+        ui.add_enabled_ui(draft.match_volume.enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("During the action, lower it by").color(palette::text()));
+                let mut duck = draft.match_volume.duck_percent.min(MAX_MATCH_DUCK);
+                if ui.add(egui::Slider::new(&mut duck, 0..=MAX_MATCH_DUCK).suffix(" %")).changed() {
+                    draft.match_volume.duck_percent = duck;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        match &c.gsi {
+            Loadable::Ready(gsi) => {
+                for game in &gsi.games {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&game.name).color(palette::text()));
+                        let (text, color) = match (game.installed, game.found) {
+                            (true, _) => ("Set up", palette::success()),
+                            (false, true) => ("Not set up", palette::text_dim()),
+                            (false, false) => ("Not installed on this PC", palette::text_faint()),
+                        };
+                        ui.label(RichText::new(text).color(color));
+                        ui.add_enabled_ui(!c.gsi_busy, |ui| {
+                            let (label, path, done) = if game.installed {
+                                ("Remove", "/gsi/uninstall", format!("Removed from {}", game.name))
+                            } else {
+                                (
+                                    "Set up",
+                                    "/gsi/install",
+                                    format!("{} is set up: restart the game if it's running", game.name),
+                                )
+                            };
+                            if (game.found || game.installed) && buttons::pill_button(ui, None, label, false).clicked()
+                            {
+                                c.gsi_busy = true;
+                                let body = serde_json::json!({ "game": game.id });
+                                cx.net.fetch(move |client| Msg::Gsi {
+                                    done: Some(done),
+                                    result: client.ext_put(COMPANION_ID, path, &body),
+                                });
+                            }
+                        });
+                    });
+                    if game.installed
+                        && let Some(option) = &game.launch_option
+                    {
+                        caption_wrapped(
+                            ui,
+                            &format!(
+                                "Also add {option} to {}'s launch options (Steam → right-click the game → Properties).",
+                                game.name
+                            ),
+                        );
+                    }
+                }
+                if let Some(text) = gsi_last_text(gsi) {
+                    caption_wrapped(ui, &text);
+                }
+                if let Some(at) = c.gsi_recheck_at {
+                    ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
+                }
+            }
+            Loadable::Failed(e) => caption_wrapped(ui, &format!("Couldn't check the games: {e}")),
+            Loadable::Idle | Loadable::Loading => caption_wrapped(ui, "Looking for the games…"),
+        }
+        caption_wrapped(
+            ui,
+            "\"Set up\" puts a small text file in the game's cfg folder: Valve's official Game State Integration, which tools like SteelSeries GG also use. Nothing touches the game itself, so it's VAC-safe.",
         );
 
         ui.add_space(14.0);
@@ -1041,6 +1223,37 @@ mod tests {
         cfg.set_duck(200);
         assert_eq!(cfg.duck(), MAX_DUCK);
         assert_eq!(cfg.on_start.volume, None, "the slider replaces an absolute volume");
+    }
+
+    #[test]
+    fn match_volume_settings_and_status() {
+        // Older configs without match_volume get the extension's defaults.
+        let cfg: CompanionCfg = serde_json::from_value(serde_json::json!({ "detect_known_games": true })).unwrap();
+        assert!(cfg.match_volume.enabled);
+        assert_eq!(cfg.match_volume.duck_percent, 50);
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(back["match_volume"], serde_json::json!({ "enabled": true, "duck_percent": 50 }));
+
+        // What the companion serves on GET /gsi.
+        let doc: GsiDoc = serde_json::from_value(serde_json::json!({
+            "config": { "enabled": true, "duck_percent": 50 },
+            "games": [
+                { "id": "cs2", "name": "Counter-Strike 2", "found": true, "installed": true,
+                  "cfg_path": "C:/x/gamestate_integration_gengfi.cfg", "launch_option": null },
+                { "id": "dota2", "name": "Dota 2", "found": false, "installed": false,
+                  "cfg_path": null, "launch_option": "-gamestateintegration" }
+            ],
+            "last": { "game": "cs2", "moment": "action", "at_ms": 1 },
+            "last_secs_ago": 4,
+            "match": null
+        }))
+        .unwrap();
+        assert!(doc.games[0].installed && !doc.games[1].found);
+        assert_eq!(
+            gsi_last_text(&doc).as_deref(),
+            Some("Last news from Counter-Strike 2: in action, music lowered (4 s ago).")
+        );
+        assert_eq!(gsi_last_text(&GsiDoc::default()), None);
     }
 
     #[test]

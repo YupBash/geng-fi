@@ -360,6 +360,11 @@ const SECTION_DOCS: &[(&str, &str)] = &[
         "When a game starts: duck_percent lowers the volume, volume sets it outright.",
     ),
     ("extensions.game-companion.on_stop", "When the game stops."),
+    (
+        "extensions.game-companion.match_volume",
+        "CS2 / Dota 2 match-aware volume (Valve Game State Integration). Set the games up in the GUI:\n\
+         Extensions → Game companion → Match-aware volume.",
+    ),
 ];
 
 /// Key descriptions (`section`, `key`, text).
@@ -426,6 +431,12 @@ const KEY_DOCS: &[(&str, &str, &str)] = &[
         "Treat any fullscreen app as a game (\"Fullscreen app\"); uses the shell's notification state only.",
     ),
     ("extensions.game-companion", "poll_secs", "Process list poll period (read-only, no game process is ever opened)."),
+    ("extensions.game-companion.match_volume", "enabled", "Follow the game state once a game is set up."),
+    (
+        "extensions.game-companion.match_volume",
+        "duck_percent",
+        "How much lower the music plays during a live round / while your hero is alive (0..90).",
+    ),
 ];
 
 const EXTRA_EXAMPLES: &str = "\

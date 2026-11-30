@@ -110,6 +110,11 @@ pub enum Msg {
         saved: bool,
         result: Result<crate::views::extensions::NowPlayingDoc>,
     },
+    /// Match-aware volume status (`done` = toast text of a finished install / removal).
+    Gsi {
+        done: Option<String>,
+        result: Result<crate::views::extensions::GsiDoc>,
+    },
     /// Discord status extension settings and connection (`saved` = answer to a save).
     Discord {
         saved: bool,

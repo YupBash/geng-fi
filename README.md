@@ -169,7 +169,9 @@ See [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md) (with a Deadlock section). 
   **borderless / windowed** mode only.
 - Alternatives: `geng-fi-cli urls` → `/overlay` page as an OBS browser source or on a second screen,
   `/remote` page in the Steam overlay browser (Shift+Tab) or on your phone.
-- Deadlock has no Game State Integration (verified), so match-aware features aren't possible yet.
+- CS2 and Dota 2: match-aware volume through Valve's official Game State Integration (set up in one
+  click from the GUI): the music goes down during live rounds and comes back during buy time, when you
+  die and on pauses. Deadlock has no Game State Integration (verified).
 
 ## Development
 

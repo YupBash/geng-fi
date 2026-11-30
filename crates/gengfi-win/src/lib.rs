@@ -28,7 +28,9 @@ mod util;
 
 pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
 pub use media_controls::{MediaButton, MediaControls, MediaInfo, MediaStatus};
-pub use misc::{SingleInstance, attach_parent_console, open_url, user_locale, utc_offset_minutes};
+pub use misc::{
+    SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, utc_offset_minutes,
+};
 pub use overlay::{
     Artwork, OverlayConfig, OverlayEvent, OverlayModel, OverlayPosition, OverlayService, render_overlay,
 };

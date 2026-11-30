@@ -25,6 +25,33 @@ pub struct CompanionConfig {
     pub on_stop: OnStop,
     /// Process poll period in seconds (minimum 1).
     pub poll_secs: u64,
+    /// Match-aware volume from Game State Integration (CS2, Dota 2).
+    pub match_volume: MatchVolumeConfig,
+}
+
+/// `[extensions.game-companion.match_volume]`: what the CS2 / Dota 2 game
+/// state does to the music (only once the GSI cfg is installed in the game).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatchVolumeConfig {
+    pub enabled: bool,
+    /// How much lower the music plays during the action (live round, hero
+    /// alive), in percent of the volume outside of it.
+    pub duck_percent: u8,
+}
+
+impl Default for MatchVolumeConfig {
+    fn default() -> Self {
+        Self { enabled: true, duck_percent: 50 }
+    }
+}
+
+impl MatchVolumeConfig {
+    /// The volume during the action for a calm volume of `calm`.
+    pub fn action_volume(&self, calm: u8) -> u8 {
+        let pct = u32::from(self.duck_percent.min(100));
+        (u32::from(calm) * (100 - pct) / 100) as u8
+    }
 }
 
 impl Default for CompanionConfig {
@@ -37,6 +64,7 @@ impl Default for CompanionConfig {
             on_start: OnStart::default(),
             on_stop: OnStop::default(),
             poll_secs: 3,
+            match_volume: MatchVolumeConfig::default(),
         }
     }
 }
@@ -116,6 +144,7 @@ impl CompanionConfig {
         self.disabled_presets.sort();
         self.disabled_presets.dedup();
         self.poll_secs = self.poll_secs.clamp(1, 60);
+        self.match_volume.duck_percent = self.match_volume.duck_percent.min(90);
         self.on_start.duck_percent = self.on_start.duck_percent.map(|p| p.min(100));
         self.on_start.volume = self.on_start.volume.map(|v| v.min(100));
         if self.on_start.equalizer.as_deref().is_some_and(|p| gengfi_model::settings::eq_preset(p).is_none()) {
