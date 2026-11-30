@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/banner.png" alt="" width="100%">
+  <img src="assets/banner.png" alt="Geng-fi, a YouTube Music desktop app for Windows" width="100%">
 </p>
 
-<h1 align="center">Geng-fi</h1>
+<h1 align="center">Geng-fi: YouTube Music desktop app for Windows</h1>
 
 <p align="center">
   A small YouTube Music player for Windows that I use while gaming.<br>
@@ -14,6 +14,8 @@
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-C4B5FD?style=for-the-badge&labelColor=120B22">
   <img alt="Rust" src="https://img.shields.io/badge/made%20with-Rust-C4B5FD?style=for-the-badge&labelColor=120B22">
 </p>
+
+Geng-fi is a free, open-source YouTube Music app for the Windows desktop. It plays YouTube Music without a browser tab and can sign in to your own account for your playlists, likes, library and history. It's written in Rust, so it stays light while a game is running.
 
 ## Download
 
@@ -82,6 +84,16 @@ geng-fi-cli events --json
 There's no embedded browser and no async runtime. Audio is fetched in small HTTP range requests into a file on disk, and only about 400 ms of decoded sound sits in memory. Your account cookies are encrypted with Windows DPAPI and stay on your PC.
 
 Geng-fi is an unofficial YouTube Music client, not affiliated with Google or YouTube.
+
+## Questions
+
+**Is this an official YouTube Music app?** No. Google doesn't make a Windows program for YouTube Music, only the website and its installable web app. Geng-fi is an independent client for the same service.
+
+**Do I need an account or YouTube Music Premium?** No. Search and playback work without signing in. Signing in adds your playlists, likes, library and history.
+
+**Is it safe with anti-cheat?** It never touches the game: the overlay is a separate window, and CS2 and Dota 2 send match info through Valve's official Game State Integration.
+
+**Mac or Linux?** Not for now. Geng-fi runs on Windows 10 and 11.
 
 <details>
 <summary>Signing in, data folders and shortcuts</summary>
