@@ -26,6 +26,11 @@ $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $userDir 
 $triple = (rustc -vV | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
 $remap = "target.$triple.rustflags=['--remap-path-prefix=$userDir=~','--remap-path-prefix=$cargoHome=cargo','--remap-path-prefix=$repo=geng-fi']"
 
+# Address of the anonymous usage count server (docs/USAGE-STATS.md), built
+# into geng-fi.exe. Set GENGFI_STATS_URL to override it, or to '' for none.
+if ($null -eq $env:GENGFI_STATS_URL) { $env:GENGFI_STATS_URL = 'https://geng-fi.nasofbm.eu/ping' }
+if (-not $env:GENGFI_STATS_URL) { Write-Host 'GENGFI_STATS_URL is empty: this release will not report the usage count.' -ForegroundColor Yellow }
+
 cargo build --release --config $remap
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 foreach ($exe in 'geng-fi.exe', 'geng-fi-cli.exe') {

@@ -4,7 +4,8 @@
 //!   for OBS text and image sources,
 //! * [`hooks`] (`hooks`): runs configured programs on player events,
 //! * [`scripts`] (`scripts`): sandboxed Rhai automation scripts,
-//! * [`discord`] (`discord`): Discord Rich Presence through the local Discord app.
+//! * [`discord`] (`discord`): Discord Rich Presence through the local Discord app,
+//! * [`usage_ping`] (`usage-ping`): anonymous count of the copies in use.
 //!
 //! Each implements [`gengfi_plugin::Extension`]; the daemon registers them via
 //! [`builtin_extensions`] and configures them from `[extensions.<id>]`.
@@ -15,12 +16,14 @@ pub mod info;
 pub mod now_playing;
 pub mod offline;
 pub mod scripts;
+pub mod usage_ping;
 
 pub use discord::Discord;
 pub use hooks::Hooks;
 pub use now_playing::NowPlaying;
 pub use offline::Offline;
 pub use scripts::Scripts;
+pub use usage_ping::UsagePing;
 
 use gengfi_plugin::ExtensionFactory;
 
@@ -32,6 +35,7 @@ pub fn builtin_extensions() -> Vec<(&'static str, ExtensionFactory)> {
         (scripts::ID, Scripts::factory),
         (discord::ID, Discord::factory),
         (offline::ID, Offline::factory),
+        (usage_ping::ID, UsagePing::factory),
     ]
 }
 
@@ -42,7 +46,7 @@ mod tests {
     #[test]
     fn registry_ids_match_manifests() {
         let list = builtin_extensions();
-        assert_eq!(list.len(), 5);
+        assert_eq!(list.len(), 6);
         for (id, factory) in list {
             assert_eq!(factory().manifest().id, id);
         }

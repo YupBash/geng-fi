@@ -16,6 +16,8 @@ parking_lot = { workspace = true }
 crossbeam-channel = { workspace = true }
 rhai = { workspace = true }
 image = { workspace = true }
+ureq = { workspace = true }
+fastrand = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }

@@ -172,6 +172,15 @@ max_gb = 10               # downloads stop with a message when this is reached
 | `PUT /api/v1/ext/offline/play` | `{"id": "PL…"}`: plays the downloaded songs |
 | `PUT /api/v1/ext/offline/sync` | read every kept playlist again now |
 
+### `usage-ping`: anonymous usage count
+
+Every 5 minutes, and when the service starts or closes, Geng-fi tells its
+stats server that this copy is open. It sends a random install id, the
+version, the OS and whether music is playing, nothing else. Turn it off in
+GUI → Extensions → Anonymous usage count, or with
+`[extensions.usage-ping] enabled = false`. The exact format, the routes and
+notes for writing the server are in [USAGE-STATS.md](USAGE-STATS.md).
+
 ---
 
 ## Rhai scripts
@@ -383,6 +392,8 @@ query, headers and body. Return `None` for 404. Built-in routes:
 | `POST /api/v1/ext/scripts/reload` | reloads all scripts |
 | `GET /api/v1/ext/discord/status` | settings, `state` (`off`, `waiting`, `connected`, `error`), Discord user, last error |
 | `PUT /api/v1/ext/discord/config` | application id and display options (reconnects when the id changes) |
+| `GET /api/v1/ext/usage-ping/status` | on/off, server set, `state` (`off`, `no-server`, `waiting`, `ok`, `error`), last error |
+| `PUT /api/v1/ext/usage-ping/config` | `{"enabled": bool}` |
 
 ---
 

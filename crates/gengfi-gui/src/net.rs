@@ -131,6 +131,11 @@ pub enum Msg {
         saved: bool,
         result: Result<crate::views::extensions::DiscordDoc>,
     },
+    /// Anonymous usage count switch (`saved` = answer to a switch change).
+    UsagePing {
+        saved: bool,
+        result: Result<crate::views::extensions::UsagePingDoc>,
+    },
 }
 
 type Job = Box<dyn FnOnce(&Client) -> Option<Msg> + Send>;

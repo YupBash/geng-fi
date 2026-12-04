@@ -297,6 +297,11 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::UsagePing { saved, result } => match self.pages.extensions.apply_usage_ping(saved, result) {
+                Some(Ok(m)) => self.toast(ToastKind::Info, m),
+                Some(Err(e)) => self.toast(ToastKind::Error, e),
+                None => {}
+            },
         }
     }
 

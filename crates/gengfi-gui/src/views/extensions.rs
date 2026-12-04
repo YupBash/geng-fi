@@ -1,6 +1,7 @@
 //! Extensions: status of every extension registered in the daemon, plus the
 //! settings of the Game companion (with the CS2 / Dota 2 match-aware volume),
-//! a how-to for the now-playing files and the Discord status setup.
+//! a how-to for the now-playing files, the Discord status setup and the
+//! anonymous usage count switch.
 //! Both read and write through the extensions' own HTTP routes.
 
 use crate::net::{Msg, Net};
@@ -18,6 +19,8 @@ pub const COMPANION_ID: &str = "game-companion";
 pub const NOW_PLAYING_ID: &str = "now-playing";
 /// Id of the Discord status extension.
 pub const DISCORD_ID: &str = "discord";
+/// Id of the anonymous usage count extension.
+pub const USAGE_PING_ID: &str = "usage-ping";
 /// Where Discord applications are created.
 const DISCORD_PORTAL: &str = "https://discord.com/developers/applications";
 /// Status re-check after a save (the service connects on its next tick).
@@ -253,6 +256,24 @@ pub struct DiscordDoc {
     pub error: Option<String>,
 }
 
+/// `GET /ext/usage-ping/status`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct UsagePingDoc {
+    pub enabled: bool,
+    pub has_server: bool,
+    /// `off`, `no-server`, `waiting`, `ok` or `error`.
+    pub state: String,
+    pub last_ok_secs: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// Body of `PUT /ext/usage-ping/config`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct UsagePingSwitch {
+    enabled: bool,
+}
+
 /// An application id Discord could accept (empty = Geng-fi's own).
 pub fn valid_app_id(id: &str) -> bool {
     let id = id.trim();
@@ -291,6 +312,13 @@ struct DiscordUi {
     recheck_at: Option<std::time::Instant>,
 }
 
+/// Anonymous usage count section state.
+#[derive(Debug, Default)]
+struct UsagePingUi {
+    doc: Loadable<UsagePingDoc>,
+    saving: bool,
+}
+
 /// Extensions page state.
 #[derive(Debug, Default)]
 pub struct ExtensionsPage {
@@ -298,6 +326,7 @@ pub struct ExtensionsPage {
     companion: CompanionUi,
     now_playing: NowPlayingUi,
     discord: DiscordUi,
+    usage_ping: UsagePingUi,
 }
 
 /// Label and color of an extension state.
@@ -458,6 +487,30 @@ impl ExtensionsPage {
         }
     }
 
+    /// Result of a usage count status load or switch.
+    pub fn apply_usage_ping(
+        &mut self,
+        saved: bool,
+        result: gengfi_model::Result<UsagePingDoc>,
+    ) -> Option<Result<String, String>> {
+        let u = &mut self.usage_ping;
+        u.saving = false;
+        match result {
+            Ok(doc) => {
+                let on = doc.enabled;
+                u.doc = Loadable::Ready(doc);
+                saved.then(|| {
+                    Ok(if on { "You're counted again, thanks" } else { "Geng-fi won't send anything" }.to_owned())
+                })
+            }
+            Err(e) if saved => Some(Err(format!("Couldn't change the setting: {}", e.message))),
+            Err(e) => {
+                u.doc = Loadable::Failed(e.message);
+                None
+            }
+        }
+    }
+
     fn ensure_details(&mut self, net: &Net, list: &[ExtensionStatus]) {
         let running = |id: &str| list.iter().any(|e| e.id == id && e.state == ExtensionState::Running);
         if running(COMPANION_ID) && matches!(self.companion.doc, Loadable::Idle) {
@@ -485,6 +538,10 @@ impl ExtensionsPage {
             }
             d.recheck_at = None;
             net.fetch(|c| Msg::Discord { saved: false, result: c.ext_get(DISCORD_ID, "/status") });
+        }
+        if running(USAGE_PING_ID) && matches!(self.usage_ping.doc, Loadable::Idle) {
+            self.usage_ping.doc = Loadable::Loading;
+            net.fetch(|c| Msg::UsagePing { saved: false, result: c.ext_get(USAGE_PING_ID, "/status") });
         }
     }
 
@@ -526,9 +583,13 @@ impl ExtensionsPage {
                         NOW_PLAYING_ID => self.now_playing_section(ui, cx, overlay_url),
                         DISCORD_ID => self.discord_section(ui, cx),
                         crate::offline::OFFLINE_ID => offline_section(ui, cx),
+                        USAGE_PING_ID => self.usage_ping_section(ui, cx),
                         _ => {}
                     }
-                } else if matches!(ext.id.as_str(), COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID | crate::offline::OFFLINE_ID)
+                } else if matches!(
+                    ext.id.as_str(),
+                    COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID | USAGE_PING_ID | crate::offline::OFFLINE_ID
+                )
                     && ext.state != ExtensionState::Failed
                 {
                     ui.add_space(6.0);
@@ -546,6 +607,7 @@ impl ExtensionsPage {
             self.companion.gsi = Loadable::Idle;
             self.now_playing.doc = Loadable::Idle;
             self.discord.doc = Loadable::Idle;
+            self.usage_ping.doc = Loadable::Idle;
             cx.emit(Intent::Reload);
         }
     }
@@ -1128,6 +1190,68 @@ impl ExtensionsPage {
             });
             if d.saving {
                 ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
+            }
+        });
+    }
+}
+
+impl ExtensionsPage {
+    fn usage_ping_section(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let u = &mut self.usage_ping;
+        ui.add_space(8.0);
+        body_wrapped(
+            ui,
+            "Every few minutes Geng-fi tells its server that this copy is open, so the author knows how many people use it. It sends a random ID made on this PC, the Geng-fi version, and whether music is playing. Never your account, your name or what you listen to.",
+        );
+        let doc = match &u.doc {
+            Loadable::Ready(doc) => doc.clone(),
+            Loadable::Failed(e) => {
+                ui.add_space(8.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Couldn't ask the player service about this: {e}"))
+                            .color(palette::danger()),
+                    )
+                    .wrap(),
+                );
+                if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                    u.doc = Loadable::Idle;
+                }
+                return;
+            }
+            Loadable::Idle | Loadable::Loading => {
+                ui.add_space(8.0);
+                ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
+                return;
+            }
+        };
+        ui.add_space(8.0);
+        let (dot, text) = match doc.state.as_str() {
+            "ok" => (palette::success(), "On: this copy is counted.".to_owned()),
+            "waiting" => (palette::text_dim(), "On: nothing sent yet.".to_owned()),
+            "error" => (
+                palette::text_dim(),
+                format!(
+                    "On, but the server didn't answer ({}). Geng-fi tries again in a few minutes.",
+                    doc.error.as_deref().unwrap_or("no answer")
+                ),
+            ),
+            "no-server" => (palette::text_faint(), "This build has no stats server: nothing is sent.".to_owned()),
+            _ => (palette::text_faint(), "Off: nothing is sent.".to_owned()),
+        };
+        ui.horizontal_top(|ui| {
+            ui.label(RichText::new("●").color(dot));
+            ui.add(egui::Label::new(RichText::new(text).color(palette::text())).wrap());
+        });
+        ui.add_space(6.0);
+        ui.add_enabled_ui(!u.saving, |ui| {
+            if switch_row(ui, doc.enabled, "Count me", "Turn it off and Geng-fi sends nothing at all.") {
+                u.saving = true;
+                let body = UsagePingSwitch { enabled: !doc.enabled };
+                cx.net.fetch(move |client| Msg::UsagePing {
+                    saved: true,
+                    result: client.ext_put(USAGE_PING_ID, "/config", &body),
+                });
             }
         });
     }

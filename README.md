@@ -95,6 +95,8 @@ Geng-fi is an unofficial YouTube Music client, not affiliated with Google or You
 
 **Mac or Linux?** Not for now. Geng-fi runs on Windows 10 and 11.
 
+**Does it send anything about me?** No. To count how many people use Geng-fi, it sends a random ID made on your PC, its version, and whether music is playing, every few minutes while it runs. It never sends your account, your name or what you listen to. You can turn it off in Extensions → Anonymous usage count. Details are in [docs/USAGE-STATS.md](docs/USAGE-STATS.md).
+
 <details>
 <summary>Signing in, data folders and shortcuts</summary>
 
