@@ -142,7 +142,7 @@ impl GengfiApp {
             daemon,
             player: PlayerState::default(),
             likes: LikeOverrides::default(),
-            nav: NavHistory::default(),
+            nav: NavHistory::new(crate::nav::start_page()),
             route_changed: true,
             toasts: Toasts::default(),
             bar: BarState::default(),

@@ -58,6 +58,31 @@ pub struct NavHistory {
     forward: Vec<Route>,
 }
 
+/// First page shown: `GENGFI_START_PAGE` (`settings`, `extensions`,
+/// `now-playing`, `stats`...) opens another page than Home. Used to take the
+/// README screenshots (scripts/screenshots.ps1).
+pub fn start_page() -> Route {
+    std::env::var("GENGFI_START_PAGE").ok().and_then(|v| parse_page(&v)).unwrap_or(Route::Home)
+}
+
+fn parse_page(name: &str) -> Option<Route> {
+    Some(match name.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
+        "home" => Route::Home,
+        "search" => Route::Search,
+        "playlists" => Route::LibraryPlaylists,
+        "liked" | "liked-songs" => Route::LikedSongs,
+        "albums" => Route::LibraryAlbums,
+        "artists" => Route::LibraryArtists,
+        "history" => Route::History,
+        "now-playing" => Route::NowPlaying,
+        "settings" => Route::Settings,
+        "stats" => Route::Stats,
+        "extensions" => Route::Extensions,
+        "diagnostics" => Route::Diagnostics,
+        _ => return None,
+    })
+}
+
 impl Default for NavHistory {
     fn default() -> Self {
         Self::new(Route::Home)
@@ -131,6 +156,14 @@ impl NavHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_page_names() {
+        assert_eq!(parse_page("Settings"), Some(Route::Settings));
+        assert_eq!(parse_page("now_playing"), Some(Route::NowPlaying));
+        assert_eq!(parse_page("liked songs"), Some(Route::LikedSongs));
+        assert_eq!(parse_page("nope"), None);
+    }
 
     #[test]
     fn back_and_forward() {
