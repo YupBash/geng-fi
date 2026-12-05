@@ -15,7 +15,7 @@
   <img alt="Rust" src="https://img.shields.io/badge/made%20with-Rust-C4B5FD?style=for-the-badge&labelColor=120B22">
 </p>
 
-Geng-fi is a free, open-source YouTube Music app for the Windows desktop. It plays YouTube Music without a browser tab and can sign in to your own account for your playlists, likes, library and history. It's written in Rust, so it stays light while a game is running.
+Geng-fi is a free, open-source YouTube Music app for the Windows desktop. It plays YouTube Music without a browser tab, with no ads and in the background, even without Premium. It can sign in to your own account for your playlists, likes, library and history. It's written in Rust, so it stays light while a game is running.
 
 ## Download
 
@@ -90,6 +90,8 @@ Geng-fi is an unofficial YouTube Music client, not affiliated with Google or You
 **Is this an official YouTube Music app?** No. Google doesn't make a Windows program for YouTube Music, only the website and its installable web app. Geng-fi is an independent client for the same service.
 
 **Do I need an account or YouTube Music Premium?** No. Search and playback work without signing in. Signing in adds your playlists, likes, library and history.
+
+**Will I hear ads without Premium?** No. Geng-fi doesn't run YouTube's web player: it downloads the song's audio itself and plays it, so the ads YouTube Music normally inserts are never loaded. Playing with the window closed or the screen locked also works without Premium.
 
 **Is it safe with anti-cheat?** It never touches the game: the overlay is a separate window, and CS2 and Dota 2 send match info through Valve's official Game State Integration.
 
