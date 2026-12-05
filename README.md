@@ -46,6 +46,13 @@ I made it because I listen to music while I play. Geng-fi is written in Rust, so
 2. Put it in a folder of your choice and run it.
 3. Windows SmartScreen will probably say the publisher is unknown, because the exe isn't signed. Click **More info**, then **Run anyway**.
 
+With [Scoop](https://scoop.sh), it's two commands (Scoop then keeps it up to date):
+
+```powershell
+scoop bucket add geng-fi https://github.com/YupBash/geng-fi
+scoop install geng-fi/geng-fi
+```
+
 That's it: search a song and play it. To see your own playlists and likes, sign in from **Settings → Account**.
 
 Geng-fi updates itself. When a new version is out, it installs it as it starts (a small window shows the progress) and opens the new version directly. You can switch this off in **Settings → Updates**.
