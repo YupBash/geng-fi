@@ -556,7 +556,7 @@ impl ExtensionsPage {
             ui.add_space(4.0);
             caption_wrapped(
                 ui,
-                "Ctrl+Shift+Alt+O shows or hides it at any time. Its position, size and lyrics line are in Extensions → Game companion.",
+                "Ctrl+Shift+Alt+O shows or hides it at any time. Ctrl+Shift+Alt+I lets you drag it somewhere else, then press it again.",
             );
         });
     }

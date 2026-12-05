@@ -302,11 +302,11 @@ impl SettingsPage {
         ui.add_space(theme::GAP);
         appearance_card(ui, cx);
         ui.add_space(theme::GAP);
+        extensions.overlay_settings_card(ui, cx);
+        ui.add_space(theme::GAP);
         updates_card(ui, cx);
         ui.add_space(theme::GAP);
         self.playback.show(ui, cx);
-        ui.add_space(theme::GAP);
-        extensions.overlay_settings_card(ui, cx);
         ui.add_space(theme::GAP);
         self.account_card(ui, cx);
         ui.add_space(theme::GAP);
