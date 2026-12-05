@@ -146,7 +146,7 @@ pub fn placeholder_color(seed: &str) -> Color32 {
 /// Size of the RGBA window icon.
 pub const WINDOW_ICON_SIZE: u32 = 64;
 
-/// The RGBA window icon: the Geng-fi logo (rounded square, transparent corners).
+/// The RGBA window icon: the Geng-fi logo (white lines, dark outline, no background).
 pub fn window_icon() -> egui::IconData {
     egui::IconData { rgba: logo::rasterize(WINDOW_ICON_SIZE), width: WINDOW_ICON_SIZE, height: WINDOW_ICON_SIZE }
 }
@@ -167,9 +167,7 @@ mod tests {
         let n = WINDOW_ICON_SIZE as usize;
         assert_eq!(icon.rgba.len(), n * n * 4);
         assert_eq!(icon.rgba[3], 0, "corner is transparent");
-        let center = (n / 3 * n + n / 2) * 4;
-        assert_eq!(icon.rgba[center + 3], 255, "the square is opaque");
-        assert!(icon.rgba.chunks(4).any(|p| p[3] == 255 && p[2] > p[1] && p[0] > p[1]), "dark violet background");
+        assert!(icon.rgba.chunks(4).any(|p| p[3] == 255 && p[..3] == [255, 255, 255]), "white lines");
     }
 
     #[test]
