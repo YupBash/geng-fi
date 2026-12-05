@@ -97,23 +97,36 @@ fn coverage(size: u32, min_stroke: f32, grow: f32) -> Vec<f32> {
     out
 }
 
-/// Narrowest line drawn, in output pixels.
+/// Narrowest line of the icons, in output pixels.
 const MIN_STROKE: f32 = 1.4;
 
-/// Line width for a `size` px logo: thinner below 32 px, or the drawing fills
-/// up, and a little bolder on big icons.
+/// Line width of a `size` px icon: thinner below 32 px, or the drawing fills
+/// up, and a little bolder on big icons. Icons need whole-pixel lines for
+/// their dark outline.
 fn stroke_for(size: u32) -> f32 {
     if size < 32 { 1.0 } else { MIN_STROKE.max(size as f32 / 80.0) }
+}
+
+/// Line width of the in-app logo (white on the dark app, no outline): the
+/// drawing is detailed, and wider lines merge into a blob at sidebar size.
+fn app_stroke_for(size: u32) -> f32 {
+    (size as f32 / 100.0).max(0.6)
+}
+
+/// Brightens partly covered pixels, so thin lines stay white rather than
+/// turning gray once antialiased.
+fn boost(a: f32) -> f32 {
+    a.powf(0.6)
 }
 
 /// The logo as straight-alpha RGBA, `size`×`size`: white lines on a
 /// transparent background, nothing else (for the dark app).
 pub fn rasterize_lines(size: u32) -> Vec<u8> {
-    let cov = coverage(size, stroke_for(size), 0.0);
+    let cov = coverage(size, app_stroke_for(size), 0.0);
     let mut out = Vec::with_capacity(cov.len() * 4);
     for a in cov {
         out.extend_from_slice(&INK);
-        out.push((a * 255.0).round() as u8);
+        out.push((boost(a) * 255.0).round() as u8);
     }
     out
 }

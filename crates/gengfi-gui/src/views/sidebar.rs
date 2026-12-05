@@ -82,9 +82,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
     // Logo: the ghost mascot (or the custom logo), then the name in Bricolage.
     let header = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover()).0;
     let mark = if compact {
-        Rect::from_center_size(header.center(), vec2(26.0, 26.0))
+        Rect::from_center_size(header.center(), vec2(30.0, 30.0))
     } else {
-        Rect::from_min_size(pos2(header.left() + 9.0, header.top() + 2.0), vec2(26.0, 26.0))
+        Rect::from_min_size(pos2(header.left() + 7.0, header.top()), vec2(30.0, 30.0))
     };
     crate::widgets::logo::paint(ui, mark);
     if !compact {
