@@ -5,6 +5,7 @@
 //! (so volume/seek/transport requests are applied in order) and a 3-thread
 //! *fetch* lane for catalog/library/diagnostics requests.
 
+use crate::i18n::tr;
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use gengfi_client::{Client, ClientEvent};
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
@@ -34,7 +35,6 @@ const WORKER_STACK: usize = 512 * 1024;
 pub enum Msg {
     Connected(Client),
     /// Automatic update check finished.
-    Update(std::result::Result<crate::updater::Outcome, String>),
     /// Version of the daemon this window connected to.
     DaemonVersion(String),
     /// The outdated daemon stopped (after an update): connect again.
@@ -132,6 +132,7 @@ pub enum Msg {
         result: Result<crate::views::extensions::DiscordDoc>,
     },
     /// Anonymous usage count switch (`saved` = answer to a switch change).
+    Scrobble(Result<crate::views::scrobble::ScrobbleDoc>),
     UsagePing {
         saved: bool,
         result: Result<crate::views::extensions::UsagePingDoc>,
@@ -220,10 +221,10 @@ impl Net {
         match lane.try_send(job) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
-                let _ = self.results_tx.try_send(Msg::Failure("Too many pending requests, try again".into()));
+                let _ = self.results_tx.try_send(Msg::Failure(tr("Too many pending requests, try again").into()));
             }
             Err(TrySendError::Disconnected(_)) => {
-                let _ = self.results_tx.try_send(Msg::Failure("Background workers stopped".into()));
+                let _ = self.results_tx.try_send(Msg::Failure(tr("Background workers stopped").into()));
             }
         }
     }
@@ -246,9 +247,9 @@ fn spawn_worker(name: &str, jobs: Receiver<Job>, slot: ClientSlot, results: Send
             let client = slot.read().clone();
             let msg = match client {
                 Some(client) => job(&client),
-                None => {
-                    Some(Msg::Failure("Not connected to the Geng-fi service yet. Wait a moment and try again.".into()))
-                }
+                None => Some(Msg::Failure(
+                    tr("Not connected to the Geng-fi service yet. Wait a moment and try again.").into(),
+                )),
             };
             if let Some(msg) = msg {
                 if results.send(msg).is_err() {

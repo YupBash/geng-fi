@@ -1,6 +1,7 @@
 //! Settings → Playback: crossfade, gapless, normalization, non-music skipping,
 //! shuffle spreading, the 10-band equalizer, autoplay tuning and the blocklist.
 
+use crate::i18n::{tr, trf};
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, palette};
@@ -60,16 +61,16 @@ impl PlaybackCards {
     fn playback_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
         common::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            common::card_title(ui, "Playback");
+            common::card_title(ui, tr("Playback"));
             ui.add_space(10.0);
             egui::Grid::new("playback").num_columns(2).spacing(vec2(24.0, 14.0)).show(ui, |ui| {
-                label(ui, "Crossfade");
+                label(ui, tr("Crossfade"));
                 ui.horizontal(|ui| {
                     let mut v = self.crossfade_draft.unwrap_or(s.crossfade_secs);
                     let r = ui.add(
                         egui::Slider::new(&mut v, 0.0..=MAX_CROSSFADE_SECS)
                             .step_by(0.5)
-                            .custom_formatter(|v, _| if v <= 0.0 { "Off".into() } else { format!("{v:.1} s") }),
+                            .custom_formatter(|v, _| if v <= 0.0 { tr("Off").into() } else { format!("{v:.1} s") }),
                     );
                     if r.changed() {
                         self.crossfade_draft = Some(v);
@@ -79,19 +80,25 @@ impl PlaybackCards {
                     {
                         send(cx, PlaybackSettings { crossfade_secs: v, ..s.clone() });
                     }
-                    hint(ui, "Blends the end of a track into the next one");
+                    hint(ui, tr("Blends the end of a track into the next one"));
                 });
                 ui.end_row();
 
-                toggle_row(ui, cx, s, "Gapless", "No silence between tracks of an album or mix", s.gapless, |s, v| {
-                    s.gapless = v
-                });
                 toggle_row(
                     ui,
                     cx,
                     s,
-                    "Normalize volume",
-                    "Turns down tracks that are much louder than others",
+                    tr("Gapless"),
+                    tr("No silence between tracks of an album or mix"),
+                    s.gapless,
+                    |s, v| s.gapless = v,
+                );
+                toggle_row(
+                    ui,
+                    cx,
+                    s,
+                    tr("Normalize volume"),
+                    tr("Turns down tracks that are much louder than others"),
                     s.normalize,
                     |s, v| s.normalize = v,
                 );
@@ -99,8 +106,8 @@ impl PlaybackCards {
                     ui,
                     cx,
                     s,
-                    "Skip non-music",
-                    "Skips intros, outros and skits in music videos (community SponsorBlock data)",
+                    tr("Skip non-music"),
+                    tr("Skips intros, outros and skits in music videos (community SponsorBlock data)"),
                     s.skip_non_music,
                     |s, v| s.skip_non_music = v,
                 );
@@ -108,8 +115,8 @@ impl PlaybackCards {
                     ui,
                     cx,
                     s,
-                    "Spread artists",
-                    "Shuffle avoids the same artist twice in a row",
+                    tr("Spread artists"),
+                    tr("Shuffle avoids the same artist twice in a row"),
                     s.spread_artists,
                     |s, v| s.spread_artists = v,
                 );
@@ -117,8 +124,8 @@ impl PlaybackCards {
                     ui,
                     cx,
                     s,
-                    "Prefer Opus",
-                    "YouTube's Opus streams sound better than AAC at the same size",
+                    tr("Prefer Opus"),
+                    tr("YouTube's Opus streams sound better than AAC at the same size"),
                     s.prefer_opus,
                     |s, v| s.prefer_opus = v,
                 );
@@ -126,8 +133,8 @@ impl PlaybackCards {
                     ui,
                     cx,
                     s,
-                    "Synced lyrics",
-                    "Looks up time-synced lyrics on LRCLIB (sends the song's title and artist to lrclib.net)",
+                    tr("Synced lyrics"),
+                    tr("Looks up time-synced lyrics on LRCLIB (sends the song's title and artist to lrclib.net)"),
                     s.synced_lyrics,
                     |s, v| s.synced_lyrics = v,
                 );
@@ -140,7 +147,7 @@ impl PlaybackCards {
         common::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                common::card_title(ui, "Equalizer");
+                common::card_title(ui, tr("Equalizer"));
                 ui.add_space(12.0);
                 if buttons::switch(ui, eq.enabled).clicked() {
                     let mut n = s.clone();
@@ -149,10 +156,11 @@ impl PlaybackCards {
                 }
             });
             if let Some(over) = cx.player.snapshot.eq_override.as_deref() {
-                let name = gengfi_model::settings::eq_preset(over).map_or(over, |p| p.label);
+                let name = gengfi_model::settings::eq_preset(over).map_or(over, |p| tr(p.label));
                 ui.label(
-                    RichText::new(format!(
-                        "{name} is active while a game runs (Game companion); your settings return after."
+                    RichText::new(trf(
+                        "{name} is active while a game runs (Game companion); your settings return after.",
+                        &[("name", name)],
                     ))
                     .font(theme::regular(theme::size::CAPTION))
                     .color(palette::accent()),
@@ -161,7 +169,7 @@ impl PlaybackCards {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for p in EQ_PRESETS {
-                    if buttons::chip(ui, p.label, eq.preset == p.id).on_hover_text(p.hint).clicked()
+                    if buttons::chip(ui, tr(p.label), eq.preset == p.id).on_hover_text(tr(p.hint)).clicked()
                         && eq.preset != p.id
                     {
                         let mut n = s.clone();
@@ -170,7 +178,7 @@ impl PlaybackCards {
                         send(cx, n);
                     }
                 }
-                if buttons::chip(ui, "Custom", eq.preset == "custom").clicked() && eq.preset != "custom" {
+                if buttons::chip(ui, tr("Custom"), eq.preset == "custom").clicked() && eq.preset != "custom" {
                     let mut n = s.clone();
                     n.equalizer.bands_db = eq.effective_bands();
                     n.equalizer.preset = "custom".into();
@@ -194,7 +202,10 @@ impl PlaybackCards {
                                     .step_by(0.5)
                                     .show_value(false),
                             );
-                            let r = r.on_hover_text(format!("{} Hz: {:+.1} dB", band_label(*hz), bands[i]));
+                            let r = r.on_hover_text(trf(
+                                "{hz} Hz: {i} dB",
+                                &[("hz", &(band_label(*hz)).to_string()), ("i", &format!("{:+.1}", bands[i]))],
+                            ));
                             released |= r.drag_stopped() || (r.changed() && !r.dragged());
                             ui.label(
                                 RichText::new(band_label(*hz))
@@ -212,7 +223,10 @@ impl PlaybackCards {
                                 .step_by(0.5)
                                 .show_value(false),
                         );
-                        let r = r.on_hover_text(format!("Preamp: {pre:+.1} dB (lower it if boosts distort)"));
+                        let r = r.on_hover_text(trf(
+                            "Preamp: {pre} dB (lower it if boosts distort)",
+                            &[("pre", &format!("{:+.1}", pre))],
+                        ));
                         if r.changed() {
                             self.preamp_draft = Some(pre);
                         }
@@ -224,7 +238,7 @@ impl PlaybackCards {
                             send(cx, n);
                         }
                         ui.label(
-                            RichText::new("Pre")
+                            RichText::new(tr("Pre"))
                                 .font(theme::regular(theme::size::CAPTION))
                                 .color(palette::text_faint()),
                         );
@@ -248,30 +262,30 @@ impl PlaybackCards {
         self.ensure_blocklist(cx.net);
         common::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            common::card_title(ui, "Blocked");
+            common::card_title(ui, tr("Blocked"));
             ui.add_space(6.0);
             match &self.blocklist {
                 Loadable::Ready(b) if b.is_empty() => {
-                    hint(ui, "Nothing is blocked. Right-click a track and choose \"Don't play this track\" or \"Don't play <artist>\".");
+                    hint(ui, tr("Nothing is blocked. Right-click a track and choose \"Don't play this track\" or \"Don't play <artist>\"."));
                 }
                 Loadable::Ready(b) => {
                     let b = b.clone();
-                    hint(ui, "Blocked artists and tracks never come up in radio, autoplay or collections.");
+                    hint(ui, tr("Blocked artists and tracks never come up in radio, autoplay or collections."));
                     ui.add_space(6.0);
                     for a in &b.artists {
-                        blocked_row(ui, cx, "Artist", &a.name, BlockTarget::Artist { id: a.id.clone(), name: a.name.clone() });
+                        blocked_row(ui, cx, tr("Artist"), &a.name, BlockTarget::Artist { id: a.id.clone(), name: a.name.clone() });
                     }
                     for t in &b.tracks {
                         let text = if t.artist.is_empty() { t.title.clone() } else { format!("{} — {}", t.title, t.artist) };
                         let target =
                             BlockTarget::Track { video_id: t.video_id.clone(), title: t.title.clone(), artist: t.artist.clone() };
-                        blocked_row(ui, cx, "Track", &text, target);
+                        blocked_row(ui, cx, tr("Track"), &text, target);
                     }
                 }
                 Loadable::Failed(e) => {
                     ui.label(RichText::new(e).color(palette::danger()));
                 }
-                _ => common::loading(ui, "Loading"),
+                _ => common::loading(ui, tr("Loading")),
             }
         });
     }
@@ -314,20 +328,20 @@ fn toggle_row(
 fn autoplay_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        common::card_title(ui, "Autoplay");
+        common::card_title(ui, tr("Autoplay"));
         ui.add_space(6.0);
-        hint(ui, "What plays when the queue runs out (turn autoplay on in the queue panel).");
+        hint(ui, tr("What plays when the queue runs out (turn autoplay on in the queue panel)."));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             for mode in AutoplayMode::ALL {
                 let tip = match mode {
-                    AutoplayMode::Balanced => "YouTube Music's usual mix",
-                    AutoplayMode::Familiar => "Artists you play often first (from your listening stats)",
-                    AutoplayMode::Discover => "Artists you have not heard yet",
-                    AutoplayMode::Popular => "The hits of similar artists",
-                    AutoplayMode::DeepCuts => "Lesser-known songs",
+                    AutoplayMode::Balanced => tr("YouTube Music's usual mix"),
+                    AutoplayMode::Familiar => tr("Artists you play often first (from your listening stats)"),
+                    AutoplayMode::Discover => tr("Artists you have not heard yet"),
+                    AutoplayMode::Popular => tr("The hits of similar artists"),
+                    AutoplayMode::DeepCuts => tr("Lesser-known songs"),
                 };
-                if buttons::chip(ui, mode.label(), s.autoplay.mode == mode).on_hover_text(tip).clicked()
+                if buttons::chip(ui, tr(mode.label()), s.autoplay.mode == mode).on_hover_text(tip).clicked()
                     && s.autoplay.mode != mode
                 {
                     let mut n = s.clone();
@@ -346,8 +360,8 @@ fn autoplay_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
                 send(cx, n);
             }
             ui.add_space(6.0);
-            label(ui, "Songs only");
-            hint(ui, "Skip music videos in recommendations");
+            label(ui, tr("Songs only"));
+            hint(ui, tr("Skip music videos in recommendations"));
         });
     });
 }
@@ -358,7 +372,7 @@ fn blocked_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: &str, text: &str, target: Blo
         ui.add_space(4.0);
         ui.label(RichText::new(text).color(palette::text()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if buttons::pill_button(ui, None, "Unblock", false).clicked() {
+            if buttons::pill_button(ui, None, tr("Unblock"), false).clicked() {
                 cx.command(Command::Unblock { target });
             }
         });
@@ -369,13 +383,13 @@ fn blocked_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: &str, text: &str, target: Blo
 /// What the selected autoplay mode does, under the chips.
 fn autoplay_mode_help(mode: AutoplayMode) -> &'static str {
     match mode {
-        AutoplayMode::Balanced => "YouTube Music's regular radio, seeded by the last song of the queue.",
-        AutoplayMode::Familiar => {
-            "The regular radio, with the artists you play most moved to the front and fewer new names.              Based on your local listening stats of the past year."
-        }
-        AutoplayMode::Discover => "YouTube Music's Discover radio: mostly artists you have not heard yet.",
-        AutoplayMode::Popular => "YouTube Music's Popular radio: the big songs around the last one you played.",
-        AutoplayMode::DeepCuts => "YouTube Music's Deep cuts radio: lesser-known songs and B-sides.",
+        AutoplayMode::Balanced => tr("YouTube Music's regular radio, seeded by the last song of the queue."),
+        AutoplayMode::Familiar => tr(
+            "The regular radio, with the artists you play most moved to the front and fewer new names. Based on your local listening stats of the past year.",
+        ),
+        AutoplayMode::Discover => tr("YouTube Music's Discover radio: mostly artists you have not heard yet."),
+        AutoplayMode::Popular => tr("YouTube Music's Popular radio: the big songs around the last one you played."),
+        AutoplayMode::DeepCuts => tr("YouTube Music's Deep cuts radio: lesser-known songs and B-sides."),
     }
 }
 

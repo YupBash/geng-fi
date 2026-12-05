@@ -45,19 +45,19 @@ impl Action {
 
 /// Human readable shortcut list (Settings → Keyboard shortcuts).
 pub const HELP: &[(&str, &str)] = &[
-    ("Space", "Play / pause (outside text fields)"),
-    ("Ctrl+F  or  /", "Focus the search box"),
-    ("Ctrl+Left / Ctrl+Right", "Previous / next track"),
-    ("Shift+Left / Shift+Right", "Seek 10 s backward / forward"),
-    ("Ctrl+Up / Ctrl+Down", "Volume up / down"),
-    ("Ctrl+L", "Like / unlike the current track"),
-    ("Ctrl+Q", "Show / hide the queue panel"),
-    ("Ctrl+M", "Mini player"),
-    ("Alt+Left / Alt+Right", "Back / forward (also mouse side buttons)"),
-    ("Up / Down", "Move the selection in track lists"),
-    ("Enter", "Play the selected track"),
-    ("Esc", "Close dialogs, clear the search"),
-    ("F5", "Reload the current page"),
+    (crate::n_!("Space"), crate::n_!("Play / pause (outside text fields)")),
+    (crate::n_!("Ctrl+F  or  /"), crate::n_!("Focus the search box")),
+    (crate::n_!("Ctrl+Left / Ctrl+Right"), crate::n_!("Previous / next track")),
+    (crate::n_!("Shift+Left / Shift+Right"), crate::n_!("Seek 10 s backward / forward")),
+    (crate::n_!("Ctrl+Up / Ctrl+Down"), crate::n_!("Volume up / down")),
+    ("Ctrl+L", crate::n_!("Like / unlike the current track")),
+    ("Ctrl+Q", crate::n_!("Show / hide the queue panel")),
+    ("Ctrl+M", crate::n_!("Mini player")),
+    (crate::n_!("Alt+Left / Alt+Right"), crate::n_!("Back / forward (also mouse side buttons)")),
+    (crate::n_!("Up / Down"), crate::n_!("Move the selection in track lists")),
+    (crate::n_!("Enter"), crate::n_!("Play the selected track")),
+    (crate::n_!("Esc"), crate::n_!("Close dialogs, clear the search")),
+    ("F5", crate::n_!("Reload the current page")),
 ];
 
 /// Maps one key press to an action. `text_focused` is `true` while a text

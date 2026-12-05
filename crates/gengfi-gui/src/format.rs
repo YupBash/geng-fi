@@ -1,5 +1,6 @@
 //! Pure text formatting helpers for the UI.
 
+use crate::i18n::tr;
 use gengfi_model::diagnostics::format_bytes;
 use gengfi_model::time::format_duration_ms;
 use gengfi_model::{AlbumKind, AlbumSummary, ArtistRef, Track};
@@ -38,8 +39,8 @@ pub fn track_subtitle(track: &Track) -> String {
 /// "Album • 2013" / "Single • Daft Punk".
 pub fn album_subtitle(album: &AlbumSummary) -> String {
     let kind = match album.kind {
-        AlbumKind::Album => "Album",
-        AlbumKind::Single => "Single",
+        AlbumKind::Album => tr("Album"),
+        AlbumKind::Single => tr("Single"),
         AlbumKind::Ep => "EP",
         AlbumKind::Unknown => "",
     };

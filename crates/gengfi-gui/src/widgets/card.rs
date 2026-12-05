@@ -1,6 +1,7 @@
 //! Media cards (album / playlist / artist / track tiles), shelves and grids.
 
 use crate::format;
+use crate::i18n::tr;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, PlayContext, enqueue_command, play_command};
@@ -63,7 +64,7 @@ impl<'a> CardData<'a> {
         Self {
             thumbnails: &a.thumbnails,
             title: &a.name,
-            subtitle: Cow::Borrowed(a.subtitle.as_deref().unwrap_or("Artist")),
+            subtitle: Cow::Borrowed(a.subtitle.as_deref().unwrap_or(tr("Artist"))),
             target: CardTarget::Artist(&a.id),
         }
     }
@@ -74,7 +75,7 @@ impl<'a> CardData<'a> {
             (_, Some(a), Some(n)) => Cow::Owned(format!("{a} • {}", format::count(u64::from(n), "track", "tracks"))),
             (_, Some(a), None) => Cow::Borrowed(a.as_str()),
             (_, None, Some(n)) => Cow::Owned(format::count(u64::from(n), "track", "tracks")),
-            _ => Cow::Borrowed("Playlist"),
+            _ => Cow::Borrowed(tr("Playlist")),
         };
         Self { thumbnails: &p.thumbnails, title: &p.title, subtitle, target: CardTarget::Playlist(&p.id) }
     }
@@ -107,30 +108,30 @@ fn play(cx: &mut Cx<'_>, target: CardTarget<'_>, shuffle: bool) -> Option<()> {
 }
 
 fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>) {
-    if ui.button("Play").clicked() {
+    if ui.button(tr("Play")).clicked() {
         play(cx, target, false);
     }
     match target {
         CardTarget::Track(t) => {
-            if ui.button("Play next").clicked() {
+            if ui.button(tr("Play next")).clicked() {
                 cx.command(enqueue_command(t, EnqueuePosition::Next));
             }
-            if ui.button("Add to queue").clicked() {
+            if ui.button(tr("Add to queue")).clicked() {
                 cx.command(enqueue_command(t, EnqueuePosition::End));
             }
-            if ui.button("Start radio").clicked() {
+            if ui.button(tr("Start radio")).clicked() {
                 cx.command(Command::StartRadio { video_id: t.video_id.clone() });
             }
             let liked = cx.likes.status_of(t) == gengfi_model::LikeStatus::Like;
-            if ui.button(if liked { "Remove from liked songs" } else { "Like" }).clicked() {
+            if ui.button(if liked { tr("Remove from liked songs") } else { tr("Like") }).clicked() {
                 cx.emit(crate::views::Intent::ToggleLike(Box::new((*t).clone())));
             }
         }
         _ => {
-            if ui.button("Shuffle play").clicked() {
+            if ui.button(tr("Shuffle play")).clicked() {
                 play(cx, target, true);
             }
-            if ui.button("Open").clicked() {
+            if ui.button(tr("Open")).clicked() {
                 open(cx, target);
             }
         }
@@ -192,7 +193,7 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
         open(cx, data.target);
     }
     response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| context_menu(ui, cx, data.target));
-    play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Play");
+    play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Play"));
 }
 
 /// A horizontally scrolling row of cards (home shelves, artist sections).

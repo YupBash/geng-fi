@@ -10,15 +10,18 @@ pub mod connect;
 pub mod diagnostics;
 pub mod extensions;
 pub mod home;
+pub mod import;
 pub mod library;
 pub mod now_playing;
 pub mod playback;
 pub mod player_bar;
 pub mod queue;
+pub mod scrobble;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod stats;
+pub mod welcome;
 
 use crate::artwork::ArtworkCache;
 use crate::nav::Route;
@@ -50,6 +53,10 @@ pub enum Intent {
     SetTheme(ThemeKind),
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
+    /// Interface language (`None` = the Windows display language).
+    SetLanguage(Option<crate::i18n::Lang>),
+    /// The first-start screen was closed.
+    WelcomeDone,
     /// Opens a local folder in Explorer.
     OpenFolder(String),
     /// Automatic updates on / off (persisted in gui.toml).

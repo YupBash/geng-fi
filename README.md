@@ -48,7 +48,9 @@ I made it because I listen to music while I play. Geng-fi is written in Rust, so
 
 That's it: search a song and play it. To see your own playlists and likes, sign in from **Settings → Account**.
 
-Geng-fi updates itself. When a new version is out, it downloads it in the background and you get it the next time you open the app. You can switch this off in **Settings → Updates**.
+Geng-fi updates itself. When a new version is out, it installs it as it starts (a small window shows the progress) and opens the new version directly. You can switch this off in **Settings → Updates**.
+
+The app speaks English, French, Spanish, German, Portuguese, Italian and Russian. It follows the Windows display language; pick another one in **Settings → Appearance**.
 
 ## Screenshots
 
@@ -77,6 +79,8 @@ Geng-fi updates itself. When a new version is out, it downloads it in the backgr
 
 - Search songs, albums, artists, playlists and videos
 - Your library when signed in: playlists, liked songs, albums, artists, history
+- **Import from Spotify**: paste a Spotify playlist, album or song link (or a CSV export, or a list of "Artist - Title" lines) in **Library → Playlists** and Geng-fi finds every song on YouTube Music and makes a playlist of it, or plays it right away
+- **Scrobbling** to **Last.fm** and **ListenBrainz** (Settings → Scrobbling)
 - **Synced lyrics** that scroll with the song (from LRCLIB)
 - Gapless playback, crossfade and volume normalization
 - 10-band **equalizer** with presets (Bass boost, Vocal, Rock, Electronic, Competitive...)
@@ -139,6 +143,8 @@ The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 | CS2 / Dota 2 round-aware volume | No | **Yes** |
 | In-game overlay with lyrics | No | **Yes** |
 | Discord status | No | **Yes** |
+| Last.fm and ListenBrainz scrobbling | No | **Yes** |
+| Import Spotify playlists | No | **Yes** |
 | Media keys and Windows media flyout | Yes | **Yes** |
 | Your playlists, likes and library | Yes | **Yes**, once signed in |
 
@@ -157,6 +163,10 @@ The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 **Where is the overlay? I don't see it.** It's off by default. Turn it on in Settings → In-game overlay, or press `Ctrl+Shift+Alt+O`. Games in exclusive fullscreen hide every other window, so use borderless or windowed mode.
 
 **Windows says the app is unknown. Is it a virus?** No. The exe isn't signed, because a certificate costs money, so SmartScreen doesn't know it yet. Every release is built from the code in this repo, and you can build it yourself (see below).
+
+**Can I bring my Spotify playlists?** Yes. In Library → Playlists, press "Import from Spotify or a list" and paste the playlist link. Spotify's public page gives the first 100 songs; for longer playlists, export a CSV with [Exportify](https://exportify.app) and paste it instead. Creating the playlist needs you to be signed in; otherwise the songs can go straight to the queue.
+
+**Does it scrobble to Last.fm?** Yes, and to ListenBrainz. Connect them in Settings → Scrobbling. A song counts once you've heard half of it or 4 minutes, like on Last.fm. If you're offline, the listens wait and are sent later.
 
 **Mac or Linux?** Not for now. Geng-fi runs on Windows 10 and 11.
 

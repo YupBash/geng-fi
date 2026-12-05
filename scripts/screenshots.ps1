@@ -1,4 +1,4 @@
-# Takes the README screenshots (assets/screenshots/*.png) from a clean,
+﻿# Takes the README screenshots (assets/screenshots/*.png) from a clean,
 # signed-out Geng-fi with its own data folder, in English.
 # Only the Geng-fi window is captured (PrintWindow), never the rest of the
 # screen, and it doesn't need to be in front.
@@ -10,18 +10,27 @@ param(
     [switch]$NoOverlay,
     [string[]]$Pages = @("home", "now-playing", "settings", "extensions"),
     [int]$Width = 1360,
-    [int]$Height = 860
+    [int]$Height = 860,
+    # Interface language (en, fr, es, de, pt, it, ru).
+    [string]$Lang = "en",
+    # Show the first-start welcome screen instead of skipping it.
+    [switch]$Welcome,
+    [string]$OutDir = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root "target\release\geng-fi.exe"
 $cli = Join-Path $root "target\release\geng-fi-cli.exe"
-$out = Join-Path $root "assets\screenshots"
+$out = if ($OutDir) { $OutDir } else { Join-Path $root "assets\screenshots" }
 $home_ = Join-Path $env:TEMP "gengfi-screenshots"
 New-Item -ItemType Directory -Force $out, (Join-Path $home_ "config") | Out-Null
 
 # English shelves whatever the PC's language.
 # The overlay at twice its size, for a sharp picture.
+$gui = Join-Path $home_ "config\gui.toml"
+if ($Welcome) { Remove-Item -Force -ErrorAction SilentlyContinue $gui }
+else { Set-Content -Encoding utf8 $gui "language = `"$Lang`"`nwelcome_done = true`n" }
+$env:GENGFI_LANG = $Lang
 Set-Content -Encoding utf8 (Join-Path $home_ "config\config.toml") "[youtube]`nlanguage = `"en`"`nregion = `"US`"`n`n[overlay]`nscale = 2.0`n"
 
 Add-Type -AssemblyName System.Drawing

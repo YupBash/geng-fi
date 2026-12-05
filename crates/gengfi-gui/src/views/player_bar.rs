@@ -5,6 +5,7 @@
 //! the center, like / volume / queue / mini on the right.
 
 use crate::format;
+use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
@@ -90,7 +91,7 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
         common::paint_elided(
             ui,
             pos2(rect.left(), rect.center().y),
-            "Nothing playing",
+            tr("Nothing playing"),
             theme::regular(theme::size::SECONDARY),
             palette::text_faint(),
             rect.width(),
@@ -100,7 +101,7 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - ART / 2.0), vec2(ART, ART));
     let art_response = ui.interact(art_rect, ui.scope_id().with("bar-art"), Sense::click());
     art::paint(ui, cx.art, art_rect, &track.thumbnails, theme::RADIUS_ART, &track.title);
-    if art_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Now playing").clicked() {
+    if art_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Now playing")).clicked() {
         cx.navigate(Route::NowPlaying);
     }
     let text_left = art_rect.right() + 14.0;
@@ -143,23 +144,23 @@ fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
     let snap = &cx.player.snapshot;
     let (shuffle, repeat, playing) = (snap.shuffle, snap.repeat, cx.player.is_playing());
     ui.spacing_mut().item_spacing.x = if with_modes { 10.0 } else { 6.0 };
-    if with_modes && buttons::icon_toggle(ui, Icon::Shuffle, 13.0, shuffle, "Shuffle").clicked() {
+    if with_modes && buttons::icon_toggle(ui, Icon::Shuffle, 13.0, shuffle, tr("Shuffle")).clicked() {
         cx.command(Command::ToggleShuffle);
     }
-    if buttons::icon_button(ui, Icon::Previous, 15.0, "Previous (Ctrl+Left)").clicked() {
+    if buttons::icon_button(ui, Icon::Previous, 15.0, tr("Previous (Ctrl+Left)")).clicked() {
         cx.command(Command::Previous);
     }
     if buttons::play_button(ui, playing, if with_modes { 42.0 } else { 34.0 }).clicked() {
         cx.command(Command::TogglePlay);
     }
-    if buttons::icon_button(ui, Icon::Next, 15.0, "Next (Ctrl+Right)").clicked() {
+    if buttons::icon_button(ui, Icon::Next, 15.0, tr("Next (Ctrl+Right)")).clicked() {
         cx.command(Command::Next);
     }
     if with_modes {
         let (icon, tip) = match repeat {
-            RepeatMode::Off => (Icon::Repeat, "Repeat: off"),
-            RepeatMode::All => (Icon::Repeat, "Repeat: all"),
-            RepeatMode::One => (Icon::RepeatOne, "Repeat: one"),
+            RepeatMode::Off => (Icon::Repeat, tr("Repeat: off")),
+            RepeatMode::All => (Icon::Repeat, tr("Repeat: all")),
+            RepeatMode::One => (Icon::RepeatOne, tr("Repeat: one")),
         };
         if buttons::icon_toggle(ui, icon, 13.0, repeat != RepeatMode::Off, tip).clicked() {
             cx.command(Command::CycleRepeat);
@@ -170,10 +171,10 @@ fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
 /// Right side, laid out right to left: mini, queue, volume, like.
 fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) {
     ui.spacing_mut().item_spacing.x = 4.0;
-    if buttons::icon_button(ui, Icon::Mini, 14.0, "Mini player (Ctrl+M)").clicked() {
+    if buttons::icon_button(ui, Icon::Mini, 14.0, tr("Mini player (Ctrl+M)")).clicked() {
         cx.emit(Intent::ToggleMini);
     }
-    if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, "Queue (Ctrl+Q)").clicked() {
+    if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, tr("Queue (Ctrl+Q)")).clicked() {
         cx.emit(Intent::ToggleQueuePanel);
     }
     let sleep = cx.player.snapshot.sleep_timer;
@@ -186,7 +187,7 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
     if let Some(track) = cx.player.current_track().cloned() {
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
-        if buttons::icon_toggle(ui, icon, 15.0, false, if liked { "Unlike (Ctrl+L)" } else { "Like (Ctrl+L)" })
+        if buttons::icon_toggle(ui, icon, 15.0, false, if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") })
             .clicked()
         {
             cx.emit(Intent::ToggleLike(Box::new(track)));
@@ -200,7 +201,7 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     let shown = if muted { 0.0 } else { f32::from(volume) / 100.0 };
     let (change, _) = thin_slider(ui, "volume", shown, width);
     let icon = if muted || volume == 0 { Icon::Mute } else { Icon::Volume };
-    let tip = if muted { "Unmute" } else { "Mute" };
+    let tip = if muted { tr("Unmute") } else { tr("Mute") };
     if buttons::icon_button(ui, icon, 14.0, tip).clicked() {
         cx.command(Command::SetMuted { muted: !muted });
     }
@@ -256,16 +257,16 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniActio
         Layout::right_to_left(Align::Center),
     );
     header.spacing_mut().item_spacing.x = 2.0;
-    if buttons::icon_button(&mut header, Icon::Expand, 12.0, "Back to the full window (Ctrl+M)").clicked() {
+    if buttons::icon_button(&mut header, Icon::Expand, 12.0, tr("Back to the full window (Ctrl+M)")).clicked() {
         action = MiniAction::Exit;
     }
-    if buttons::icon_toggle(&mut header, Icon::Pin, 12.0, always_on_top, "Keep on top").clicked() {
+    if buttons::icon_toggle(&mut header, Icon::Pin, 12.0, always_on_top, tr("Keep on top")).clicked() {
         action = MiniAction::ToggleOnTop;
     }
     let text_w = (right.width() - 70.0).max(20.0);
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), format::track_subtitle(t)),
-        None => ("Nothing playing".to_owned(), String::new()),
+        None => (tr("Nothing playing").to_owned(), String::new()),
     };
     common::paint_elided(
         ui,
@@ -301,34 +302,38 @@ pub enum MiniAction {
 /// Tooltip of the sleep timer button.
 fn sleep_tooltip(timer: Option<gengfi_model::SleepTimer>, now_ms: u64) -> String {
     match timer {
-        Some(t) if t.end_of_track => "Sleep timer: pauses at the end of this track".into(),
+        Some(t) if t.end_of_track => tr("Sleep timer: pauses at the end of this track").into(),
         Some(t) => match t.ends_at_ms {
             Some(end) => {
                 let mins = end.saturating_sub(now_ms).div_ceil(60_000);
-                format!("Sleep timer: pauses in {mins} min")
+                trf("Sleep timer: pauses in {mins} min", &[("mins", &mins.to_string())])
             }
-            None => "Sleep timer".into(),
+            None => tr("Sleep timer").into(),
         },
-        None => "Sleep timer".into(),
+        None => tr("Sleep timer").into(),
     }
 }
 
 /// The sleep timer menu.
 fn sleep_menu(ui: &mut Ui, cx: &mut Cx<'_>, active: bool) {
-    ui.label(egui::RichText::new("Pause playback").color(crate::theme::palette::text_dim()));
-    for (label, minutes) in
-        [("In 15 minutes", 15), ("In 30 minutes", 30), ("In 45 minutes", 45), ("In 1 hour", 60), ("In 2 hours", 120)]
-    {
+    ui.label(egui::RichText::new(tr("Pause playback")).color(crate::theme::palette::text_dim()));
+    for (label, minutes) in [
+        (tr("In 15 minutes"), 15),
+        (tr("In 30 minutes"), 30),
+        (tr("In 45 minutes"), 45),
+        (tr("In 1 hour"), 60),
+        (tr("In 2 hours"), 120),
+    ] {
         if ui.button(label).clicked() {
             cx.command(Command::SetSleepTimer { minutes: Some(minutes), end_of_track: false });
         }
     }
-    if ui.button("At the end of this track").clicked() {
+    if ui.button(tr("At the end of this track")).clicked() {
         cx.command(Command::SetSleepTimer { minutes: None, end_of_track: true });
     }
     if active {
         ui.separator();
-        if ui.button("Turn off the sleep timer").clicked() {
+        if ui.button(tr("Turn off the sleep timer")).clicked() {
             cx.command(Command::SetSleepTimer { minutes: None, end_of_track: false });
         }
     }

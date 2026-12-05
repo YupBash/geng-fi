@@ -30,6 +30,12 @@ $remap = "target.$triple.rustflags=['--remap-path-prefix=$userDir=~','--remap-pa
 # into geng-fi.exe. Set GENGFI_STATS_URL to override it, or to '' for none.
 if ($null -eq $env:GENGFI_STATS_URL) { $env:GENGFI_STATS_URL = 'https://geng-fi.nasofbm.eu/ping' }
 if (-not $env:GENGFI_STATS_URL) { Write-Host 'GENGFI_STATS_URL is empty: this release will not report the usage count.' -ForegroundColor Yellow }
+# Last.fm API account (https://www.last.fm/api/account/create), built into
+# geng-fi.exe for the "Connect Last.fm" button. Without it, users must put
+# their own key in config.toml; ListenBrainz works either way.
+if (-not $env:GENGFI_LASTFM_KEY -or -not $env:GENGFI_LASTFM_SECRET) {
+    Write-Host 'GENGFI_LASTFM_KEY / GENGFI_LASTFM_SECRET are not set: Last.fm scrobbling needs a key in config.toml.' -ForegroundColor Yellow
+}
 
 cargo build --release --config $remap
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }

@@ -30,6 +30,7 @@ const IMPORTS: &[(&str, &[&str])] = &[
             "GetProcessHeap",
             "GetStdHandle",
             "GetUserDefaultLocaleName",
+            "GetUserPreferredUILanguages",
             "HeapAlloc",
             "HeapFree",
             "K32GetProcessMemoryInfo",

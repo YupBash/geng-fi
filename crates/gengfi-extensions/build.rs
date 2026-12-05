@@ -25,6 +25,7 @@ const KERNEL32: &[&str] = &[
     "GetModuleHandleW",
     "GetProcAddress",
     "GetUserDefaultLocaleName",
+    "GetUserPreferredUILanguages",
     "HeapFree",
     "K32GetProcessMemoryInfo",
     "LocalFree",

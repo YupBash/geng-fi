@@ -33,6 +33,7 @@ const KERNEL32: &[&str] = &[
     "GetModuleHandleW",
     "GetProcAddress",
     "GetStdHandle",
+    "GetUserPreferredUILanguages",
     "GlobalAlloc",
     "GlobalFree",
     "GlobalLock",

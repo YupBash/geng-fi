@@ -5,9 +5,15 @@
 //! is downloaded next to the running executable, checked (size, SHA-256 digest
 //! published by GitHub, Windows executable header), then swapped in: the
 //! running file is renamed to `geng-fi.exe.old` (Windows allows renaming a
-//! running executable) and the new one takes its name. The new version runs
-//! the next time Geng-fi starts; the leftover `.old` file is deleted then.
+//! running executable) and the new one takes its name.
+//!
+//! The check runs before the window opens ([`check_latest`], a few seconds at
+//! most). When there is a newer version, a small "Updating" window downloads
+//! and installs it ([`download_and_install`]) and then starts the new
+//! executable ([`relaunch`]), so the user never sees the old version. The
+//! leftover `.old` file is deleted by the new process.
 
+use crate::i18n::{tr, trf};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,7 +27,7 @@ const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     UpToDate,
-    /// This version was downloaded and installed; it runs at the next start.
+    /// Geng-fi was just updated to this version (and restarted into it).
     Installed(String),
     /// Not checked (development build, or the executable is not named geng-fi.exe).
     Skipped,
@@ -32,17 +38,20 @@ pub enum Outcome {
 pub enum UpdateState {
     #[default]
     Idle,
-    Checking,
     Done(Outcome),
     Failed(String),
 }
 
+/// Set on the process started after an update: skip the check, it was just
+/// done. The value is the version installed, or `!` + the error.
+pub const RELAUNCH_ENV: &str = "GENGFI_UPDATED";
+
 /// A release newer than this build.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Release {
-    version: String,
+pub struct Release {
+    pub version: String,
     url: String,
-    size: u64,
+    pub size: u64,
     sha256: Option<String>,
 }
 
@@ -61,17 +70,17 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 
 /// Reads the latest release document; `Ok(None)` when it is not newer.
 fn newer_release(doc: &serde_json::Value, current: &str) -> Result<Option<Release>, String> {
-    let tag = doc["tag_name"].as_str().ok_or("the latest release has no version tag")?;
+    let tag = doc["tag_name"].as_str().ok_or(tr("the latest release has no version tag"))?;
     if !is_newer(tag, current) {
         return Ok(None);
     }
     let asset = doc["assets"]
         .as_array()
         .and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(ASSET_NAME)))
-        .ok_or_else(|| format!("release {tag} has no {ASSET_NAME}"))?;
-    let url = asset["browser_download_url"].as_str().ok_or("the download link is missing")?;
+        .ok_or_else(|| trf("release {tag} has no {ASSET_NAME}", &[("tag", tag), ("ASSET_NAME", ASSET_NAME)]))?;
+    let url = asset["browser_download_url"].as_str().ok_or(tr("the download link is missing"))?;
     if !url.starts_with("https://github.com/") {
-        return Err("unexpected download address".into());
+        return Err(tr("unexpected download address").into());
     }
     Ok(Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_owned(),
@@ -82,6 +91,15 @@ fn newer_release(doc: &serde_json::Value, current: &str) -> Result<Option<Releas
 }
 
 fn agent() -> ureq::Agent {
+    agent_with(Duration::from_secs(10), Duration::from_secs(600))
+}
+
+fn agent_with(connect: Duration, global: Duration) -> ureq::Agent {
+    https_agent(connect, global, &format!("Geng-fi-updater/{}", env!("CARGO_PKG_VERSION")))
+}
+
+/// An HTTPS client using the Windows certificate store.
+pub fn https_agent(connect: Duration, global: Duration, user_agent: &str) -> ureq::Agent {
     // Windows TLS and certificate store: rustls is not compiled in, and ureq
     // panics on its first https request if left on the default provider.
     let tls = ureq::tls::TlsConfig::builder()
@@ -90,53 +108,79 @@ fn agent() -> ureq::Agent {
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_global(Some(Duration::from_secs(600)))
-        .user_agent(format!("Geng-fi-updater/{}", env!("CARGO_PKG_VERSION")))
+        .timeout_connect(Some(connect))
+        .timeout_global(Some(global))
+        .user_agent(user_agent)
         .build()
         .into()
 }
 
-/// Checks GitHub and installs a newer version (blocking: run it on a thread).
-pub fn check_and_install() -> Result<Outcome, String> {
-    let Some(exe) = updatable_exe() else { return Ok(Outcome::Skipped) };
-    let agent = agent();
+/// Asks GitHub for the latest release, waiting `timeout` at most. `Ok(None)`
+/// when this build is the latest.
+pub fn check_latest(timeout: Duration) -> Result<Option<Release>, String> {
+    latest_release(&agent_with(timeout, timeout))
+}
+
+/// Downloads `release`, checks it and swaps it in as `exe`. `progress` gets
+/// (bytes so far, total bytes) as the download goes.
+pub fn download_and_install(exe: &Path, release: &Release, progress: impl Fn(u64, u64)) -> Result<(), String> {
+    let resp = agent().get(&release.url).call().map_err(|e| trf("download failed ({e})", &[("e", &e.to_string())]))?;
+    let mut reader = resp.into_body().into_with_config().limit(MAX_DOWNLOAD).reader();
+    let mut bytes = Vec::with_capacity(release.size as usize);
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut reader, &mut chunk)
+            .map_err(|e| trf("download failed ({e})", &[("e", &e.to_string())]))?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        progress(bytes.len() as u64, release.size);
+    }
+    verify(&bytes, release)?;
+    install(exe, &bytes)
+}
+
+/// Starts `exe` (the freshly installed version). `note` goes to
+/// [`RELAUNCH_ENV`]: the version, or `!` + an error.
+pub fn relaunch(exe: &Path, note: &str) -> Result<(), String> {
+    std::process::Command::new(exe)
+        .env(RELAUNCH_ENV, note)
+        .spawn()
+        .map(drop)
+        .map_err(|e| trf("couldn't start {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())]))
+}
+
+fn latest_release(agent: &ureq::Agent) -> Result<Option<Release>, String> {
     let url = format!("https://api.github.com/repos/{}/releases/latest", gengfi_model::GITHUB_REPO);
     let mut resp = agent
         .get(&url)
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("couldn't reach GitHub ({e})"))?;
+        .map_err(|e| trf("couldn't reach GitHub ({e})", &[("e", &e.to_string())]))?;
     let doc: serde_json::Value = resp
         .body_mut()
         .with_config()
         .limit(4 * 1024 * 1024)
         .read_json()
-        .map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
-    let Some(release) = newer_release(&doc, env!("CARGO_PKG_VERSION"))? else { return Ok(Outcome::UpToDate) };
-    let mut resp = agent.get(&release.url).call().map_err(|e| format!("download failed ({e})"))?;
-    let bytes = resp
-        .body_mut()
-        .with_config()
-        .limit(MAX_DOWNLOAD)
-        .read_to_vec()
-        .map_err(|e| format!("download failed ({e})"))?;
-    verify(&bytes, &release)?;
-    install(&exe, &bytes)?;
-    Ok(Outcome::Installed(release.version))
+        .map_err(|e| trf("unreadable answer from GitHub ({e})", &[("e", &e.to_string())]))?;
+    newer_release(&doc, env!("CARGO_PKG_VERSION"))
 }
 
 fn verify(bytes: &[u8], release: &Release) -> Result<(), String> {
     if release.size > 0 && bytes.len() as u64 != release.size {
-        return Err(format!("incomplete download ({} of {} bytes)", bytes.len(), release.size));
+        return Err(trf(
+            "incomplete download ({count} of {size} bytes)",
+            &[("count", &bytes.len().to_string()), ("size", &release.size.to_string())],
+        ));
     }
     if !bytes.starts_with(b"MZ") {
-        return Err("the download is not a Windows program".into());
+        return Err(tr("the download is not a Windows program").into());
     }
     if let Some(expected) = &release.sha256 {
         let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         if &got != expected {
-            return Err("the download is corrupted (checksum mismatch)".into());
+            return Err(tr("the download is corrupted (checksum mismatch)").into());
         }
     }
     Ok(())
@@ -149,25 +193,27 @@ fn old_path(exe: &Path) -> PathBuf {
 /// Swaps `bytes` in as `exe`, keeping the running file as `.old`.
 fn install(exe: &Path, bytes: &[u8]) -> Result<(), String> {
     let new = exe.with_extension("exe.new");
-    std::fs::write(&new, bytes).map_err(|e| format!("can't write next to {} ({e})", exe.display()))?;
+    std::fs::write(&new, bytes).map_err(|e| {
+        trf("can't write next to {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())])
+    })?;
     let old = old_path(exe);
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(exe, &old) {
         let _ = std::fs::remove_file(&new);
-        return Err(format!("can't replace {} ({e})", exe.display()));
+        return Err(trf("can't replace {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())]));
     }
     if let Err(e) = std::fs::rename(&new, exe) {
         // Put the running version back.
         let _ = std::fs::rename(&old, exe);
         let _ = std::fs::remove_file(&new);
-        return Err(format!("can't install the new version ({e})"));
+        return Err(trf("can't install the new version ({e})", &[("e", &e.to_string())]));
     }
     Ok(())
 }
 
 /// The running executable, when it is an installed `geng-fi.exe` (not a
 /// development build from `target\`).
-fn updatable_exe() -> Option<PathBuf> {
+pub fn updatable_exe() -> Option<PathBuf> {
     if cfg!(debug_assertions) {
         return None;
     }
@@ -177,12 +223,24 @@ fn updatable_exe() -> Option<PathBuf> {
     (name == ASSET_NAME && !in_target).then_some(exe)
 }
 
-/// Deletes what the previous update left behind.
+/// Deletes what the previous update left behind. Right after an update the
+/// old process may still be closing (its file can't be deleted yet), so this
+/// retries for a few seconds on a background thread.
 pub fn cleanup_previous() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(old_path(&exe));
-        let _ = std::fs::remove_file(exe.with_extension("exe.new"));
+    let Ok(exe) = std::env::current_exe() else { return };
+    let _ = std::fs::remove_file(exe.with_extension("exe.new"));
+    let old = old_path(&exe);
+    if std::fs::remove_file(&old).is_ok() || !old.exists() {
+        return;
     }
+    let _ = std::thread::Builder::new().name("gengfi-update-cleanup".into()).spawn(move || {
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(500));
+            if std::fs::remove_file(&old).is_ok() || !old.exists() {
+                return;
+            }
+        }
+    });
 }
 
 #[cfg(test)]

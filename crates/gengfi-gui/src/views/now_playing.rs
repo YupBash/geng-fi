@@ -1,6 +1,7 @@
 //! Now Playing: big artwork, track details, stream info and (synced) lyrics.
 
 use crate::format;
+use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
@@ -60,9 +61,9 @@ impl NowPlayingPage {
             if common::empty_state_action(
                 ui,
                 Icon::Music,
-                "Nothing is playing",
-                "Pick something from Home or Search.",
-                "Search for music",
+                tr("Nothing is playing"),
+                tr("Pick something from Home or Search."),
+                tr("Search for music"),
             ) {
                 cx.navigate(crate::nav::Route::Search);
             }
@@ -142,7 +143,7 @@ impl NowPlayingPage {
                         parts.push(format!("{:.1} kHz", f64::from(sr) / 1000.0));
                     }
                     if stream.cached {
-                        parts.push("Cached".into());
+                        parts.push(tr("Cached").into());
                     }
                     common::meta_row(ui, &parts, palette::text_faint());
                 }
@@ -153,7 +154,7 @@ impl NowPlayingPage {
             });
             ui.add_space(if wide { 48.0 } else { 20.0 });
             ui.vertical(|ui| {
-                common::section_title(ui, "Lyrics");
+                common::section_title(ui, tr("Lyrics"));
                 self.lyrics_ui(ui, cx);
             });
         });
@@ -161,12 +162,14 @@ impl NowPlayingPage {
 
     fn lyrics_ui(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         match &self.lyrics {
-            Loadable::Idle | Loadable::Loading => common::loading(ui, "Looking for lyrics…"),
+            Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Looking for lyrics…")),
             Loadable::Failed(e) => {
-                ui.label(RichText::new(format!("Lyrics unavailable: {e}")).color(palette::text_dim()));
+                ui.label(
+                    RichText::new(trf("Lyrics unavailable: {e}", &[("e", &e.to_string())])).color(palette::text_dim()),
+                );
             }
             Loadable::Ready(None) => {
-                ui.label(RichText::new("No lyrics for this track.").color(palette::text_dim()));
+                ui.label(RichText::new(tr("No lyrics for this track.")).color(palette::text_dim()));
             }
             Loadable::Ready(Some(lyrics)) if !lyrics.synced.is_empty() => {
                 let position = cx.player.position(cx.now_ms);

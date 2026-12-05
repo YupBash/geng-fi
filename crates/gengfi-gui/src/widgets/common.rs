@@ -1,5 +1,6 @@
 //! Small shared building blocks: elided text, section titles, states.
 
+use crate::i18n::tr;
 use crate::theme::{self, Icon, palette};
 use crate::widgets::buttons;
 use egui::text::{LayoutJob, TextWrapping};
@@ -60,16 +61,16 @@ pub fn error_state(ui: &mut Ui, message: &str) -> bool {
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(Icon::Warning.glyph()).font(theme::icon_font(30.0)).color(palette::danger()));
         ui.add_space(8.0);
-        ui.label(RichText::new("Something went wrong").font(theme::display(theme::size::SECTION)));
+        ui.label(RichText::new(tr("Something went wrong")).font(theme::display(theme::size::SECTION)));
         ui.add(egui::Label::new(RichText::new(message).color(palette::text_dim())).wrap());
         ui.add_space(2.0);
         ui.label(
-            RichText::new("Check your internet connection, then retry. Details are in Diagnostics.")
+            RichText::new(tr("Check your internet connection, then retry. Details are in Diagnostics."))
                 .font(theme::regular(theme::size::CAPTION))
                 .color(palette::text_faint()),
         );
         ui.add_space(12.0);
-        retry = buttons::pill_button(ui, Some(Icon::Refresh), "Retry", true).clicked();
+        retry = buttons::pill_button(ui, Some(Icon::Refresh), tr("Retry"), true).clicked();
     });
     retry
 }
@@ -110,7 +111,7 @@ pub fn load_more(ui: &mut Ui, loading: bool) -> bool {
         if loading {
             ui.add(egui::Spinner::new().size(22.0).color(palette::text_dim()));
         } else {
-            clicked = buttons::pill_button(ui, None, "Load more", false).clicked();
+            clicked = buttons::pill_button(ui, None, tr("Load more"), false).clicked();
         }
     });
     ui.add_space(12.0);

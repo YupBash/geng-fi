@@ -3,6 +3,7 @@
 //! lists stay cheap. Supports keyboard selection (Up/Down/Enter).
 
 use crate::format;
+use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent, ListKey, PlayContext, enqueue_command, play_command};
@@ -62,37 +63,39 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
     let Some(track) = tracks.get(index) else {
         return;
     };
-    if ui.button("Play").clicked() {
+    if ui.button(tr("Play")).clicked() {
         play_row(cx, tracks, index, context);
     }
-    if ui.button("Play next").clicked() {
+    if ui.button(tr("Play next")).clicked() {
         cx.command(enqueue_command(track, EnqueuePosition::Next));
     }
-    if ui.button("Add to queue").clicked() {
+    if ui.button(tr("Add to queue")).clicked() {
         cx.command(enqueue_command(track, EnqueuePosition::End));
     }
-    if ui.button("Start radio").clicked() {
+    if ui.button(tr("Start radio")).clicked() {
         cx.command(Command::StartRadio { video_id: track.video_id.clone() });
     }
     ui.separator();
     let liked = cx.likes.status_of(track) == LikeStatus::Like;
-    if ui.button(if liked { "Remove from liked songs" } else { "Add to liked songs" }).clicked() {
+    if ui.button(if liked { tr("Remove from liked songs") } else { tr("Add to liked songs") }).clicked() {
         cx.emit(Intent::ToggleLike(Box::new(track.clone())));
     }
     if let Some((id, name)) = track.album.as_ref().and_then(|a| a.id.as_ref().map(|id| (id, &a.name)))
-        && ui.button(format!("Go to album: {}", format::ellipsize(name, 28))).clicked()
+        && ui.button(trf("Go to album: {name}", &[("name", &(format::ellipsize(name, 28)).to_string())])).clicked()
     {
         cx.navigate(Route::Album(id.clone()));
     }
     for artist in track.artists.iter().filter(|a| a.id.is_some()).take(4) {
         if let Some(id) = &artist.id
-            && ui.button(format!("Go to artist: {}", format::ellipsize(&artist.name, 28))).clicked()
+            && ui
+                .button(trf("Go to artist: {name}", &[("name", &(format::ellipsize(&artist.name, 28)).to_string())]))
+                .clicked()
         {
             cx.navigate(Route::Artist(id.clone()));
         }
     }
     ui.separator();
-    if ui.button("Copy link").clicked() {
+    if ui.button(tr("Copy link")).clicked() {
         cx.emit(Intent::Copy(format!("https://music.youtube.com/watch?v={}", track.video_id)));
     }
     ui.separator();
@@ -101,7 +104,8 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
 
 /// "Don't play this track / artist" entries (track menus, queue, player bar).
 pub fn block_menu_items(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
-    if ui.button("Don't play this track").on_hover_text("Skipped in radio, autoplay and collections").clicked() {
+    if ui.button(tr("Don't play this track")).on_hover_text(tr("Skipped in radio, autoplay and collections")).clicked()
+    {
         cx.command(Command::Block {
             target: gengfi_model::BlockTarget::Track {
                 video_id: track.video_id.clone(),
@@ -112,7 +116,9 @@ pub fn block_menu_items(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
         ui.close();
     }
     if let Some(artist) = track.artists.first()
-        && ui.button(format!("Don't play {}", format::ellipsize(&artist.name, 28))).clicked()
+        && ui
+            .button(trf("Don't play {name}", &[("name", &(format::ellipsize(&artist.name, 28)).to_string())]))
+            .clicked()
     {
         cx.command(Command::Block {
             target: gengfi_model::BlockTarget::Artist { id: artist.id.clone(), name: artist.name.clone() },
@@ -271,7 +277,11 @@ fn row(
     if like_response.clicked() {
         cx.emit(Intent::ToggleLike(Box::new(track.clone())));
     }
-    like_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if liked { "Unlike" } else { "Like" });
+    like_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if liked {
+        tr("Unlike")
+    } else {
+        tr("Like")
+    });
 
     let more_response = ui.interact(more_rect, response.id.with("more"), Sense::click());
     if hovered || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&more_response)) {

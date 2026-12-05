@@ -2,6 +2,7 @@
 //! buttons, then the track table).
 
 use crate::format;
+use crate::i18n::tr;
 use crate::nav::Route;
 use crate::net::{Msg, Net};
 use crate::offline::OfflineAction;
@@ -102,24 +103,24 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Play), tr("Play"), true).clicked() {
                     action = HeaderAction::Play;
                 }
-                if buttons::pill_button(ui, Some(Icon::Shuffle), "Shuffle", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Shuffle), tr("Shuffle"), false).clicked() {
                     action = HeaderAction::Shuffle;
                 }
-                if buttons::pill_button(ui, Some(Icon::Add), "Add to queue", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Add), tr("Add to queue"), false).clicked() {
                     action = HeaderAction::Enqueue;
                 }
                 if let Some(pinned) = h.offline {
                     let (icon, label, tip) = if pinned {
                         (
                             Icon::Check,
-                            "Kept offline",
-                            "Downloaded for offline listening. Click to remove the downloads.",
+                            tr("Kept offline"),
+                            tr("Downloaded for offline listening. Click to remove the downloads."),
                         )
                     } else {
-                        (Icon::Add, "Keep offline", "Download every song to listen without a connection.")
+                        (Icon::Add, tr("Keep offline"), tr("Download every song to listen without a connection."))
                     };
                     if buttons::pill_button(ui, Some(icon), label, false).on_hover_text(tip).clicked() {
                         action = HeaderAction::Offline;
@@ -184,7 +185,7 @@ impl PlaylistPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        if playlist_body(ui, cx, &self.data, self.loading_more, &mut self.selected, "Playlist") {
+        if playlist_body(ui, cx, &self.data, self.loading_more, &mut self.selected, tr("Playlist")) {
             self.load_more(cx.net);
         }
     }
@@ -227,7 +228,7 @@ pub fn playlist_body(
 ) -> bool {
     let playlist = match data {
         Loadable::Idle | Loadable::Loading => {
-            common::loading(ui, "Loading…");
+            common::loading(ui, tr("Loading…"));
             return false;
         }
         Loadable::Failed(e) => {
@@ -294,8 +295,8 @@ pub fn playlist_body(
         common::empty_state(
             ui,
             Icon::Playlist,
-            "This playlist is empty",
-            "Add songs to it on YouTube Music, then press F5 to refresh.",
+            tr("This playlist is empty"),
+            tr("Add songs to it on YouTube Music, then press F5 to refresh."),
         );
         return false;
     }
@@ -340,7 +341,7 @@ impl AlbumPage {
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let album = match &self.data {
-            Loadable::Idle | Loadable::Loading => return common::loading(ui, "Loading the album…"),
+            Loadable::Idle | Loadable::Loading => return common::loading(ui, tr("Loading the album…")),
             Loadable::Failed(e) => {
                 if common::error_state(ui, e) {
                     cx.emit(crate::views::Intent::Reload);
@@ -351,9 +352,9 @@ impl AlbumPage {
         };
         let s = &album.summary;
         let kind = match s.kind {
-            AlbumKind::Single => "Single",
+            AlbumKind::Single => tr("Single"),
             AlbumKind::Ep => "EP",
-            _ => "Album",
+            _ => tr("Album"),
         };
         let mut meta = Vec::new();
         if let Some(y) = s.year.as_deref().filter(|y| !y.is_empty()) {

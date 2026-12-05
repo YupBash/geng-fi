@@ -4,6 +4,7 @@
 //! anonymous usage count switch.
 //! Both read and write through the extensions' own HTTP routes.
 
+use crate::i18n::{tr, trf};
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
@@ -125,13 +126,13 @@ pub fn gsi_last_text(doc: &GsiDoc) -> Option<String> {
     let last = doc.last.as_ref()?;
     let game = doc.games.iter().find(|g| g.id == last.game).map_or(last.game.as_str(), |g| g.name.as_str());
     let what = match last.moment.as_str() {
-        "action" => "in action, music lowered",
-        "calm" => "calm moment, music back",
-        _ => "not in a match",
+        "action" => tr("in action, music lowered"),
+        "calm" => tr("calm moment, music back"),
+        _ => tr("not in a match"),
     };
     let ago = doc.last_secs_ago.unwrap_or(0);
-    let when = if ago < 2 { "just now".to_owned() } else { format!("{ago} s ago") };
-    Some(format!("Last news from {game}: {what} ({when})."))
+    let when = if ago < 2 { tr("just now").to_owned() } else { trf("{ago} s ago", &[("ago", &ago.to_string())]) };
+    Some(trf("Last news from {game}: {what} ({when}).", &[("game", game), ("what", what), ("when", &when.to_string())]))
 }
 
 impl CompanionCfg {
@@ -152,16 +153,19 @@ impl CompanionCfg {
     pub fn add_game(&mut self, input: &str, presets: &[PresetInfo]) -> Result<String, String> {
         let exe = input.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or_default().trim().to_owned();
         if exe.is_empty() {
-            return Err("Type the game's executable name, for example mygame.exe.".into());
+            return Err(tr("Type the game's executable name, for example mygame.exe.").into());
         }
         let exe = if exe.to_lowercase().ends_with(".exe") { exe } else { format!("{exe}.exe") };
         let lower = exe.to_lowercase();
         let known = |p: &String| p.to_lowercase() == lower;
         if let Some(preset) = presets.iter().find(|p| p.processes.iter().any(known)) {
-            return Err(format!("{exe} is already in the list as {}.", preset.name));
+            return Err(trf(
+                "{exe} is already in the list as {name}.",
+                &[("exe", &exe.to_string()), ("name", &preset.name.to_string())],
+            ));
         }
         if self.games.iter().any(|g| g.processes.iter().any(known)) {
-            return Err(format!("{exe} is already in the list."));
+            return Err(trf("{exe} is already in the list.", &[("exe", &exe.to_string())]));
         }
         let name = exe[..exe.len() - 4].to_owned();
         self.games.push(GameEntry { name: name.clone(), processes: vec![exe], enabled: true });
@@ -332,11 +336,11 @@ pub struct ExtensionsPage {
 /// Label and color of an extension state.
 pub fn state_badge(state: ExtensionState) -> (&'static str, egui::Color32) {
     match state {
-        ExtensionState::Running => ("Running", palette::success()),
-        ExtensionState::Registered => ("Registered", palette::text_dim()),
-        ExtensionState::Stopped => ("Stopped", palette::text_faint()),
-        ExtensionState::Failed => ("Failed", palette::danger()),
-        ExtensionState::Disabled => ("Disabled", palette::text_faint()),
+        ExtensionState::Running => (tr("Running"), palette::success()),
+        ExtensionState::Registered => (tr("Registered"), palette::text_dim()),
+        ExtensionState::Stopped => (tr("Stopped"), palette::text_faint()),
+        ExtensionState::Failed => (tr("Failed"), palette::danger()),
+        ExtensionState::Disabled => (tr("Disabled"), palette::text_faint()),
     }
 }
 
@@ -398,9 +402,12 @@ impl ExtensionsPage {
             Ok(doc) => {
                 c.draft = Some(doc.config.clone());
                 c.doc = Loadable::Ready(doc);
-                saved.then(|| Ok("Game companion settings saved".to_owned()))
+                saved.then(|| Ok(tr("Game companion settings saved").to_owned()))
             }
-            Err(e) if saved => Some(Err(format!("Couldn't save the Game companion settings: {}", e.message))),
+            Err(e) if saved => Some(Err(trf(
+                "Couldn't save the Game companion settings: {message}",
+                &[("message", &e.message.to_string())],
+            ))),
             Err(e) => {
                 c.doc = Loadable::Failed(e.message);
                 None
@@ -420,9 +427,11 @@ impl ExtensionsPage {
             Ok(doc) => {
                 n.draft = Some(TextSettings::from_doc(&doc));
                 n.doc = Loadable::Ready(doc);
-                saved.then(|| Ok("Now playing text saved".to_owned()))
+                saved.then(|| Ok(tr("Now playing text saved").to_owned()))
             }
-            Err(e) if saved => Some(Err(format!("Couldn't save the text: {}", e.message))),
+            Err(e) if saved => {
+                Some(Err(trf("Couldn't save the text: {message}", &[("message", &e.message.to_string())])))
+            }
             Err(e) => {
                 n.doc = Loadable::Failed(e.message);
                 None
@@ -477,9 +486,11 @@ impl ExtensionsPage {
                     d.draft = Some(doc.settings.clone());
                 }
                 d.doc = Loadable::Ready(doc);
-                saved.then(|| Ok("Discord settings saved".to_owned()))
+                saved.then(|| Ok(tr("Discord settings saved").to_owned()))
             }
-            Err(e) if saved => Some(Err(format!("Couldn't save the Discord settings: {}", e.message))),
+            Err(e) if saved => {
+                Some(Err(trf("Couldn't save the Discord settings: {message}", &[("message", &e.message.to_string())])))
+            }
             Err(e) => {
                 d.doc = Loadable::Failed(e.message);
                 None
@@ -500,10 +511,13 @@ impl ExtensionsPage {
                 let on = doc.enabled;
                 u.doc = Loadable::Ready(doc);
                 saved.then(|| {
-                    Ok(if on { "You're counted again, thanks" } else { "Geng-fi won't send anything" }.to_owned())
+                    Ok(if on { tr("You're counted again, thanks") } else { tr("Geng-fi won't send anything") }
+                        .to_owned())
                 })
             }
-            Err(e) if saved => Some(Err(format!("Couldn't change the setting: {}", e.message))),
+            Err(e) if saved => {
+                Some(Err(trf("Couldn't change the setting: {message}", &[("message", &e.message.to_string())])))
+            }
             Err(e) => {
                 u.doc = Loadable::Failed(e.message);
                 None
@@ -521,7 +535,7 @@ impl ExtensionsPage {
         }
         common::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            common::card_title(ui, "In-game overlay");
+            common::card_title(ui, tr("In-game overlay"));
             ui.add_space(6.0);
             match &c.doc {
                 Loadable::Ready(doc) => {
@@ -529,8 +543,8 @@ impl ExtensionsPage {
                     if switch_row(
                         ui,
                         on,
-                        "Show it when a game starts",
-                        "A small now-playing card in the top-right corner of the screen, on top of the game. It goes away when the game closes.",
+                        tr("Show it when a game starts"),
+                        tr("A small now-playing card in the top-right corner of the screen, on top of the game. It goes away when the game closes."),
                     ) && !c.saving
                     {
                         let mut cfg = doc.config.clone();
@@ -546,17 +560,17 @@ impl ExtensionsPage {
                     }
                 }
                 Loadable::Failed(_) => {
-                    caption_wrapped(ui, "Turn on the Game companion in Extensions to show the overlay during games.");
-                    if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                    caption_wrapped(ui, tr("Turn on the Game companion in Extensions to show the overlay during games."));
+                    if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
                         c.doc = Loadable::Idle;
                     }
                 }
-                Loadable::Idle | Loadable::Loading => caption_wrapped(ui, "Loading…"),
+                Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Loading…")),
             }
             ui.add_space(4.0);
             caption_wrapped(
                 ui,
-                "Ctrl+Shift+Alt+O shows or hides it at any time. Ctrl+Shift+Alt+I lets you drag it somewhere else, then press it again.",
+                tr("Ctrl+Shift+Alt+O shows or hides it at any time. Ctrl+Shift+Alt+I lets you drag it somewhere else, then press it again."),
             );
         });
     }
@@ -596,10 +610,10 @@ impl ExtensionsPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, overlay_url: &str) {
-        common::page_title(ui, "Extensions", Some("Add-ons running inside the player service"));
+        common::page_title(ui, tr("Extensions"), Some(tr("Add-ons running inside the player service")));
         let list = match &self.list {
             Loadable::Idle | Loadable::Loading => {
-                common::loading(ui, "Loading extensions…");
+                common::loading(ui, tr("Loading extensions…"));
                 return;
             }
             Loadable::Failed(e) => {
@@ -614,10 +628,12 @@ impl ExtensionsPage {
             common::empty_state(
                 ui,
                 Icon::Extensions,
-                "No extensions",
-                "Turn extensions on in the config file ([extensions] enabled = [...]) and restart the player service. The path is in Settings → Player service.",
+                tr("No extensions"),
+                tr(
+                    "Turn extensions on in the config file ([extensions] enabled = [...]) and restart the player service. The path is in Settings → Player service.",
+                ),
             );
-            if buttons::pill_button(ui, Some(Icon::Refresh), "Refresh", false).clicked() {
+            if buttons::pill_button(ui, Some(Icon::Refresh), tr("Refresh"), false).clicked() {
                 cx.emit(Intent::Reload);
             }
             return;
@@ -645,14 +661,14 @@ impl ExtensionsPage {
                     ui.add_space(6.0);
                     caption_wrapped(
                         ui,
-                        &format!("Not running. Add \"{}\" to [extensions] enabled in the config file, then restart the player service.", ext.id),
+                        &trf("Not running. Add \"{id}\" to [extensions] enabled in the config file, then restart the player service.", &[("id", &ext.id.to_string())]),
                     );
                 }
             });
             ui.add_space(10.0);
         }
         ui.add_space(4.0);
-        if buttons::pill_button(ui, Some(Icon::Refresh), "Refresh", false).clicked() {
+        if buttons::pill_button(ui, Some(Icon::Refresh), tr("Refresh"), false).clicked() {
             self.companion.doc = Loadable::Idle;
             self.companion.gsi = Loadable::Idle;
             self.now_playing.doc = Loadable::Idle;
@@ -669,7 +685,7 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
-                    ui.label(RichText::new("Loading the companion settings…").color(palette::text_dim()));
+                    ui.label(RichText::new(tr("Loading the companion settings…")).color(palette::text_dim()));
                 });
                 return;
             }
@@ -677,11 +693,12 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("Couldn't load the settings: {e}")).color(palette::danger()),
+                        RichText::new(trf("Couldn't load the settings: {e}", &[("e", &e.to_string())]))
+                            .color(palette::danger()),
                     )
                     .wrap(),
                 );
-                if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
                     c.doc = Loadable::Idle;
                 }
                 return;
@@ -692,8 +709,8 @@ impl ExtensionsPage {
 
         ui.add_space(8.0);
         let status = match &doc.running {
-            Some(game) => format!("Game mode is on: {game} detected."),
-            None => "No game detected right now.".to_owned(),
+            Some(game) => trf("Game mode is on: {game} detected.", &[("game", &game.to_string())]),
+            None => tr("No game detected right now.").to_owned(),
         };
         ui.label(RichText::new(status).color(if doc.running.is_some() {
             palette::accent()
@@ -702,15 +719,17 @@ impl ExtensionsPage {
         }));
         caption_wrapped(
             ui,
-            "Read-only and anti-cheat safe: it only looks at process names and whether a fullscreen app is in front.",
+            tr(
+                "Read-only and anti-cheat safe: it only looks at process names and whether a fullscreen app is in front.",
+            ),
         );
 
-        subheading(ui, "Detection");
+        subheading(ui, tr("Detection"));
         if switch_row(
             ui,
             draft.detect_known_games,
-            "Known games",
-            "Detects the games checked below, plus the ones you add.",
+            tr("Known games"),
+            tr("Detects the games checked below, plus the ones you add."),
         ) {
             draft.detect_known_games = !draft.detect_known_games;
         }
@@ -718,13 +737,13 @@ impl ExtensionsPage {
         if switch_row(
             ui,
             draft.detect_fullscreen,
-            "Any fullscreen app",
-            "Treats any fullscreen app as a game (shown as \"Fullscreen app\"). Fullscreen videos count too.",
+            tr("Any fullscreen app"),
+            tr("Treats any fullscreen app as a game (shown as \"Fullscreen app\"). Fullscreen videos count too."),
         ) {
             draft.detect_fullscreen = !draft.detect_fullscreen;
         }
 
-        subheading(ui, "Games");
+        subheading(ui, tr("Games"));
         ui.add_enabled_ui(draft.detect_known_games, |ui| {
             let columns = if ui.available_width() > 620.0 { 3 } else { 2 };
             let col_w = (ui.available_width() / columns as f32 - 8.0).max(120.0);
@@ -752,7 +771,7 @@ impl ExtensionsPage {
                             .font(theme::regular(theme::size::CAPTION))
                             .color(palette::text_faint()),
                     );
-                    if buttons::icon_button(ui, Icon::Close, 10.0, "Remove this game").clicked() {
+                    if buttons::icon_button(ui, Icon::Close, 10.0, tr("Remove this game")).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -764,11 +783,11 @@ impl ExtensionsPage {
             ui.horizontal(|ui| {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut c.new_game)
-                        .hint_text("Add a game: mygame.exe")
+                        .hint_text(tr("Add a game: mygame.exe"))
                         .desired_width(240.0),
                 );
                 let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (buttons::pill_button(ui, Some(Icon::Add), "Add", false).clicked() || submitted)
+                if (buttons::pill_button(ui, Some(Icon::Add), tr("Add"), false).clicked() || submitted)
                     && !c.new_game.trim().is_empty()
                 {
                     match draft.add_game(&c.new_game, &doc.presets) {
@@ -784,13 +803,13 @@ impl ExtensionsPage {
                 Some(e) => {
                     ui.label(RichText::new(e).font(theme::regular(theme::size::CAPTION)).color(palette::danger()));
                 }
-                None => caption_wrapped(ui, "Find the name in Task Manager → Details while the game runs."),
+                None => caption_wrapped(ui, tr("Find the name in Task Manager → Details while the game runs.")),
             }
         });
 
-        subheading(ui, "While a game runs");
+        subheading(ui, tr("While a game runs"));
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Lower the volume by").color(palette::text()));
+            ui.label(RichText::new(tr("Lower the volume by")).color(palette::text()));
             let mut duck = draft.duck();
             let slider = egui::Slider::new(&mut duck, 0..=MAX_DUCK).suffix(" %").show_value(true);
             if ui.add(slider).changed() {
@@ -800,54 +819,63 @@ impl ExtensionsPage {
         if let Some(volume) = draft.on_start.volume {
             caption_wrapped(
                 ui,
-                &format!("The config file sets the volume to {volume} % instead; moving the slider replaces that."),
+                &trf(
+                    "The config file sets the volume to {volume} % instead; moving the slider replaces that.",
+                    &[("volume", &volume.to_string())],
+                ),
             );
         } else {
             caption_wrapped(
                 ui,
-                "0 % keeps the volume as is. It's restored when the game closes, unless you changed it meanwhile.",
+                tr("0 % keeps the volume as is. It's restored when the game closes, unless you changed it meanwhile."),
             );
         }
         ui.add_space(6.0);
         if switch_row(
             ui,
             draft.on_start.show_overlay,
-            "Show the overlay",
-            "Off by default. A small click-through now-playing card on top of the game, hidden again when it closes.",
+            tr("Show the overlay"),
+            tr(
+                "Off by default. A small click-through now-playing card on top of the game, hidden again when it closes.",
+            ),
         ) {
             draft.on_start.show_overlay = !draft.on_start.show_overlay;
         }
         ui.add_space(6.0);
-        ui.label(RichText::new("Equalizer").color(palette::text()));
+        ui.label(RichText::new(tr("Equalizer")).color(palette::text()));
         ui.horizontal_wrapped(|ui| {
             let current = draft.on_start.equalizer.clone();
-            if buttons::chip(ui, "Keep mine", current.is_none()).clicked() {
+            if buttons::chip(ui, tr("Keep mine"), current.is_none()).clicked() {
                 draft.on_start.equalizer = None;
             }
             for id in ["competitive", "low_volume", "vocal"] {
                 let Some(p) = gengfi_model::settings::eq_preset(id) else { continue };
-                if buttons::chip(ui, p.label, current.as_deref() == Some(id)).on_hover_text(p.hint).clicked() {
+                if buttons::chip(ui, tr(p.label), current.as_deref() == Some(id)).on_hover_text(tr(p.hint)).clicked() {
                     draft.on_start.equalizer = Some(id.to_owned());
                 }
             }
         });
         caption_wrapped(
             ui,
-            "Competitive turns down the music's mids, where footsteps and voice chat are. Your equalizer comes back when the game closes.",
+            tr(
+                "Competitive turns down the music's mids, where footsteps and voice chat are. Your equalizer comes back when the game closes.",
+            ),
         );
 
-        subheading(ui, "Match-aware volume (CS2, Dota 2)");
+        subheading(ui, tr("Match-aware volume (CS2, Dota 2)"));
         if switch_row(
             ui,
             draft.match_volume.enabled,
-            "Lower the music during rounds",
-            "The game tells Geng-fi when a round is live (or your hero is alive): the music goes down, then comes back during buy time, when you die, on pauses and between rounds.",
+            tr("Lower the music during rounds"),
+            tr(
+                "The game tells Geng-fi when a round is live (or your hero is alive): the music goes down, then comes back during buy time, when you die, on pauses and between rounds.",
+            ),
         ) {
             draft.match_volume.enabled = !draft.match_volume.enabled;
         }
         ui.add_enabled_ui(draft.match_volume.enabled, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("During the action, lower it by").color(palette::text()));
+                ui.label(RichText::new(tr("During the action, lower it by")).color(palette::text()));
                 let mut duck = draft.match_volume.duck_percent.min(MAX_MATCH_DUCK);
                 if ui.add(egui::Slider::new(&mut duck, 0..=MAX_MATCH_DUCK).suffix(" %")).changed() {
                     draft.match_volume.duck_percent = duck;
@@ -861,19 +889,26 @@ impl ExtensionsPage {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&game.name).color(palette::text()));
                         let (text, color) = match (game.installed, game.found) {
-                            (true, _) => ("Set up", palette::success()),
-                            (false, true) => ("Not set up", palette::text_dim()),
-                            (false, false) => ("Not installed on this PC", palette::text_faint()),
+                            (true, _) => (tr("Set up"), palette::success()),
+                            (false, true) => (tr("Not set up"), palette::text_dim()),
+                            (false, false) => (tr("Not installed on this PC"), palette::text_faint()),
                         };
                         ui.label(RichText::new(text).color(color));
                         ui.add_enabled_ui(!c.gsi_busy, |ui| {
                             let (label, path, done) = if game.installed {
-                                ("Remove", "/gsi/uninstall", format!("Removed from {}", game.name))
+                                (
+                                    tr("Remove"),
+                                    "/gsi/uninstall",
+                                    trf("Removed from {name}", &[("name", &game.name.to_string())]),
+                                )
                             } else {
                                 (
-                                    "Set up",
+                                    tr("Set up"),
                                     "/gsi/install",
-                                    format!("{} is set up: restart the game if it's running", game.name),
+                                    trf(
+                                        "{name} is set up: restart the game if it's running",
+                                        &[("name", &game.name.to_string())],
+                                    ),
                                 )
                             };
                             if (game.found || game.installed) && buttons::pill_button(ui, None, label, false).clicked()
@@ -892,9 +927,9 @@ impl ExtensionsPage {
                     {
                         caption_wrapped(
                             ui,
-                            &format!(
-                                "Also add {option} to {}'s launch options (Steam → right-click the game → Properties).",
-                                game.name
+                            &trf(
+                                "Also add {option} to {name}'s launch options (Steam → right-click the game → Properties).",
+                                &[("option", &option.to_string()), ("name", &game.name.to_string())],
                             ),
                         );
                     }
@@ -906,19 +941,21 @@ impl ExtensionsPage {
                     ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
                 }
             }
-            Loadable::Failed(e) => caption_wrapped(ui, &format!("Couldn't check the games: {e}")),
-            Loadable::Idle | Loadable::Loading => caption_wrapped(ui, "Looking for the games…"),
+            Loadable::Failed(e) => caption_wrapped(ui, &trf("Couldn't check the games: {e}", &[("e", &e.to_string())])),
+            Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Looking for the games…")),
         }
         caption_wrapped(
             ui,
-            "\"Set up\" puts a small text file in the game's cfg folder: Valve's official Game State Integration, which tools like SteelSeries GG also use. Nothing touches the game itself, so it's VAC-safe.",
+            tr(
+                "\"Set up\" puts a small text file in the game's cfg folder: Valve's official Game State Integration, which tools like SteelSeries GG also use. Nothing touches the game itself, so it's VAC-safe.",
+            ),
         );
 
         ui.add_space(14.0);
         let dirty = c.draft.as_ref() != Some(&doc.config);
         ui.horizontal(|ui| {
             ui.add_enabled_ui(dirty && !c.saving, |ui| {
-                if buttons::pill_button(ui, Some(Icon::Check), "Save", true).clicked()
+                if buttons::pill_button(ui, Some(Icon::Check), tr("Save"), true).clicked()
                     && let Some(cfg) = c.draft.clone()
                 {
                     c.saving = true;
@@ -927,7 +964,7 @@ impl ExtensionsPage {
                         result: client.ext_put(COMPANION_ID, "/config", &cfg),
                     });
                 }
-                if buttons::pill_button(ui, None, "Revert", false).clicked() {
+                if buttons::pill_button(ui, None, tr("Revert"), false).clicked() {
                     c.draft = Some(doc.config.clone());
                     c.add_error = None;
                 }
@@ -939,7 +976,7 @@ impl ExtensionsPage {
         if doc.overridden {
             caption_wrapped(
                 ui,
-                "Saved here, these settings take priority over [extensions.game-companion] in the config file.",
+                tr("Saved here, these settings take priority over [extensions.game-companion] in the config file."),
             );
         }
     }
@@ -949,7 +986,9 @@ impl ExtensionsPage {
         ui.add_space(8.0);
         body_wrapped(
             ui,
-            "Writes what's playing into small files that OBS (or any streaming app) can show on stream. They update by themselves at every track change.",
+            tr(
+                "Writes what's playing into small files that OBS (or any streaming app) can show on stream. They update by themselves at every track change.",
+            ),
         );
         ui.add_space(6.0);
         let file_row = |ui: &mut Ui, name: &str, what: &str| {
@@ -965,12 +1004,12 @@ impl ExtensionsPage {
             _ => None,
         };
         let example = doc.as_ref().map_or_else(|| "{artist} - {title}".to_owned(), |d| d.template.clone());
-        file_row(ui, "now_playing.txt", &format!("the text, like \"{example}\""));
+        file_row(ui, "now_playing.txt", &trf("the text, like \"{example}\"", &[("example", &example.to_string())]));
         if doc.as_ref().is_none_or(|d| d.json_file.is_some()) {
-            file_row(ui, "now_playing.json", "every detail, for scripts and custom widgets");
+            file_row(ui, "now_playing.json", tr("every detail, for scripts and custom widgets"));
         }
         if doc.as_ref().is_none_or(|d| d.cover_file.is_some()) {
-            file_row(ui, "cover.jpg", "the album art");
+            file_row(ui, "cover.jpg", tr("the album art"));
         }
 
         match &n.doc {
@@ -978,26 +1017,29 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
-                    ui.label(RichText::new("Finding the folder…").color(palette::text_dim()));
+                    ui.label(RichText::new(tr("Finding the folder…")).color(palette::text_dim()));
                 });
             }
             Loadable::Failed(e) => {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("Couldn't ask the player service for the folder: {e}"))
-                            .color(palette::danger()),
+                        RichText::new(trf(
+                            "Couldn't ask the player service for the folder: {e}",
+                            &[("e", &e.to_string())],
+                        ))
+                        .color(palette::danger()),
                     )
                     .wrap(),
                 );
-                if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
                     n.doc = Loadable::Idle;
                 }
             }
             Loadable::Ready(_) => {}
         }
         if let Some(doc) = &doc {
-            subheading(ui, "Folder");
+            subheading(ui, tr("Folder"));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::Label::new(
@@ -1009,20 +1051,20 @@ impl ExtensionsPage {
                 );
             });
             ui.horizontal(|ui| {
-                if buttons::pill_button(ui, None, "Open folder", false).clicked() {
+                if buttons::pill_button(ui, None, tr("Open folder"), false).clicked() {
                     cx.emit(Intent::OpenFolder(doc.folder.clone()));
                 }
-                if buttons::pill_button(ui, Some(Icon::Copy), "Copy path", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Copy), tr("Copy path"), false).clicked() {
                     cx.emit(Intent::Copy(doc.folder.clone()));
                 }
             });
         }
 
-        subheading(ui, "Show it in OBS");
+        subheading(ui, tr("Show it in OBS"));
         for (i, step) in [
-            "In OBS, under Sources, click + and choose Text (GDI+).",
-            "Tick \"Read from file\" and pick now_playing.txt in the folder above.",
-            "For the cover: + → Image, then pick cover.jpg in the same folder.",
+            tr("In OBS, under Sources, click + and choose Text (GDI+)."),
+            tr("Tick \"Read from file\" and pick now_playing.txt in the folder above."),
+            tr("For the cover: + → Image, then pick cover.jpg in the same folder."),
         ]
         .iter()
         .enumerate()
@@ -1035,17 +1077,17 @@ impl ExtensionsPage {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(
+                RichText::new(tr(
                     "Tip: for a ready-made animated card, add a Browser source with the overlay URL instead.",
-                )
+                ))
                 .color(palette::text_dim()),
             );
             ui.add_enabled_ui(!overlay_url.is_empty(), |ui| {
-                if buttons::pill_button(ui, Some(Icon::Copy), "Copy overlay URL", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Copy), tr("Copy overlay URL"), false).clicked() {
                     cx.emit(Intent::Copy(overlay_url.to_owned()));
                 }
-                if buttons::pill_button(ui, Some(Icon::Copy), "With lyrics", false)
-                    .on_hover_text("The same card, showing the line being sung under the title")
+                if buttons::pill_button(ui, Some(Icon::Copy), tr("With lyrics"), false)
+                    .on_hover_text(tr("The same card, showing the line being sung under the title"))
                     .clicked()
                 {
                     let sep = if overlay_url.contains('?') { "&" } else { "?" };
@@ -1055,12 +1097,12 @@ impl ExtensionsPage {
         });
 
         let (Some(doc), Some(draft)) = (doc, n.draft.as_mut()) else { return };
-        subheading(ui, "Text");
+        subheading(ui, tr("Text"));
         egui::Grid::new("now-playing-text").num_columns(2).spacing(vec2(16.0, 8.0)).show(ui, |ui| {
             for (label, value, hint) in [
-                ("Template", &mut draft.template, "{artist} - {title}"),
-                ("While paused", &mut draft.paused_template, "Same as the template"),
-                ("When nothing plays", &mut draft.idle_text, "Empty"),
+                (tr("Template"), &mut draft.template, "{artist} - {title}"),
+                (tr("While paused"), &mut draft.paused_template, tr("Same as the template")),
+                (tr("When nothing plays"), &mut draft.idle_text, tr("Empty")),
             ] {
                 ui.label(RichText::new(label).color(palette::text_dim()));
                 ui.add(
@@ -1071,16 +1113,19 @@ impl ExtensionsPage {
                 ui.end_row();
             }
         });
-        caption_wrapped(ui, "Placeholders: {title} {artist} {album} {status} {duration} {position} {url} {liked}");
+        caption_wrapped(ui, tr("Placeholders: {title} {artist} {album} {status} {duration} {position} {url} {liked}"));
         if !doc.current_text.is_empty() {
-            caption_wrapped(ui, &format!("Right now the file says: {}", doc.current_text));
+            caption_wrapped(
+                ui,
+                &trf("Right now the file says: {current_text}", &[("current_text", &doc.current_text.to_string())]),
+            );
         }
         ui.add_space(8.0);
         let dirty = Some(&*draft) != Some(&TextSettings::from_doc(&doc));
         let valid = !draft.template.trim().is_empty();
         ui.horizontal(|ui| {
             ui.add_enabled_ui(dirty && valid && !n.saving, |ui| {
-                if buttons::pill_button(ui, Some(Icon::Check), "Save", true).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Check), tr("Save"), true).clicked() {
                     n.saving = true;
                     let body = draft.clone();
                     cx.net.fetch(move |client| Msg::NowPlaying {
@@ -1090,7 +1135,7 @@ impl ExtensionsPage {
                 }
             });
             ui.add_enabled_ui(dirty && !n.saving, |ui| {
-                if buttons::pill_button(ui, None, "Revert", false).clicked() {
+                if buttons::pill_button(ui, None, tr("Revert"), false).clicked() {
                     *draft = TextSettings::from_doc(&doc);
                 }
             });
@@ -1100,7 +1145,7 @@ impl ExtensionsPage {
         });
         if !valid {
             ui.label(
-                RichText::new("The template can't be empty. Try {artist} - {title}.")
+                RichText::new(tr("The template can't be empty. Try {artist} - {title}."))
                     .font(theme::regular(theme::size::CAPTION))
                     .color(palette::danger()),
             );
@@ -1115,7 +1160,9 @@ impl ExtensionsPage {
         ui.add_space(8.0);
         body_wrapped(
             ui,
-            "Shows what you're listening to on your Discord profile, with the cover and a progress bar. Geng-fi only talks to the Discord app on this PC.",
+            tr(
+                "Shows what you're listening to on your Discord profile, with the cover and a progress bar. Geng-fi only talks to the Discord app on this PC.",
+            ),
         );
         let doc = match &d.doc {
             Loadable::Ready(doc) => doc.clone(),
@@ -1123,12 +1170,15 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("Couldn't ask the player service about Discord: {e}"))
-                            .color(palette::danger()),
+                        RichText::new(trf(
+                            "Couldn't ask the player service about Discord: {e}",
+                            &[("e", &e.to_string())],
+                        ))
+                        .color(palette::danger()),
                     )
                     .wrap(),
                 );
-                if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
                     d.doc = Loadable::Idle;
                 }
                 return;
@@ -1137,7 +1187,7 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
-                    ui.label(RichText::new("Checking Discord…").color(palette::text_dim()));
+                    ui.label(RichText::new(tr("Checking Discord…")).color(palette::text_dim()));
                 });
                 return;
             }
@@ -1148,13 +1198,13 @@ impl ExtensionsPage {
             "connected" => (
                 palette::success(),
                 match &doc.user {
-                    Some(user) => format!("Connected to Discord as {user}."),
-                    None => "Connected to Discord.".to_owned(),
+                    Some(user) => trf("Connected to Discord as {user}.", &[("user", &user.to_string())]),
+                    None => tr("Connected to Discord.").to_owned(),
                 },
             ),
-            "waiting" => (palette::text_dim(), "Waiting for Discord: open the Discord app on this PC.".to_owned()),
+            "waiting" => (palette::text_dim(), tr("Waiting for Discord: open the Discord app on this PC.").to_owned()),
             "error" => (palette::danger(), doc.error.clone().unwrap_or_else(|| "Couldn't reach Discord.".to_owned())),
-            _ => (palette::text_faint(), "Off: nothing is shown on Discord.".to_owned()),
+            _ => (palette::text_faint(), tr("Off: nothing is shown on Discord.").to_owned()),
         };
         ui.horizontal_top(|ui| {
             ui.label(RichText::new("●").color(dot));
@@ -1166,57 +1216,70 @@ impl ExtensionsPage {
         if switch_row(
             ui,
             draft.enabled,
-            "Show on Discord",
-            "Your Discord friends see \"Listening to Geng-fi\" with the song. Turn it off to keep it private.",
+            tr("Show on Discord"),
+            tr("Your Discord friends see \"Listening to Geng-fi\" with the song. Turn it off to keep it private."),
         ) {
             draft.enabled = !draft.enabled;
         }
 
-        subheading(ui, "Custom application (optional)");
-        ui.add(egui::TextEdit::singleline(&mut draft.client_id).hint_text("Empty: Geng-fi's own").desired_width(260.0));
+        subheading(ui, tr("Custom application (optional)"));
+        ui.add(
+            egui::TextEdit::singleline(&mut draft.client_id).hint_text(tr("Empty: Geng-fi's own")).desired_width(260.0),
+        );
         let valid = valid_app_id(&draft.client_id);
         if valid {
             caption_wrapped(
                 ui,
-                "Leave it empty. To show another name after \"Listening to\", create an application in the Discord Developer Portal and paste its Application ID here.",
+                tr(
+                    "Leave it empty. To show another name after \"Listening to\", create an application in the Discord Developer Portal and paste its Application ID here.",
+                ),
             );
-            if buttons::pill_button(ui, None, "Open the Developer Portal", false).clicked() {
+            if buttons::pill_button(ui, None, tr("Open the Developer Portal"), false).clicked() {
                 cx.emit(Intent::OpenUrl(DISCORD_PORTAL.to_owned()));
             }
         } else {
             ui.label(
-                RichText::new(
+                RichText::new(tr(
                     "The application ID is a long number (17 to 20 digits) from the General Information page.",
-                )
+                ))
                 .font(theme::regular(theme::size::CAPTION))
                 .color(palette::danger()),
             );
         }
 
-        subheading(ui, "On your profile");
+        subheading(ui, tr("On your profile"));
         if switch_row(
             ui,
             draft.show_when_paused,
-            "While paused",
-            "Keep the status, marked paused, instead of clearing it.",
+            tr("While paused"),
+            tr("Keep the status, marked paused, instead of clearing it."),
         ) {
             draft.show_when_paused = !draft.show_when_paused;
         }
-        if switch_row(ui, draft.show_cover, "Album art", "Discord downloads the cover from YouTube's image servers.") {
+        if switch_row(
+            ui,
+            draft.show_cover,
+            tr("Album art"),
+            tr("Discord downloads the cover from YouTube's image servers."),
+        ) {
             draft.show_cover = !draft.show_cover;
         }
         if switch_row(
             ui,
             draft.show_button,
-            "Buttons",
-            "\"Listen on YouTube Music\" opens the song, \"Also listen on Geng-fi\" opens the Geng-fi download page.",
+            tr("Buttons"),
+            tr(
+                "\"Listen on YouTube Music\" opens the song, \"Also listen on Geng-fi\" opens the Geng-fi download page.",
+            ),
         ) {
             draft.show_button = !draft.show_button;
         }
         ui.add_space(4.0);
         caption_wrapped(
             ui,
-            "Connected but nothing on your profile? In Discord, open User Settings → Activity Privacy and turn on \"Share your detected activities with others\".",
+            tr(
+                "Connected but nothing on your profile? In Discord, open User Settings → Activity Privacy and turn on \"Share your detected activities with others\".",
+            ),
         );
 
         ui.add_space(8.0);
@@ -1225,7 +1288,7 @@ impl ExtensionsPage {
         let dirty = body != doc.settings;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(dirty && valid && !d.saving, |ui| {
-                if buttons::pill_button(ui, Some(Icon::Check), "Save", true).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Check), tr("Save"), true).clicked() {
                     d.saving = true;
                     cx.net.fetch(move |client| Msg::Discord {
                         saved: true,
@@ -1234,7 +1297,7 @@ impl ExtensionsPage {
                 }
             });
             ui.add_enabled_ui(dirty && !d.saving, |ui| {
-                if buttons::pill_button(ui, None, "Revert", false).clicked() {
+                if buttons::pill_button(ui, None, tr("Revert"), false).clicked() {
                     *draft = doc.settings.clone();
                 }
             });
@@ -1251,7 +1314,9 @@ impl ExtensionsPage {
         ui.add_space(8.0);
         body_wrapped(
             ui,
-            "Every few minutes Geng-fi tells its server that this copy is open, so the author knows how many people use it. It sends a random ID made on this PC, the Geng-fi version, and whether music is playing. Never your account, your name or what you listen to.",
+            tr(
+                "Every few minutes Geng-fi tells its server that this copy is open, so the author knows how many people use it. It sends a random ID made on this PC, the Geng-fi version, and whether music is playing. Never your account, your name or what you listen to.",
+            ),
         );
         let doc = match &u.doc {
             Loadable::Ready(doc) => doc.clone(),
@@ -1259,12 +1324,12 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("Couldn't ask the player service about this: {e}"))
+                        RichText::new(trf("Couldn't ask the player service about this: {e}", &[("e", &e.to_string())]))
                             .color(palette::danger()),
                     )
                     .wrap(),
                 );
-                if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
                     u.doc = Loadable::Idle;
                 }
                 return;
@@ -1277,17 +1342,17 @@ impl ExtensionsPage {
         };
         ui.add_space(8.0);
         let (dot, text) = match doc.state.as_str() {
-            "ok" => (palette::success(), "On: this copy is counted.".to_owned()),
-            "waiting" => (palette::text_dim(), "On: nothing sent yet.".to_owned()),
+            "ok" => (palette::success(), tr("On: this copy is counted.").to_owned()),
+            "waiting" => (palette::text_dim(), tr("On: nothing sent yet.").to_owned()),
             "error" => (
                 palette::text_dim(),
-                format!(
-                    "On, but the server didn't answer ({}). Geng-fi tries again in a few minutes.",
-                    doc.error.as_deref().unwrap_or("no answer")
+                trf(
+                    "On, but the server didn't answer ({answer}). Geng-fi tries again in a few minutes.",
+                    &[("answer", (doc.error.as_deref().unwrap_or(tr("no answer"))))],
                 ),
             ),
-            "no-server" => (palette::text_faint(), "This build has no stats server: nothing is sent.".to_owned()),
-            _ => (palette::text_faint(), "Off: nothing is sent.".to_owned()),
+            "no-server" => (palette::text_faint(), tr("This build has no stats server: nothing is sent.").to_owned()),
+            _ => (palette::text_faint(), tr("Off: nothing is sent.").to_owned()),
         };
         ui.horizontal_top(|ui| {
             ui.label(RichText::new("●").color(dot));
@@ -1295,7 +1360,7 @@ impl ExtensionsPage {
         });
         ui.add_space(6.0);
         ui.add_enabled_ui(!u.saving, |ui| {
-            if switch_row(ui, doc.enabled, "Count me", "Turn it off and Geng-fi sends nothing at all.") {
+            if switch_row(ui, doc.enabled, tr("Count me"), tr("Turn it off and Geng-fi sends nothing at all.")) {
                 u.saving = true;
                 let body = UsagePingSwitch { enabled: !doc.enabled };
                 cx.net.fetch(move |client| Msg::UsagePing {
@@ -1314,19 +1379,21 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
     ui.add_space(8.0);
     body_wrapped(
         ui,
-        "Playlists you keep offline are downloaded in the background and play from your disk, even without a connection. Open a playlist and press Keep offline.",
+        tr(
+            "Playlists you keep offline are downloaded in the background and play from your disk, even without a connection. Open a playlist and press Keep offline.",
+        ),
     );
     let Some(doc) = cx.offline.doc.clone() else {
         ui.add_space(6.0);
         match &cx.offline.unavailable {
-            Some(e) => caption_wrapped(ui, &format!("Couldn't read the offline playlists: {e}")),
-            None => caption_wrapped(ui, "Loading…"),
+            Some(e) => caption_wrapped(ui, &trf("Couldn't read the offline playlists: {e}", &[("e", &e.to_string())])),
+            None => caption_wrapped(ui, tr("Loading…")),
         }
         return;
     };
     ui.add_space(8.0);
     if doc.playlists.is_empty() {
-        caption_wrapped(ui, "No playlist kept offline yet.");
+        caption_wrapped(ui, tr("No playlist kept offline yet."));
     }
     let busy = cx.offline.busy;
     for p in &doc.playlists {
@@ -1340,10 +1407,10 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(!busy, |ui| {
-                    if buttons::pill_button(ui, None, "Remove", false).clicked() {
+                    if buttons::pill_button(ui, None, tr("Remove"), false).clicked() {
                         cx.emit(Intent::Offline(OfflineAction::Unpin(p.id.clone())));
                     }
-                    if p.downloaded > 0 && buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
+                    if p.downloaded > 0 && buttons::pill_button(ui, Some(Icon::Play), tr("Play"), true).clicked() {
                         cx.emit(Intent::Offline(OfflineAction::Play(p.id.clone())));
                     }
                 });
@@ -1352,11 +1419,17 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
         ui.add_space(6.0);
     }
     ui.add_space(4.0);
-    let mut line = format!("{} used of {}", size_text(doc.total_bytes), size_text(doc.max_bytes));
+    let mut line = trf(
+        "{total_bytes} used of {max_bytes}",
+        &[
+            ("total_bytes", &(size_text(doc.total_bytes)).to_string()),
+            ("max_bytes", &(size_text(doc.max_bytes)).to_string()),
+        ],
+    );
     if let Some(current) = &doc.current {
         line.push_str(&format!(" · {current}"));
     } else if doc.pending > 0 {
-        line.push_str(&format!(" · {} songs waiting", doc.pending));
+        line.push_str(&trf(" · {pending} songs waiting", &[("pending", &doc.pending.to_string())]));
     }
     caption_wrapped(ui, &line);
     if let Some(e) = &doc.error {
@@ -1365,20 +1438,22 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
     if !doc.playlists.is_empty() {
         ui.add_space(6.0);
         ui.add_enabled_ui(!busy, |ui| {
-            if buttons::pill_button(ui, Some(Icon::Refresh), "Check for new songs", false).clicked() {
+            if buttons::pill_button(ui, Some(Icon::Refresh), tr("Check for new songs"), false).clicked() {
                 cx.emit(Intent::Offline(OfflineAction::Sync));
             }
         });
         caption_wrapped(
             ui,
-            "Pinned playlists are checked every 6 hours: added songs are downloaded, removed ones deleted. The space limit is max_gb in [extensions.offline] of the config file (10 GB by default).",
+            tr(
+                "Pinned playlists are checked every 6 hours: added songs are downloaded, removed ones deleted. The space limit is max_gb in [extensions.offline] of the config file (10 GB by default).",
+            ),
         );
     }
 }
 
 fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&ext.name).font(theme::display(16.0)));
+        ui.label(RichText::new(tr(&ext.name)).font(theme::display(16.0)));
         ui.label(
             RichText::new(format!("v{}", ext.version))
                 .font(theme::regular(theme::size::SECONDARY))
@@ -1397,19 +1472,25 @@ fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
     });
     ui.label(RichText::new(&ext.id).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
     if !ext.description.is_empty() {
-        ui.add(egui::Label::new(RichText::new(&ext.description).color(palette::text_dim())).wrap());
+        ui.add(egui::Label::new(RichText::new(tr(&ext.description)).color(palette::text_dim())).wrap());
     }
     if ext.events_dropped > 0 {
         ui.label(
-            RichText::new(format!("{} events dropped (the extension is too slow)", ext.events_dropped))
-                .color(palette::text_dim()),
+            RichText::new(trf(
+                "{events_dropped} events dropped (the extension is too slow)",
+                &[("events_dropped", &ext.events_dropped.to_string())],
+            ))
+            .color(palette::text_dim()),
         );
     }
     if let Some(err) = &ext.last_error {
         ui.add(
             egui::Label::new(
-                RichText::new(format!("{err}. Check the config file, then restart the player service."))
-                    .color(palette::danger()),
+                RichText::new(trf(
+                    "{err}. Check the config file, then restart the player service.",
+                    &[("err", &err.to_string())],
+                ))
+                .color(palette::danger()),
             )
             .wrap(),
         );

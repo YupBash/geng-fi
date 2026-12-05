@@ -1,11 +1,16 @@
 //! Process-level helpers: single-instance guard, user locale, console attach,
 //! opening a URL in the default browser, reading a per-user registry string.
 
-pub use imp::{SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, utc_offset_minutes};
+pub use imp::{
+    SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, user_ui_language,
+    utc_offset_minutes,
+};
 
 #[cfg(windows)]
 mod imp {
-    use crate::ffi::{AttachConsole, CreateMutexW, GetUserDefaultLocaleName, last_error_code};
+    use crate::ffi::{
+        AttachConsole, CreateMutexW, GetUserDefaultLocaleName, GetUserPreferredUILanguages, last_error_code,
+    };
     use crate::util::{OwnedHandle, from_wide, last_error, wide};
     use gengfi_model::{GengfiError, Result};
     use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
@@ -59,6 +64,27 @@ mod imp {
         if n <= 0 {
             return None;
         }
+        let s = from_wide(&buf);
+        (!s.is_empty()).then_some(s)
+    }
+
+    /// Windows display language of the user, first choice (`fr-FR`, `en-US`):
+    /// the language Windows menus are in, not the regional format.
+    pub fn user_ui_language() -> Option<String> {
+        const MUI_LANGUAGE_NAME: u32 = 0x8;
+        let (mut count, mut len) = (0u32, 0u32);
+        // SAFETY: a null buffer asks for the needed length.
+        if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut len) } == 0
+            || len == 0
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        // SAFETY: the buffer holds `len` u16 as reported above.
+        if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len) } == 0 {
+            return None;
+        }
+        // A list of NUL-terminated names; the first one is the user's choice.
         let s = from_wide(&buf);
         (!s.is_empty()).then_some(s)
     }
@@ -204,6 +230,11 @@ mod imp {
         let lang = std::env::var("LANG").ok()?;
         let base = lang.split('.').next()?.replace('_', "-");
         (!base.is_empty() && base != "C").then_some(base)
+    }
+
+    /// Same as [`user_locale`] outside Windows.
+    pub fn user_ui_language() -> Option<String> {
+        user_locale()
     }
 
     pub fn attach_parent_console() -> bool {

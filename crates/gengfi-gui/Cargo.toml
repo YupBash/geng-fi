@@ -14,6 +14,7 @@ path = "src/main.rs"
 gengfi-model = { workspace = true }
 gengfi-client = { workspace = true }
 gengfi-daemon = { workspace = true }
+gengfi-win = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 image = { workspace = true }

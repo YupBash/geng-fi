@@ -1320,6 +1320,7 @@ dependencies = [
  "gengfi-client",
  "gengfi-daemon",
  "gengfi-model",
+ "gengfi-win",
  "image",
  "parking_lot 0.13.0",
  "serde",

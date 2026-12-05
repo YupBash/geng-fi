@@ -1,6 +1,7 @@
 //! Offline playlists as the GUI sees them: the `offline` extension's status,
 //! refreshed while downloads are in progress, and the actions sent to it.
 
+use crate::i18n::{tr, trf};
 use crate::net::{Msg, Net};
 use gengfi_model::PlaylistId;
 use serde::{Deserialize, Serialize};
@@ -114,17 +115,17 @@ impl OfflineState {
         net.fetch(move |c| {
             let (done, result) = match &action {
                 OfflineAction::Pin { id, title, thumbnail } => (
-                    format!("Keeping {} offline: downloading in the background", display(title)),
+                    trf("Keeping {title} offline: downloading in the background", &[("title", (display(title)))]),
                     c.ext_put(OFFLINE_ID, "/pin", &PinBody { id, title, thumbnail: thumbnail.as_deref() }),
                 ),
                 OfflineAction::Unpin(id) => {
-                    ("Removed from offline".to_owned(), c.ext_put(OFFLINE_ID, "/unpin", &IdBody { id }))
+                    (tr("Removed from offline").to_owned(), c.ext_put(OFFLINE_ID, "/unpin", &IdBody { id }))
                 }
                 OfflineAction::Play(id) => {
-                    ("Playing the offline copy".to_owned(), c.ext_put(OFFLINE_ID, "/play", &IdBody { id }))
+                    (tr("Playing the offline copy").to_owned(), c.ext_put(OFFLINE_ID, "/play", &IdBody { id }))
                 }
                 OfflineAction::Sync => (
-                    "Checking the playlists for new songs".to_owned(),
+                    tr("Checking the playlists for new songs").to_owned(),
                     c.ext_put(OFFLINE_ID, "/sync", &serde_json::json!({})),
                 ),
             };
@@ -160,17 +161,20 @@ impl OfflineState {
 }
 
 fn display(title: &str) -> &str {
-    if title.trim().is_empty() { "this playlist" } else { title }
+    if title.trim().is_empty() { tr("this playlist") } else { title }
 }
 
 /// "3 of 12 songs · 41 MB".
 pub fn progress_text(p: &OfflinePlaylist) -> String {
     let songs = if p.synced_ms == 0 && p.tracks == 0 {
-        "Reading the playlist…".to_owned()
+        tr("Reading the playlist…").to_owned()
     } else if p.downloaded >= p.tracks {
-        format!("{} songs, all offline", p.tracks)
+        trf("{tracks} songs, all offline", &[("tracks", &p.tracks.to_string())])
     } else {
-        format!("{} of {} songs offline", p.downloaded, p.tracks)
+        trf(
+            "{downloaded} of {tracks} songs offline",
+            &[("downloaded", &p.downloaded.to_string()), ("tracks", &p.tracks.to_string())],
+        )
     };
     format!("{songs} · {}", size_text(p.bytes))
 }

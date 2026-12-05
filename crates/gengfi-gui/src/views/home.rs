@@ -1,5 +1,6 @@
 //! Home: personalised shelves as horizontal card rows.
 
+use crate::i18n::tr;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::Icon;
@@ -30,9 +31,9 @@ impl HomePage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        common::page_title(ui, "Home", Some("Fresh picks from YouTube Music"));
+        common::page_title(ui, tr("Home"), Some(tr("Fresh picks from YouTube Music")));
         match &self.shelves {
-            Loadable::Idle | Loadable::Loading => common::loading(ui, "Loading your home page…"),
+            Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading your home page…")),
             Loadable::Failed(e) => {
                 if common::error_state(ui, e) {
                     cx.emit(Intent::Reload);
@@ -42,9 +43,9 @@ impl HomePage {
                 if common::empty_state_action(
                     ui,
                     Icon::Home,
-                    "Nothing here yet",
-                    "Sign in to get personalised shelves, or search for something to play.",
-                    "Open settings",
+                    tr("Nothing here yet"),
+                    tr("Sign in to get personalised shelves, or search for something to play."),
+                    tr("Open settings"),
                 ) {
                     cx.navigate(crate::nav::Route::Settings);
                 }

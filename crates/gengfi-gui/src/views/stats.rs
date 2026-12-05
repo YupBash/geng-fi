@@ -1,6 +1,7 @@
 //! Stats: local listening statistics (top artists and tracks, time of day,
 //! music while gaming). Everything comes from plays recorded on this PC.
 
+use crate::i18n::{tr, trf};
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
@@ -19,7 +20,7 @@ pub struct StatsPage {
 pub fn duration_words(ms: u64) -> String {
     let mins = ms / 60_000;
     match mins {
-        0 if ms > 0 => "under a minute".into(),
+        0 if ms > 0 => tr("under a minute").into(),
         m if m < 60 => format!("{m} min"),
         m => format!("{} h {:02} min", m / 60, m % 60),
     }
@@ -43,7 +44,7 @@ impl StatsPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        common::page_title(ui, "Stats", Some("Recorded on this PC only"));
+        common::page_title(ui, tr("Stats"), Some(tr("Recorded on this PC only")));
         ui.horizontal(|ui| {
             for r in StatsRange::ALL {
                 if buttons::chip(ui, r.label(), self.range == r).clicked() && self.range != r {
@@ -62,7 +63,7 @@ impl StatsPage {
                 return;
             }
             _ => {
-                common::loading(ui, "Counting your plays");
+                common::loading(ui, tr("Counting your plays"));
                 return;
             }
         };
@@ -70,8 +71,10 @@ impl StatsPage {
             common::empty_state(
                 ui,
                 Icon::Stats,
-                "Nothing recorded yet",
-                "Every track you listen to for more than 10 seconds is counted here, including what you play while gaming.",
+                tr("Nothing recorded yet"),
+                tr(
+                    "Every track you listen to for more than 10 seconds is counted here, including what you play while gaming.",
+                ),
             );
             return;
         }
@@ -98,8 +101,16 @@ fn summary(ui: &mut Ui, r: &StatsReport) {
     );
     let artists = if r.distinct_artists == 1 { "artist" } else { "artists" };
     ui.label(
-        RichText::new(format!("{} plays of {} tracks by {} {artists}", r.plays, r.distinct_tracks, r.distinct_artists))
-            .color(palette::text_dim()),
+        RichText::new(trf(
+            "{plays} plays of {distinct_tracks} tracks by {distinct_artists} {artists}",
+            &[
+                ("plays", &r.plays.to_string()),
+                ("distinct_tracks", &r.distinct_tracks.to_string()),
+                ("distinct_artists", &r.distinct_artists.to_string()),
+                ("artists", artists),
+            ],
+        ))
+        .color(palette::text_dim()),
     );
 }
 
@@ -132,7 +143,7 @@ fn bar_row(ui: &mut Ui, rank: usize, title: &str, detail: &str, fraction: f32) {
 }
 
 fn top_artists(ui: &mut Ui, r: &StatsReport) {
-    common::section_title(ui, "Top artists");
+    common::section_title(ui, tr("Top artists"));
     let max = r.top_artists.first().map_or(1, |a| a.played_ms.max(1));
     for (i, a) in r.top_artists.iter().take(10).enumerate() {
         bar_row(ui, i + 1, &a.name, &duration_words(a.played_ms), a.played_ms as f32 / max as f32);
@@ -140,7 +151,7 @@ fn top_artists(ui: &mut Ui, r: &StatsReport) {
 }
 
 fn top_tracks(ui: &mut Ui, cx: &mut Cx<'_>, r: &StatsReport) {
-    common::section_title(ui, "Top tracks");
+    common::section_title(ui, tr("Top tracks"));
     for (i, t) in r.top_tracks.iter().take(10).enumerate() {
         let resp = ui
             .horizontal(|ui| {
@@ -165,21 +176,25 @@ fn top_tracks(ui: &mut Ui, cx: &mut Cx<'_>, r: &StatsReport) {
                     ui.label(g);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let plays = if t.plays == 1 { "1 play".to_owned() } else { format!("{} plays", t.plays) };
+                    let plays = if t.plays == 1 {
+                        "1 play".to_owned()
+                    } else {
+                        trf("{plays} plays", &[("plays", &t.plays.to_string())])
+                    };
                     ui.label(
                         RichText::new(plays).font(theme::regular(theme::size::CAPTION)).color(palette::text_dim()),
                     );
                 });
             })
             .response;
-        if resp.interact(Sense::click()).on_hover_text("Double-click to play").double_clicked() {
+        if resp.interact(Sense::click()).on_hover_text(tr("Double-click to play")).double_clicked() {
             cx.command(gengfi_model::Command::PlayVideo { video_id: t.video_id.clone() });
         }
     }
 }
 
 fn hours(ui: &mut Ui, r: &StatsReport) {
-    common::section_title(ui, "When you listen");
+    common::section_title(ui, tr("When you listen"));
     let width = ui.available_width().min(720.0);
     let height = 72.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height + 18.0), Sense::hover());
@@ -220,7 +235,7 @@ fn hours(ui: &mut Ui, r: &StatsReport) {
 }
 
 fn games(ui: &mut Ui, r: &StatsReport) {
-    common::section_title(ui, "While gaming");
+    common::section_title(ui, tr("While gaming"));
     for g in &r.by_game {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&g.game).font(theme::strong(theme::size::BODY)).color(palette::text()));
@@ -228,7 +243,7 @@ fn games(ui: &mut Ui, r: &StatsReport) {
             ui.label(RichText::new(duration_words(g.played_ms)).color(palette::text_dim()));
             if let Some(a) = &g.top_artist {
                 ui.add_space(8.0);
-                ui.label(RichText::new(format!("mostly {a}")).color(palette::text_faint()));
+                ui.label(RichText::new(trf("mostly {a}", &[("a", &a.to_string())])).color(palette::text_faint()));
             }
         });
         common::hairline(ui);

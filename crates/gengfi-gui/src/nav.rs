@@ -1,5 +1,6 @@
 //! Routes of the central view and the back/forward navigation history.
 
+use crate::i18n::tr;
 use gengfi_model::{AlbumId, ArtistId, PlaylistId};
 
 /// Maximum number of entries kept in each direction of the history.
@@ -30,22 +31,22 @@ impl Route {
     /// Short English title (window title, breadcrumbs).
     pub fn title(&self) -> &'static str {
         match self {
-            Route::Home => "Home",
-            Route::Search => "Search",
-            Route::LibraryPlaylists => "Playlists",
-            Route::LikedSongs => "Liked songs",
-            Route::LibraryAlbums => "Albums",
-            Route::LibraryArtists => "Artists",
-            Route::History => "History",
-            Route::Queue => "Queue",
-            Route::NowPlaying => "Now playing",
-            Route::Playlist(_) => "Playlist",
-            Route::Album(_) => "Album",
-            Route::Artist(_) => "Artist",
-            Route::Settings => "Settings",
-            Route::Stats => "Stats",
-            Route::Extensions => "Extensions",
-            Route::Diagnostics => "Diagnostics",
+            Route::Home => tr("Home"),
+            Route::Search => tr("Search"),
+            Route::LibraryPlaylists => tr("Playlists"),
+            Route::LikedSongs => tr("Liked songs"),
+            Route::LibraryAlbums => tr("Albums"),
+            Route::LibraryArtists => tr("Artists"),
+            Route::History => tr("History"),
+            Route::Queue => tr("Queue"),
+            Route::NowPlaying => tr("Now playing"),
+            Route::Playlist(_) => tr("Playlist"),
+            Route::Album(_) => tr("Album"),
+            Route::Artist(_) => tr("Artist"),
+            Route::Settings => tr("Settings"),
+            Route::Stats => tr("Stats"),
+            Route::Extensions => tr("Extensions"),
+            Route::Diagnostics => tr("Diagnostics"),
         }
     }
 }

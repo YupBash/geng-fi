@@ -1,6 +1,7 @@
 //! Left navigation sidebar: logo, icon + label items (icons only when
 //! compact), a small slur under the active item, and the account chip.
 
+use crate::i18n::tr;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
@@ -98,14 +99,14 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
         );
         let toggle = Rect::from_center_size(pos2(header.right() - 14.0, header.center().y), vec2(26.0, 26.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(toggle));
-        if buttons::icon_button(&mut child, Icon::Menu, 12.0, "Collapse the sidebar").clicked() {
+        if buttons::icon_button(&mut child, Icon::Menu, 12.0, tr("Collapse the sidebar")).clicked() {
             cx.emit(Intent::SetCompactSidebar(true));
         }
     }
     ui.add_space(if compact { 6.0 } else { 18.0 });
     if compact {
         ui.vertical_centered(|ui| {
-            let tip = if auto_compact { "Widen the window to show labels" } else { "Expand the sidebar" };
+            let tip = if auto_compact { tr("Widen the window to show labels") } else { tr("Expand the sidebar") };
             ui.add_enabled_ui(!auto_compact, |ui| {
                 if buttons::icon_button(ui, Icon::Menu, 12.0, tip).clicked() {
                     cx.emit(Intent::SetCompactSidebar(false));
@@ -121,22 +122,22 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
         ui,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            item(ui, cx, Icon::Home, "Home", Route::Home, current, compact);
-            item(ui, cx, Icon::Search, "Search", Route::Search, current, compact);
-            item(ui, cx, Icon::Music, "Now playing", Route::NowPlaying, current, compact);
-            group(ui, Some("Library"), compact);
-            item(ui, cx, Icon::Playlist, "Playlists", Route::LibraryPlaylists, current, compact);
-            item(ui, cx, Icon::Heart, "Liked songs", Route::LikedSongs, current, compact);
-            item(ui, cx, Icon::Album, "Albums", Route::LibraryAlbums, current, compact);
-            item(ui, cx, Icon::Artist, "Artists", Route::LibraryArtists, current, compact);
-            item(ui, cx, Icon::History, "History", Route::History, current, compact);
+            item(ui, cx, Icon::Home, tr("Home"), Route::Home, current, compact);
+            item(ui, cx, Icon::Search, tr("Search"), Route::Search, current, compact);
+            item(ui, cx, Icon::Music, tr("Now playing"), Route::NowPlaying, current, compact);
+            group(ui, Some(tr("Library")), compact);
+            item(ui, cx, Icon::Playlist, tr("Playlists"), Route::LibraryPlaylists, current, compact);
+            item(ui, cx, Icon::Heart, tr("Liked songs"), Route::LikedSongs, current, compact);
+            item(ui, cx, Icon::Album, tr("Albums"), Route::LibraryAlbums, current, compact);
+            item(ui, cx, Icon::Artist, tr("Artists"), Route::LibraryArtists, current, compact);
+            item(ui, cx, Icon::History, tr("History"), Route::History, current, compact);
             group(ui, None, compact);
-            item(ui, cx, Icon::Queue, "Queue", Route::Queue, current, compact);
-            item(ui, cx, Icon::Stats, "Stats", Route::Stats, current, compact);
+            item(ui, cx, Icon::Queue, tr("Queue"), Route::Queue, current, compact);
+            item(ui, cx, Icon::Stats, tr("Stats"), Route::Stats, current, compact);
             group(ui, None, compact);
-            item(ui, cx, Icon::Settings, "Settings", Route::Settings, current, compact);
-            item(ui, cx, Icon::Extensions, "Extensions", Route::Extensions, current, compact);
-            item(ui, cx, Icon::Diagnostics, "Diagnostics", Route::Diagnostics, current, compact);
+            item(ui, cx, Icon::Settings, tr("Settings"), Route::Settings, current, compact);
+            item(ui, cx, Icon::Extensions, tr("Extensions"), Route::Extensions, current, compact);
+            item(ui, cx, Icon::Diagnostics, tr("Diagnostics"), Route::Diagnostics, current, compact);
         },
     );
 
@@ -156,7 +157,7 @@ fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bo
         Some(name) => {
             let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
             ui.painter().text(avatar, Align2::CENTER_CENTER, initial, theme::strong(13.0), palette::text());
-            (name.to_owned(), "Signed in")
+            (name.to_owned(), tr("Signed in"))
         }
         None => {
             ui.painter().text(
@@ -166,7 +167,7 @@ fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bo
                 theme::icon_font(13.0),
                 palette::text_dim(),
             );
-            ("Not signed in".to_owned(), "Sign in from Settings")
+            (tr("Not signed in").to_owned(), tr("Sign in from Settings"))
         }
     };
     if !compact {

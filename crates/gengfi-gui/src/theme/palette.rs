@@ -7,6 +7,7 @@
 //! transitions); the UI runs on one thread, so the storage is thread-local.
 
 use crate::color;
+use crate::i18n::tr;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -41,8 +42,8 @@ impl ThemeKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeKind::TrueBlack => "True black",
-            ThemeKind::Dark => "Dark",
+            ThemeKind::TrueBlack => tr("True black"),
+            ThemeKind::Dark => tr("Dark"),
         }
     }
 }
@@ -69,12 +70,12 @@ impl AccentMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            AccentMode::Ghost => "Ghost",
-            AccentMode::FromArtwork => "From artwork",
-            AccentMode::Brass => "Brass",
-            AccentMode::Ice => "Ice",
-            AccentMode::Rose => "Rose",
-            AccentMode::Mint => "Mint",
+            AccentMode::Ghost => tr("Ghost"),
+            AccentMode::FromArtwork => tr("From artwork"),
+            AccentMode::Brass => tr("Brass"),
+            AccentMode::Ice => tr("Ice"),
+            AccentMode::Rose => tr("Rose"),
+            AccentMode::Mint => tr("Mint"),
         }
     }
 

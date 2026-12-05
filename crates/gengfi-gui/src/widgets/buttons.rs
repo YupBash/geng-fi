@@ -3,6 +3,7 @@
 //! At rest everything is frameless; hover brightens the foreground and draws
 //! a hairline. Only primary buttons are filled (with the accent).
 
+use crate::i18n::tr;
 use crate::theme::{self, Icon, palette};
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, Pos2, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
@@ -84,9 +85,9 @@ pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
         }
     }
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if playing {
-        "Pause (Space)"
+        tr("Pause (Space)")
     } else {
-        "Play (Space)"
+        tr("Play (Space)")
     })
 }
 

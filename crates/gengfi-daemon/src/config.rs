@@ -19,9 +19,10 @@ use std::path::Path;
 /// Extensions enabled when the config does not say otherwise.
 /// `discord` only talks to the local Discord app (switch it off in the GUI);
 /// `offline` downloads nothing until a playlist is pinned; `usage-ping` sends a
-/// random id to the stats server built into release builds (switch it off in the GUI).
+/// random id to the stats server built into release builds (switch it off in the GUI);
+/// `scrobble` sends nothing until an account is connected.
 pub const DEFAULT_EXTENSIONS: &[&str] =
-    &["game-companion", "now-playing", "scripts", "discord", "offline", "usage-ping"];
+    &["game-companion", "now-playing", "scripts", "discord", "offline", "usage-ping", "scrobble"];
 
 /// Former extension ids still accepted in `extensions.enabled` and as
 /// `[extensions.<old id>]` tables: `(old id, current id)`.

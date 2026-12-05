@@ -2,6 +2,7 @@
 //! sidebar, window geometry, automatic updates). A missing or invalid file yields defaults; a
 //! partially valid file keeps the fields it can read.
 
+use crate::i18n::Lang;
 use crate::theme::{AccentMode, ThemeKind};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,10 @@ pub struct GuiPrefs {
     pub mini_on_top: bool,
     /// Check GitHub for a new version at start-up and install it quietly.
     pub auto_update: bool,
+    /// Interface language; `None` follows the Windows display language.
+    pub language: Option<Lang>,
+    /// The welcome screen was seen (or skipped).
+    pub welcome_done: bool,
 }
 
 impl Default for GuiPrefs {
@@ -38,6 +43,8 @@ impl Default for GuiPrefs {
             mini_position: None,
             mini_on_top: true,
             auto_update: true,
+            language: None,
+            welcome_done: false,
         }
     }
 }
@@ -52,6 +59,8 @@ struct Loose {
     mini_position: Option<toml::Value>,
     mini_on_top: Option<toml::Value>,
     auto_update: Option<toml::Value>,
+    language: Option<toml::Value>,
+    welcome_done: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -71,6 +80,15 @@ impl GuiPrefs {
 
     /// Parses `text`, keeping every valid field and defaulting the others.
     pub fn parse(text: &str) -> Self {
+        let mut prefs = Self::parse_fields(text);
+        // A settings file from before the welcome screen: not a first start.
+        if !text.contains("welcome_done") {
+            prefs.welcome_done = true;
+        }
+        prefs
+    }
+
+    fn parse_fields(text: &str) -> Self {
         if let Ok(p) = toml::from_str::<GuiPrefs>(text) {
             return p.sanitized();
         }
@@ -84,6 +102,8 @@ impl GuiPrefs {
             mini_position: field(loose.mini_position),
             mini_on_top: field(loose.mini_on_top).unwrap_or(d.mini_on_top),
             auto_update: field(loose.auto_update).unwrap_or(d.auto_update),
+            language: field(loose.language),
+            welcome_done: field(loose.welcome_done).unwrap_or(d.welcome_done),
         }
         .sanitized()
     }
@@ -114,6 +134,26 @@ impl GuiPrefs {
 mod tests {
     use super::*;
 
+    #[test]
+    fn welcome_only_on_a_first_start() {
+        assert!(!GuiPrefs::default().welcome_done);
+        assert!(
+            GuiPrefs::parse(
+                "theme = \"dark\"
+"
+            )
+            .welcome_done,
+            "older settings file"
+        );
+        assert!(
+            !GuiPrefs::parse(
+                "welcome_done = false
+"
+            )
+            .welcome_done
+        );
+    }
+
     fn temp_file(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gengfi-gui-prefs-{}-{name}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -131,6 +171,8 @@ mod tests {
             mini_position: Some([-1200.0, 40.0]),
             mini_on_top: false,
             auto_update: false,
+            language: Some(crate::i18n::Lang::Fr),
+            welcome_done: true,
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);
@@ -140,8 +182,10 @@ mod tests {
     #[test]
     fn missing_or_invalid_files_give_defaults() {
         assert_eq!(GuiPrefs::load(Path::new("definitely/not/here/gui.toml")), GuiPrefs::default());
-        assert_eq!(GuiPrefs::parse("this is [not toml"), GuiPrefs::default());
-        assert_eq!(GuiPrefs::parse(""), GuiPrefs::default());
+        // An existing file, even broken, is not a first start.
+        let existing = GuiPrefs { welcome_done: true, ..GuiPrefs::default() };
+        assert_eq!(GuiPrefs::parse("this is [not toml"), existing);
+        assert_eq!(GuiPrefs::parse(""), existing);
         let dir = std::env::temp_dir();
         assert_eq!(GuiPrefs::load(&dir), GuiPrefs::default(), "directories are ignored");
     }
@@ -203,7 +247,7 @@ theme = \"dark\"
 auto_update = false
 "
             ),
-            GuiPrefs { theme: ThemeKind::Dark, auto_update: false, ..GuiPrefs::default() }
+            GuiPrefs { theme: ThemeKind::Dark, auto_update: false, welcome_done: true, ..GuiPrefs::default() }
         );
     }
 

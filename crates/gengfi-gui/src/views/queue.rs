@@ -1,6 +1,7 @@
 //! Play queue: right-side panel and full page. Rows can be reordered by drag
 //! and drop (grip handle) or with the up/down buttons, removed and jumped to.
 
+use crate::i18n::tr;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
@@ -57,22 +58,28 @@ impl QueueView {
         let autoplay = cx.player.snapshot.autoplay;
         ui.horizontal(|ui| {
             let size = if compact { theme::size::SECTION } else { theme::size::PAGE_TITLE };
-            ui.label(egui::RichText::new("Queue").font(theme::display(size)));
+            ui.label(egui::RichText::new(tr("Queue")).font(theme::display(size)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let has_items = self.data.ready().is_some_and(|q| !q.items.is_empty());
-                let clear = ui.add_enabled_ui(has_items, |ui| buttons::pill_button(ui, None, "Clear", false)).inner;
-                if clear.on_hover_text("Remove everything except the current track").clicked() {
+                let clear = ui.add_enabled_ui(has_items, |ui| buttons::pill_button(ui, None, tr("Clear"), false)).inner;
+                if clear.on_hover_text(tr("Remove everything except the current track")).clicked() {
                     cx.command(Command::ClearQueue { keep_current: true });
                 }
-                if buttons::icon_toggle(ui, Icon::Radio, 14.0, autoplay, "Autoplay similar tracks when the queue ends")
-                    .clicked()
+                if buttons::icon_toggle(
+                    ui,
+                    Icon::Radio,
+                    14.0,
+                    autoplay,
+                    tr("Autoplay similar tracks when the queue ends"),
+                )
+                .clicked()
                 {
                     cx.command(Command::SetAutoplay { enabled: !autoplay });
                 }
                 let can_shuffle = self.data.ready().is_some_and(|q| q.items.len() > 2);
                 let shuffle =
-                    ui.add_enabled_ui(can_shuffle, |ui| buttons::pill_button(ui, None, "Shuffle", false)).inner;
-                if shuffle.on_hover_text("Shuffle the upcoming tracks once").clicked() {
+                    ui.add_enabled_ui(can_shuffle, |ui| buttons::pill_button(ui, None, tr("Shuffle"), false)).inner;
+                if shuffle.on_hover_text(tr("Shuffle the upcoming tracks once")).clicked() {
                     cx.command(Command::ShuffleQueue);
                 }
             });
@@ -84,7 +91,7 @@ impl QueueView {
                         self.invalidate();
                     }
                 }
-                _ => common::loading(ui, "Loading the queue…"),
+                _ => common::loading(ui, tr("Loading the queue…")),
             }
             return;
         };
@@ -92,9 +99,9 @@ impl QueueView {
             if common::empty_state_action(
                 ui,
                 Icon::Queue,
-                "The queue is empty",
-                "Play something or add tracks with \"Add to queue\".",
-                "Search for music",
+                tr("The queue is empty"),
+                tr("Play something or add tracks with \"Add to queue\"."),
+                tr("Search for music"),
             ) {
                 cx.navigate(crate::nav::Route::Search);
             }
@@ -191,16 +198,16 @@ impl QueueView {
                         let mut child =
                             ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
                         child.spacing_mut().item_spacing.x = 0.0;
-                        if buttons::icon_button(&mut child, Icon::Close, 11.0, "Remove").clicked() {
+                        if buttons::icon_button(&mut child, Icon::Close, 11.0, tr("Remove")).clicked() {
                             cx.command(Command::RemoveFromQueue { item_id: item.id });
                         }
                         child.add_enabled_ui(index + 1 < count, |ui| {
-                            if buttons::icon_button(ui, Icon::Down, 11.0, "Move down").clicked() {
+                            if buttons::icon_button(ui, Icon::Down, 11.0, tr("Move down")).clicked() {
                                 cx.command(Command::MoveInQueue { item_id: item.id, to_index: index + 1 });
                             }
                         });
                         child.add_enabled_ui(index > 0, |ui| {
-                            if buttons::icon_button(ui, Icon::Up, 11.0, "Move up").clicked() {
+                            if buttons::icon_button(ui, Icon::Up, 11.0, tr("Move up")).clicked() {
                                 cx.command(Command::MoveInQueue { item_id: item.id, to_index: index - 1 });
                             }
                         });
@@ -208,14 +215,14 @@ impl QueueView {
                     if response.double_clicked() || (response.clicked() && compact) {
                         cx.command(Command::PlayQueueItem { item_id: item.id });
                     }
-                    response.on_hover_text_at_pointer("Double-click to play").context_menu(|ui| {
-                        if ui.button("Play now").clicked() {
+                    response.on_hover_text_at_pointer(tr("Double-click to play")).context_menu(|ui| {
+                        if ui.button(tr("Play now")).clicked() {
                             cx.command(Command::PlayQueueItem { item_id: item.id });
                         }
-                        if ui.button("Remove from queue").clicked() {
+                        if ui.button(tr("Remove from queue")).clicked() {
                             cx.command(Command::RemoveFromQueue { item_id: item.id });
                         }
-                        if ui.button("Start radio").clicked() {
+                        if ui.button(tr("Start radio")).clicked() {
                             cx.command(Command::StartRadio { video_id: item.track.video_id.clone() });
                         }
                         ui.separator();

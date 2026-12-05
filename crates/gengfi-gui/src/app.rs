@@ -6,6 +6,7 @@
 //! (250 ms while playing and visible, 2 s for Diagnostics, debounce/toasts).
 
 use crate::artwork::ArtworkCache;
+use crate::i18n::{tr, trf};
 use crate::nav::{NavHistory, Route};
 use crate::net::{Msg, Net};
 use crate::prefs::GuiPrefs;
@@ -103,11 +104,18 @@ pub struct GengfiApp {
     offline: crate::offline::OfflineState,
     update: crate::updater::UpdateState,
     update_reenabled: bool,
+    /// Playback was running when the outdated service was restarted: play again.
+    resume_after_restart: bool,
 }
 
 impl GengfiApp {
     /// Creates the app, applies the theme and starts connecting to the daemon.
-    pub fn new(cc: &eframe::CreationContext<'_>, prefs: GuiPrefs, prefs_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        prefs: GuiPrefs,
+        prefs_path: Option<PathBuf>,
+        update: crate::updater::UpdateState,
+    ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
         let fonts = theme::install(&ctx, &initial);
@@ -118,20 +126,6 @@ impl GengfiApp {
             ..Default::default()
         };
         net.connect();
-        let update = if prefs.auto_update {
-            let tx = net.sender();
-            let repaint = ctx.clone();
-            let started = std::thread::Builder::new().name("gengfi-update".into()).spawn(move || {
-                // A panic must not leave the settings on "Looking for a new version" forever.
-                let result = std::panic::catch_unwind(crate::updater::check_and_install)
-                    .unwrap_or_else(|_| Err("the updater stopped unexpectedly".to_owned()));
-                let _ = tx.send(Msg::Update(result));
-                repaint.request_repaint();
-            });
-            if started.is_ok() { crate::updater::UpdateState::Checking } else { crate::updater::UpdateState::Idle }
-        } else {
-            crate::updater::UpdateState::Idle
-        };
         Self {
             ctx,
             net,
@@ -159,6 +153,7 @@ impl GengfiApp {
             offline: Default::default(),
             update,
             update_reenabled: false,
+            resume_after_restart: false,
         }
     }
 
@@ -190,6 +185,9 @@ impl GengfiApp {
                     Err(_) => Msg::DaemonVersion(String::new()),
                 });
                 self.link_down_since = None;
+                if std::mem::take(&mut self.resume_after_restart) {
+                    self.net.command(gengfi_model::Command::Play);
+                }
                 self.pages.settings.refresh_auth(&self.net);
                 let route = self.nav.current().clone();
                 self.enter(&route);
@@ -266,20 +264,6 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
-            Msg::Update(result) => {
-                self.update = match result {
-                    Ok(outcome) => {
-                        if let crate::updater::Outcome::Installed(version) = &outcome {
-                            self.toast(
-                                ToastKind::Info,
-                                format!("Geng-fi {version} is installed: it starts the next time you open Geng-fi."),
-                            );
-                        }
-                        crate::updater::UpdateState::Done(outcome)
-                    }
-                    Err(e) => crate::updater::UpdateState::Failed(e),
-                };
-            }
             Msg::DaemonVersion(version) => self.restart_outdated_daemon(&version),
             Msg::DaemonRestarted => self.reconnect(),
             Msg::Offline { done, result } => match self.offline.apply(done, result) {
@@ -297,6 +281,7 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::Scrobble(result) => self.pages.settings.scrobble.apply(result),
             Msg::UsagePing { saved, result } => match self.pages.extensions.apply_usage_ping(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
@@ -322,10 +307,10 @@ impl GengfiApp {
             Event::Notice { message } => self.toast(ToastKind::Info, message),
             Event::SegmentSkipped { from_ms, to_ms, .. } => {
                 let secs = to_ms.saturating_sub(from_ms).div_ceil(1000);
-                self.toast(ToastKind::Info, format!("Skipped {secs} s of non-music"));
+                self.toast(ToastKind::Info, trf("Skipped {secs} s of non-music", &[("secs", &secs.to_string())]));
             }
             Event::BlocklistChanged { .. } => self.pages.settings.playback.invalidate_blocklist(),
-            Event::Shutdown => self.go_offline("The Geng-fi service stopped. Click Retry to start it again."),
+            Event::Shutdown => self.go_offline(tr("The Geng-fi service stopped. Click Retry to start it again.")),
             _ => {}
         }
     }
@@ -345,9 +330,17 @@ impl GengfiApp {
         if daemon_version.is_empty() || !crate::updater::is_newer(ours, daemon_version) {
             return;
         }
-        if self.player.snapshot.status == gengfi_model::PlaybackStatus::Playing {
+        // Right after an update the new version must run now (new service
+        // features); otherwise a playing service is left alone until later.
+        let just_updated =
+            matches!(self.update, crate::updater::UpdateState::Done(crate::updater::Outcome::Installed(_)));
+        let playing = self.player.snapshot.status == gengfi_model::PlaybackStatus::Playing;
+        if playing && !just_updated {
             return;
         }
+        // The service saves the queue and position when it stops and restores
+        // them paused: resume once the new one answers.
+        self.resume_after_restart = playing;
         let Some(client) = self.net.client() else { return };
         let tx = self.net.sender();
         let repaint = self.ctx.clone();
@@ -544,9 +537,9 @@ impl GengfiApp {
                     let rating = self.likes.toggled(&track);
                     self.likes.set(track.video_id.clone(), rating);
                     let message = if rating == gengfi_model::LikeStatus::Like {
-                        "Added to liked songs"
+                        tr("Added to liked songs")
                     } else {
-                        "Removed from liked songs"
+                        tr("Removed from liked songs")
                     };
                     self.toast(ToastKind::Info, message);
                     self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
@@ -554,7 +547,7 @@ impl GengfiApp {
                 Intent::Toast(text) => self.toast(ToastKind::Info, text),
                 Intent::Copy(text) => {
                     self.ctx.copy_text(text);
-                    self.toast(ToastKind::Info, "Copied to the clipboard");
+                    self.toast(ToastKind::Info, tr("Copied to the clipboard"));
                 }
                 Intent::OpenUrl(url) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Intent::Reload => self.reload_current(),
@@ -569,6 +562,16 @@ impl GengfiApp {
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
+                Intent::WelcomeDone => {
+                    self.prefs.welcome_done = true;
+                    self.save_prefs();
+                }
+                Intent::SetLanguage(language) => {
+                    self.prefs.language = language;
+                    crate::i18n::apply(language);
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
                 Intent::SetTheme(theme) => {
                     self.prefs.theme = theme;
                     self.ctx.request_repaint();
@@ -754,6 +757,13 @@ impl GengfiApp {
             return;
         }
 
+        if !self.prefs.welcome_done {
+            CentralPanel::default()
+                .frame(Frame::new().fill(palette::bg()))
+                .show(ui, |ui| crate::views::welcome::show(ui, &mut cx));
+            return;
+        }
+
         // No frames: panels are separated by hairlines (the bar by its slur).
         let hairline = Stroke::new(1.0, palette::hairline());
         Panel::bottom("player-bar")
@@ -831,14 +841,17 @@ impl GengfiApp {
 /// The window title: always the app name and tagline (the track is shown in the player bar).
 pub fn window_title(_track: Option<&gengfi_model::Track>) -> String {
     use gengfi_model::{DISPLAY_NAME, TAGLINE};
-    format!("{DISPLAY_NAME} · {TAGLINE}")
+    format!("{DISPLAY_NAME} · {}", tr(TAGLINE))
 }
 
 /// Opens an existing local folder in Explorer. Errors are user-facing sentences.
 fn open_folder(folder: &str) -> Result<(), String> {
     let path = std::path::Path::new(folder);
     if !path.is_dir() {
-        return Err(format!("The folder {folder} doesn't exist yet. Play a track once, then try again."));
+        return Err(trf(
+            "The folder {folder} doesn't exist yet. Play a track once, then try again.",
+            &[("folder", folder)],
+        ));
     }
     let opener = if cfg!(windows) {
         "explorer.exe"
@@ -851,7 +864,7 @@ fn open_folder(folder: &str) -> Result<(), String> {
         .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Couldn't open the folder ({e}). Copy the path instead."))
+        .map_err(|e| trf("Couldn't open the folder ({e}). Copy the path instead.", &[("e", &e.to_string())]))
 }
 
 /// Back/forward buttons, the search box and the connection indicator.
@@ -859,12 +872,12 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
     Frame::new().inner_margin(Margin { left: 20, right: theme::PAGE_MARGIN, top: 14, bottom: 10 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.add_enabled_ui(can_back, |ui| {
-                if buttons::icon_button(ui, Icon::Back, 14.0, "Back (Alt+Left)").clicked() {
+                if buttons::icon_button(ui, Icon::Back, 14.0, tr("Back (Alt+Left)")).clicked() {
                     cx.emit(Intent::Back);
                 }
             });
             ui.add_enabled_ui(can_forward, |ui| {
-                if buttons::icon_button(ui, Icon::Forward, 14.0, "Forward (Alt+Right)").clicked() {
+                if buttons::icon_button(ui, Icon::Forward, 14.0, tr("Forward (Alt+Right)")).clicked() {
                     cx.emit(Intent::Forward);
                 }
             });
@@ -881,7 +894,7 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
                             ui.horizontal(|ui| {
                                 ui.add(egui::Spinner::new().size(12.0).color(palette::text_dim()));
                                 ui.label(
-                                    egui::RichText::new("Reconnecting…")
+                                    egui::RichText::new(tr("Reconnecting…"))
                                         .font(theme::regular(theme::size::SECONDARY))
                                         .color(palette::text()),
                                 );
@@ -889,7 +902,7 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
                         })
                         .response
                         .interact(egui::Sense::click())
-                        .on_hover_text("Lost the connection to the Geng-fi service. Click to find or restart it.");
+                        .on_hover_text(tr("Lost the connection to the Geng-fi service. Click to find or restart it."));
                     if pill.clicked() {
                         cx.emit(Intent::Reconnect);
                     }

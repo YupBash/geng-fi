@@ -1,0 +1,124 @@
+//! The small "Updating Geng-fi" window shown at start-up when GitHub has a
+//! newer version: it downloads and installs it, then starts the new version
+//! and closes, so the old version never opens.
+
+use crate::i18n::{tr, trf};
+use crate::prefs::GuiPrefs;
+use crate::theme::{self, Palette, palette};
+use crate::updater::{self, Release};
+use egui::{Align, Layout, RichText, vec2};
+use parking_lot::Mutex;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+struct Shared {
+    done: AtomicU64,
+    total: AtomicU64,
+    result: Mutex<Option<Result<(), String>>>,
+}
+
+struct UpdateApp {
+    exe: PathBuf,
+    version: String,
+    shared: Arc<Shared>,
+    /// Set when the new process could not be started.
+    error: Option<String>,
+}
+
+/// Runs the update window until the new version is started.
+pub fn run(exe: PathBuf, release: Release, prefs: &GuiPrefs) -> eframe::Result {
+    let shared = Arc::new(Shared { total: AtomicU64::new(release.size), ..Default::default() });
+    let palette = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(gengfi_model::DISPLAY_NAME)
+            .with_inner_size([440.0, 250.0])
+            .with_resizable(false)
+            .with_icon(Arc::new(theme::window_icon())),
+        renderer: eframe::Renderer::Glow,
+        centered: true,
+        ..Default::default()
+    };
+    let version = release.version.clone();
+    eframe::run_native(
+        gengfi_model::DISPLAY_NAME,
+        options,
+        Box::new(move |cc| {
+            theme::install(&cc.egui_ctx, &palette);
+            let worker = shared.clone();
+            let target = exe.clone();
+            let ctx = cc.egui_ctx.clone();
+            std::thread::Builder::new()
+                .name("gengfi-update".into())
+                .spawn(move || {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        updater::download_and_install(&target, &release, |done, total| {
+                            worker.done.store(done, Ordering::Relaxed);
+                            if total > 0 {
+                                worker.total.store(total, Ordering::Relaxed);
+                            }
+                            ctx.request_repaint();
+                        })
+                    }))
+                    .unwrap_or_else(|_| Err("the updater stopped unexpectedly".to_owned()));
+                    *worker.result.lock() = Some(result);
+                    ctx.request_repaint();
+                })
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+            Ok(Box::new(UpdateApp { exe, version, shared, error: None }))
+        }),
+    )
+}
+
+impl eframe::App for UpdateApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.error.is_none()
+            && let Some(result) = self.shared.result.lock().take()
+        {
+            // Success: open the new version. Failure: open this one again,
+            // which tells Settings what went wrong.
+            let note = match result {
+                Ok(()) => self.version.clone(),
+                Err(e) => format!("!{e}"),
+            };
+            match updater::relaunch(&self.exe, &note) {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.error = Some(e),
+            }
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(palette::bg())).show(ui, |ui| {
+            ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                ui.add_space(22.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), egui::Sense::hover());
+                crate::widgets::logo::paint(ui, rect);
+                ui.add_space(12.0);
+                ui.label(RichText::new(tr("Updating Geng-fi")).font(theme::display(22.0)).color(palette::text()));
+                ui.label(
+                    RichText::new(trf(
+                        "Version {old} → {new}",
+                        &[("old", env!("CARGO_PKG_VERSION")), ("new", &self.version)],
+                    ))
+                    .color(palette::text_dim()),
+                );
+                ui.add_space(14.0);
+                if let Some(e) = &self.error {
+                    ui.label(RichText::new(e).color(palette::danger()));
+                    return;
+                }
+                let (done, total) =
+                    (self.shared.done.load(Ordering::Relaxed), self.shared.total.load(Ordering::Relaxed));
+                let fraction = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).desired_width(320.0).animate(true));
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(tr("Geng-fi opens by itself when it's done."))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+        });
+    }
+}

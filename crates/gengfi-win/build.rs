@@ -31,6 +31,7 @@ const IMPORTS: &[(&str, &[&str])] = &[
             "GetProcAddress",
             "GetProcessHeap",
             "GetStdHandle",
+            "GetUserPreferredUILanguages",
             "HeapAlloc",
             "HeapFree",
             "LoadLibraryExA",

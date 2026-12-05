@@ -11,6 +11,8 @@ mod artwork;
 mod color;
 mod debounce;
 mod format;
+mod i18n;
+mod import;
 mod lru;
 mod nav;
 mod net;
@@ -22,6 +24,7 @@ mod shortcuts;
 mod state;
 mod sysmem;
 mod theme;
+mod update_window;
 mod updater;
 mod views;
 mod widgets;
@@ -37,15 +40,63 @@ fn main() -> std::process::ExitCode {
         return gengfi_daemon::run_main_from(std::iter::once(program).chain(rest));
     }
     updater::cleanup_previous();
-    match run_window() {
+    match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
     }
 }
 
-fn run_window() -> eframe::Result {
+/// Longest wait for GitHub before the window opens anyway.
+const UPDATE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+fn run() -> eframe::Result {
     let prefs_path = prefs::GuiPrefs::default_path();
     let prefs = prefs_path.as_deref().map(prefs::GuiPrefs::load).unwrap_or_default();
+    i18n::apply(prefs.language);
+    match startup_update(&prefs) {
+        Startup::Update(exe, release) => update_window::run(exe, release, &prefs),
+        Startup::Open(state) => run_window(prefs, prefs_path, state),
+    }
+}
+
+enum Startup {
+    /// A newer version is out: install it, then start it.
+    Update(std::path::PathBuf, updater::Release),
+    /// Open the window, with this update status for Settings.
+    Open(updater::UpdateState),
+}
+
+/// Checks for a new version before the window opens, so an update starts the
+/// new version directly instead of showing the old one first.
+fn startup_update(prefs: &prefs::GuiPrefs) -> Startup {
+    use updater::{Outcome, UpdateState};
+    if let Some(note) = std::env::var_os(updater::RELAUNCH_ENV) {
+        // Started by the update window: the check was just done. The player
+        // service started from here must not see the variable.
+        // SAFETY: still single-threaded, before any other thread exists.
+        unsafe { std::env::remove_var(updater::RELAUNCH_ENV) };
+        let note = note.to_string_lossy().into_owned();
+        return Startup::Open(match note.strip_prefix('!') {
+            Some(error) => UpdateState::Failed(error.to_owned()),
+            None => UpdateState::Done(Outcome::Installed(note)),
+        });
+    }
+    if !prefs.auto_update {
+        return Startup::Open(UpdateState::Idle);
+    }
+    let Some(exe) = updater::updatable_exe() else { return Startup::Open(UpdateState::Done(Outcome::Skipped)) };
+    match updater::check_latest(UPDATE_CHECK_TIMEOUT) {
+        Ok(Some(release)) => Startup::Update(exe, release),
+        Ok(None) => Startup::Open(UpdateState::Done(Outcome::UpToDate)),
+        Err(e) => Startup::Open(UpdateState::Failed(e)),
+    }
+}
+
+fn run_window(
+    prefs: prefs::GuiPrefs,
+    prefs_path: Option<std::path::PathBuf>,
+    update: updater::UpdateState,
+) -> eframe::Result {
     let size = prefs.window_size.map_or(app::DEFAULT_SIZE, egui::Vec2::from).max(app::MIN_SIZE);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -61,6 +112,6 @@ fn run_window() -> eframe::Result {
     eframe::run_native(
         gengfi_model::DISPLAY_NAME,
         options,
-        Box::new(move |cc| Ok(Box::new(app::GengfiApp::new(cc, prefs, prefs_path)))),
+        Box::new(move |cc| Ok(Box::new(app::GengfiApp::new(cc, prefs, prefs_path, update)))),
     )
 }

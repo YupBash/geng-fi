@@ -1,13 +1,14 @@
 //! Library pages: playlists, liked songs, albums, artists and history.
 
+use crate::i18n::tr;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::Icon;
 use crate::views::collection::{apply_playlist, playlist_body};
 use crate::views::{Cx, Intent, PlayContext};
 use crate::widgets::card::{self, CardData};
-use crate::widgets::common;
 use crate::widgets::tracks::{TrackListOpts, track_list};
+use crate::widgets::{buttons, common};
 use egui::Ui;
 use gengfi_model::{AlbumSummary, ArtistSummary, HistorySection, Page, Playlist, PlaylistSummary};
 
@@ -82,6 +83,7 @@ pub struct LibraryPages {
     liked_selected: Option<usize>,
     pub history: Loadable<Vec<HistorySection>>,
     history_selected: Option<usize>,
+    pub importer: super::import::ImportDialog,
 }
 
 impl LibraryPages {
@@ -180,33 +182,49 @@ impl LibraryPages {
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, shelf: Shelf) {
         match shelf {
             Shelf::Playlists => {
-                common::page_title(ui, "Playlists", Some("Your saved and created playlists"));
-                if grid_page(ui, cx, &self.playlists, Icon::Playlist, "No playlists yet", CardData::from_playlist) {
+                common::page_title(ui, tr("Playlists"), Some(tr("Your saved and created playlists")));
+                if buttons::pill_button(ui, Some(Icon::Add), tr("Import from Spotify or a list"), false).clicked() {
+                    self.importer.open = true;
+                }
+                ui.add_space(10.0);
+                self.importer.show(ui, cx);
+                if self.importer.created && !self.importer.open {
+                    self.importer.created = false;
+                    self.playlists = PagedList::default();
+                    self.ensure(Shelf::Playlists, cx.net);
+                }
+                if grid_page(ui, cx, &self.playlists, Icon::Playlist, tr("No playlists yet"), CardData::from_playlist) {
                     self.load_more(shelf, cx.net);
                 }
             }
             Shelf::Albums => {
-                common::page_title(ui, "Albums", Some("Albums saved to your library"));
-                if grid_page(ui, cx, &self.albums, Icon::Album, "No saved albums", CardData::from_album) {
+                common::page_title(ui, tr("Albums"), Some(tr("Albums saved to your library")));
+                if grid_page(ui, cx, &self.albums, Icon::Album, tr("No saved albums"), CardData::from_album) {
                     self.load_more(shelf, cx.net);
                 }
             }
             Shelf::Artists => {
-                common::page_title(ui, "Artists", Some("Artists you follow or listen to"));
-                if grid_page(ui, cx, &self.artists, Icon::Artist, "No artists yet", CardData::from_artist) {
+                common::page_title(ui, tr("Artists"), Some(tr("Artists you follow or listen to")));
+                if grid_page(ui, cx, &self.artists, Icon::Artist, tr("No artists yet"), CardData::from_artist) {
                     self.load_more(shelf, cx.net);
                 }
             }
             Shelf::Liked => {
-                if playlist_body(ui, cx, &self.liked, self.liked_loading_more, &mut self.liked_selected, "Liked songs")
-                {
+                if playlist_body(
+                    ui,
+                    cx,
+                    &self.liked,
+                    self.liked_loading_more,
+                    &mut self.liked_selected,
+                    tr("Liked songs"),
+                ) {
                     self.load_more(shelf, cx.net);
                 }
             }
             Shelf::History => {
-                common::page_title(ui, "History", Some("Recently played on your account"));
+                common::page_title(ui, tr("History"), Some(tr("Recently played on your account")));
                 match &self.history {
-                    Loadable::Idle | Loadable::Loading => common::loading(ui, "Loading your history…"),
+                    Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading your history…")),
                     Loadable::Failed(e) => {
                         if common::error_state(ui, e) {
                             cx.emit(Intent::Reload);
@@ -216,9 +234,9 @@ impl LibraryPages {
                         if common::empty_state_action(
                             ui,
                             Icon::History,
-                            "No history yet",
-                            "Tracks you play while signed in show up here.",
-                            "Search for music",
+                            tr("No history yet"),
+                            tr("Tracks you play while signed in show up here."),
+                            tr("Search for music"),
                         ) {
                             cx.navigate(crate::nav::Route::Search);
                         }
@@ -229,7 +247,7 @@ impl LibraryPages {
                                 continue;
                             }
                             common::section_title(ui, &section.title);
-                            let mut opts = TrackListOpts::new(PlayContext::List(Some("History")));
+                            let mut opts = TrackListOpts::new(PlayContext::List(Some(tr("History"))));
                             opts.primary = i == 0;
                             let mut sel = if i == 0 { self.history_selected } else { None };
                             track_list(ui, cx, &section.tracks, opts, &mut sel);
@@ -255,7 +273,7 @@ fn grid_page<'a, T>(
 ) -> bool {
     match &list.data {
         Loadable::Idle | Loadable::Loading => {
-            common::loading(ui, "Loading…");
+            common::loading(ui, tr("Loading…"));
             false
         }
         Loadable::Failed(e) => {
@@ -269,8 +287,8 @@ fn grid_page<'a, T>(
                 ui,
                 icon,
                 empty,
-                "Sign in to see your library. Already signed in? Save something on YouTube Music first.",
-                "Open settings",
+                tr("Sign in to see your library. Already signed in? Save something on YouTube Music first."),
+                tr("Open settings"),
             ) {
                 cx.navigate(crate::nav::Route::Settings);
             }

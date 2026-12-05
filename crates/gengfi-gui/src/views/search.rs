@@ -3,6 +3,7 @@
 
 use crate::debounce::Debouncer;
 use crate::format;
+use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
@@ -25,12 +26,12 @@ const MAX_QUERY_CHARS: usize = 200;
 
 /// Filter chips shown above the results.
 pub const FILTERS: [(SearchFilter, &str); 7] = [
-    (SearchFilter::All, "All"),
-    (SearchFilter::Songs, "Songs"),
-    (SearchFilter::Videos, "Videos"),
-    (SearchFilter::Albums, "Albums"),
-    (SearchFilter::Artists, "Artists"),
-    (SearchFilter::CommunityPlaylists, "Playlists"),
+    (SearchFilter::All, crate::n_!("All")),
+    (SearchFilter::Songs, crate::n_!("Songs")),
+    (SearchFilter::Videos, crate::n_!("Videos")),
+    (SearchFilter::Albums, crate::n_!("Albums")),
+    (SearchFilter::Artists, crate::n_!("Artists")),
+    (SearchFilter::CommunityPlaylists, crate::n_!("Playlists")),
     (SearchFilter::YoutubeVideos, "YouTube"),
 ];
 
@@ -330,7 +331,7 @@ impl SearchPage {
                 ui.label(RichText::new(Icon::Search.glyph()).font(theme::icon_font(14.0)).color(palette::text_dim()));
                 let edit = egui::TextEdit::singleline(&mut self.input)
                     .id(id)
-                    .hint_text("Search songs, albums, artists, playlists")
+                    .hint_text(tr("Search songs, albums, artists, playlists"))
                     .frame(Frame::NONE)
                     .font(theme::regular(theme::size::BODY))
                     .char_limit(MAX_QUERY_CHARS)
@@ -344,7 +345,7 @@ impl SearchPage {
                     self.suggest_open = true;
                     self.highlighted = None;
                 }
-                if !self.input.is_empty() && buttons::icon_button(ui, Icon::Close, 10.0, "Clear (Esc)").clicked() {
+                if !self.input.is_empty() && buttons::icon_button(ui, Icon::Close, 10.0, tr("Clear (Esc)")).clicked() {
                     self.input.clear();
                     self.suggestions.clear();
                     self.debounce.reset();
@@ -430,8 +431,8 @@ impl SearchPage {
                                     let kind = match item {
                                         MediaItem::Track(t) => format::track_subtitle(t),
                                         MediaItem::Album(a) => format::album_subtitle(a),
-                                        MediaItem::Artist(_) => "Artist".to_owned(),
-                                        MediaItem::Playlist(_) => "Playlist".to_owned(),
+                                        MediaItem::Artist(_) => tr("Artist").to_owned(),
+                                        MediaItem::Playlist(_) => tr("Playlist").to_owned(),
                                     };
                                     common::paint_elided(
                                         ui,
@@ -478,14 +479,14 @@ impl SearchPage {
     /// The Search page body.
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let title = match &self.submitted {
-            Some(q) => format!("Results for “{}”", format::ellipsize(q, 60)),
-            None => "Search".to_owned(),
+            Some(q) => trf("Results for “{q}”", &[("q", &(format::ellipsize(q, 60)).to_string())]),
+            None => tr("Search").to_owned(),
         };
         common::page_title(ui, &title, None);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             for (filter, label) in FILTERS {
-                if buttons::chip(ui, label, self.filter == filter).clicked() && self.filter != filter {
+                if buttons::chip(ui, tr(label), self.filter == filter).clicked() && self.filter != filter {
                     self.filter = filter;
                     self.run(cx.net);
                 }
@@ -497,13 +498,13 @@ impl SearchPage {
             common::empty_state(
                 ui,
                 Icon::Search,
-                "Find something to play",
-                "Type in the search box above (Ctrl+F or /) and press Enter.",
+                tr("Find something to play"),
+                tr("Type in the search box above (Ctrl+F or /) and press Enter."),
             );
             return;
         }
         let view = match &self.results {
-            Loadable::Idle | Loadable::Loading => return common::loading(ui, "Searching…"),
+            Loadable::Idle | Loadable::Loading => return common::loading(ui, tr("Searching…")),
             Loadable::Failed(e) => {
                 let e = e.clone();
                 if common::error_state(ui, &e) {
@@ -514,15 +515,18 @@ impl SearchPage {
             Loadable::Ready(view) => view,
         };
         if view.is_empty() {
-            common::empty_state(ui, Icon::Search, "No results", "Try other words or another filter.");
+            common::empty_state(ui, Icon::Search, tr("No results"), tr("Try other words or another filter."));
             return;
         }
         if let Some(corrected) = &view.corrected {
-            ui.label(RichText::new(format!("Showing results for “{corrected}”")).color(palette::text_dim()));
+            ui.label(
+                RichText::new(trf("Showing results for “{corrected}”", &[("corrected", &corrected.to_string())]))
+                    .color(palette::text_dim()),
+            );
             ui.add_space(8.0);
         }
         if let Some(top) = &view.top {
-            common::section_title(ui, "Top result");
+            common::section_title(ui, tr("Top result"));
             top_result(ui, cx, top);
         }
         let filtered = self.filter != SearchFilter::All;
@@ -584,10 +588,12 @@ fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
                 ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if buttons::pill_button(ui, Some(Icon::Play), "Play", true).clicked() {
+                    if buttons::pill_button(ui, Some(Icon::Play), tr("Play"), true).clicked() {
                         crate::views::play_media(cx, item, false);
                     }
-                    if !matches!(item, MediaItem::Track(_)) && buttons::pill_button(ui, None, "Open", false).clicked() {
+                    if !matches!(item, MediaItem::Track(_))
+                        && buttons::pill_button(ui, None, tr("Open"), false).clicked()
+                    {
                         open_media(cx, item);
                     }
                 });
