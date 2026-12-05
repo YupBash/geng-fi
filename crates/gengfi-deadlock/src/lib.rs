@@ -790,7 +790,7 @@ mod tests {
 
     #[test]
     fn ducks_shows_overlay_and_restores() {
-        let mut f = fixture(serde_json::Value::Null);
+        let mut f = fixture(serde_json::json!({"on_start": {"show_overlay": true}}));
         f.ext.start(&f.ctx).unwrap();
         assert!(f.host.take_commands().is_empty());
         assert_eq!(f.ext.tick_interval(), Some(Duration::from_secs(3)));
@@ -828,7 +828,8 @@ mod tests {
         f.host.take_commands();
         f.set_procs(&[]);
         f.ext.on_tick(&f.ctx);
-        assert_eq!(f.host.take_commands(), vec![Command::Overlay(OverlayAction::Hide), eq_off()]);
+        // The overlay is off by default, so there is nothing to hide either.
+        assert_eq!(f.host.take_commands(), vec![eq_off()]);
         assert_eq!(f.host.snapshot().volume, 80);
     }
 
@@ -863,7 +864,7 @@ mod tests {
 
     #[test]
     fn status_endpoint_and_stop_restores() {
-        let mut f = fixture(serde_json::Value::Null);
+        let mut f = fixture(serde_json::json!({"on_start": {"show_overlay": true}}));
         f.set_procs(&["deadlock.exe"]);
         f.ext.start(&f.ctx).unwrap();
         let req = ExtHttpRequest { method: "GET".into(), path: "/status".into(), ..Default::default() };
@@ -887,7 +888,7 @@ mod tests {
 
     #[test]
     fn manual_overlay_hide_is_respected() {
-        let mut f = fixture(serde_json::Value::Null);
+        let mut f = fixture(serde_json::json!({"on_start": {"show_overlay": true}}));
         f.set_procs(&["deadlock.exe"]);
         f.ext.start(&f.ctx).unwrap();
         f.ext.on_event(&f.ctx, &Event::OverlayChanged { visible: false, interactive: false });
@@ -941,10 +942,7 @@ mod tests {
         *f.fullscreen.lock().unwrap() = true;
         f.ext.on_tick(&f.ctx);
         assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), true)]);
-        assert_eq!(
-            f.host.take_commands(),
-            vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show), eq_on()]
-        );
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, eq_on()], "no overlay by default");
         // A known game wins over the generic label.
         f.ext.config.detect_known_games = true;
         f.set_procs(&["cs2.exe"]);

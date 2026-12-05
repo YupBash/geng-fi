@@ -814,7 +814,7 @@ impl GengfiApp {
                         Route::Playlist(_) => pages.playlist.show(ui, &mut cx),
                         Route::Album(_) => pages.album.show(ui, &mut cx),
                         Route::Artist(_) => pages.artist.show(ui, &mut cx),
-                        Route::Settings => pages.settings.show(ui, &mut cx, daemon),
+                        Route::Settings => pages.settings.show(ui, &mut cx, daemon, &mut pages.extensions),
                         Route::Stats => pages.stats.show(ui, &mut cx),
                         Route::Extensions => pages.extensions.show(ui, &mut cx, &daemon.overlay_url),
                         Route::Diagnostics => pages.diagnostics.show(ui, &mut cx, &gui),

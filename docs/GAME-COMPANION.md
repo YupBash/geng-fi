@@ -11,7 +11,8 @@ covers the game the companion was first built for.
 
 1. Keep the `game-companion` extension enabled (it is on by default; the old id
    `deadlock` still works). When a known game starts, Geng-fi lowers the music
-   by 30 % and shows the overlay. When the game exits, it puts both back.
+   by 30 %. When the game exits, it puts the volume back. The in-game overlay
+   is off by default: turn it on in **Settings → In-game overlay**.
 2. Pick your games and the volume in the GUI: **Extensions → Game companion**
    (known games with checkboxes, "Add a game" by executable name, "Any
    fullscreen app", the duck slider and the overlay switch). Click **Save**.
@@ -70,7 +71,7 @@ applies the **on start** policy:
 |---|---|---|
 | `volume` | unset | set an absolute volume (0-100); takes precedence over `duck_percent` |
 | `duck_percent` | `30` | lower the current volume by this percentage (70 → 49) |
-| `show_overlay` | `true` | show the in-game mini player |
+| `show_overlay` | `false` | show the in-game mini player |
 | `resume_playback` | `false` | start playing if paused with a track loaded |
 
 When the game exits, it applies the **on stop** policy:
@@ -97,7 +98,7 @@ Current state: `GET /api/v1/ext/game-companion/status` (the old `/ext/deadlock/.
   "games": [{ "name": "Deadlock", "processes": ["deadlock.exe"], "enabled": true }, "..."],
   "detect_fullscreen": false,
   "policy": {
-    "on_start": { "volume": null, "duck_percent": 30, "show_overlay": true, "resume_playback": false },
+    "on_start": { "volume": null, "duck_percent": 30, "show_overlay": false, "resume_playback": false },
     "on_stop": { "restore_volume": true, "hide_overlay": true, "pause": false }
   },
   "poll_secs": 3

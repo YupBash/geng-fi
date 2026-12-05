@@ -204,7 +204,8 @@ pub struct OnStart {
     pub volume: Option<u8>,
     /// Lower the current volume by this percentage (30 = 70 % of the volume).
     pub duck_percent: Option<u8>,
-    /// Show the in-game overlay.
+    /// Show the in-game overlay (off by default: the user opts in, from
+    /// Settings or Extensions).
     pub show_overlay: bool,
     /// Start playback if paused/stopped with a track loaded.
     pub resume_playback: bool,
@@ -218,7 +219,7 @@ impl Default for OnStart {
         Self {
             volume: None,
             duck_percent: Some(30),
-            show_overlay: true,
+            show_overlay: false,
             resume_playback: false,
             equalizer: Some("competitive".into()),
         }
@@ -288,7 +289,7 @@ mod tests {
         assert_eq!(c.games[0].name, "Minecraft");
         assert!(c.games[0].enabled, "old entries without `enabled` are on");
         assert_eq!(c.on_start.volume, Some(25));
-        assert!(c.on_start.show_overlay);
+        assert!(!c.on_start.show_overlay, "the overlay is opt-in");
         assert!(c.on_stop.pause && c.on_stop.restore_volume);
     }
 

@@ -511,6 +511,56 @@ impl ExtensionsPage {
         }
     }
 
+    /// "In-game overlay" card of the Settings page: the Game companion's
+    /// overlay switch, saved as soon as it is flipped.
+    pub fn overlay_settings_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let c = &mut self.companion;
+        if matches!(c.doc, Loadable::Idle) {
+            c.doc = Loadable::Loading;
+            cx.net.fetch(|c| Msg::Companion { saved: false, result: c.ext_get(COMPANION_ID, "/config") });
+        }
+        common::card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            common::card_title(ui, "In-game overlay");
+            ui.add_space(6.0);
+            match &c.doc {
+                Loadable::Ready(doc) => {
+                    let on = doc.config.on_start.show_overlay;
+                    if switch_row(
+                        ui,
+                        on,
+                        "Show it when a game starts",
+                        "A small now-playing card in the top-right corner of the screen, on top of the game. It goes away when the game closes.",
+                    ) && !c.saving
+                    {
+                        let mut cfg = doc.config.clone();
+                        cfg.on_start.show_overlay = !on;
+                        if let Some(draft) = c.draft.as_mut() {
+                            draft.on_start.show_overlay = !on;
+                        }
+                        c.saving = true;
+                        cx.net.fetch(move |client| Msg::Companion {
+                            saved: true,
+                            result: client.ext_put(COMPANION_ID, "/config", &cfg),
+                        });
+                    }
+                }
+                Loadable::Failed(_) => {
+                    caption_wrapped(ui, "Turn on the Game companion in Extensions to show the overlay during games.");
+                    if buttons::pill_button(ui, Some(Icon::Refresh), "Try again", false).clicked() {
+                        c.doc = Loadable::Idle;
+                    }
+                }
+                Loadable::Idle | Loadable::Loading => caption_wrapped(ui, "Loading…"),
+            }
+            ui.add_space(4.0);
+            caption_wrapped(
+                ui,
+                "Ctrl+Shift+Alt+O shows or hides it at any time. Its position, size and lyrics line are in Extensions → Game companion.",
+            );
+        });
+    }
+
     fn ensure_details(&mut self, net: &Net, list: &[ExtensionStatus]) {
         let running = |id: &str| list.iter().any(|e| e.id == id && e.state == ExtensionState::Running);
         if running(COMPANION_ID) && matches!(self.companion.doc, Loadable::Idle) {
@@ -763,7 +813,7 @@ impl ExtensionsPage {
             ui,
             draft.on_start.show_overlay,
             "Show the overlay",
-            "A small click-through now-playing card on top of the game, hidden again when it closes.",
+            "Off by default. A small click-through now-playing card on top of the game, hidden again when it closes.",
         ) {
             draft.on_start.show_overlay = !draft.on_start.show_overlay;
         }

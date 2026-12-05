@@ -288,7 +288,13 @@ impl SettingsPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut Cx<'_>,
+        daemon: &DaemonInfo,
+        extensions: &mut crate::views::extensions::ExtensionsPage,
+    ) {
         self.poll_oauth(ui, cx.net);
         self.poll_browser(ui, cx.net);
         common::page_title(ui, "Settings", None);
@@ -299,6 +305,8 @@ impl SettingsPage {
         updates_card(ui, cx);
         ui.add_space(theme::GAP);
         self.playback.show(ui, cx);
+        ui.add_space(theme::GAP);
+        extensions.overlay_settings_card(ui, cx);
         ui.add_space(theme::GAP);
         self.account_card(ui, cx);
         ui.add_space(theme::GAP);
