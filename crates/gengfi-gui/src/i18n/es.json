@@ -597,6 +597,7 @@
  "text font": "fuente del texto",
  "the album art": "la portada",
  "the download is corrupted (checksum mismatch)": "la descarga está dañada (la suma de comprobación no coincide)",
+ "the release has no checksum, so it can't be checked": "esta versión no tiene suma de comprobación, no se puede verificar",
  "the download is not a Windows program": "la descarga no es un programa de Windows",
  "the download link is missing": "falta el enlace de descarga",
  "the latest release has no version tag": "la última versión no tiene número",
