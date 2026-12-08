@@ -43,10 +43,37 @@ programs (read-only) and compares them with:
 | `gta5` | GTA V | `GTA5.exe` |
 | `elden-ring` | Elden Ring | `eldenring.exe` |
 | `marvel-rivals` | Marvel Rivals | `Marvel-Win64-Shipping.exe` |
+| `pubg` | PUBG: Battlegrounds | `TslGame.exe` |
+| `rainbow-six` | Rainbow Six Siege | `RainbowSix.exe`, `RainbowSix_Vulkan.exe` |
+| `call-of-duty` | Call of Duty | `cod.exe` |
+| `battlefield-6` | Battlefield 6 | `bf6.exe` |
+| `the-finals` | The Finals | `Discovery.exe` |
+| `tarkov` | Escape from Tarkov | `EscapeFromTarkov.exe` |
+| `rust` | Rust | `RustClient.exe` |
+| `destiny-2` | Destiny 2 | `destiny2.exe` |
+| `helldivers-2` | Helldivers 2 | `helldivers2.exe` |
+| `warframe` | Warframe | `Warframe.x64.exe` |
+| `tf2` | Team Fortress 2 | `tf_win64.exe` |
+| `halo-infinite` | Halo Infinite | `HaloInfinite.exe` |
+| `minecraft-bedrock` | Minecraft (Bedrock) | `Minecraft.Windows.exe` |
+| `wow` | World of Warcraft | `Wow.exe`, `WowClassic.exe` |
+| `path-of-exile` | Path of Exile | `PathOfExile.exe`, `PathOfExile_x64.exe`, `PathOfExileSteam.exe`, `PathOfExile_x64Steam.exe` |
+| `diablo-4` | Diablo IV | `Diablo IV.exe` |
+| `hearthstone` | Hearthstone | `Hearthstone.exe` |
+| `starcraft-2` | StarCraft II | `SC2_x64.exe` |
+| `osu` | osu! | `osu!.exe` |
+| `bg3` | Baldur's Gate 3 | `bg3.exe`, `bg3_dx11.exe` |
+| `cyberpunk-2077` | Cyberpunk 2077 | `Cyberpunk2077.exe` |
+| `monster-hunter-wilds` | Monster Hunter Wilds | `MonsterHunterWilds.exe` |
+| `dead-by-daylight` | Dead by Daylight | `DeadByDaylight-Win64-Shipping.exe` |
+| `sea-of-thieves` | Sea of Thieves | `SoTGame.exe` |
+| `genshin` | Genshin Impact | `GenshinImpact.exe` |
+| `star-rail` | Honkai: Star Rail | `StarRail.exe` |
+| `ea-fc` | EA Sports FC | `FC25.exe`, `FC26.exe` |
 
-Plus your own games (`games = [...]`, or "Add a game" in the GUI). Minecraft is
-not in the list on purpose: `javaw.exe` is used by many other Java programs; add
-it yourself if you want it.
+Plus your own games (`games = [...]`, or "Add a game" in the GUI). Minecraft
+Java Edition is not in the list on purpose: `javaw.exe` is used by many other
+Java programs; add it yourself if you want it (the Bedrock edition is in).
 
 **Any fullscreen app** (off by default). Asks Windows whether a fullscreen app
 owns the screen (`SHQueryUserNotificationState`: exclusive Direct3D fullscreen
@@ -137,7 +164,7 @@ injecting into it, and that is exactly what Geng-fi refuses to do.
 > will behave in the future. Geng-fi limits itself to standard,
 > non-invasive Windows features that many apps use (Discord, OBS, Spotify).
 
-## Match-aware volume: CS2 and Dota 2
+## Match-aware volume: CS2, Dota 2 and League of Legends
 
 Counter-Strike 2 and Dota 2 can report their state to other programs through
 Valve's official **Game State Integration** (GSI), the feature SteelSeries GG,
@@ -168,10 +195,35 @@ token); **Remove** deletes it. Restart the game after setting it up.
 - If Geng-fi's API ever moves to another port, the installed files are
   rewritten at the next start.
 - Settings: `[extensions.game-companion.match_volume]` (`enabled`,
-  `duck_percent`), or the switch and slider in the GUI.
+  `duck_percent`, `league`), or the switches and slider in the GUI.
 - HTTP: `GET /api/v1/ext/game-companion/gsi` (games found / set up, last state
   received), `PUT .../gsi/install` and `.../gsi/uninstall` with
   `{"game": "cs2"}` or `{"game": "dota2"}`.
+
+### League of Legends: nothing to set up
+
+While a match runs, the League game client serves read-only match data on
+`https://127.0.0.1:2999/liveclientdata/`: Riot's official, documented
+[Live Client Data API](https://developer.riotgames.com/docs/lol#game-client-api),
+the one Riot-approved apps use. It needs no file and no launch option, so
+League works as soon as the match starts.
+
+| moment | music |
+|---|---|
+| your champion is alive | lowered by `duck_percent` |
+| you're dead, waiting to respawn | back to normal |
+| the nexus has fallen (end screen) | back to normal |
+| spectating, Teamfight Tactics | normal |
+
+- Geng-fi reads `/allgamedata` once per poll (every 3 s by default), only while
+  `League of Legends.exe` runs. It only reads: it never sends anything to the
+  game, never opens its process and never reads its memory, so it is safe with
+  Vanguard.
+- The game uses a certificate signed by Riot's own authority, so Geng-fi skips
+  the certificate check for this loopback address only. The request never
+  leaves your PC and carries nothing secret.
+- Turn it off with `league = false` under
+  `[extensions.game-companion.match_volume]`, or the League switch in the GUI.
 
 ## Hotkeys
 
