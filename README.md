@@ -27,7 +27,7 @@
 
 Geng-fi is a free, open-source YouTube Music app for the Windows desktop. It plays YouTube Music in its own small window, without a browser tab, and you can sign in to get your playlists, likes, library and history.
 
-I made it because I listen to music while I play. Geng-fi is written in Rust, so it stays light while a game runs, and it knows when a game starts: it lowers the music, and in CS2 and Dota 2 it even follows the rounds.
+I made it because I listen to music while I play. Geng-fi is written in Rust, so it stays light while a game runs, and it knows when a game starts: it lowers the music, and in CS2, Dota 2 and League of Legends it even follows the match.
 
 ## Why Geng-fi
 
@@ -35,7 +35,7 @@ I made it because I listen to music while I play. Geng-fi is written in Rust, so
 |---|---|
 | **No ads, no Premium needed** | Geng-fi doesn't run YouTube's web player. It fetches the song's audio and plays it itself, so the ads YouTube Music normally inserts are never loaded. Playing with the window closed or the screen locked works without Premium too. |
 | **Light** | About 25 MB of RAM. No embedded browser, no Electron. |
-| **Made for games** | The music goes down when a game starts and comes back when it closes. In CS2 and Dota 2 it drops during live rounds and comes back during buy time, when you die and on pauses. |
+| **Made for games** | The music goes down when a game starts and comes back when it closes. In CS2 and Dota 2 it drops during live rounds and comes back during buy time, when you die and on pauses. In League of Legends it comes back while you wait to respawn. |
 | **Safe with anti-cheat** | It never touches the game: no injection, no memory reading, no keyboard hook. Fine with VAC, Vanguard and EAC. |
 | **Synced lyrics** | Lyrics follow the song, line by line, in the app and in the in-game overlay. |
 | **Free and open** | MIT license, no account required, every release built from this repo. |
@@ -110,8 +110,9 @@ The app speaks English, French, Spanish, German, Portuguese, Italian and Russian
 
 ### In games
 
-- **Game mode**: lowers the music when a game starts (Deadlock, CS2, Dota 2, Valorant, League of Legends, Fortnite, Apex, Overwatch 2, Rocket League, Roblox, GTA V, Elden Ring, Marvel Rivals, any game you add, or anything fullscreen) and puts it back when it closes
+- **Game mode**: lowers the music when a game starts (40 games known out of the box: Deadlock, CS2, Dota 2, Valorant, League of Legends, Fortnite, Apex, Overwatch 2, Rocket League, Marvel Rivals, PUBG, Rainbow Six Siege, Call of Duty, Battlefield 6, The Finals, Tarkov, Rust, Helldivers 2, World of Warcraft, Path of Exile, Minecraft Bedrock, osu!, Genshin Impact and more; any game you add, or anything fullscreen) and puts it back when it closes
 - **Match-aware volume in CS2 and Dota 2**, through Valve's official Game State Integration. One click in Geng-fi sets it up (Dota 2 also needs the `-gamestateintegration` launch option)
+- **Match-aware volume in League of Legends**, through Riot's official Live Client Data API, with nothing to set up: the music comes back while you're dead and when the nexus falls
 - A **Competitive** equalizer while you play, which turns down the music where footsteps and voice chat are
 - An **in-game overlay**: a small click-through card with the cover, the current lyrics line and the progress bar. It's off by default: turn it on in **Settings → In-game overlay**, or show it anytime with `Ctrl+Shift+Alt+O`. It works in borderless and windowed mode.
 - A remote control page for the **Steam overlay browser** (`Shift+Tab`) or your phone
@@ -147,7 +148,7 @@ The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 | Keeps playing with the window closed | Only while the browser stays open | **Yes** |
 | Memory used | A full browser tab | **About 25 MB** |
 | Lowers the music in games | No | **Yes** |
-| CS2 / Dota 2 round-aware volume | No | **Yes** |
+| CS2 / Dota 2 / League match-aware volume | No | **Yes** |
 | In-game overlay with lyrics | No | **Yes** |
 | Discord status | No | **Yes** |
 | Last.fm and ListenBrainz scrobbling | No | **Yes** |
@@ -165,7 +166,7 @@ The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 
 **Is it an official YouTube Music app?** No. Google doesn't make a Windows program for YouTube Music, only the website and its installable web app. Geng-fi is an independent client for the same service.
 
-**Is it safe with anti-cheat?** It never touches the game: the overlay is a separate window, and CS2 and Dota 2 send match info through Valve's official Game State Integration.
+**Is it safe with anti-cheat?** It never touches the game: the overlay is a separate window, CS2 and Dota 2 send match info through Valve's official Game State Integration, and League of Legends through Riot's official Live Client Data API.
 
 **Where is the overlay? I don't see it.** It's off by default. Turn it on in Settings → In-game overlay, or press `Ctrl+Shift+Alt+O`. Games in exclusive fullscreen hide every other window, so use borderless or windowed mode.
 
