@@ -597,6 +597,7 @@
  "text font": "police du texte",
  "the album art": "la pochette",
  "the download is corrupted (checksum mismatch)": "le téléchargement est corrompu (somme de contrôle différente)",
+ "the release has no checksum, so it can't be checked": "cette version n'a pas de somme de contrôle, impossible de la vérifier",
  "the download is not a Windows program": "le téléchargement n'est pas un programme Windows",
  "the download link is missing": "le lien de téléchargement manque",
  "the latest release has no version tag": "la dernière version n'a pas de numéro",

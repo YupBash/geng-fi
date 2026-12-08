@@ -90,6 +90,15 @@ args = ["/C", 'C:\Scripts\game.cmd']
   `GENGFI_DURATION_MS`, `GENGFI_PAYLOAD` (the event as JSON, max 8 KiB), plus
   `GENGFI_GAME` / `GENGFI_GAME_RUNNING` for `game_state`.
 - `args` accept the now-playing placeholders plus `{event}` and `{game}`.
+- Anyone can name a YouTube video, so song text is untrusted. When the program
+  is a shell or a script interpreter (`cmd`, `powershell`, `pwsh`, `bash`,
+  `wsl`, `python`, `node`...), the characters they treat as syntax
+  (`& | < > ^ % ! " ' $ ; ( )`, backticks, braces, backslashes, curly quotes)
+  are replaced by spaces in the song text put into `args`. To get the exact
+  text in a script, read it from the environment instead: `$env:GENGFI_TITLE`
+  in a PowerShell `-File` script, or `!GENGFI_TITLE!` after
+  `setlocal EnableDelayedExpansion` in a `.cmd` file. Never `%GENGFI_TITLE%`:
+  cmd expands it before reading the line, so `&` or `"` in a title runs as code.
 - `*` matches every event except the high-frequency `position` and the initial
   `snapshot`.
 - Only processes started by the extension are ever killed, either on timeout or

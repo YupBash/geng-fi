@@ -597,6 +597,7 @@
  "text font": "fonte do texto",
  "the album art": "a capa",
  "the download is corrupted (checksum mismatch)": "o download está corrompido (soma de verificação diferente)",
+ "the release has no checksum, so it can't be checked": "esta versão não tem soma de verificação, então não pode ser verificada",
  "the download is not a Windows program": "o download não é um programa do Windows",
  "the download link is missing": "falta o link de download",
  "the latest release has no version tag": "a última versão não tem número",

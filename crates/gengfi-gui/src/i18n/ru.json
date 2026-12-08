@@ -597,6 +597,7 @@
  "text font": "шрифт текста",
  "the album art": "обложка",
  "the download is corrupted (checksum mismatch)": "загрузка повреждена (контрольная сумма не совпадает)",
+ "the release has no checksum, so it can't be checked": "у этой версии нет контрольной суммы, проверить её нельзя",
  "the download is not a Windows program": "загруженный файл — не программа Windows",
  "the download link is missing": "нет ссылки на загрузку",
  "the latest release has no version tag": "у последнего релиза нет номера версии",
