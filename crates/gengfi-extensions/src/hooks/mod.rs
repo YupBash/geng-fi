@@ -235,8 +235,22 @@ fn environment(info: &NowInfo, event: &Event) -> Vec<(String, String)> {
 
 /// Programs that read their arguments as code.
 const SHELLS: &[&str] = &[
-    "cmd", "powershell", "pwsh", "bash", "sh", "wsl", "python", "python3", "pythonw", "py", "node", "perl", "ruby",
-    "wscript", "cscript", "mshta",
+    "cmd",
+    "powershell",
+    "pwsh",
+    "bash",
+    "sh",
+    "wsl",
+    "python",
+    "python3",
+    "pythonw",
+    "py",
+    "node",
+    "perl",
+    "ruby",
+    "wscript",
+    "cscript",
+    "mshta",
 ];
 
 /// Whether `command` names a shell or a script interpreter (path and `.exe` optional).
@@ -474,11 +488,20 @@ mod tests {
             }))
             .unwrap()
         };
-        for shell in ["cmd", "C:\\Windows\\System32\\CMD.EXE", "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\"", "wsl.exe", "python"] {
+        for shell in [
+            "cmd",
+            "C:\\Windows\\System32\\CMD.EXE",
+            "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\"",
+            "wsl.exe",
+            "python",
+        ] {
             let inv = invocation(&hook(shell), &info, &event, Vec::new());
             assert_eq!(inv.args[0], "/C", "the user's own text is kept");
             let line = &inv.args[1];
-            assert!(!line.contains(['&', '|', '"', '$', '`', '(', ')', ';', '%', '^', '\u{2018}', '\u{2019}']), "{shell}: {line}");
+            assert!(
+                !line.contains(['&', '|', '"', '$', '`', '(', ')', ';', '%', '^', '\u{2018}', '\u{2019}']),
+                "{shell}: {line}"
+            );
             assert!(line.contains("calc.exe") && line.contains("A B") && line.contains("Pure"), "{line}");
         }
         let inv = invocation(&hook("C:\\Tools\\notify.exe"), &info, &event, Vec::new());

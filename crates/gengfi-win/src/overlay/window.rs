@@ -664,7 +664,9 @@ mod imp {
     /// Portable stub: tracks state, shows nothing.
     pub struct OverlayService {
         state: Mutex<(bool, bool)>,
-        on_event: EventCallback,
+        /// Locked so the stub is `Sync` like the real service, which keeps
+        /// the callback on its window thread.
+        on_event: Mutex<EventCallback>,
     }
 
     impl OverlayService {
@@ -672,19 +674,22 @@ mod imp {
             _config: OverlayConfig,
             on_event: impl Fn(OverlayEvent) + Send + 'static,
         ) -> Result<OverlayService> {
-            Ok(OverlayService { state: Mutex::new((false, false)), on_event: Box::new(on_event) })
+            Ok(OverlayService { state: Mutex::new((false, false)), on_event: Mutex::new(Box::new(on_event)) })
         }
         fn apply(&self, msg: Msg) {
-            let mut s = self.state.lock();
-            match msg {
-                Msg::Show => s.0 = true,
-                Msg::Hide => s.0 = false,
-                Msg::Toggle => s.0 = !s.0,
-                Msg::SetInteractive(b) => s.1 = b,
-                Msg::ToggleInteractive => s.1 = !s.1,
-                Msg::Update(_) | Msg::SetConfig(_) => return,
-            }
-            (self.on_event)(OverlayEvent::StateChanged { visible: s.0, interactive: s.1 });
+            let (visible, interactive) = {
+                let mut s = self.state.lock();
+                match msg {
+                    Msg::Show => s.0 = true,
+                    Msg::Hide => s.0 = false,
+                    Msg::Toggle => s.0 = !s.0,
+                    Msg::SetInteractive(b) => s.1 = b,
+                    Msg::ToggleInteractive => s.1 = !s.1,
+                    Msg::Update(_) | Msg::SetConfig(_) => return,
+                }
+                *s
+            };
+            (self.on_event.lock())(OverlayEvent::StateChanged { visible, interactive });
         }
         pub fn update(&self, model: OverlayModel) {
             self.apply(Msg::Update(Box::new(model)));
