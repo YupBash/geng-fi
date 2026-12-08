@@ -35,14 +35,20 @@
 //! and comes back during buy time, when you die, on pauses and between rounds.
 //! Moving the volume yourself during the action hands control back to you
 //! until the match ends; moving it outside the action sets the new level.
+//!
+//! League of Legends needs nothing installed: while it runs, the companion
+//! reads Riot's official Live Client Data API (see [`live`]) and the music
+//! comes back while you wait to respawn and once the nexus has fallen.
 
 pub mod config;
 pub mod gsi;
+pub mod live;
 
 pub use config::{
     CompanionConfig, FULLSCREEN_LABEL, GameDef, MatchVolumeConfig, OnStart, OnStop, PRESETS, Preset, merge_json,
 };
 pub use gsi::{GsiGame, Moment};
+pub use live::LiveProbe;
 
 use gengfi_model::paths::{RuntimeInfo, write_atomic};
 use gengfi_model::{Command, Event, GengfiError, OverlayAction, PlaybackStatus, Result, time};
@@ -136,39 +142,80 @@ pub struct ConfigView<'a> {
     pub overridden: bool,
 }
 
-/// The music volume while a GSI match runs.
+/// A game whose match drives the music: through Valve Game State Integration
+/// (CS2, Dota 2) or Riot's Live Client Data API (League of Legends).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchGame {
+    Cs2,
+    Dota2,
+    League,
+}
+
+impl MatchGame {
+    pub fn id(self) -> &'static str {
+        match self {
+            MatchGame::Cs2 => GsiGame::Cs2.id(),
+            MatchGame::Dota2 => GsiGame::Dota2.id(),
+            MatchGame::League => "league",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MatchGame::Cs2 => GsiGame::Cs2.name(),
+            MatchGame::Dota2 => GsiGame::Dota2.name(),
+            MatchGame::League => live::GAME_NAME,
+        }
+    }
+}
+
+impl From<GsiGame> for MatchGame {
+    fn from(game: GsiGame) -> Self {
+        match game {
+            GsiGame::Cs2 => MatchGame::Cs2,
+            GsiGame::Dota2 => MatchGame::Dota2,
+        }
+    }
+}
+
+/// The music volume while a match-aware game (GSI or League) runs.
 #[derive(Clone, Debug, Serialize)]
 pub struct MatchState {
-    pub game: GsiGame,
+    pub game: MatchGame,
     pub moment: Moment,
     /// Volume outside the action (restored on calm moments).
     pub calm_volume: u8,
     /// The user moved the volume during the action: hands off until the end.
     pub overridden: bool,
-    /// Volumes we set recently (their `VolumeChanged` events are ours).
+    /// Volumes we set in the last [`ECHO_WINDOW`] (their `VolumeChanged`
+    /// events are ours; the same volume set by the user later is not).
     #[serde(skip)]
-    ours: Vec<u8>,
+    ours: Vec<(u8, Instant)>,
     #[serde(skip)]
     last_post: Instant,
 }
 
+/// How long a `VolumeChanged` event equal to a volume we set counts as ours.
+const ECHO_WINDOW: Duration = Duration::from_secs(3);
+
 impl MatchState {
     fn is_ours(&self, volume: u8) -> bool {
-        self.ours.contains(&volume)
+        self.ours.iter().any(|(v, at)| *v == volume && at.elapsed() < ECHO_WINDOW)
     }
 
     fn remember(&mut self, volume: u8) {
-        self.ours.push(volume);
-        if self.ours.len() > 4 {
-            self.ours.remove(0);
-        }
+        self.ours.retain(|(_, at)| at.elapsed() < ECHO_WINDOW);
+        self.ours.push((volume, Instant::now()));
     }
 }
 
-/// The last GSI post received.
+/// The last match news received (a GSI post or a League API read).
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct GsiLast {
-    pub game: GsiGame,
+    pub game: MatchGame,
+    /// Display name of `game`.
+    pub name: &'static str,
     pub moment: Moment,
     /// Unix ms.
     pub at_ms: u64,
@@ -214,6 +261,8 @@ pub struct GameCompanion {
     gsi_refreshed: bool,
     /// Steam folder override (tests).
     steam_root: Option<PathBuf>,
+    /// Reads League's Live Client Data API.
+    live: LiveProbe,
 }
 
 /// Former name of [`GameCompanion`].
@@ -229,6 +278,13 @@ impl GameCompanion {
     /// Companion using the real process list and shell state (`gengfi_win`).
     pub fn new() -> Self {
         Self::with_probes(default_probe(), Box::new(|| gengfi_win::fullscreen_app_running().unwrap_or(false)))
+            .with_live_probe(live::default_probe())
+    }
+
+    /// Replaces the League Live Client Data probe (tests).
+    pub fn with_live_probe(mut self, live: LiveProbe) -> Self {
+        self.live = live;
+        self
     }
 
     /// Companion with an injected process probe (no full-screen detection).
@@ -248,6 +304,7 @@ impl GameCompanion {
             gsi_last: None,
             gsi_refreshed: false,
             steam_root: None,
+            live: Box::new(|| None),
         }
     }
 
@@ -301,11 +358,33 @@ impl GameCompanion {
         let policy = &self.config.on_start;
         let snap = ctx.snapshot();
         let mut applied = AppliedChanges::default();
-        if let Some(target) = policy.target_volume(snap.volume)
-            && target != snap.volume
-            && ctx.dispatch(Command::SetVolume { volume: target }).is_ok()
+        // A match is already running (game detected late, "any fullscreen app"
+        // after an alt-tab, a game enabled mid-match): game mode lowers its calm
+        // level and the action follows, and the change is remembered as ours so
+        // it is not taken for the user's.
+        let running_match = self.matched.as_mut().filter(|m| !m.overridden);
+        let base = running_match.as_ref().map_or(snap.volume, |m| m.calm_volume);
+        if let Some(target) = policy.target_volume(base)
+            && target != base
         {
-            applied.volume = Some((snap.volume, target));
+            match running_match {
+                Some(m) => {
+                    m.calm_volume = target;
+                    let now = match m.moment {
+                        Moment::Action => self.config.match_volume.action_volume(target),
+                        _ => target,
+                    };
+                    if now == snap.volume || ctx.dispatch(Command::SetVolume { volume: now }).is_ok() {
+                        m.remember(now);
+                        applied.volume = Some((base, target));
+                    }
+                }
+                None => {
+                    if ctx.dispatch(Command::SetVolume { volume: target }).is_ok() {
+                        applied.volume = Some((base, target));
+                    }
+                }
+            }
         }
         if policy.show_overlay && ctx.dispatch(Command::Overlay(OverlayAction::Show)).is_ok() {
             applied.overlay_shown = true;
@@ -409,20 +488,36 @@ impl GameCompanion {
             return error_response(400, "invalid GSI payload");
         };
         if let Some((game, moment)) = gsi::parse(&payload) {
-            if self.gsi_last.is_none_or(|l| l.game != game || l.moment != moment) {
-                tracing::debug!("gsi: {} {moment:?}", game.name());
-            }
-            self.gsi_last = Some(GsiLast { game, moment, at_ms: time::now_ms() });
-            if self.config.match_volume.enabled {
-                self.apply_moment(ctx, game, moment);
-            } else {
-                self.end_match(ctx);
-            }
+            self.match_news(ctx, game.into(), moment);
         }
         ExtHttpResponse::no_content()
     }
 
-    fn apply_moment(&mut self, ctx: &ExtensionContext, game: GsiGame, moment: Moment) {
+    /// Records news about a match and applies it to the music.
+    fn match_news(&mut self, ctx: &ExtensionContext, game: MatchGame, moment: Moment) {
+        if self.gsi_last.is_none_or(|l| l.game != game || l.moment != moment) {
+            tracing::debug!("match: {} {moment:?}", game.name());
+        }
+        self.gsi_last = Some(GsiLast { game, name: game.name(), moment, at_ms: time::now_ms() });
+        if self.config.match_volume.enabled {
+            self.apply_moment(ctx, game, moment);
+        } else {
+            self.end_match(ctx);
+        }
+    }
+
+    /// While League runs, reads Riot's Live Client Data API (no setup needed).
+    fn poll_live(&mut self, ctx: &ExtensionContext) {
+        let settings = &self.config.match_volume;
+        if !settings.enabled || !settings.league || self.active.as_ref().is_none_or(|a| a.game != live::GAME_NAME) {
+            return;
+        }
+        if let Some(moment) = (self.live)().as_ref().and_then(live::moment) {
+            self.match_news(ctx, MatchGame::League, moment);
+        }
+    }
+
+    fn apply_moment(&mut self, ctx: &ExtensionContext, game: MatchGame, moment: Moment) {
         if moment == Moment::Idle {
             return self.end_match(ctx);
         }
@@ -657,6 +752,7 @@ impl Extension for GameCompanion {
 
     fn on_tick(&mut self, ctx: &ExtensionContext) {
         self.poll(ctx);
+        self.poll_live(ctx);
         if self.matched.as_ref().is_some_and(|m| m.last_post.elapsed() > GSI_TIMEOUT) {
             tracing::debug!("gsi: no news from the game, match over");
             self.end_match(ctx);
@@ -1165,5 +1261,116 @@ mod tests {
         assert!(!cfg.exists());
         let _ = std::fs::remove_file(&runtime_file);
         let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    fn league_data(dead: bool, ended: bool) -> serde_json::Value {
+        let events = if ended { serde_json::json!([{ "EventName": "GameEnd", "Result": "Win" }]) } else { serde_json::json!([]) };
+        serde_json::json!({
+            "activePlayer": { "riotId": "Me#EUW" },
+            "allPlayers": [{ "riotId": "Other#EUW", "isDead": !dead }, { "riotId": "Me#EUW", "isDead": dead }],
+            "events": { "Events": events },
+            "gameData": { "gameMode": "CLASSIC" },
+        })
+    }
+
+    /// The fixture with a fake League Live Client Data API.
+    fn with_league_api(f: &mut Fixture, data: Arc<Mutex<Option<serde_json::Value>>>, reads: Arc<Mutex<u32>>) {
+        let ext = std::mem::replace(&mut f.ext, GameCompanion::with_probe(Box::new(Vec::new)));
+        f.ext = ext.with_live_probe(Box::new(move || {
+            *reads.lock().unwrap() += 1;
+            data.lock().unwrap().clone()
+        }));
+    }
+
+    #[test]
+    fn league_follows_the_live_client_api() {
+        let mut f = fixture(serde_json::Value::Null);
+        let data = Arc::new(Mutex::new(None));
+        with_league_api(&mut f, data.clone(), Arc::default());
+        f.ext.start(&f.ctx).unwrap();
+        // Loading screen: the game runs, the API has nothing yet.
+        f.set_procs(&["explorer.exe", "league of legends.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands()[0], set_volume(49), "game mode");
+        volume_event(&mut f, 49);
+        assert!(f.ext.match_state().is_none());
+        let step = |f: &mut Fixture, dead: bool, ended: bool, expected: u8| {
+            *data.lock().unwrap() = Some(league_data(dead, ended));
+            f.ext.on_tick(&f.ctx);
+            assert_eq!(f.host.take_commands(), vec![set_volume(expected)], "dead {dead}, ended {ended}");
+            volume_event(f, expected);
+        };
+        step(&mut f, false, false, 24); // alive: music down
+        step(&mut f, true, false, 49); // dead: back while waiting to respawn
+        step(&mut f, false, false, 24); // respawned
+        step(&mut f, false, true, 49); // the nexus fell
+        assert_eq!(f.ext.gsi_status(&f.ctx).last.map(|l| l.name), Some("League of Legends"));
+        // The game closes: back to the volume from before the game.
+        f.set_procs(&["explorer.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert!(f.host.take_commands().contains(&set_volume(70)));
+        assert!(f.ext.match_state().is_none());
+    }
+
+    #[test]
+    fn league_api_is_only_read_while_league_runs_and_can_be_off() {
+        let data = Arc::new(Mutex::new(Some(league_data(false, false))));
+        let reads = Arc::new(Mutex::new(0));
+        let mut f = fixture(serde_json::Value::Null);
+        with_league_api(&mut f, data.clone(), reads.clone());
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["cs2.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(*reads.lock().unwrap(), 0, "another game");
+        let mut f = fixture(serde_json::json!({ "match_volume": { "league": false } }));
+        with_league_api(&mut f, data, reads.clone());
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["league of legends.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(*reads.lock().unwrap(), 0, "switched off");
+        assert!(f.ext.match_state().is_none());
+    }
+
+    #[test]
+    fn game_mode_starting_mid_round_keeps_the_match_in_control() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        cs2_post(&mut f, Some("live"));
+        assert_eq!(f.host.take_commands(), vec![set_volume(35)]);
+        volume_event(&mut f, 35);
+        // The game is only detected now: game mode lowers the calm level (70 -> 49)
+        // and the live round follows (24).
+        f.set_procs(&["cs2.exe"]);
+        f.ext.on_tick(&f.ctx);
+        let commands = f.host.take_commands();
+        assert_eq!(commands[0], set_volume(24), "{commands:?}");
+        volume_event(&mut f, 24);
+        assert!(!f.ext.match_state().unwrap().overridden, "our own change");
+        cs2_post(&mut f, Some("over"));
+        assert_eq!(f.host.take_commands(), vec![set_volume(49)]);
+        volume_event(&mut f, 49);
+        f.set_procs(&["explorer.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert!(f.host.take_commands().contains(&set_volume(70)), "the volume from before the game");
+    }
+
+    #[test]
+    fn a_volume_we_set_long_ago_is_the_users_when_they_pick_it() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        cs2_post(&mut f, Some("live"));
+        volume_event(&mut f, 35);
+        cs2_post(&mut f, Some("over"));
+        volume_event(&mut f, 70);
+        f.host.take_commands();
+        // Seconds later, in a calm moment, the user picks 35 themselves.
+        for (_, at) in &mut f.ext.matched.as_mut().unwrap().ours {
+            *at = Instant::now().checked_sub(Duration::from_secs(10)).unwrap();
+        }
+        f.host.snapshot.lock().volume = 35;
+        volume_event(&mut f, 35);
+        assert_eq!(f.ext.match_state().unwrap().calm_volume, 35, "the new calm level");
+        cs2_post(&mut f, Some("live"));
+        assert_eq!(f.host.take_commands(), vec![set_volume(17)], "half of the user's level");
     }
 }

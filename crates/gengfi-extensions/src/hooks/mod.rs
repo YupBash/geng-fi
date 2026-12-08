@@ -13,7 +13,11 @@
 //! ```
 //!
 //! Programs run directly (no shell: use `command = "cmd"`, `args = ["/C", ...]`
-//! for shell syntax), without a console window, with stdin/stdout/stderr
+//! for shell syntax). Anyone can name a YouTube video, so when the program is
+//! a shell or a script interpreter (cmd, PowerShell, bash, Python, Node...),
+//! the characters they treat as syntax (`& | < > ^ % ! " ' $ ; ( )`...) are
+//! replaced by spaces in the song metadata put into `args`: a title such as
+//! `x & del ...` can't run anything. They run without a console window, with stdin/stdout/stderr
 //! detached and these environment variables: `GENGFI_EVENT`, `GENGFI_TITLE`,
 //! `GENGFI_ARTIST`, `GENGFI_ALBUM`, `GENGFI_VIDEO_ID`, `GENGFI_URL`,
 //! `GENGFI_STATUS`, `GENGFI_VOLUME`, `GENGFI_MUTED`, `GENGFI_POSITION_MS`,
@@ -229,7 +233,45 @@ fn environment(info: &NowInfo, event: &Event) -> Vec<(String, String)> {
     env.into_iter().map(|(k, v)| (k.to_owned(), v.replace('\0', ""))).collect()
 }
 
+/// Programs that read their arguments as code.
+const SHELLS: &[&str] = &[
+    "cmd", "powershell", "pwsh", "bash", "sh", "wsl", "python", "python3", "pythonw", "py", "node", "perl", "ruby",
+    "wscript", "cscript", "mshta",
+];
+
+/// Whether `command` names a shell or a script interpreter (path and `.exe` optional).
+fn is_shell(command: &str) -> bool {
+    let command = command.trim().trim_matches('"');
+    let name = command.rsplit(['\\', '/']).next().unwrap_or(command).to_ascii_lowercase();
+    SHELLS.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+}
+
+/// `text` with the characters shells and interpreters treat as syntax (and
+/// the Unicode quotes PowerShell accepts) replaced by spaces.
+fn defang(text: &str) -> String {
+    const SYNTAX: &str = "&|<>^%!\"'`$;(){}\\\u{2018}\u{2019}\u{201A}\u{201B}\u{201C}\u{201D}\u{201E}";
+    text.chars().map(|c| if c.is_control() || SYNTAX.contains(c) { ' ' } else { c }).collect()
+}
+
+/// The song metadata, safe to put into a shell command line.
+fn defanged(info: &NowInfo) -> NowInfo {
+    let mut safe = info.clone();
+    safe.title = defang(&info.title);
+    safe.artist = defang(&info.artist);
+    safe.artists = info.artists.iter().map(|a| defang(a)).collect();
+    safe.album = defang(&info.album);
+    safe.video_id = defang(&info.video_id);
+    safe
+}
+
 fn invocation(def: &HookDef, info: &NowInfo, event: &Event, env: Vec<(String, String)>) -> Invocation {
+    let safe;
+    let info = if is_shell(&def.command) {
+        safe = defanged(info);
+        &safe
+    } else {
+        info
+    };
     let game = match event {
         Event::GameState { game, .. } => game.as_str(),
         _ => "",
@@ -415,5 +457,32 @@ mod tests {
         let missing = Invocation { program: "gengfi-definitely-missing-program".into(), ..inv };
         assert!(matches!(runner.spawn(&missing, "missing"), Err(SpawnError::Io(_))));
         assert_eq!(runner.running(), 0);
+    }
+
+    #[test]
+    fn metadata_cannot_inject_into_shell_commands() {
+        let info = NowInfo {
+            title: "x\" & calc.exe & echo \"".into(),
+            artist: "A|B $(rm -rf ~) `x` ; y".into(),
+            album: "100% ^Pure^ ‘Hits’".into(),
+            ..Default::default()
+        };
+        let event = Event::StatusChanged { status: PlaybackStatus::Playing };
+        let hook = |command: &str| -> HookDef {
+            serde_json::from_value(serde_json::json!({
+                "event": "*", "command": command, "args": ["/C", "echo {title} - {artist} - {album}"]
+            }))
+            .unwrap()
+        };
+        for shell in ["cmd", "C:\\Windows\\System32\\CMD.EXE", "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\"", "wsl.exe", "python"] {
+            let inv = invocation(&hook(shell), &info, &event, Vec::new());
+            assert_eq!(inv.args[0], "/C", "the user's own text is kept");
+            let line = &inv.args[1];
+            assert!(!line.contains(['&', '|', '"', '$', '`', '(', ')', ';', '%', '^', '\u{2018}', '\u{2019}']), "{shell}: {line}");
+            assert!(line.contains("calc.exe") && line.contains("A B") && line.contains("Pure"), "{line}");
+        }
+        let inv = invocation(&hook("C:\\Tools\\notify.exe"), &info, &event, Vec::new());
+        assert!(inv.args[1].contains("x\" & calc.exe"), "other programs get the exact text");
+        assert!(!is_shell("cmdtool.exe") && !is_shell("") && is_shell("PowerShell.exe"));
     }
 }

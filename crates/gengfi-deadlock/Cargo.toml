@@ -12,4 +12,5 @@ gengfi-plugin = { workspace = true }
 gengfi-win = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+ureq = { workspace = true }
 tracing = { workspace = true }
