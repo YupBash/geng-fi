@@ -38,11 +38,14 @@ pub struct MatchVolumeConfig {
     /// How much lower the music plays during the action (live round, hero
     /// alive), in percent of the volume outside of it.
     pub duck_percent: u8,
+    /// League of Legends: read Riot's Live Client Data API while the game
+    /// runs (nothing to install), music back while dead and after the match.
+    pub league: bool,
 }
 
 impl Default for MatchVolumeConfig {
     fn default() -> Self {
-        Self { enabled: true, duck_percent: 50 }
+        Self { enabled: true, duck_percent: 50, league: true }
     }
 }
 
@@ -109,6 +112,39 @@ pub const PRESETS: &[Preset] = &[
     Preset { id: "gta5", name: "GTA V", processes: &["GTA5.exe"] },
     Preset { id: "elden-ring", name: "Elden Ring", processes: &["eldenring.exe"] },
     Preset { id: "marvel-rivals", name: "Marvel Rivals", processes: &["Marvel-Win64-Shipping.exe"] },
+    // Shooters
+    Preset { id: "pubg", name: "PUBG: Battlegrounds", processes: &["TslGame.exe"] },
+    Preset { id: "rainbow-six", name: "Rainbow Six Siege", processes: &["RainbowSix.exe", "RainbowSix_Vulkan.exe"] },
+    Preset { id: "call-of-duty", name: "Call of Duty", processes: &["cod.exe"] },
+    Preset { id: "battlefield-6", name: "Battlefield 6", processes: &["bf6.exe"] },
+    Preset { id: "the-finals", name: "The Finals", processes: &["Discovery.exe"] },
+    Preset { id: "tarkov", name: "Escape from Tarkov", processes: &["EscapeFromTarkov.exe"] },
+    Preset { id: "rust", name: "Rust", processes: &["RustClient.exe"] },
+    Preset { id: "destiny-2", name: "Destiny 2", processes: &["destiny2.exe"] },
+    Preset { id: "helldivers-2", name: "Helldivers 2", processes: &["helldivers2.exe"] },
+    Preset { id: "warframe", name: "Warframe", processes: &["Warframe.x64.exe"] },
+    Preset { id: "tf2", name: "Team Fortress 2", processes: &["tf_win64.exe"] },
+    Preset { id: "halo-infinite", name: "Halo Infinite", processes: &["HaloInfinite.exe"] },
+    // Other genres
+    Preset { id: "minecraft-bedrock", name: "Minecraft (Bedrock)", processes: &["Minecraft.Windows.exe"] },
+    Preset { id: "wow", name: "World of Warcraft", processes: &["Wow.exe", "WowClassic.exe"] },
+    Preset {
+        id: "path-of-exile",
+        name: "Path of Exile",
+        processes: &["PathOfExile.exe", "PathOfExile_x64.exe", "PathOfExileSteam.exe", "PathOfExile_x64Steam.exe"],
+    },
+    Preset { id: "diablo-4", name: "Diablo IV", processes: &["Diablo IV.exe"] },
+    Preset { id: "hearthstone", name: "Hearthstone", processes: &["Hearthstone.exe"] },
+    Preset { id: "starcraft-2", name: "StarCraft II", processes: &["SC2_x64.exe"] },
+    Preset { id: "osu", name: "osu!", processes: &["osu!.exe"] },
+    Preset { id: "bg3", name: "Baldur's Gate 3", processes: &["bg3.exe", "bg3_dx11.exe"] },
+    Preset { id: "cyberpunk-2077", name: "Cyberpunk 2077", processes: &["Cyberpunk2077.exe"] },
+    Preset { id: "monster-hunter-wilds", name: "Monster Hunter Wilds", processes: &["MonsterHunterWilds.exe"] },
+    Preset { id: "dead-by-daylight", name: "Dead by Daylight", processes: &["DeadByDaylight-Win64-Shipping.exe"] },
+    Preset { id: "sea-of-thieves", name: "Sea of Thieves", processes: &["SoTGame.exe"] },
+    Preset { id: "genshin", name: "Genshin Impact", processes: &["GenshinImpact.exe"] },
+    Preset { id: "star-rail", name: "Honkai: Star Rail", processes: &["StarRail.exe"] },
+    Preset { id: "ea-fc", name: "EA Sports FC", processes: &["FC25.exe", "FC26.exe"] },
 ];
 
 impl CompanionConfig {
@@ -329,6 +365,14 @@ mod tests {
             assert!(all.contains(&exe), "{exe}");
         }
         assert!(!all.iter().any(|e| e.eq_ignore_ascii_case("javaw.exe")), "too generic to ship");
+        for generic in ["hl2.exe", "java.exe", "javaw.exe", "unity.exe", "game.exe", "launcher.exe"] {
+            assert!(!all.iter().any(|e| e.eq_ignore_ascii_case(generic)), "{generic} is shared by many programs");
+        }
+        let mut exes: Vec<String> = all.iter().map(|e| normalize_exe(e)).collect();
+        exes.sort_unstable();
+        exes.dedup();
+        assert_eq!(exes.len(), all.len(), "an executable belongs to one game only");
+        assert!(PRESETS.iter().any(|p| p.id == "osu" && p.to_game().matches(&["osu!.exe".into()])));
         let mut ids: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
         ids.sort_unstable();
         ids.dedup();

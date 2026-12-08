@@ -126,7 +126,7 @@ pub fn check_latest(timeout: Duration) -> Result<Option<Release>, String> {
 pub fn download_and_install(exe: &Path, release: &Release, progress: impl Fn(u64, u64)) -> Result<(), String> {
     let resp = agent().get(&release.url).call().map_err(|e| trf("download failed ({e})", &[("e", &e.to_string())]))?;
     let mut reader = resp.into_body().into_with_config().limit(MAX_DOWNLOAD).reader();
-    let mut bytes = Vec::with_capacity(release.size as usize);
+    let mut bytes = Vec::with_capacity(release.size.min(MAX_DOWNLOAD) as usize);
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         let n = std::io::Read::read(&mut reader, &mut chunk)
@@ -177,11 +177,14 @@ fn verify(bytes: &[u8], release: &Release) -> Result<(), String> {
     if !bytes.starts_with(b"MZ") {
         return Err(tr("the download is not a Windows program").into());
     }
-    if let Some(expected) = &release.sha256 {
-        let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-        if &got != expected {
-            return Err(tr("the download is corrupted (checksum mismatch)").into());
-        }
+    // GitHub publishes a SHA-256 digest for every release asset: without one,
+    // nothing proves the file is the one that was uploaded.
+    let Some(expected) = &release.sha256 else {
+        return Err(tr("the release has no checksum, so it can't be checked").into());
+    };
+    let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if &got != expected {
+        return Err(tr("the download is corrupted (checksum mismatch)").into());
     }
     Ok(())
 }
@@ -288,6 +291,8 @@ mod tests {
         assert!(verify(b"MZ.", &r).unwrap_err().contains("incomplete"));
         assert!(verify(b"PK..", &r).unwrap_err().contains("not a Windows program"));
         assert!(verify(b"MZ!!", &r).unwrap_err().contains("checksum"));
+        let unchecked = Release { version: "9".into(), url: String::new(), size: 4, sha256: None };
+        assert!(verify(good, &unchecked).unwrap_err().contains("no checksum"), "no digest, no install");
     }
 
     #[test]

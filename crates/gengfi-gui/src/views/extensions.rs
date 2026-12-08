@@ -75,19 +75,21 @@ pub struct CompanionCfg {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-/// `match_volume` of the companion settings (CS2 / Dota 2 game state).
+/// `match_volume` of the companion settings (CS2 / Dota 2 game state,
+/// League of Legends Live Client Data).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MatchVolumeCfg {
     pub enabled: bool,
     pub duck_percent: u8,
+    pub league: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for MatchVolumeCfg {
     fn default() -> Self {
-        Self { enabled: true, duck_percent: 50, extra: serde_json::Map::new() }
+        Self { enabled: true, duck_percent: 50, league: true, extra: serde_json::Map::new() }
     }
 }
 
@@ -108,6 +110,8 @@ pub struct GsiGameDoc {
 #[serde(default)]
 pub struct GsiLastDoc {
     pub game: String,
+    /// Display name (sent since League of Legends joined CS2 and Dota 2).
+    pub name: String,
     /// `action`, `calm` or `idle`.
     pub moment: String,
 }
@@ -124,7 +128,8 @@ pub struct GsiDoc {
 /// Sentence about the last game state received, if any.
 pub fn gsi_last_text(doc: &GsiDoc) -> Option<String> {
     let last = doc.last.as_ref()?;
-    let game = doc.games.iter().find(|g| g.id == last.game).map_or(last.game.as_str(), |g| g.name.as_str());
+    let fallback = if last.name.is_empty() { last.game.as_str() } else { last.name.as_str() };
+    let game = doc.games.iter().find(|g| g.id == last.game).map_or(fallback, |g| g.name.as_str());
     let what = match last.moment.as_str() {
         "action" => tr("in action, music lowered"),
         "calm" => tr("calm moment, music back"),
@@ -862,7 +867,7 @@ impl ExtensionsPage {
             ),
         );
 
-        subheading(ui, tr("Match-aware volume (CS2, Dota 2)"));
+        subheading(ui, tr("Match-aware volume (CS2, Dota 2, League of Legends)"));
         if switch_row(
             ui,
             draft.match_volume.enabled,
@@ -881,6 +886,16 @@ impl ExtensionsPage {
                     draft.match_volume.duck_percent = duck;
                 }
             });
+            if switch_row(
+                ui,
+                draft.match_volume.league,
+                tr("League of Legends: music back while you're dead"),
+                tr(
+                    "Read from Riot's official Live Client Data API while a match runs: the music goes down while your champion is alive and comes back while you wait to respawn and after the match. Nothing to set up.",
+                ),
+            ) {
+                draft.match_volume.league = !draft.match_volume.league;
+            }
         });
         ui.add_space(4.0);
         match &c.gsi {
@@ -1558,7 +1573,7 @@ mod tests {
         assert!(cfg.match_volume.enabled);
         assert_eq!(cfg.match_volume.duck_percent, 50);
         let back = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(back["match_volume"], serde_json::json!({ "enabled": true, "duck_percent": 50 }));
+        assert_eq!(back["match_volume"], serde_json::json!({ "enabled": true, "duck_percent": 50, "league": true }));
 
         // What the companion serves on GET /gsi.
         let doc: GsiDoc = serde_json::from_value(serde_json::json!({
