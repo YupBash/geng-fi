@@ -71,10 +71,8 @@ fn same_player(a: &Value, b: &Value) -> bool {
 /// no public name, so certificate checks are off for this one address: the
 /// request never leaves the PC, carries nothing secret and only reads.
 pub fn default_probe() -> LiveProbe {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::NativeTls)
-        .disable_verification(true)
-        .build();
+    let tls =
+        ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).disable_verification(true).build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .proxy(None)

@@ -1264,7 +1264,11 @@ mod tests {
     }
 
     fn league_data(dead: bool, ended: bool) -> serde_json::Value {
-        let events = if ended { serde_json::json!([{ "EventName": "GameEnd", "Result": "Win" }]) } else { serde_json::json!([]) };
+        let events = if ended {
+            serde_json::json!([{ "EventName": "GameEnd", "Result": "Win" }])
+        } else {
+            serde_json::json!([])
+        };
         serde_json::json!({
             "activePlayer": { "riotId": "Me#EUW" },
             "allPlayers": [{ "riotId": "Other#EUW", "isDead": !dead }, { "riotId": "Me#EUW", "isDead": dead }],
