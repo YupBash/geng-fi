@@ -111,6 +111,8 @@ pub enum Msg {
         saved: bool,
         result: Result<crate::views::extensions::CompanionDoc>,
     },
+    /// Game companion status (game mode badge and toasts).
+    GameStatus(Result<crate::game_mode::StatusDoc>),
     /// Now-playing files status (`saved` = answer to a save).
     NowPlaying {
         saved: bool,

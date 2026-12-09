@@ -69,7 +69,7 @@ rubato = "5.1.0"
 rtrb = "0.4.1"
 
 # gui
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "accesskit"] }
 egui = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 

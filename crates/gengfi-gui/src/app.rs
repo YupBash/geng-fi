@@ -107,6 +107,9 @@ pub struct GengfiApp {
     update_reenabled: bool,
     /// Playback was running when the outdated service was restarted: play again.
     resume_after_restart: bool,
+    game_mode: crate::game_mode::GameMode,
+    /// The keyboard shortcuts window is open.
+    shortcuts_open: bool,
 }
 
 impl GengfiApp {
@@ -155,6 +158,8 @@ impl GengfiApp {
             update,
             update_reenabled: false,
             resume_after_restart: false,
+            game_mode: Default::default(),
+            shortcuts_open: false,
         }
     }
 
@@ -186,6 +191,7 @@ impl GengfiApp {
                     Err(_) => Msg::DaemonVersion(String::new()),
                 });
                 self.link_down_since = None;
+                self.game_mode.on_connected(Instant::now());
                 if std::mem::take(&mut self.resume_after_restart) {
                     self.net.command(gengfi_model::Command::Play);
                 }
@@ -260,6 +266,11 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::GameStatus(result) => {
+                if let Some(text) = self.game_mode.apply(result, Instant::now()) {
+                    self.toast(ToastKind::Info, text);
+                }
+            }
             Msg::NowPlaying { saved, result } => match self.pages.extensions.apply_now_playing(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
@@ -312,6 +323,12 @@ impl GengfiApp {
                 self.toast(ToastKind::Info, trf("Skipped {secs} s of non-music", &[("secs", &secs.to_string())]));
             }
             Event::BlocklistChanged { .. } => self.pages.settings.playback.invalidate_blocklist(),
+            Event::GameState { game, running } => {
+                if let Some(text) = self.game_mode.on_game_state(&game, running, Instant::now()) {
+                    self.toast(ToastKind::Info, text);
+                }
+            }
+            Event::VolumeChanged { .. } => self.game_mode.on_volume_changed(Instant::now()),
             Event::Shutdown => self.go_offline(tr("The Geng-fi service stopped. Click Retry to start it again.")),
             _ => {}
         }
@@ -483,13 +500,19 @@ impl GengfiApp {
     /// While a modal dialog is open only Esc is honoured.
     fn apply_actions(&mut self, actions: Vec<Action>) -> Option<ListKey> {
         let mut list_key = None;
-        let dialog = self.pages.settings.dialog_open();
+        let dialog = self.pages.settings.dialog_open() || self.shortcuts_open;
         for action in actions {
-            if dialog && action != Action::Escape {
+            if dialog && !matches!(action, Action::Escape | Action::ShowShortcuts) {
                 continue;
             }
             match action {
                 Action::TogglePlay => self.command(Command::TogglePlay),
+                Action::ToggleMute => self.command(Command::SetMuted { muted: !self.player.snapshot.muted }),
+                Action::VolumeUpFine => self.command(Command::ChangeVolume { delta: 1 }),
+                Action::VolumeDownFine => self.command(Command::ChangeVolume { delta: -1 }),
+                Action::ToggleShuffle => self.command(Command::ToggleShuffle),
+                Action::CycleRepeat => self.command(Command::CycleRepeat),
+                Action::ShowShortcuts => self.shortcuts_open = !self.shortcuts_open,
                 Action::Previous => self.command(Command::Previous),
                 Action::Next => self.command(Command::Next),
                 Action::SeekBackward => self.command(Command::SeekBy { delta_ms: -SEEK_STEP_MS }),
@@ -507,6 +530,7 @@ impl GengfiApp {
                     }
                     self.pages.search.request_focus();
                 }
+                Action::Escape if self.shortcuts_open => self.shortcuts_open = false,
                 Action::Escape => {
                     if !self.pages.settings.escape() {
                         let ctx = self.ctx.clone();
@@ -604,6 +628,7 @@ impl GengfiApp {
                         self.toast(ToastKind::Error, e);
                     }
                 }
+                Intent::ShowShortcuts => self.shortcuts_open = true,
                 Intent::SetCompactSidebar(compact) => {
                     self.prefs.compact_sidebar = compact;
                     self.ctx.request_repaint();
@@ -698,6 +723,20 @@ impl GengfiApp {
         }
     }
 
+    /// Fetches the Game companion status when it is due.
+    fn poll_game_mode(&mut self) {
+        if !matches!(self.conn, Conn::Online) {
+            return;
+        }
+        let now = Instant::now();
+        if self.game_mode.poll(now) {
+            self.net.fetch(|c| Msg::GameStatus(c.ext_get(crate::views::extensions::COMPANION_ID, "/status")));
+        }
+        if let Some(due) = self.game_mode.next_due() {
+            self.ctx.request_repaint_after(due.saturating_duration_since(now));
+        }
+    }
+
     fn schedule_repaint(&self) {
         let visible = !self.ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if visible && self.player.snapshot.status == PlaybackStatus::Playing {
@@ -754,12 +793,13 @@ impl GengfiApp {
             offline: &self.offline,
             update: &self.update,
             update_reenabled: self.update_reenabled,
+            game_mode: &self.game_mode,
         };
 
         if self.mini.is_some() {
             CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(
                 ui,
-                |ui| match player_bar::show_mini(ui, &mut cx, mini_on_top) {
+                |ui| match player_bar::show_mini(ui, &mut cx, &mut self.bar, mini_on_top) {
                     MiniAction::Exit => cx.emit(Intent::ToggleMini),
                     MiniAction::ToggleOnTop => toggle_on_top = true,
                     MiniAction::None => {}
@@ -939,6 +979,7 @@ impl eframe::App for GengfiApp {
             }
         }
         self.art.drain();
+        self.poll_game_mode();
         self.update_title();
         self.update_palette();
         self.track_geometry();
@@ -969,6 +1010,9 @@ impl eframe::App for GengfiApp {
         let actions = shortcuts::collect(&ctx);
         let list_key = self.apply_actions(actions);
         self.draw(ui, list_key);
+        if self.shortcuts_open && !crate::views::shortcuts_window::show(&ctx) {
+            self.shortcuts_open = false;
+        }
         self.apply_intents();
         let bottom = if self.mini.is_some() { 0.0 } else { player_bar::HEIGHT };
         if let Some(undo) = self.toasts.show(&ctx, bottom) {

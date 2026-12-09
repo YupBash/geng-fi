@@ -390,7 +390,7 @@ impl SettingsPage {
         ui.add_space(theme::GAP);
         anchored(ui, r, Section::Service, |ui| daemon_card(ui, cx, daemon));
         ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Shortcuts, shortcuts_card);
+        anchored(ui, r, Section::Shortcuts, |ui| shortcuts_card(ui, cx));
         if self.headers_open {
             self.headers_dialog(ui, cx);
         }
@@ -807,7 +807,7 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
         common::card_title(ui, tr("Updates"));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if buttons::switch(ui, on).clicked() {
+            if buttons::switch(ui, on, tr("Automatic updates")).clicked() {
                 cx.emit(Intent::SetAutoUpdate(!on));
             }
             ui.add_space(6.0);
@@ -913,7 +913,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
 
             ui.label(RichText::new(tr("Compact sidebar")).color(palette::text_dim()));
             ui.horizontal(|ui| {
-                if buttons::switch(ui, prefs.compact_sidebar).clicked() {
+                if buttons::switch(ui, prefs.compact_sidebar, tr("Compact sidebar")).clicked() {
                     cx.emit(Intent::SetCompactSidebar(!prefs.compact_sidebar));
                 }
                 ui.add_space(6.0);
@@ -982,20 +982,20 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
     });
 }
 
-fn shortcuts_card(ui: &mut Ui) {
+fn shortcuts_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         common::card_title(ui, tr("Keyboard shortcuts"));
-        ui.add_space(8.0);
-        egui::Grid::new("shortcuts").num_columns(2).spacing(vec2(28.0, 8.0)).show(ui, |ui| {
-            for (keys, what) in shortcuts::HELP {
-                ui.label(
-                    RichText::new(tr(keys)).font(egui::TextStyle::Monospace.resolve(ui.style())).color(palette::text()),
-                );
-                ui.label(RichText::new(tr(what)).color(palette::text_dim()));
-                ui.end_row();
-            }
-        });
+        ui.add_space(4.0);
+        let keys = shortcuts::keys_for(shortcuts::Action::ShowShortcuts);
+        ui.label(
+            RichText::new(trf("Press {keys} anywhere in the window to see them all.", &[("keys", &keys)]))
+                .color(palette::text_dim()),
+        );
+        ui.add_space(10.0);
+        if buttons::pill_button(ui, Some(Icon::Keyboard), tr("Show the keyboard shortcuts"), false).clicked() {
+            cx.emit(Intent::ShowShortcuts);
+        }
     });
 }
 

@@ -123,6 +123,8 @@ pub fn seek(
         }
     }
 
+    let percent = f64::from((shown * 100.0).round());
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, percent, crate::i18n::tr("Playback position")));
     if ui.is_rect_visible(rect) {
         let active = enabled && (response.hovered() || response.dragged());
         let played = Stroke::new(if active { 2.5 } else { 2.0 }, palette::accent());
