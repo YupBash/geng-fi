@@ -61,14 +61,18 @@ pub fn error_state(ui: &mut Ui, message: &str) -> bool {
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(Icon::Warning.glyph()).font(theme::icon_font(30.0)).color(palette::danger()));
         ui.add_space(8.0);
-        ui.label(RichText::new(tr("Something went wrong")).font(theme::display(theme::size::SECTION)));
+        let sign_in = message == crate::state::sign_in_needed();
+        let title = if sign_in { tr("Sign-in needed") } else { tr("Something went wrong") };
+        ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)));
         ui.add(egui::Label::new(RichText::new(message).color(palette::text_dim())).wrap());
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new(tr("Check your internet connection, then retry. Details are in Diagnostics."))
-                .font(theme::regular(theme::size::CAPTION))
-                .color(palette::text_faint()),
-        );
+        if !sign_in {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(tr("Check your internet connection, then retry. Details are in Diagnostics."))
+                    .font(theme::regular(theme::size::CAPTION))
+                    .color(palette::text_faint()),
+            );
+        }
         ui.add_space(12.0);
         retry = buttons::pill_button(ui, Some(Icon::Refresh), tr("Retry"), true).clicked();
     });

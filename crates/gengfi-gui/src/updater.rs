@@ -33,6 +33,8 @@ pub enum Outcome {
     Installed(String),
     /// Not checked (development build, or the executable is not named geng-fi.exe).
     Skipped,
+    /// Installed with a package manager, which updates it (`scoop` or `choco`).
+    Managed(&'static str),
 }
 
 /// Update status shown in Settings.
@@ -341,6 +343,22 @@ pub fn updatable_exe() -> Option<PathBuf> {
     (name == ASSET_NAME && !in_target).then_some(exe)
 }
 
+/// The package manager that installed `exe`, from its folder: Scoop keeps
+/// apps in `scoop\apps\<name>\<version>`, Chocolatey in
+/// `chocolatey\lib\<name>`. Updating such a copy in place would put it out
+/// of step with the manager (and Chocolatey's folder needs admin rights).
+pub fn package_manager(exe: &Path) -> Option<&'static str> {
+    let parts: Vec<String> = exe.components().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
+    let follows = |a: &str, b: &str| parts.windows(2).any(|w| w[0] == a && w[1] == b);
+    if follows("scoop", "apps") {
+        Some("scoop")
+    } else if follows("chocolatey", "lib") {
+        Some("choco")
+    } else {
+        None
+    }
+}
+
 /// How long a new version must have run before the previous one is deleted.
 const KEEP_OLD_FOR: Duration = Duration::from_secs(30);
 
@@ -376,6 +394,15 @@ fn cleanup(exe: PathBuf, keep_old_for: Duration) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn package_managed_copies() {
+        let p = |s: &str| package_manager(Path::new(&s.replace('\\', "/")));
+        assert_eq!(p(r"C:\Users\me\scoop\apps\geng-fi\0.2.1\geng-fi.exe"), Some("scoop"));
+        assert_eq!(p(r"C:\ProgramData\chocolatey\lib\geng-fi\tools\geng-fi.exe"), Some("choco"));
+        assert_eq!(p(r"C:\Users\me\Downloads\geng-fi.exe"), None);
+        assert_eq!(p(r"C:\Users\me\apps\scoop\geng-fi.exe"), None);
+    }
 
     #[test]
     fn versions() {
