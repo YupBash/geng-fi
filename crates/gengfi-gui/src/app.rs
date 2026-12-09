@@ -79,6 +79,8 @@ struct Pages {
     playlist_edit: Option<crate::views::playlist_edit::EditDialog>,
     /// The visualizer window, while open.
     visualizer: Option<crate::views::visualizer::Visualizer>,
+    /// "What's new", at the first start after an update.
+    whats_new: Option<crate::views::whats_new::WhatsNew>,
 }
 
 /// The eframe application.
@@ -125,10 +127,17 @@ impl GengfiApp {
     /// Creates the app, applies the theme and starts connecting to the daemon.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        prefs: GuiPrefs,
+        mut prefs: GuiPrefs,
         prefs_path: Option<PathBuf>,
         update: crate::updater::UpdateState,
     ) -> Self {
+        let version = env!("CARGO_PKG_VERSION");
+        let screenshots = std::env::var_os("GENGFI_START_PAGE").is_some();
+        let whats_new = (!screenshots
+            && crate::views::whats_new::should_show(prefs.seen_version.as_deref(), prefs.welcome_done, version))
+        .then(|| crate::views::whats_new::WhatsNew::new(&cc.egui_ctx, version));
+        let record_version = prefs.seen_version.as_deref() != Some(version);
+        prefs.seen_version = Some(version.to_owned());
         let ctx = cc.egui_ctx.clone();
         let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
         let fonts = theme::install(&ctx, &initial);
@@ -139,7 +148,7 @@ impl GengfiApp {
             ..Default::default()
         };
         net.connect();
-        Self {
+        let app = Self {
             ctx,
             net,
             art,
@@ -175,7 +184,13 @@ impl GengfiApp {
             resume_after_restart: false,
             game_mode: Default::default(),
             shortcuts_open: false,
+        };
+        let mut app = app;
+        app.pages.whats_new = whats_new;
+        if record_version {
+            app.save_prefs();
         }
+        app
     }
 
     fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
@@ -1000,6 +1015,11 @@ impl GengfiApp {
             && !dialog.show(ui.ctx(), &mut cx)
         {
             pages.playlist_edit = None;
+        }
+        if let Some(w) = pages.whats_new.as_mut()
+            && !w.show(ui.ctx(), &mut cx)
+        {
+            pages.whats_new = None;
         }
         if pages.importer.take_created() {
             pages.library.reload(Shelf::Playlists, cx.net);
