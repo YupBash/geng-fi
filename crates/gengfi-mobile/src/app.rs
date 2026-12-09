@@ -88,6 +88,7 @@ pub struct MobileApp {
     pub seek_drag: Option<f32>,
     pub signing_in: bool,
     screen_on: bool,
+    last_back: Option<Instant>,
 }
 
 impl MobileApp {
@@ -116,6 +117,7 @@ impl MobileApp {
             seek_drag: None,
             signing_in: false,
             screen_on: false,
+            last_back: None,
         }
     }
 
@@ -359,9 +361,15 @@ impl eframe::App for MobileApp {
         if let Some(text) = platform::take_text() {
             self.run_search(text);
         }
-        // Android's back button.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack)) {
-            self.back();
+        // Android's back button (seen by the activity, or as a key by egui).
+        let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
+        if (platform::take_back() || key) && self.last_back.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
+            self.last_back = Some(Instant::now());
+            if self.stack.len() > 1 {
+                self.back();
+            } else {
+                platform::leave();
+            }
         }
         let car = *self.screen() == Screen::Car;
         if car != self.screen_on {
