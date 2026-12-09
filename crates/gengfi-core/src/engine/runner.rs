@@ -56,18 +56,43 @@ const SEGMENT_MIN_REMAINING_MS: u64 = 400;
 /// What a stream resolution is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Purpose {
-    Play { start_ms: u64 },
+    /// Play the current entry, from the position in the snapshot when the
+    /// stream arrives (a seek made meanwhile is kept).
+    Play,
     Prefetch,
 }
 
 /// Results posted by worker jobs.
 pub(crate) enum WorkResult {
-    Resolved { item_id: u64, video_id: VideoId, purpose: Purpose, result: Result<StreamInfo> },
-    Tracks { request: u64, result: Result<LoadedTracks> },
-    Autoplay { result: Result<Vec<Track>> },
-    Rated { video_id: VideoId, rating: LikeStatus, result: Result<()> },
-    Reported { video_id: VideoId, result: Result<()> },
-    Segments { item_id: u64, video_id: VideoId, result: Result<Vec<Segment>> },
+    Resolved {
+        item_id: u64,
+        video_id: VideoId,
+        purpose: Purpose,
+        result: Result<StreamInfo>,
+    },
+    Tracks {
+        request: u64,
+        result: Result<LoadedTracks>,
+    },
+    /// `generation` is the `tracks_request` the radio was asked under.
+    Autoplay {
+        generation: u64,
+        result: Result<Vec<Track>>,
+    },
+    Rated {
+        video_id: VideoId,
+        rating: LikeStatus,
+        result: Result<()>,
+    },
+    Reported {
+        video_id: VideoId,
+        result: Result<()>,
+    },
+    Segments {
+        item_id: u64,
+        video_id: VideoId,
+        result: Result<Vec<Segment>>,
+    },
     Panicked(String),
 }
 
@@ -137,6 +162,8 @@ pub(crate) struct Runner {
     /// Listening history, read by the "Familiar" autoplay mode.
     stats: StatsStore,
     advance_after_autoplay: bool,
+    /// Bumped whenever the queue is replaced or cleared: results asked for
+    /// before (tracks, autoplay) are dropped.
     tracks_request: u64,
     played: Duration,
     reported: bool,
@@ -498,6 +525,8 @@ impl Runner {
 
     fn pause(&mut self) {
         self.want_play = false;
+        // No auto-skip after an error while paused: the next Play retries.
+        self.skip_at = None;
         if self.load.is_some() {
             self.audio.pause();
         }
@@ -696,21 +725,21 @@ impl Runner {
         self.request_segments(item.id, &item.track);
         match self.stream_cache.get(&item.track.video_id, now_secs()) {
             Some(stream) => self.load_stream(item.id, stream, start_ms),
-            None => self.request_resolve(item.id, item.track.video_id, Purpose::Play { start_ms }),
+            None => self.request_resolve(item.id, item.track.video_id, Purpose::Play),
         }
     }
 
     fn request_resolve(&mut self, item_id: u64, video_id: VideoId, purpose: Purpose) {
-        if matches!(purpose, Purpose::Play { .. }) {
+        if purpose == Purpose::Play {
             self.pending_resolve = Some(item_id);
         }
         let resolver = self.resolver.clone();
         let prefs = self.prefs.clone();
         let submitted = self.pool.submit(Box::new(move || {
-            let result = resolver.resolve(&video_id, &prefs);
+            let result = catch_job_panic("stream resolver", || resolver.resolve(&video_id, &prefs));
             WorkResult::Resolved { item_id, video_id, purpose, result }
         }));
-        if !submitted && matches!(purpose, Purpose::Play { .. }) {
+        if !submitted && purpose == Purpose::Play {
             self.pending_resolve = None;
             let vid = self.snap.current.as_ref().map(|c| c.track.video_id.clone());
             self.playback_failed(GengfiError::internal("engine is busy, cannot resolve the stream"), vid);
@@ -833,8 +862,11 @@ impl Runner {
         let catalog = self.catalog.clone();
         let mode = self.snap.settings.autoplay.mode;
         let store = self.stats.clone();
-        if !self.submit(Box::new(move || WorkResult::Autoplay { result: tuned_radio(&*catalog, &store, &seed, mode) }))
-        {
+        let generation = self.tracks_request;
+        if !self.submit(Box::new(move || WorkResult::Autoplay {
+            generation,
+            result: catch_job_panic("autoplay", || tuned_radio(&*catalog, &store, &seed, mode)),
+        })) {
             self.autoplay_inflight = false;
         }
     }
@@ -884,7 +916,10 @@ impl Runner {
 
     fn on_end_of_track(&mut self) {
         self.load = None;
-        let target = self.queue.lock().advance(Step::Next, self.snap.repeat);
+        let (ended, target) = {
+            let mut q = self.queue.lock();
+            (q.current_id(), q.advance(Step::Next, self.snap.repeat))
+        };
         if self.snap.sleep_timer.is_some_and(|t| t.end_of_track) {
             // Sleep "at the end of this track": queue the next one, paused.
             self.want_play = false;
@@ -893,6 +928,7 @@ impl Runner {
             match target {
                 Some(_) => {
                     self.after_queue_change();
+                    self.announce_restart(ended, target);
                     self.start_current(0);
                 }
                 None => self.stop(),
@@ -902,9 +938,22 @@ impl Runner {
         match target {
             Some(_) => {
                 self.after_queue_change();
+                self.announce_restart(ended, target);
                 self.start_current(0);
             }
             None => self.end_of_queue(),
+        }
+    }
+
+    /// The same entry plays again (repeat one): no `TrackChanged` is sent for
+    /// it, so tell listeners (stats) that a new play starts.
+    fn announce_restart(&mut self, ended: Option<u64>, target: Option<u64>) {
+        if ended.is_some()
+            && ended == target
+            && let Some(item) = self.snap.current.as_ref().filter(|c| Some(c.id) == target)
+        {
+            let (item_id, video_id) = (item.id, item.track.video_id.clone());
+            self.emit(Event::TrackRestarted { item_id, video_id });
         }
     }
 
@@ -977,7 +1026,7 @@ impl Runner {
             if self.want_play {
                 self.set_status(PlaybackStatus::Loading);
             }
-            self.request_resolve(load.item_id, load.video_id, Purpose::Play { start_ms: position_ms });
+            self.request_resolve(load.item_id, load.video_id, Purpose::Play);
         } else {
             self.playback_failed(error, Some(load.video_id));
         }
@@ -996,7 +1045,7 @@ impl Runner {
                 Err(e) => self.error_event(e, None),
             },
             WorkResult::Tracks { .. } => {} // superseded
-            WorkResult::Autoplay { result } => self.on_autoplay(result),
+            WorkResult::Autoplay { generation, result } => self.on_autoplay(generation, result),
             WorkResult::Rated { video_id, rating, result } => match result {
                 Ok(()) => {
                     if self.queue.lock().set_like(&video_id, rating) {
@@ -1030,11 +1079,13 @@ impl Runner {
 
     fn on_resolved(&mut self, item_id: u64, video_id: VideoId, purpose: Purpose, result: Result<StreamInfo>) {
         match (result, purpose) {
-            (Ok(stream), Purpose::Play { start_ms }) => {
+            (Ok(stream), Purpose::Play) => {
                 self.stream_cache.insert(stream.clone());
                 let current = self.queue.lock().current_id();
                 if self.pending_resolve == Some(item_id) && current == Some(item_id) {
                     self.pending_resolve = None;
+                    // The latest position: the user may have seeked meanwhile.
+                    let start_ms = self.snap.position_ms;
                     self.load_stream(item_id, stream, start_ms);
                 }
             }
@@ -1044,7 +1095,7 @@ impl Runner {
                     self.preload(item_id, stream);
                 }
             }
-            (Err(e), Purpose::Play { .. }) => {
+            (Err(e), Purpose::Play) => {
                 if self.pending_resolve == Some(item_id) {
                     self.pending_resolve = None;
                     self.playback_failed(e, Some(video_id));
@@ -1056,6 +1107,8 @@ impl Runner {
 
     fn play_loaded(&mut self, loaded: LoadedTracks) {
         let LoadedTracks { tracks, origin, start_index, shuffle } = loaded;
+        // The queue is replaced: a radio asked for the old one is stale.
+        self.tracks_request += 1;
         let keep = if shuffle && start_index == 0 { usize::MAX } else { start_index };
         let (tracks, start_index) = self.filter_blocked(tracks, keep);
         if tracks.is_empty() {
@@ -1079,11 +1132,13 @@ impl Runner {
         self.start_current(0);
     }
 
-    fn on_autoplay(&mut self, result: Result<Vec<Track>>) {
+    fn on_autoplay(&mut self, generation: u64, result: Result<Vec<Track>>) {
         self.autoplay_inflight = false;
         let blocklist = self.blocklist.clone();
         let songs_only = self.snap.settings.autoplay.songs_only;
         let added = match result {
+            // Asked for a queue that was replaced or cleared since: drop it.
+            _ if generation != self.tracks_request => 0,
             Ok(tracks) => {
                 let honor_flag = fetch::has_available(&tracks);
                 let mut q = self.queue.lock();
@@ -1332,7 +1387,19 @@ impl Runner {
         }
         self.notice(format!("Blocked {label}"));
         if current_blocked {
-            self.next();
+            if self.want_play {
+                self.next();
+            } else {
+                // Paused: move to the next entry and stay paused.
+                let target = self.queue.lock().advance(Step::Next, manual_repeat(self.snap.repeat));
+                match target {
+                    Some(_) => {
+                        self.after_queue_change();
+                        self.start_current(0);
+                    }
+                    None => self.stop(),
+                }
+            }
         }
     }
 
@@ -1493,6 +1560,16 @@ impl Runner {
             };
         }
     }
+}
+
+/// Runs a worker job, turning a panic (a parser bug, ...) into an internal
+/// error so the engine gets the job's normal result and does not stay waiting.
+fn catch_job_panic<T>(what: &str, job: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|p| {
+        let msg = super::worker::panic_message(&*p);
+        tracing::error!("{what} panicked: {msg}");
+        Err(GengfiError::internal(format!("{what} failed: {msg}")))
+    })
 }
 
 /// Repeat mode used for user-initiated skips: "repeat one" behaves like

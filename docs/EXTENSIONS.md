@@ -442,7 +442,8 @@ Commands are JSON objects tagged by `type`:
 ```
 
 The event stream sends `event: <name>` + `data: <JSON>` (first a full
-`snapshot`, then `track_changed`, `status_changed`, `position` (about 1 Hz),
+`snapshot`, then `track_changed`, `track_restarted` (the same entry plays
+again, e.g. on repeat one), `status_changed`, `position` (about 1 Hz),
 `volume_changed`, `queue_changed`, `mode_changed`, `like_changed`,
 `game_state`, `notice`, `error`, `extension`, `shutdown`, ...). After a
 reconnect, re-read `/api/v1/state`: slow consumers may miss events.

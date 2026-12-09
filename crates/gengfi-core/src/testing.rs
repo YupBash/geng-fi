@@ -238,10 +238,13 @@ pub fn load_video_id(request: &LoadRequest) -> Option<&VideoId> {
 }
 
 /// Resolver returning fake AAC streams (valid for 6 hours, loudness +3 dB).
-/// Ids in `failing` fail with `Unavailable`.
+/// Ids in `failing` fail with `Unavailable`, ids in `panicking` panic, and
+/// ids in `held` wait until released.
 #[derive(Default)]
 pub struct MockResolver {
     pub failing: Mutex<HashSet<VideoId>>,
+    pub panicking: Mutex<HashSet<VideoId>>,
+    pub held: Mutex<HashSet<VideoId>>,
     calls: Mutex<HashMap<VideoId, u32>>,
 }
 
@@ -262,6 +265,20 @@ impl MockResolver {
     pub fn fail(&self, id: &str) {
         self.failing.lock().insert(VideoId::new(id));
     }
+
+    /// Makes `resolve` panic for `id` (like a parser bug).
+    pub fn panic_on(&self, id: &str) {
+        self.panicking.lock().insert(VideoId::new(id));
+    }
+
+    /// Makes `resolve` for `id` wait until [`MockResolver::release`].
+    pub fn hold(&self, id: &str) {
+        self.held.lock().insert(VideoId::new(id));
+    }
+
+    pub fn release(&self, id: &str) {
+        self.held.lock().remove(&VideoId::new(id));
+    }
 }
 
 impl StreamResolver for MockResolver {
@@ -276,6 +293,12 @@ impl StreamResolver for MockResolver {
             *n += 1;
             *n
         };
+        while self.held.lock().contains(id) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if self.panicking.lock().contains(id) {
+            panic!("mock resolver panic for {id}");
+        }
         if self.failing.lock().contains(id) {
             return Err(GengfiError::unavailable(format!("{id} is unavailable")));
         }

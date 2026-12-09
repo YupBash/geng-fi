@@ -213,6 +213,10 @@ pub struct MockCatalog {
     pub radio_requests: Mutex<Vec<Option<String>>>,
     /// Tuned radios (`RDAT…` playlists) fail when set.
     pub tuned_radio_fails: Mutex<bool>,
+    /// `radio` panics when set (like a parser bug).
+    pub radio_panics: Mutex<bool>,
+    /// `radio` waits while set.
+    pub radio_held: Mutex<bool>,
 }
 
 impl MockCatalog {
@@ -276,6 +280,12 @@ impl Catalog for MockCatalog {
         let playlist = playlist.map(|p| p.as_str().to_owned());
         let tuned = playlist.as_deref().is_some_and(|p| p.starts_with("RDAT"));
         self.radio_requests.lock().push(playlist);
+        while *self.radio_held.lock() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if *self.radio_panics.lock() {
+            panic!("mock radio panic");
+        }
         if tuned && *self.tuned_radio_fails.lock() {
             return Err(GengfiError::new(ErrorKind::Http, "tuned radio unavailable"));
         }
