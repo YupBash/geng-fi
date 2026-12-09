@@ -14,6 +14,7 @@ mod host;
 mod logging;
 #[cfg(test)]
 mod pecheck;
+pub mod room;
 mod runtime;
 mod secrets;
 mod shell;

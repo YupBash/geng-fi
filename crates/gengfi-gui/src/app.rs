@@ -78,7 +78,8 @@ struct Pages {
     /// The rename / cover / delete dialog of a playlist.
     playlist_edit: Option<crate::views::playlist_edit::EditDialog>,
     /// The visualizer window, while open.
-    visualizer: Option<crate::views::visualizer::Visualizer>,
+    visualizer: crate::views::visualizer::VisualizerPage,
+    together: crate::views::together::TogetherPage,
     /// "What's new", at the first start after an update.
     whats_new: Option<crate::views::whats_new::WhatsNew>,
     blindtest: Option<crate::views::blindtest::Blindtest>,
@@ -113,7 +114,7 @@ pub struct GengfiApp {
     /// Last accent taken from artwork (kept while the next track's art loads).
     artwork_accent: egui::Color32,
     /// The background image's texture, with the path it was loaded from.
-    background: Option<(String, Option<egui::TextureHandle>)>,
+    background: Option<((String, egui::Color32), Option<egui::TextureHandle>)>,
     pages: Pages,
     fonts: FontReport,
     intents: Vec<Intent>,
@@ -179,7 +180,6 @@ impl GengfiApp {
             // `GENGFI_START_PAGE=mini` opens the mini player (README screenshots).
             intents: match std::env::var("GENGFI_START_PAGE").unwrap_or_default().trim() {
                 "mini" => vec![Intent::ToggleMini],
-                "visualizer" => vec![Intent::ToggleVisualizer],
                 page if page.starts_with("blindtest:") => vec![Intent::StartBlindtest(
                     gengfi_model::PlaylistId::new(&page["blindtest:".len()..]),
                     tr("Blindtest").to_owned(),
@@ -249,11 +249,8 @@ impl GengfiApp {
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
             Msg::Failure(e) => self.toast(ToastKind::Error, e),
             Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
-            Msg::Spectrum(result) => {
-                if let Some(v) = self.pages.visualizer.as_mut() {
-                    v.apply(result);
-                }
-            }
+            Msg::Spectrum(result) => self.pages.visualizer.apply(result),
+            Msg::Room(result) => self.pages.together.apply(result),
             Msg::PlaylistEdited(result) => match result {
                 Ok(text) => {
                     self.toast(ToastKind::Info, text);
@@ -482,6 +479,7 @@ impl GengfiApp {
                 p.settings.playback.invalidate_blocklist();
             }
             Route::Stats => p.stats.load(net),
+            Route::Together | Route::Visualizer => {}
             Route::Extensions => {
                 p.extensions.reload(net);
                 self.offline.reset();
@@ -518,6 +516,7 @@ impl GengfiApp {
                 p.settings.playback.invalidate_blocklist();
             }
             Route::Stats => p.stats.load(net),
+            Route::Together | Route::Visualizer => {}
             Route::Extensions => p.extensions.reload(net),
             Route::Diagnostics => p.diagnostics.reload(),
         }
@@ -712,8 +711,11 @@ impl GengfiApp {
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
                 Intent::StartBlindtest(id, title) => self.pages.blindtest_request = Some((id, title)),
                 Intent::ToggleVisualizer => {
-                    self.pages.visualizer =
-                        if self.pages.visualizer.is_some() { None } else { Some(Default::default()) };
+                    if *self.nav.current() == Route::Visualizer {
+                        self.intents.push(Intent::Back);
+                    } else {
+                        self.intents.push(Intent::Navigate(Route::Visualizer));
+                    }
                 }
                 Intent::WelcomeDone => {
                     self.prefs.welcome_done = true;
@@ -794,15 +796,18 @@ impl GengfiApp {
 
     /// The background image's texture, loaded when the setting changes.
     fn background_texture(&mut self) -> Option<egui::TextureHandle> {
-        let wanted = self.prefs.background_image.clone()?;
-        if self.background.as_ref().is_none_or(|(path, _)| *path != wanted) {
+        let wanted = (self.prefs.background_image.clone()?, palette::bg());
+        if self.background.as_ref().is_none_or(|(key, _)| *key != wanted) {
             let texture =
-                std::fs::read(&wanted).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|img| {
+                std::fs::read(&wanted.0).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|img| {
                     // Plenty for a window background, and light on memory.
-                    let img = img.thumbnail(2560, 1600).to_rgba8();
+                    let mut img = img.thumbnail(1920, 1200).to_rgba8();
+                    veil(&mut img, wanted.1);
                     let size = [img.width() as usize, img.height() as usize];
                     let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-                    self.ctx.load_texture("page-background", color, egui::TextureOptions::LINEAR)
+                    // Mipmaps: no shimmering when the image is drawn smaller.
+                    let options = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+                    self.ctx.load_texture("page-background", color, options)
                 });
             self.background = Some((wanted, texture));
         }
@@ -995,12 +1000,18 @@ impl GengfiApp {
         if queue_shown != queue_open {
             cx.emit(Intent::ToggleQueuePanel);
         }
-        CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| {
+        let page_fill = if background.is_some() { egui::Color32::TRANSPARENT } else { palette::bg() };
+        CentralPanel::default().frame(Frame::new().fill(page_fill)).show(ui, |ui| {
             if let Some(texture) = &background {
                 paint_background(ui, texture);
             }
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
             let margin = Margin { left: theme::PAGE_MARGIN, right: theme::PAGE_MARGIN, top: 4, bottom: 28 };
+            if route == Route::Visualizer {
+                // Full page, no scrolling.
+                pages.visualizer.show(ui, &mut cx);
+                return;
+            }
             if route == Route::Queue {
                 Frame::new().inner_margin(margin).show(ui, |ui| pages.queue.show(ui, &mut cx, false));
                 return;
@@ -1026,19 +1037,15 @@ impl GengfiApp {
                         Route::Artist(_) => pages.artist.show(ui, &mut cx),
                         Route::Settings => pages.settings.show(ui, &mut cx, daemon, &mut pages.extensions),
                         Route::Stats => pages.stats.show(ui, &mut cx),
+                        Route::Together => pages.together.show(ui, &mut cx, account.as_deref()),
                         Route::Extensions => pages.extensions.show(ui, &mut cx, &daemon.overlay_url),
                         Route::Diagnostics => pages.diagnostics.show(ui, &mut cx, &gui),
-                        Route::Queue => {}
+                        Route::Queue | Route::Visualizer => {}
                     }
                 });
             });
         });
         pages.importer.show(ui.ctx(), &mut cx);
-        if let Some(v) = pages.visualizer.as_mut()
-            && !v.show(ui.ctx(), &mut cx)
-        {
-            pages.visualizer = None;
-        }
         if let Some(dialog) = pages.playlist_edit.as_mut()
             && !dialog.show(ui.ctx(), &mut cx)
         {
@@ -1070,6 +1077,21 @@ impl GengfiApp {
 
 /// Draws `texture` over the whole page (cropped to fill it), under a veil of
 /// the page color so the text stays readable.
+/// Darkens the image towards the page color once, on load, and makes it
+/// opaque: the page then draws a single plain image, nothing see-through.
+fn veil(img: &mut image::RgbaImage, bg: egui::Color32) {
+    const KEEP: f32 = 0.14;
+    let base = [bg.r(), bg.g(), bg.b()].map(f32::from);
+    for p in img.pixels_mut() {
+        let a = f32::from(p[3]) / 255.0 * KEEP;
+        for c in 0..3 {
+            p[c] = (f32::from(p[c]) * a + base[c] * (1.0 - a)).round() as u8;
+        }
+        p[3] = 255;
+    }
+}
+
+/// Draws the background image under everything else of the page.
 fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
     let rect = ui.max_rect();
     let [w, h] = texture.size().map(|v| v as f32);
@@ -1083,8 +1105,8 @@ fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
         egui::pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0),
         egui::pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0),
     );
-    ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
-    ui.painter().rect_filled(rect, 0.0, palette::bg().gamma_multiply(0.86));
+    let painter = ui.ctx().layer_painter(egui::LayerId::background()).with_clip_rect(rect);
+    painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
 }
 
 /// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,
@@ -1234,6 +1256,15 @@ impl eframe::App for GengfiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_background_veil_is_opaque_and_dark() {
+        let mut img = image::RgbaImage::from_pixel(2, 1, image::Rgba([255, 255, 255, 255]));
+        img.put_pixel(1, 0, image::Rgba([255, 255, 255, 0]));
+        veil(&mut img, egui::Color32::from_rgb(10, 10, 10));
+        assert_eq!(img.get_pixel(0, 0).0, [44, 44, 44, 255]);
+        assert_eq!(img.get_pixel(1, 0).0, [10, 10, 10, 255], "transparent parts show the page color");
+    }
 
     #[test]
     fn window_titles() {
