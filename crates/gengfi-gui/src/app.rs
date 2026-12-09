@@ -81,6 +81,11 @@ struct Pages {
     visualizer: Option<crate::views::visualizer::Visualizer>,
     /// "What's new", at the first start after an update.
     whats_new: Option<crate::views::whats_new::WhatsNew>,
+    blindtest: Option<crate::views::blindtest::Blindtest>,
+    /// A blindtest asked from a menu, started on the next frame (it needs a `Cx`).
+    blindtest_request: Option<(gengfi_model::PlaylistId, String)>,
+    /// The blindtest's songs, handed over on the next frame.
+    blindtest_tracks: Option<gengfi_model::Result<Vec<gengfi_model::Track>>>,
 }
 
 /// The eframe application.
@@ -175,6 +180,10 @@ impl GengfiApp {
             intents: match std::env::var("GENGFI_START_PAGE").unwrap_or_default().trim() {
                 "mini" => vec![Intent::ToggleMini],
                 "visualizer" => vec![Intent::ToggleVisualizer],
+                page if page.starts_with("blindtest:") => vec![Intent::StartBlindtest(
+                    gengfi_model::PlaylistId::new(&page["blindtest:".len()..]),
+                    tr("Blindtest").to_owned(),
+                )],
                 _ => Vec::new(),
             },
             window_title: String::new(),
@@ -239,6 +248,7 @@ impl GengfiApp {
             }
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
             Msg::Failure(e) => self.toast(ToastKind::Error, e),
+            Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
             Msg::Spectrum(result) => {
                 if let Some(v) = self.pages.visualizer.as_mut() {
                     v.apply(result);
@@ -657,6 +667,18 @@ impl GengfiApp {
                     }
                     self.save_prefs();
                 }
+                Intent::SetProfilePhoto(path) => {
+                    if let Some(old) = std::mem::replace(&mut self.prefs.profile_photo, path)
+                        && Some(&old) != self.prefs.profile_photo.as_ref()
+                    {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    self.save_prefs();
+                }
+                Intent::CreateDesktopShortcut => match crate::shortcut::create_on_desktop() {
+                    Ok(done) => self.toast(ToastKind::Info, done),
+                    Err(e) => self.toast(ToastKind::Error, e),
+                },
                 Intent::SetBackground(path) => {
                     if let Some(old) = std::mem::replace(&mut self.prefs.background_image, path)
                         && Some(&old) != self.prefs.background_image.as_ref()
@@ -688,6 +710,7 @@ impl GengfiApp {
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
+                Intent::StartBlindtest(id, title) => self.pages.blindtest_request = Some((id, title)),
                 Intent::ToggleVisualizer => {
                     self.pages.visualizer =
                         if self.pages.visualizer.is_some() { None } else { Some(Default::default()) };
@@ -878,6 +901,10 @@ impl GengfiApp {
         let (textures, texture_bytes) = self.art.stats();
         let gui = GuiStats { textures, texture_bytes, fonts: self.fonts.clone() };
         let account = self.pages.settings.account_name().map(str::to_owned);
+        let photo = match &self.prefs.profile_photo {
+            Some(path) => crate::views::playlist_edit::local_thumbnails(path),
+            None => self.pages.settings.account_photo().to_vec(),
+        };
         let link_down = self.link_down_since.is_some_and(|t| t.elapsed() > Duration::from_secs(2));
         let can_back = self.nav.can_go_back();
         let can_forward = self.nav.can_go_forward();
@@ -941,15 +968,16 @@ impl GengfiApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(palette::panel()))
             .show(ui, |ui| player_bar::show(ui, &mut cx, &mut self.bar, queue_open));
+        let (sidebar_width, folded) = sidebar::animated_width(ui.ctx(), compact);
         Panel::left("sidebar")
-            .exact_size(sidebar::width(compact))
+            .exact_size(sidebar_width)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(8, 0)))
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter().vline(r.right() + 7.5, r.y_range(), hairline);
-                sidebar::show(ui, &mut cx, &route, account.as_deref(), compact, auto_compact);
+                sidebar::show(ui, &mut cx, &route, account.as_deref(), &photo, folded, auto_compact);
             });
         // The queue panel slides in and out (dragging it narrow closes it).
         let mut queue_shown = queue_open;
@@ -1015,6 +1043,19 @@ impl GengfiApp {
             && !dialog.show(ui.ctx(), &mut cx)
         {
             pages.playlist_edit = None;
+        }
+        if let Some((id, title)) = pages.blindtest_request.take() {
+            pages.blindtest = Some(crate::views::blindtest::Blindtest::new(&mut cx, id, title));
+        }
+        if let Some(result) = pages.blindtest_tracks.take()
+            && let Some(b) = pages.blindtest.as_mut()
+        {
+            b.apply(&mut cx, result);
+        }
+        if let Some(b) = pages.blindtest.as_mut()
+            && !b.show(ui.ctx(), &mut cx)
+        {
+            pages.blindtest = None;
         }
         if let Some(w) = pages.whats_new.as_mut()
             && !w.show(ui.ctx(), &mut cx)

@@ -68,6 +68,10 @@ impl YtMusic {
     /// keeps working; a rejected session is checked again in the background.
     fn call(&self, spec: &RequestSpec) -> Result<Value> {
         let auth = if self.sends_credentials(spec) { self.auth_headers()? } else { None };
+        if spec.requires_auth && auth.is_none() {
+            // YouTube answers such requests with a sign-in page, not an error.
+            return Err(GengfiError::new(gengfi_model::ErrorKind::Auth, "sign in to YouTube Music first"));
+        }
         let result = self.transport.execute(spec, auth.as_ref());
         if let Err(e) = &result
             && e.kind == gengfi_model::ErrorKind::Auth

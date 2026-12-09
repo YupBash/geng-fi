@@ -171,13 +171,8 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
         }
     }
     if settings.show_button {
-        let mut buttons = Vec::new();
-        if info.url.starts_with("https://") {
-            buttons.push(json!({ "label": "Listen on YouTube Music", "url": info.url }));
-        }
-        // Discord shows at most two buttons (to the people looking at your profile).
-        buttons.push(json!({ "label": "Also listen on Geng-fi", "url": gengfi_model::WEBSITE_URL }));
-        a["buttons"] = Value::Array(buttons);
+        // One button, to the people looking at your profile: Geng-fi's page.
+        a["buttons"] = json!([{ "label": "Listen on Geng-fi", "url": gengfi_model::WEBSITE_URL }]);
     }
     Some(a)
 }
