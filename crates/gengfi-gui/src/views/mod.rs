@@ -96,6 +96,8 @@ pub enum Intent {
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
     SetBuddy(crate::widgets::buddy::Buddy),
+    /// Any of the app-wide look choices (size, corners, cover, seek bar, ambient).
+    SetLook(Box<crate::prefs::GuiPrefs>),
     SetVisualizer(visualizer::VisualizerStyle, visualizer::VisualizerColors),
     /// Interface language (`None` = the Windows display language).
     SetLanguage(Option<crate::i18n::Lang>),

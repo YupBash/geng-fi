@@ -211,7 +211,9 @@ impl NowPlayingPage {
         ui.with_layout(layout, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(art_side);
-                art::square(ui, cx.art, &track.thumbnails, art_side, theme::RADIUS_ART, &track.title, Sense::hover());
+                let (art_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(art_side), Sense::hover());
+                let playing = cx.player.is_playing();
+                art::paint_styled(ui, cx.art, art_rect, &track.thumbnails, cx.prefs.cover_style, playing, &track.title);
                 ui.add_space(20.0);
                 ui.add(
                     egui::Label::new(RichText::new(&track.title).font(theme::display(theme::size::PAGE_TITLE))).wrap(),

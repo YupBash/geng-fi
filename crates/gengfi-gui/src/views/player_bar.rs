@@ -86,7 +86,8 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
 pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) {
     let rect = ui.max_rect();
     let strip = Rect::from_min_size(rect.min + vec2(8.0, 2.0), vec2(rect.width() - 16.0, SLUR_STRIP));
-    slur_progress(ui, cx, strip, "seek", SLUR_RISE);
+    let rise = if cx.prefs.seek_shape == crate::custom::SeekShape::Straight { 0.0 } else { SLUR_RISE };
+    slur_progress(ui, cx, strip, "seek", rise);
 
     let row = Rect::from_min_max(pos2(rect.left(), strip.bottom() + SLUR_GAP), rect.max);
     let side = (row.width() * 0.32).clamp(220.0, 400.0);
@@ -117,7 +118,8 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     };
     let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - ART / 2.0), vec2(ART, ART));
     let art_response = ui.interact(art_rect, ui.scope_id().with("bar-art"), Sense::click());
-    art::paint(ui, cx.art, art_rect, &track.thumbnails, theme::RADIUS_ART, &track.title);
+    let playing = cx.player.is_playing();
+    art::paint_styled(ui, cx.art, art_rect, &track.thumbnails, cx.prefs.cover_style, playing, &track.title);
     if art_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Now playing")).clicked() {
         cx.navigate(Route::NowPlaying);
     }
@@ -394,11 +396,11 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     let art_rect = Rect::from_min_size(full.min, vec2(art_side, art_side));
     let track = cx.player.current_track().cloned();
     match &track {
-        Some(t) => art::paint(ui, cx.art, art_rect, &t.thumbnails, theme::RADIUS_ART, &t.title),
+        Some(t) => art::paint(ui, cx.art, art_rect, &t.thumbnails, theme::radius_art(), &t.title),
         None => {
             ui.painter().rect_stroke(
                 art_rect,
-                egui::CornerRadius::same(theme::RADIUS_ART),
+                egui::CornerRadius::same(theme::radius_art()),
                 egui::Stroke::new(1.0, palette::hairline()),
                 egui::StrokeKind::Inside,
             );

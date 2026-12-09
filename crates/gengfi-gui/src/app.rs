@@ -149,6 +149,8 @@ impl GengfiApp {
         let ctx = cc.egui_ctx.clone();
         let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
         let fonts = theme::install(&ctx, &initial);
+        crate::custom::set_corners(prefs.corners);
+        ctx.set_zoom_factor(f32::from(prefs.ui_scale) / 100.0);
         let net = Net::new(ctx.clone());
         let art = ArtworkCache::new(ctx.clone(), net.slot());
         let daemon = DaemonInfo {
@@ -797,6 +799,19 @@ impl GengfiApp {
                     self.prefs.visualizer_colors = colors;
                     self.save_prefs();
                 }
+                Intent::SetLook(look) => {
+                    if look.ui_scale != self.prefs.ui_scale {
+                        self.ctx.set_zoom_factor(f32::from(look.ui_scale) / 100.0);
+                    }
+                    crate::custom::set_corners(look.corners);
+                    self.prefs.ui_scale = look.ui_scale;
+                    self.prefs.corners = look.corners;
+                    self.prefs.cover_style = look.cover_style;
+                    self.prefs.seek_shape = look.seek_shape;
+                    self.prefs.ambient = look.ambient;
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
                 Intent::SetBuddy(buddy) => {
                     self.prefs.buddy = buddy;
                     self.ctx.request_repaint();
@@ -1075,6 +1090,11 @@ impl GengfiApp {
         CentralPanel::default().frame(Frame::new().fill(page_fill)).show(ui, |ui| {
             if let Some(texture) = &background {
                 paint_background(ui, texture);
+            } else if cx.prefs.ambient
+                && let Some(track) = cx.player.current_track()
+                && let Some(Some(color)) = cx.art.accent(&track.thumbnails)
+            {
+                paint_ambient(ui, color);
             }
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
             let margin = Margin { left: theme::PAGE_MARGIN, right: theme::PAGE_MARGIN, top: 4, bottom: 28 };
@@ -1160,6 +1180,26 @@ fn veil(img: &mut image::RgbaImage, bg: egui::Color32) {
         }
         p[3] = 255;
     }
+}
+
+/// A glow of the cover's color from the top of the page, fading out.
+fn paint_ambient(ui: &Ui, color: egui::Color32) {
+    let rect = ui.max_rect();
+    let top = color.gamma_multiply(0.22);
+    let mid = rect.top() + rect.height() * 0.7;
+    let mut mesh = egui::Mesh::default();
+    let clear = egui::Color32::TRANSPARENT;
+    for (p, c) in [
+        (rect.left_top(), top),
+        (rect.right_top(), top),
+        (egui::pos2(rect.right(), mid), clear),
+        (egui::pos2(rect.left(), mid), clear),
+    ] {
+        mesh.colored_vertex(p, c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 /// Draws the background image under everything else of the page (call it first).

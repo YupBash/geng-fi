@@ -9,6 +9,7 @@
 mod app;
 mod artwork;
 mod color;
+mod custom;
 mod debounce;
 mod format;
 mod game_mode;

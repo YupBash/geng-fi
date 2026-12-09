@@ -579,7 +579,7 @@ fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
                 cx.art,
                 item.thumbnails(),
                 112.0,
-                if round { 56 } else { theme::RADIUS_ART },
+                if round { 56 } else { theme::radius_art() },
                 item.title(),
                 Sense::hover(),
             );

@@ -343,7 +343,7 @@ fn game_override_notice(ui: &mut Ui, cx: &mut Cx<'_>, preset: &str) {
     egui::Frame::new()
         .fill(accent.gamma_multiply(0.12))
         .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.45)))
-        .corner_radius(CornerRadius::same(theme::RADIUS_ART))
+        .corner_radius(CornerRadius::same(theme::radius_art()))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

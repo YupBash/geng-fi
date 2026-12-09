@@ -47,6 +47,13 @@ pub struct GuiPrefs {
     pub buddy: crate::widgets::buddy::Buddy,
     pub visualizer_style: crate::views::visualizer::VisualizerStyle,
     pub visualizer_colors: crate::views::visualizer::VisualizerColors,
+    /// Interface size, in percent.
+    pub ui_scale: u16,
+    pub corners: crate::custom::Corners,
+    pub cover_style: crate::custom::CoverStyle,
+    pub seek_shape: crate::custom::SeekShape,
+    /// Tint the page with the colors of the song's cover.
+    pub ambient: bool,
 }
 
 impl Default for GuiPrefs {
@@ -70,6 +77,11 @@ impl Default for GuiPrefs {
             buddy: Default::default(),
             visualizer_style: Default::default(),
             visualizer_colors: Default::default(),
+            ui_scale: 100,
+            corners: Default::default(),
+            cover_style: Default::default(),
+            seek_shape: Default::default(),
+            ambient: false,
         }
     }
 }
@@ -95,6 +107,11 @@ struct Loose {
     buddy: Option<toml::Value>,
     visualizer_style: Option<toml::Value>,
     visualizer_colors: Option<toml::Value>,
+    ui_scale: Option<toml::Value>,
+    corners: Option<toml::Value>,
+    cover_style: Option<toml::Value>,
+    seek_shape: Option<toml::Value>,
+    ambient: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -147,6 +164,11 @@ impl GuiPrefs {
             buddy: field(loose.buddy).unwrap_or_default(),
             visualizer_style: field(loose.visualizer_style).unwrap_or_default(),
             visualizer_colors: field(loose.visualizer_colors).unwrap_or_default(),
+            ui_scale: field::<u16>(loose.ui_scale).filter(|s| (50..=200).contains(s)).unwrap_or(100),
+            corners: field(loose.corners).unwrap_or_default(),
+            cover_style: field(loose.cover_style).unwrap_or_default(),
+            seek_shape: field(loose.seek_shape).unwrap_or_default(),
+            ambient: field(loose.ambient).unwrap_or(false),
         }
         .sanitized()
     }
@@ -225,6 +247,11 @@ mod tests {
             buddy: crate::widgets::buddy::Buddy::Duck,
             visualizer_style: crate::views::visualizer::VisualizerStyle::Wave,
             visualizer_colors: crate::views::visualizer::VisualizerColors::Rainbow,
+            ui_scale: 125,
+            corners: crate::custom::Corners::Round,
+            cover_style: crate::custom::CoverStyle::Vinyl,
+            seek_shape: crate::custom::SeekShape::Straight,
+            ambient: true,
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);

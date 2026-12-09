@@ -143,7 +143,7 @@ pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(p.surface)
         .stroke(egui::Stroke::new(1.0, p.hairline))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS_DIALOG))
+        .corner_radius(egui::CornerRadius::same(theme::radius_card()))
         .inner_margin(egui::Margin::same(20))
 }
 

@@ -27,6 +27,16 @@ pub mod size {
 
 /// Corner radii.
 pub const RADIUS_ART: u8 = 6;
+
+/// Cover radius chosen in Settings (corners).
+pub fn radius_art() -> u8 {
+    crate::custom::art_radius()
+}
+
+/// Card radius chosen in Settings (corners).
+pub fn radius_card() -> u8 {
+    crate::custom::card_radius()
+}
 pub const RADIUS_DIALOG: u8 = 12;
 pub const RADIUS_PILL: u8 = 255;
 

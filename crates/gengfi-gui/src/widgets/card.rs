@@ -186,9 +186,13 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
 
     let p = palette::current();
     if hovered && !p.is_true_black() {
-        ui.painter().rect_filled(rect.expand(8.0), CornerRadius::same(theme::RADIUS_ART + 4), p.surface);
+        ui.painter().rect_filled(
+            rect.expand(8.0),
+            CornerRadius::same(theme::radius_art().saturating_add(4)),
+            p.surface,
+        );
     }
-    let radius = if data.round() { (width / 2.0).min(255.0) as u8 } else { theme::RADIUS_ART };
+    let radius = if data.round() { (width / 2.0).min(255.0) as u8 } else { theme::radius_art() };
     art::paint(ui, cx.art, art_rect, data.thumbnails, radius, data.title);
     if hovered {
         let fill = if play_response.hovered() { p.accent_hover } else { p.accent };
