@@ -1,7 +1,6 @@
 //! Icons drawn with shapes (no icon font needed), crisp at any size.
 
-use egui::{Color32, Painter, Rect, Shape, Stroke, pos2, vec2};
-use std::f32::consts::TAU;
+use egui::{Color32, Painter, Rect, Shape, Stroke, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -12,18 +11,26 @@ pub enum Icon {
     Home,
     Search,
     Library,
-    Settings,
     Back,
     Down,
     Shuffle,
     Repeat,
     RepeatOne,
     Check,
-    Plus,
     Output,
     Phone,
     Headphones,
     Bluetooth,
+    Heart,
+    HeartFilled,
+    Queue,
+    Chart,
+    More,
+    Moon,
+    Lyrics,
+    Sliders,
+    Close,
+    Sort,
 }
 
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -65,15 +72,6 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             }
             p.line_segment([at(14.0, 4.5), at(19.5, 19.5)], line);
         }
-        Icon::Settings => {
-            p.circle_stroke(c, 3.2 * u, line);
-            for i in 0..8 {
-                let a = i as f32 / 8.0 * TAU;
-                let d = vec2(a.cos(), a.sin());
-                p.line_segment([c + d * 6.5 * u, c + d * 9.5 * u], Stroke::new(2.6 * u, color));
-            }
-            p.circle_stroke(c, 7.0 * u, line);
-        }
         Icon::Back => {
             p.add(Shape::line(vec![at(15.0, 4.5), at(7.5, 12.0), at(15.0, 19.5)], line));
         }
@@ -108,12 +106,88 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line,
             ));
         }
+        Icon::Heart | Icon::HeartFilled => {
+            let mut pts = Vec::with_capacity(40);
+            for i in 0..40 {
+                let t = i as f32 / 40.0 * std::f32::consts::TAU;
+                let x = 16.0 * t.sin().powi(3);
+                let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+                pts.push(at(12.0 + x * 0.56, 11.6 - y * 0.56));
+            }
+            if icon == Icon::HeartFilled {
+                // Two halves: each is convex.
+                let n = pts.len();
+                let right: Vec<_> = pts[..=n / 2].to_vec();
+                let mut left: Vec<_> = pts[n / 2..].to_vec();
+                left.push(pts[0]);
+                p.add(Shape::convex_polygon(right, color, Stroke::NONE));
+                p.add(Shape::convex_polygon(left, color, Stroke::NONE));
+            } else {
+                p.add(Shape::closed_line(pts, line));
+            }
+        }
+        Icon::Queue => {
+            for y in [6.0, 11.0, 16.0] {
+                p.line_segment([at(4.0, y), at(15.0, y)], line);
+            }
+            p.add(Shape::convex_polygon(vec![at(17.0, 14.0), at(21.5, 17.0), at(17.0, 20.0)], color, Stroke::NONE));
+            p.line_segment([at(4.0, 20.0), at(12.0, 20.0)], line);
+        }
+        Icon::Chart => {
+            for (x, top) in [(5.5, 13.0), (12.0, 5.0), (18.5, 9.5)] {
+                p.rect_filled(Rect::from_min_max(at(x - 2.2, top), at(x + 2.2, 20.0)), 1.2 * u, color);
+            }
+        }
+        Icon::More => {
+            for x in [5.0, 12.0, 19.0] {
+                p.circle_filled(at(x, 12.0), 2.0 * u, color);
+            }
+        }
+        Icon::Moon => {
+            let mut pts = Vec::new();
+            for i in 0..=24 {
+                let a = (40.0 + i as f32 * 280.0 / 24.0).to_radians();
+                pts.push(at(12.0 + 8.0 * a.cos(), 12.0 - 8.0 * a.sin()));
+            }
+            for i in (0..=24).rev() {
+                let a = (95.0 + i as f32 * 170.0 / 24.0).to_radians();
+                pts.push(at(16.5 + 6.0 * a.cos(), 8.0 - 6.0 * a.sin()));
+            }
+            p.add(Shape::closed_line(pts, line));
+        }
+        Icon::Lyrics => {
+            p.add(Shape::closed_line(
+                vec![
+                    at(4.0, 5.0),
+                    at(20.0, 5.0),
+                    at(20.0, 16.0),
+                    at(11.0, 16.0),
+                    at(7.0, 20.0),
+                    at(7.0, 16.0),
+                    at(4.0, 16.0),
+                ],
+                line,
+            ));
+            p.line_segment([at(8.0, 9.0), at(16.0, 9.0)], line);
+            p.line_segment([at(8.0, 12.5), at(13.0, 12.5)], line);
+        }
+        Icon::Sliders => {
+            for (x, knob) in [(6.0, 15.0), (12.0, 8.0), (18.0, 13.0)] {
+                p.line_segment([at(x, 4.0), at(x, 20.0)], line);
+                p.circle_filled(at(x, knob), 2.6 * u, color);
+            }
+        }
+        Icon::Close => {
+            p.line_segment([at(6.0, 6.0), at(18.0, 18.0)], line);
+            p.line_segment([at(18.0, 6.0), at(6.0, 18.0)], line);
+        }
+        Icon::Sort => {
+            p.line_segment([at(4.0, 7.0), at(20.0, 7.0)], line);
+            p.line_segment([at(4.0, 12.0), at(15.0, 12.0)], line);
+            p.line_segment([at(4.0, 17.0), at(10.0, 17.0)], line);
+        }
         Icon::Check => {
             p.add(Shape::line(vec![at(6.0, 12.5), at(10.5, 17.0), at(18.5, 8.0)], Stroke::new(2.6 * u, color)));
-        }
-        Icon::Plus => {
-            p.line_segment([at(12.0, 6.0), at(12.0, 18.0)], line);
-            p.line_segment([at(6.0, 12.0), at(18.0, 12.0)], line);
         }
         Icon::Shuffle => {
             p.add(Shape::line(vec![at(3.5, 7.0), at(8.0, 7.0), at(15.5, 17.0), at(20.0, 17.0)], line));

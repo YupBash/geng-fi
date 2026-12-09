@@ -10,27 +10,61 @@ use gengfi_client::Client;
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::AuthStatus;
 use gengfi_model::{
-    AlbumId, AlbumSummary, ArtistId, Command, PlaybackStatus, PlayerSnapshot, PlaylistId, PlaylistSummary,
-    SearchResults, Shelf, Thumbnail, Track,
+    AlbumId, AlbumSummary, ArtistId, ArtistSummary, Command, HistorySection, Lyrics, PlaybackStatus, PlayerSnapshot,
+    PlaylistId, PlaylistSummary, QueueSnapshot, SearchResults, Shelf, StatsRange, StatsReport, Thumbnail, Track,
+    VideoId,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use crate::look::{accent, bg};
-pub const SURFACE: Color32 = Color32::from_rgb(0x16, 0x16, 0x1A);
-pub const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF5);
-pub const DIM: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xAA);
+pub const SURFACE: Color32 = Color32::from_rgb(0x18, 0x18, 0x1D);
+pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x22, 0x29);
+pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF7);
+pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xA3, 0xAE);
 
 const STATE_POLL: Duration = Duration::from_millis(700);
 const CONNECT_POLL: Duration = Duration::from_millis(600);
 
-#[derive(Clone, Debug, Default)]
+/// Something loaded from the engine. Shared, so drawing it each frame copies nothing.
+#[derive(Debug)]
 pub enum Loadable<T> {
-    #[default]
     Idle,
     Loading,
-    Ready(T),
+    Ready(Arc<T>),
     Failed(String),
+}
+
+impl<T> Default for Loadable<T> {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+impl<T> Clone for Loadable<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Idle => Self::Idle,
+            Self::Loading => Self::Loading,
+            Self::Ready(v) => Self::Ready(v.clone()),
+            Self::Failed(e) => Self::Failed(e.clone()),
+        }
+    }
+}
+
+impl<T> Loadable<T> {
+    fn from(r: gengfi_model::Result<T>) -> Self {
+        r.map_or_else(|e| Self::Failed(e.message), |v| Self::Ready(Arc::new(v)))
+    }
+
+    pub fn is_failed(&self) -> bool {
+        matches!(self, Self::Failed(_))
+    }
+
+    pub fn is_settled(&self) -> bool {
+        matches!(self, Self::Ready(_) | Self::Loading)
+    }
 }
 
 /// What a detail page shows.
@@ -58,9 +92,51 @@ pub enum Screen {
     Home,
     Search,
     Library,
+    Stats,
+    More,
     Detail(DetailKey),
     Player,
-    Settings,
+}
+
+impl Screen {
+    /// The five bottom tabs.
+    pub fn is_tab(&self) -> bool {
+        matches!(self, Screen::Home | Screen::Search | Screen::Library | Screen::Stats | Screen::More)
+    }
+}
+
+/// A panel sliding up from the bottom.
+#[derive(Clone, Debug)]
+pub enum Sheet {
+    Outputs(Vec<gengfi_audio::output::OutputChoice>),
+    Queue,
+    Sound,
+    Timer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LibTab {
+    Playlists,
+    Albums,
+    Artists,
+    History,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LibSort {
+    Recent,
+    Az,
+    Za,
+}
+
+/// How the screen changed last, for its transition.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Move {
+    Tab,
+    Forward,
+    Back,
+    Up,
+    Down,
 }
 
 pub struct MobileApp {
@@ -74,17 +150,30 @@ pub struct MobileApp {
     state_at: Instant,
     pub auth: Option<AuthStatus>,
     pub stack: Vec<Screen>,
+    pub moved: (Instant, Move),
     pub shelves: Loadable<Vec<Shelf>>,
     pub search_query: String,
     /// What is typed in the search field, and when it last changed.
     pub search_draft: String,
     pub search_typed: Option<Instant>,
-    /// The sound output picker, open with the outputs found.
-    pub outputs: Option<Vec<gengfi_audio::output::OutputChoice>>,
+    pub sheet: Option<Sheet>,
+    pub sheet_at: Instant,
     /// A newer version on GitHub, and its download.
     pub update: crate::update::Shared,
     pub search: Loadable<SearchResults>,
     pub playlists: Loadable<Vec<PlaylistSummary>>,
+    pub albums: Loadable<Vec<AlbumSummary>>,
+    pub artists: Loadable<Vec<ArtistSummary>>,
+    pub history: Loadable<Vec<HistorySection>>,
+    pub lib_tab: LibTab,
+    pub lib_sort: LibSort,
+    pub stats: Loadable<StatsReport>,
+    pub stats_range: StatsRange,
+    pub queue: Loadable<QueueSnapshot>,
+    queue_version: Option<u64>,
+    pub lyrics: Option<(VideoId, Loadable<Option<Lyrics>>)>,
+    pub show_lyrics: bool,
+    pub spectrum: crate::spectrum::Spectrum,
     pub detail: Loadable<Detail>,
     pub detail_key: Option<DetailKey>,
     toast: Option<(String, Instant)>,
@@ -138,14 +227,23 @@ impl MobileApp {
             stack: match std::env::var("GENGFI_MOBILE_SCREEN").as_deref() {
                 // Desktop preview only (screenshots of a given screen).
                 Ok("player") => vec![Screen::Home, Screen::Player],
-                Ok("settings") => vec![Screen::Home, Screen::Settings],
+                Ok("more") => vec![Screen::More],
+                Ok("stats") => vec![Screen::Stats],
+                Ok("library") => vec![Screen::Library],
+                Ok("search") => vec![Screen::Search],
                 _ => vec![Screen::Home],
             },
+            moved: (Instant::now(), Move::Tab),
             shelves: Loadable::Idle,
             search_query: String::new(),
             search_draft: String::new(),
             search_typed: None,
-            outputs: None,
+            sheet: match std::env::var("GENGFI_MOBILE_SHEET").as_deref() {
+                Ok("queue") => Some(Sheet::Queue),
+                Ok("sound") => Some(Sheet::Sound),
+                _ => None,
+            },
+            sheet_at: Instant::now(),
             update: {
                 let shared = crate::update::Shared::default();
                 crate::update::check(shared.clone(), cc.egui_ctx.clone());
@@ -153,6 +251,18 @@ impl MobileApp {
             },
             search: Loadable::Idle,
             playlists: Loadable::Idle,
+            albums: Loadable::Idle,
+            artists: Loadable::Idle,
+            history: Loadable::Idle,
+            lib_tab: LibTab::Playlists,
+            lib_sort: LibSort::Recent,
+            stats: Loadable::Idle,
+            stats_range: StatsRange::Month,
+            queue: Loadable::Idle,
+            queue_version: None,
+            lyrics: None,
+            show_lyrics: false,
+            spectrum: Default::default(),
             detail: Loadable::Idle,
             detail_key: None,
             toast: None,
@@ -170,9 +280,15 @@ impl MobileApp {
 
     /// Opens a screen; the bottom tabs replace the whole stack.
     pub fn go(&mut self, screen: Screen) {
-        if matches!(screen, Screen::Home | Screen::Search | Screen::Library) {
+        if screen.is_tab() {
+            if self.stack.len() == 1 && self.screen() == &screen {
+                return;
+            }
+            self.moved = (Instant::now(), Move::Tab);
             self.stack = vec![screen.clone()];
         } else if self.screen() != &screen {
+            let how = if screen == Screen::Player { Move::Up } else { Move::Forward };
+            self.moved = (Instant::now(), how);
             self.stack.push(screen.clone());
         }
         self.entered(&screen);
@@ -180,16 +296,27 @@ impl MobileApp {
 
     pub fn back(&mut self) {
         if self.stack.len() > 1 {
+            let how = if self.screen() == &Screen::Player { Move::Down } else { Move::Back };
+            self.moved = (Instant::now(), how);
             self.stack.pop();
         }
+    }
+
+    pub fn open_sheet(&mut self, sheet: Sheet) {
+        if matches!(sheet, Sheet::Queue) {
+            self.load_queue();
+        }
+        self.sheet = Some(sheet);
+        self.sheet_at = Instant::now();
     }
 
     fn entered(&mut self, screen: &Screen) {
         match screen {
             Screen::Home if matches!(self.shelves, Loadable::Idle | Loadable::Failed(_)) => self.load_home(),
-            Screen::Library if !matches!(self.playlists, Loadable::Ready(_) | Loadable::Loading) => self.load_library(),
+            Screen::Library => self.load_library(false),
+            Screen::Stats => self.load_stats(),
             Screen::Detail(key) => self.open_detail(key.clone()),
-            Screen::Settings => self.net.fetch(|c| Msg::Auth(c.auth_status())),
+            Screen::More => self.net.fetch(|c| Msg::Auth(c.auth_status())),
             _ => {}
         }
     }
@@ -199,9 +326,56 @@ impl MobileApp {
         self.net.fetch(|c| Msg::Home(c.home()));
     }
 
-    pub fn load_library(&mut self) {
-        self.playlists = Loadable::Loading;
-        self.net.fetch(|c| Msg::Playlists(c.library_playlists(None)));
+    /// The library tab's list (again if `force`).
+    pub fn load_library(&mut self, force: bool) {
+        if !self.signed_in() {
+            return;
+        }
+        let tab = self.lib_tab;
+        let slot_ready = match tab {
+            LibTab::Playlists => self.playlists.is_settled(),
+            LibTab::Albums => self.albums.is_settled(),
+            LibTab::Artists => self.artists.is_settled(),
+            LibTab::History => self.history.is_settled(),
+        };
+        if slot_ready && !force {
+            return;
+        }
+        match tab {
+            LibTab::Playlists => {
+                self.playlists = Loadable::Loading;
+                self.net.fetch(|c| Msg::Playlists(c.library_playlists(None)));
+            }
+            LibTab::Albums => {
+                self.albums = Loadable::Loading;
+                self.net.fetch(|c| Msg::Albums(c.library_albums(None)));
+            }
+            LibTab::Artists => {
+                self.artists = Loadable::Loading;
+                self.net.fetch(|c| Msg::Artists(c.library_artists(None)));
+            }
+            LibTab::History => {
+                self.history = Loadable::Loading;
+                self.net.fetch(|c| Msg::History(c.history()));
+            }
+        }
+    }
+
+    pub fn load_stats(&mut self) {
+        let range = self.stats_range;
+        self.stats = Loadable::Loading;
+        self.net.fetch(move |c| Msg::Stats(c.stats(range)));
+    }
+
+    pub fn load_queue(&mut self) {
+        if self.net.client.is_none() {
+            return;
+        }
+        self.queue_version = self.state.as_ref().map(|s| s.queue_version);
+        if !matches!(self.queue, Loadable::Ready(_)) {
+            self.queue = Loadable::Loading;
+        }
+        self.net.fetch(|c| Msg::Queue(c.queue()));
     }
 
     pub fn run_search(&mut self, query: String) {
@@ -235,6 +409,18 @@ impl MobileApp {
         self.net.command(command);
         // See the change at once.
         self.state_asked = None;
+    }
+
+    /// Changes one playback setting.
+    pub fn set_settings(&mut self, change: impl FnOnce(&mut gengfi_model::settings::PlaybackSettings)) {
+        let Some(state) = self.state.as_mut() else { return };
+        let mut settings = state.settings.clone();
+        change(&mut settings);
+        if settings != state.settings {
+            // Shown at once, before the engine answers.
+            state.settings = settings.clone();
+            self.command(Command::SetPlaybackSettings { settings });
+        }
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -273,9 +459,25 @@ impl MobileApp {
         self.net.fetch(|c| Msg::Done(c.logout()));
         self.auth = None;
         self.playlists = Loadable::Idle;
+        self.albums = Loadable::Idle;
+        self.artists = Loadable::Idle;
+        self.history = Loadable::Idle;
         self.shelves = Loadable::Idle;
         self.load_home();
         self.net.fetch(|c| Msg::Auth(c.auth_status()));
+    }
+
+    /// The lyrics of the playing song, fetched once per song.
+    pub fn want_lyrics(&mut self) {
+        let Some(id) = self.current().map(|t| t.video_id.clone()) else { return };
+        if self.lyrics.as_ref().is_some_and(|(v, _)| v == &id) {
+            return;
+        }
+        self.lyrics = Some((id.clone(), Loadable::Loading));
+        self.net.fetch(move |c| {
+            let result = c.lyrics(&id);
+            Msg::Lyrics { id, result }
+        });
     }
 
     fn connect(&mut self) {
@@ -310,69 +512,73 @@ impl MobileApp {
         for msg in self.net.poll() {
             match msg {
                 Msg::State(Ok(s)) => {
+                    let queue_moved = self.queue_version.is_some_and(|v| v != s.queue_version);
                     self.state = Some(s);
                     self.state_at = Instant::now();
-                }
-                Msg::State(Err(_)) => {}
-                Msg::Home(r) => self.shelves = r.map_or_else(|e| Loadable::Failed(e.message), Loadable::Ready),
-                Msg::Search { query, result } => {
-                    if query == self.search_query {
-                        self.search = result.map_or_else(|e| Loadable::Failed(e.message), Loadable::Ready);
+                    if queue_moved && matches!(self.sheet, Some(Sheet::Queue)) {
+                        self.load_queue();
                     }
                 }
-                Msg::Playlists(r) => {
-                    self.playlists = r.map_or_else(|e| Loadable::Failed(e.message), |p| Loadable::Ready(p.items));
+                Msg::State(Err(_)) => {}
+                Msg::Home(r) => self.shelves = Loadable::from(r),
+                Msg::Search { query, result } => {
+                    if query == self.search_query {
+                        self.search = Loadable::from(result);
+                    }
+                }
+                Msg::Playlists(r) => self.playlists = Loadable::from(r.map(|p| p.items)),
+                Msg::Albums(r) => self.albums = Loadable::from(r.map(|p| p.items)),
+                Msg::Artists(r) => self.artists = Loadable::from(r.map(|p| p.items)),
+                Msg::History(r) => self.history = Loadable::from(r),
+                Msg::Stats(r) => self.stats = Loadable::from(r),
+                Msg::Queue(r) => self.queue = Loadable::from(r),
+                Msg::Lyrics { id, result } => {
+                    if self.lyrics.as_ref().is_some_and(|(v, _)| v == &id) {
+                        self.lyrics = Some((id, Loadable::from(result)));
+                    }
                 }
                 Msg::Liked(r) | Msg::Playlist(r) => {
-                    self.detail = r.map_or_else(
-                        |e| Loadable::Failed(e.message),
-                        |p| {
-                            Loadable::Ready(Detail {
-                                subtitle: p.author.map(|a| a.name).unwrap_or_default(),
-                                title: p.title,
-                                thumbnails: p.thumbnails,
-                                tracks: p.tracks,
-                                albums: Vec::new(),
-                            })
-                        },
-                    );
+                    self.detail = Loadable::from(r.map(|p| Detail {
+                        subtitle: p.author.map(|a| a.name).unwrap_or_default(),
+                        title: p.title,
+                        thumbnails: p.thumbnails,
+                        tracks: p.tracks,
+                        albums: Vec::new(),
+                    }));
                 }
                 Msg::Album(r) => {
-                    self.detail = r.map_or_else(
-                        |e| Loadable::Failed(e.message),
-                        |a| {
-                            let artists =
-                                a.summary.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
-                            let year = a.summary.year.clone().unwrap_or_default();
-                            Loadable::Ready(Detail {
-                                title: a.summary.title,
-                                subtitle: [artists, year]
-                                    .into_iter()
-                                    .filter(|s| !s.is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join(" · "),
-                                thumbnails: a.summary.thumbnails,
-                                tracks: a.tracks,
-                                albums: Vec::new(),
-                            })
-                        },
-                    );
+                    self.detail = Loadable::from(r.map(|a| {
+                        let artists = a.summary.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
+                        let year = a.summary.year.clone().unwrap_or_default();
+                        Detail {
+                            title: a.summary.title,
+                            subtitle: [artists, year]
+                                .into_iter()
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                            thumbnails: a.summary.thumbnails,
+                            tracks: a.tracks,
+                            albums: Vec::new(),
+                        }
+                    }));
                 }
                 Msg::Artist(r) => {
-                    self.detail = r.map_or_else(
-                        |e| Loadable::Failed(e.message),
-                        |a| {
-                            Loadable::Ready(Detail {
-                                title: a.summary.name,
-                                subtitle: a.summary.subtitle.unwrap_or_default(),
-                                thumbnails: a.summary.thumbnails,
-                                tracks: a.top_songs,
-                                albums: a.albums,
-                            })
-                        },
-                    );
+                    self.detail = Loadable::from(r.map(|a| Detail {
+                        title: a.summary.name,
+                        subtitle: a.summary.subtitle.unwrap_or_default(),
+                        thumbnails: a.summary.thumbnails,
+                        tracks: a.top_songs,
+                        albums: a.albums,
+                    }));
                 }
-                Msg::Auth(Ok(a)) => self.auth = Some(a),
+                Msg::Auth(Ok(a)) => {
+                    let was = self.signed_in();
+                    self.auth = Some(a);
+                    if !was && self.signed_in() && self.screen() == &Screen::Library {
+                        self.load_library(false);
+                    }
+                }
                 Msg::Auth(Err(_)) => {}
                 Msg::SignedIn(r) => {
                     self.signing_in = false;
@@ -381,7 +587,7 @@ impl MobileApp {
                             self.toast(tr("Signed in"));
                             self.auth = Some(a);
                             self.load_home();
-                            self.load_library();
+                            self.load_library(true);
                         }
                         Ok(a) => self.toast(a.error.unwrap_or_else(|| tr("Sign-in failed").to_owned())),
                         Err(e) => self.toast(e.message),
@@ -391,6 +597,21 @@ impl MobileApp {
                 Msg::Done(Err(e)) => self.toast(e.message),
                 Msg::Done(Ok(())) => {}
             }
+        }
+    }
+
+    /// Android's back button: a sheet, the lyrics, then the previous screen.
+    fn on_back(&mut self) {
+        if self.sheet.is_some() {
+            self.sheet = None;
+        } else if self.show_lyrics && self.screen() == &Screen::Player {
+            self.show_lyrics = false;
+        } else if self.stack.len() > 1 {
+            self.back();
+        } else if self.screen() != &Screen::Home {
+            self.go(Screen::Home);
+        } else {
+            platform::leave();
         }
     }
 }
@@ -411,13 +632,7 @@ impl eframe::App for MobileApp {
         let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
         if (platform::take_back() || key) && self.last_back.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
             self.last_back = Some(Instant::now());
-            if self.outputs.is_some() {
-                self.outputs = None;
-            } else if self.stack.len() > 1 {
-                self.back();
-            } else {
-                platform::leave();
-            }
+            self.on_back();
         }
         // Keep clear of the status bar and the navigation bar.
         if self.insets.0.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
@@ -432,30 +647,13 @@ impl eframe::App for MobileApp {
                 views::starting(ui);
                 return;
             }
-            match self.screen().clone() {
-                Screen::Player => {
-                    views::player::full(ui, self);
-                    let screen = ui.max_rect();
-                    views::player::output_sheet(&ctx, self, screen);
-                }
-                screen => {
-                    let bottom = views::bottom_height(self.current().is_some());
-                    let rect = ui.available_rect_before_wrap();
-                    let body = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - bottom));
-                    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                    page.set_clip_rect(body);
-                    views::page(&mut page, self, &screen);
-                    let bar = egui::Rect::from_min_max(egui::pos2(rect.min.x, body.max.y), rect.max);
-                    let mut bottom_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-                    views::bottom(&mut bottom_ui, self, &screen);
-                }
-            }
+            views::screen(ui, self);
         });
         if let Some((text, at)) = &self.toast {
             if at.elapsed() > Duration::from_secs(3) {
                 self.toast = None;
             } else {
-                views::toast(&ctx, text);
+                views::toast(&ctx, text, self.current().is_some());
             }
         }
     }
