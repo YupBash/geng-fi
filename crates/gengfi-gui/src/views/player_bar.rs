@@ -323,17 +323,30 @@ impl Wheel {
     }
 }
 
-/// The compact mini player (whole window): artwork, two text lines and the
-/// transport, with the slur seek bar along the bottom.
+/// The mini player (a small borderless window of fixed size): artwork, title
+/// and artists on top, the transport centred below, the volume on the right,
+/// the slur seek bar along the bottom. Dragging the background moves it.
 pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_top: bool) -> MiniAction {
     let mut action = MiniAction::None;
-    let full = ui.max_rect().shrink2(vec2(12.0, 10.0));
-    let strip_h = 22.0;
+    let window = ui.max_rect();
+    // Registered first, so every button drawn after it wins the clicks.
+    let drag = ui.interact(window, ui.id().with("mini-drag"), Sense::drag());
+    if drag.drag_started() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    ui.painter().rect_stroke(
+        window.shrink(0.5),
+        egui::CornerRadius::ZERO,
+        egui::Stroke::new(1.0, palette::hairline()),
+        egui::StrokeKind::Inside,
+    );
+    let full = window.shrink2(vec2(14.0, 12.0));
     let strip =
-        Rect::from_min_max(pos2(full.left() - 4.0, full.bottom() - strip_h), pos2(full.right() + 4.0, full.bottom()));
-    let rect = Rect::from_min_max(full.min, pos2(full.right(), strip.top() - 4.0));
-    let art_side = rect.height().clamp(40.0, 96.0);
-    let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - art_side / 2.0), vec2(art_side, art_side));
+        Rect::from_min_max(pos2(full.left() - 4.0, full.bottom() - 20.0), pos2(full.right() + 4.0, full.bottom()));
+
+    // Top row: artwork and text, window buttons at the right.
+    let art_side = 52.0;
+    let art_rect = Rect::from_min_size(full.min, vec2(art_side, art_side));
     let track = cx.player.current_track().cloned();
     match &track {
         Some(t) => art::paint(ui, cx.art, art_rect, &t.thumbnails, theme::RADIUS_ART, &t.title),
@@ -347,11 +360,9 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
             crate::widgets::logo::paint(ui, art_rect.shrink(art_side * 0.18));
         }
     }
-    let right = Rect::from_min_max(pos2(art_rect.right() + 12.0, rect.top()), rect.max);
-    // Header buttons (top-right).
     let mut header = child(
         ui,
-        Rect::from_min_size(pos2(right.right() - 64.0, right.top() - 2.0), vec2(64.0, 26.0)),
+        Rect::from_min_size(pos2(full.right() - 64.0, full.top() - 4.0), vec2(64.0, 26.0)),
         Layout::right_to_left(Align::Center),
     );
     header.spacing_mut().item_spacing.x = 2.0;
@@ -361,31 +372,40 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     if buttons::icon_toggle(&mut header, Icon::Pin, 12.0, always_on_top, tr("Keep on top")).clicked() {
         action = MiniAction::ToggleOnTop;
     }
-    let text_w = (right.width() - 70.0).max(20.0);
+    let text_left = art_rect.right() + 12.0;
+    let text_w = (full.right() - 70.0 - text_left).max(20.0);
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), format::track_subtitle(t)),
         None => (tr("Nothing playing").to_owned(), String::new()),
     };
     common::paint_elided(
         ui,
-        pos2(right.left(), right.top() + 10.0),
+        pos2(text_left, art_rect.center().y - 9.0),
         &title,
-        theme::strong(theme::size::BODY - 1.0),
+        theme::strong(theme::size::BODY),
         palette::text(),
         text_w,
     );
     common::paint_elided(
         ui,
-        pos2(right.left(), right.top() + 29.0),
+        pos2(text_left, art_rect.center().y + 10.0),
         &artists,
-        theme::regular(theme::size::SECONDARY - 0.5),
+        theme::regular(theme::size::SECONDARY),
         palette::text_dim(),
-        right.width(),
+        text_w,
     );
-    let controls = Rect::from_min_max(pos2(right.left() - 6.0, right.top() + 40.0), right.max);
-    let mut c = child(ui, controls, Layout::left_to_right(Align::Center));
-    transport(&mut c, cx, false);
-    let mut v = child(ui, controls, Layout::right_to_left(Align::Center));
+
+    // Middle row: the transport in the middle of the window, the volume on the right.
+    let row = Rect::from_min_max(pos2(full.left(), art_rect.bottom() + 6.0), pos2(full.right(), strip.top() - 2.0));
+    let w = transport_width(true);
+    let mut c =
+        child(ui, Rect::from_center_size(row.center(), vec2(w, row.height())), Layout::left_to_right(Align::Center));
+    transport(&mut c, cx, true);
+    let mut v = child(
+        ui,
+        Rect::from_min_max(pos2(row.right() - 70.0, row.top()), row.max),
+        Layout::right_to_left(Align::Center),
+    );
     mini_volume(&mut v, cx, state);
     slur_progress(ui, cx, strip, "mini-seek", 7.0);
     action

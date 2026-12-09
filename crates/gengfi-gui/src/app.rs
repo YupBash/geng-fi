@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 /// Repaint period while audio plays (progress bar / lyrics).
 const PLAYING_REPAINT: Duration = Duration::from_millis(250);
 /// Size of the window in mini mode.
-const MINI_SIZE: egui::Vec2 = egui::vec2(420.0, 136.0);
+const MINI_SIZE: egui::Vec2 = egui::vec2(400.0, 150.0);
 /// Minimum size of the full window (the sidebar collapses below 900 points).
 pub const MIN_SIZE: egui::Vec2 = egui::vec2(720.0, 540.0);
 /// Default size of the full window.
@@ -160,7 +160,8 @@ impl GengfiApp {
             background: None,
             pages: Pages::default(),
             fonts,
-            intents: Vec::new(),
+            // `GENGFI_START_PAGE=mini` opens the mini player (README screenshots).
+            intents: if crate::nav::start_mini() { vec![Intent::ToggleMini] } else { Vec::new() },
             window_title: String::new(),
             offline: Default::default(),
             update,
@@ -699,8 +700,11 @@ impl GengfiApp {
             let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())).unwrap_or(DEFAULT_SIZE);
             self.mini = Some(size);
             self.prefs.window_size = Some(size.into());
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(egui::vec2(320.0, 110.0)));
+            // A small floating player: fixed size, no title bar (dragged by its background).
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MINI_SIZE));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(MINI_SIZE));
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(false));
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
             if let Some([x, y]) = self.prefs.mini_position {
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
             }
@@ -710,6 +714,8 @@ impl GengfiApp {
             self.save_prefs();
         } else if !on && let Some(size) = self.mini.take() {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.max(MIN_SIZE)));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MIN_SIZE));
             self.save_prefs();
