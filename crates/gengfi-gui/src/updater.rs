@@ -10,8 +10,10 @@
 //! The check runs before the window opens ([`check_latest`], a few seconds at
 //! most). When there is a newer version, a small "Updating" window downloads
 //! and installs it ([`download_and_install`]) and then starts the new
-//! executable ([`relaunch`]), so the user never sees the old version. The
-//! leftover `.old` file is deleted by the new process.
+//! executable ([`launch_new_version`]), so the user never sees the old
+//! version. When the new version exits with an error in its first seconds,
+//! the previous one is put back and started instead. The leftover `.old` file
+//! is deleted by the new process once it has run for half a minute.
 
 use crate::i18n::{tr, trf};
 use sha2::{Digest, Sha256};
@@ -144,10 +146,13 @@ pub fn download_and_install(exe: &Path, release: &Release, progress: impl Fn(u64
 /// Starts `exe` (the freshly installed version). `note` goes to
 /// [`RELAUNCH_ENV`]: the version, or `!` + an error.
 pub fn relaunch(exe: &Path, note: &str) -> Result<(), String> {
+    spawn(exe, note).map(drop)
+}
+
+fn spawn(exe: &Path, note: &str) -> Result<std::process::Child, String> {
     std::process::Command::new(exe)
         .env(RELAUNCH_ENV, note)
         .spawn()
-        .map(drop)
         .map_err(|e| trf("couldn't start {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())]))
 }
 
@@ -195,23 +200,133 @@ fn old_path(exe: &Path) -> PathBuf {
 
 /// Swaps `bytes` in as `exe`, keeping the running file as `.old`.
 fn install(exe: &Path, bytes: &[u8]) -> Result<(), String> {
+    install_with(exe, bytes, |from, to| std::fs::rename(from, to))
+}
+
+/// [`install`] with the rename step injected, so tests can make it fail.
+///
+/// Windows can't replace a running executable in one step: its image is
+/// mapped, so it can be renamed but not deleted or overwritten. `ReplaceFileW`
+/// does the same two renames inside (and can stop between them too, see
+/// `ERROR_UNABLE_TO_MOVE_REPLACEMENT_2`), so this does them itself: the
+/// running file becomes `.old`, then the new one takes its name, and when that
+/// second step fails the old file is put back. The new file is flushed to disk
+/// before any rename, so a power cut never leaves an empty `geng-fi.exe`.
+fn install_with(
+    exe: &Path,
+    bytes: &[u8],
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     let new = exe.with_extension("exe.new");
-    std::fs::write(&new, bytes).map_err(|e| {
+    write_synced(&new, bytes).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
         trf("can't write next to {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())])
     })?;
     let old = old_path(exe);
     let _ = std::fs::remove_file(&old);
-    if let Err(e) = std::fs::rename(exe, &old) {
+    if let Err(e) = rename(exe, &old) {
         let _ = std::fs::remove_file(&new);
         return Err(trf("can't replace {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())]));
     }
-    if let Err(e) = std::fs::rename(&new, exe) {
-        // Put the running version back.
+    if let Err(e) = rename(&new, exe) {
+        // Never leave the folder without geng-fi.exe: put the running
+        // version back (renaming a running executable is allowed).
         let _ = std::fs::rename(&old, exe);
         let _ = std::fs::remove_file(&new);
         return Err(trf("can't install the new version ({e})", &[("e", &e.to_string())]));
     }
+    // Flushing the file also commits the file system's journal on NTFS, so
+    // the renames survive a power cut that follows. Best effort.
+    let _ = std::fs::OpenOptions::new().write(true).open(exe).and_then(|f| f.sync_all());
     Ok(())
+}
+
+/// Writes `bytes` to a new `path` and flushes it to disk.
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// How long the freshly installed version must keep running before the
+/// update counts as good. A version that crashes on start does so sooner.
+const START_CHECK: Duration = Duration::from_secs(5);
+
+/// Starts the freshly installed `exe` and watches its first seconds. When it
+/// can't start or exits with an error during that time, the previous version
+/// (`.old`) is put back and started instead, with a note for Settings saying
+/// why. Errors only when nothing could be started.
+pub fn launch_new_version(exe: &Path, version: &str) -> Result<(), String> {
+    launch_checked(exe, version, START_CHECK, Duration::from_millis(100), |exe, note| {
+        let mut child = spawn(exe, note)?;
+        Ok(move || match child.try_wait() {
+            Ok(Some(status)) if status.success() => Some(Ok(())),
+            Ok(Some(status)) => Some(Err(status.to_string())),
+            Ok(None) | Err(_) => None,
+        })
+    })
+}
+
+/// [`launch_new_version`] with the process start injected. `start` returns a
+/// poll: `None` while the process runs, then how it exited.
+fn launch_checked<P: FnMut() -> Option<Result<(), String>>>(
+    exe: &Path,
+    version: &str,
+    within: Duration,
+    step: Duration,
+    mut start: impl FnMut(&Path, &str) -> Result<P, String>,
+) -> Result<(), String> {
+    let why = match start(exe, version) {
+        Ok(poll) => match wait_started(poll, within, step) {
+            Ok(()) => return Ok(()),
+            Err(why) => why,
+        },
+        Err(why) => why,
+    };
+    restore_previous(exe).map_err(|e| trf("can't put the previous version back ({e})", &[("e", &e.to_string())]))?;
+    let note = trf(
+        "version {version} stopped right after starting ({e}), so the previous version was put back",
+        &[("version", version), ("e", &why)],
+    );
+    start(exe, &format!("!{note}")).map(drop)
+}
+
+/// Polls a starting process for `within`: an error when it exits with one
+/// before that. Exiting cleanly (e.g. it handed over to a copy already open)
+/// is fine.
+fn wait_started(
+    mut poll: impl FnMut() -> Option<Result<(), String>>,
+    within: Duration,
+    step: Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if let Some(exit) = poll() {
+            return exit;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        std::thread::sleep(step);
+    }
+}
+
+/// Puts `.old` back as `exe`. The failed version has just exited, but Windows
+/// may take a moment to release its file, so this retries briefly.
+fn restore_previous(exe: &Path) -> std::io::Result<()> {
+    let old = old_path(exe);
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(&old, exe) {
+            Ok(()) => return Ok(()),
+            Err(e) if tries >= 20 || !old.exists() => return Err(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
 }
 
 /// The running executable, when it is an installed `geng-fi.exe` (not a
@@ -226,22 +341,33 @@ pub fn updatable_exe() -> Option<PathBuf> {
     (name == ASSET_NAME && !in_target).then_some(exe)
 }
 
-/// Deletes what the previous update left behind. Right after an update the
-/// old process may still be closing (its file can't be deleted yet), so this
-/// retries for a few seconds on a background thread.
+/// How long a new version must have run before the previous one is deleted.
+const KEEP_OLD_FOR: Duration = Duration::from_secs(30);
+
+/// Deletes what the previous update left behind: a half-written download at
+/// once, the previous version (`.old`) only once this one has run for
+/// [`KEEP_OLD_FOR`], so a version that fails on start can still be rolled
+/// back. Runs on a background thread.
 pub fn cleanup_previous() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    if let Ok(exe) = std::env::current_exe() {
+        cleanup(exe, KEEP_OLD_FOR);
+    }
+}
+
+fn cleanup(exe: PathBuf, keep_old_for: Duration) {
     let _ = std::fs::remove_file(exe.with_extension("exe.new"));
     let old = old_path(&exe);
-    if std::fs::remove_file(&old).is_ok() || !old.exists() {
+    if !old.exists() {
         return;
     }
     let _ = std::thread::Builder::new().name("gengfi-update-cleanup".into()).spawn(move || {
+        std::thread::sleep(keep_old_for);
+        // The previous process may still be closing: retry for a while.
         for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(500));
             if std::fs::remove_file(&old).is_ok() || !old.exists() {
                 return;
             }
+            std::thread::sleep(Duration::from_millis(500));
         }
     });
 }
@@ -293,6 +419,137 @@ mod tests {
         assert!(verify(b"MZ!!", &r).unwrap_err().contains("checksum"));
         let unchecked = Release { version: "9".into(), url: String::new(), size: 4, sha256: None };
         assert!(verify(good, &unchecked).unwrap_err().contains("no checksum"), "no digest, no install");
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gengfi-updater-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_failed_second_rename_puts_the_old_exe_back() {
+        let dir = temp_dir("swap-fail");
+        let exe = dir.join(ASSET_NAME);
+        std::fs::write(&exe, b"MZ old").unwrap();
+        let mut calls = 0;
+        let err = install_with(&exe, b"MZ new", |from, to| {
+            calls += 1;
+            if calls == 2 { Err(std::io::Error::other("locked")) } else { std::fs::rename(from, to) }
+        })
+        .unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old", "geng-fi.exe is always there");
+        assert!(!exe.with_extension("exe.new").exists() && !old_path(&exe).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_first_rename_leaves_everything_as_it_was() {
+        let dir = temp_dir("swap-fail-first");
+        let exe = dir.join(ASSET_NAME);
+        std::fs::write(&exe, b"MZ old").unwrap();
+        assert!(install_with(&exe, b"MZ new", |_, _| Err(std::io::Error::other("denied"))).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
+        assert!(!exe.with_extension("exe.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A start-up watcher fed with scripted exit states.
+    fn script(states: Vec<Option<Result<(), String>>>) -> impl FnMut() -> Option<Result<(), String>> {
+        let mut states = states.into_iter();
+        move || states.next().unwrap_or(None)
+    }
+
+    #[test]
+    fn start_watch_tells_a_crash_from_a_running_version() {
+        let step = Duration::from_millis(1);
+        let within = Duration::from_millis(50);
+        assert_eq!(wait_started(script(vec![None, None]), within, step), Ok(()));
+        assert_eq!(
+            wait_started(script(vec![None, Some(Err("exit code: 3".into()))]), within, step),
+            Err("exit code: 3".into())
+        );
+        // Closing on its own with success (e.g. another copy already open) is not a failure.
+        assert_eq!(wait_started(script(vec![Some(Ok(()))]), within, step), Ok(()));
+    }
+
+    /// Installs version "new" over "old" in a temp dir, then starts it with
+    /// `outcome` as its first seconds. Returns the dir and the start calls.
+    fn update_then_start(
+        name: &str,
+        outcome: Result<(), String>,
+    ) -> (PathBuf, Result<(), String>, Vec<(Vec<u8>, String)>) {
+        let dir = temp_dir(name);
+        let exe = dir.join(ASSET_NAME);
+        std::fs::write(&exe, b"MZ old").unwrap();
+        install(&exe, b"MZ new").unwrap();
+        let mut starts = Vec::new();
+        let mut first = Some(outcome);
+        let result =
+            launch_checked(&exe, "9.0.0", Duration::from_millis(30), Duration::from_millis(1), |path, note| {
+                starts.push((std::fs::read(path).unwrap(), note.to_owned()));
+                match first.take() {
+                    Some(Err(e)) if e == "spawn" => Err(e),
+                    Some(outcome) => Ok(script(vec![Some(outcome)])),
+                    None => Ok(script(vec![])),
+                }
+            });
+        (dir, result, starts)
+    }
+
+    #[test]
+    fn a_new_version_that_starts_is_kept() {
+        let (dir, result, starts) = update_then_start("start-ok", Ok(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(starts, vec![(b"MZ new".to_vec(), "9.0.0".to_owned())]);
+        let exe = dir.join(ASSET_NAME);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ new");
+        assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"MZ old", "kept until the new version has run a while");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_version_that_crashes_is_rolled_back() {
+        let (dir, result, starts) = update_then_start("start-crash", Err("exit code: 0xc0000005".into()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert_eq!(starts[0], (b"MZ new".to_vec(), "9.0.0".to_owned()));
+        assert_eq!(starts[1].0, b"MZ old", "the previous version is started again");
+        assert!(starts[1].1.starts_with('!') && starts[1].1.contains("0xc0000005"), "{}", starts[1].1);
+        let exe = dir.join(ASSET_NAME);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
+        assert!(!old_path(&exe).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_version_that_cant_be_started_is_rolled_back() {
+        let (dir, result, starts) = update_then_start("start-spawn", Err("spawn".into()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[1].0, b"MZ old");
+        assert_eq!(std::fs::read(dir.join(ASSET_NAME)).unwrap(), b"MZ old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn leftovers_are_cleaned_but_the_old_exe_waits() {
+        let dir = temp_dir("cleanup");
+        let exe = dir.join(ASSET_NAME);
+        std::fs::write(&exe, b"MZ new").unwrap();
+        std::fs::write(exe.with_extension("exe.new"), b"MZ half").unwrap();
+        std::fs::write(old_path(&exe), b"MZ old").unwrap();
+        cleanup(exe.clone(), Duration::from_millis(300));
+        assert!(!exe.with_extension("exe.new").exists(), "a half-written download goes at once");
+        assert!(old_path(&exe).exists(), "the previous version stays while the new one may still fail");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while old_path(&exe).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!old_path(&exe).exists(), "deleted once the new version has run a while");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
