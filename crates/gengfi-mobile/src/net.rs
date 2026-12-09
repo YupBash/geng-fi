@@ -21,7 +21,7 @@ pub enum Msg {
     Auth(Result<AuthStatus>),
     Art {
         url: String,
-        image: Option<egui::ColorImage>,
+        image: Option<(egui::ColorImage, egui::Color32)>,
     },
     /// A command or an action finished (errors are shown).
     Done(Result<()>),
@@ -51,6 +51,11 @@ impl Net {
             let _ = tx.send(msg);
             ctx.request_repaint();
         });
+    }
+
+    /// What a worker thread needs to answer like [`Net::fetch`].
+    pub fn parts(&self) -> Option<(Client, Sender<Msg>, egui::Context)> {
+        Some((self.client.clone()?, self.tx.clone(), self.ctx.clone()))
     }
 
     pub fn command(&self, command: gengfi_model::Command) {

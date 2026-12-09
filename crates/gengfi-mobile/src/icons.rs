@@ -1,6 +1,6 @@
 //! Icons drawn with shapes (no icon font needed), crisp at any size.
 
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use egui::{Color32, Painter, Rect, Shape, Stroke, pos2, vec2};
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,10 +17,11 @@ pub enum Icon {
     Back,
     Down,
     Close,
-    Heart,
     Shuffle,
     Repeat,
     RepeatOne,
+    Check,
+    Plus,
 }
 
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -98,16 +99,12 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             p.line_segment([at(5.5, 5.5), at(18.5, 18.5)], line);
             p.line_segment([at(18.5, 5.5), at(5.5, 18.5)], line);
         }
-        Icon::Heart => {
-            let pts: Vec<Pos2> = (0..=48)
-                .map(|i| {
-                    let t = i as f32 / 48.0 * TAU;
-                    let x = 16.0 * t.sin().powi(3);
-                    let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
-                    at(12.0 + x * 0.52, 11.5 - y * 0.52)
-                })
-                .collect();
-            p.add(Shape::closed_line(pts, line));
+        Icon::Check => {
+            p.add(Shape::line(vec![at(6.0, 12.5), at(10.5, 17.0), at(18.5, 8.0)], Stroke::new(2.6 * u, color)));
+        }
+        Icon::Plus => {
+            p.line_segment([at(12.0, 6.0), at(12.0, 18.0)], line);
+            p.line_segment([at(6.0, 12.0), at(18.0, 12.0)], line);
         }
         Icon::Shuffle => {
             p.add(Shape::line(vec![at(3.5, 7.0), at(8.0, 7.0), at(15.5, 17.0), at(20.0, 17.0)], line));
