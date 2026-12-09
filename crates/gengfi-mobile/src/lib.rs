@@ -13,6 +13,7 @@ mod icons;
 mod look;
 mod net;
 pub mod platform;
+mod update;
 mod views;
 
 pub use app::MobileApp;

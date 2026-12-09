@@ -566,5 +566,85 @@
   "pt": "Nada tocando",
   "it": "Niente in riproduzione",
   "ru": "Ничего не играет"
+ },
+ "New version": {
+  "fr": "Nouvelle version",
+  "es": "Nueva versión",
+  "de": "Neue Version",
+  "pt": "Nova versão",
+  "it": "Nuova versione",
+  "ru": "Новая версия"
+ },
+ "Your settings and sign-in are kept.": {
+  "fr": "Vos réglages et votre connexion sont conservés.",
+  "es": "Se conservan tus ajustes y tu sesión.",
+  "de": "Einstellungen und Anmeldung bleiben erhalten.",
+  "pt": "Suas configurações e login são mantidos.",
+  "it": "Impostazioni e accesso vengono mantenuti.",
+  "ru": "Настройки и вход сохранятся."
+ },
+ "Update": {
+  "fr": "Mettre à jour",
+  "es": "Actualizar",
+  "de": "Aktualisieren",
+  "pt": "Atualizar",
+  "it": "Aggiorna",
+  "ru": "Обновить"
+ },
+ "Downloading the update…": {
+  "fr": "Téléchargement de la mise à jour…",
+  "es": "Descargando la actualización…",
+  "de": "Update wird geladen…",
+  "pt": "Baixando a atualização…",
+  "it": "Download dell'aggiornamento…",
+  "ru": "Загрузка обновления…"
+ },
+ "Confirm with Update in the window Android opened.": {
+  "fr": "Confirmez avec « Mettre à jour » dans la fenêtre ouverte par Android.",
+  "es": "Confirma con «Actualizar» en la ventana que abrió Android.",
+  "de": "Bestätigen Sie mit „Aktualisieren“ im Android-Fenster.",
+  "pt": "Confirme com “Atualizar” na janela aberta pelo Android.",
+  "it": "Conferma con «Aggiorna» nella finestra aperta da Android.",
+  "ru": "Подтвердите «Обновить» в окне Android."
+ },
+ "Install": {
+  "fr": "Installer",
+  "es": "Instalar",
+  "de": "Installieren",
+  "pt": "Instalar",
+  "it": "Installa",
+  "ru": "Установить"
+ },
+ "The update failed": {
+  "fr": "La mise à jour a échoué",
+  "es": "La actualización falló",
+  "de": "Das Update ist fehlgeschlagen",
+  "pt": "A atualização falhou",
+  "it": "Aggiornamento non riuscito",
+  "ru": "Обновление не удалось"
+ },
+ "Download failed": {
+  "fr": "Échec du téléchargement",
+  "es": "Error de descarga",
+  "de": "Download fehlgeschlagen",
+  "pt": "Falha no download",
+  "it": "Download non riuscito",
+  "ru": "Ошибка загрузки"
+ },
+ "The download is incomplete": {
+  "fr": "Le téléchargement est incomplet",
+  "es": "La descarga está incompleta",
+  "de": "Der Download ist unvollständig",
+  "pt": "O download está incompleto",
+  "it": "Il download è incompleto",
+  "ru": "Загрузка не завершена"
+ },
+ "The update could not be verified": {
+  "fr": "La mise à jour n'a pas pu être vérifiée",
+  "es": "No se pudo verificar la actualización",
+  "de": "Das Update konnte nicht geprüft werden",
+  "pt": "Não foi possível verificar a atualização",
+  "it": "Impossibile verificare l'aggiornamento",
+  "ru": "Не удалось проверить обновление"
  }
 }

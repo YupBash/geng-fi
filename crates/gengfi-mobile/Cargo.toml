@@ -1,6 +1,6 @@
 [package]
 name = "gengfi-mobile"
-description = "Geng-fi for Android: the engine in-process and a touch interface with a car mode"
+description = "Geng-fi for Android: the engine in-process and a touch interface"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,7 @@ eframe = { version = "0.37.0", default-features = false, features = ["glow", "de
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
+sha2 = { workspace = true }
 tracing = { workspace = true }
 image = { workspace = true }
 ureq = { workspace = true }

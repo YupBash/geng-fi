@@ -93,6 +93,11 @@ mod imp {
         });
     }
 
+    /// Opens Android's installer on `files/update.apk`.
+    pub fn install_update() {
+        call_void("installUpdate", "()V", &[]);
+    }
+
     pub fn open_url(url: &str) {
         with_activity(|env, a| {
             let u = env.new_string(url)?;
@@ -117,6 +122,7 @@ mod imp {
     pub fn start_login() {}
     pub fn clear_login() {}
     pub fn start_playback(_base: &str, _token: &str) {}
+    pub fn install_update() {}
     pub fn open_url(_url: &str) {}
 }
 

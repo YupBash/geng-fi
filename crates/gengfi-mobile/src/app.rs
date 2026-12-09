@@ -81,6 +81,8 @@ pub struct MobileApp {
     pub search_typed: Option<Instant>,
     /// The sound output picker, open with the outputs found.
     pub outputs: Option<Vec<gengfi_audio::output::OutputChoice>>,
+    /// A newer version on GitHub, and its download.
+    pub update: crate::update::Shared,
     pub search: Loadable<SearchResults>,
     pub playlists: Loadable<Vec<PlaylistSummary>>,
     pub detail: Loadable<Detail>,
@@ -96,6 +98,15 @@ pub struct MobileApp {
 }
 
 impl MobileApp {
+    /// Downloads and installs the update found at start.
+    pub fn start_update(&mut self, ctx: &egui::Context) {
+        let release = match &*self.update.lock() {
+            crate::update::Update::Available(r) | crate::update::Update::Ready(r) => r.clone(),
+            _ => return,
+        };
+        crate::update::install(self.update.clone(), ctx.clone(), release, self.files.clone());
+    }
+
     /// Keeps and applies a personalization change.
     pub fn set_look(&mut self, ctx: &egui::Context, look: crate::look::Look) {
         if look.text_size != self.look.text_size {
@@ -135,6 +146,11 @@ impl MobileApp {
             search_draft: String::new(),
             search_typed: None,
             outputs: None,
+            update: {
+                let shared = crate::update::Shared::default();
+                crate::update::check(shared.clone(), cc.egui_ctx.clone());
+                shared
+            },
             search: Loadable::Idle,
             playlists: Loadable::Idle,
             detail: Loadable::Idle,
