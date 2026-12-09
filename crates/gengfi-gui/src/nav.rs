@@ -62,6 +62,11 @@ pub struct NavHistory {
 /// First page shown: `GENGFI_START_PAGE` (`settings`, `extensions`,
 /// `now-playing`, `stats`...) opens another page than Home. Used to take the
 /// README screenshots (scripts/screenshots.ps1).
+pub fn start_mini() -> bool {
+    std::env::var("GENGFI_START_PAGE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("mini"))
+}
+
+/// See [`start_mini`] for `GENGFI_START_PAGE=mini`.
 pub fn start_page() -> Route {
     std::env::var("GENGFI_START_PAGE").ok().and_then(|v| parse_page(&v)).unwrap_or(Route::Home)
 }
