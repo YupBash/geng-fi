@@ -7,7 +7,7 @@ use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent, ListKey, PlayContext, enqueue_command, play_command};
-use crate::widgets::{art, common, eq};
+use crate::widgets::{art, buttons, common, eq};
 use egui::{
     Align, CornerRadius, CursorIcon, Layout, Popup, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
     vec2,
@@ -160,6 +160,8 @@ pub fn track_list(
             continue;
         }
         row(ui, cx, tracks, index, track, rect, &response, is_selected, opts);
+        let name = format!("{}, {}", track.title, format::track_subtitle(track));
+        buttons::speak_toggle(&response, egui::Role::ListItem, is_selected, &name);
         if response.clicked() {
             *selected = Some(index);
         }
@@ -247,6 +249,7 @@ fn row(
     if lead_response.clicked() {
         play_row(cx, tracks, index, opts.context);
     }
+    buttons::speak(&lead_response, egui::Role::Button, &format!("{}: {}", tr("Play"), track.title));
     lead_response.on_hover_cursor(CursorIcon::PointingHand);
 
     // Right side: more, duration, like.
@@ -277,17 +280,16 @@ fn row(
     if like_response.clicked() {
         cx.emit(Intent::ToggleLike(Box::new(track.clone())));
     }
-    like_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if liked {
-        tr("Unlike")
-    } else {
-        tr("Like")
-    });
+    let like_tip = if liked { tr("Unlike") } else { tr("Like") };
+    buttons::speak(&like_response, egui::Role::Button, like_tip);
+    like_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(like_tip);
 
     let more_response = ui.interact(more_rect, response.id.with("more"), Sense::click());
     if hovered || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&more_response)) {
         let color = if more_response.hovered() { palette::text() } else { palette::text_dim() };
         common::paint_icon(ui, more_rect.center(), Icon::More, 16.0, color);
     }
+    buttons::speak(&more_response, egui::Role::Button, tr("More actions"));
     Popup::menu(&more_response).show(|ui| {
         ui.set_min_width(220.0);
         track_menu(ui, cx, tracks, index, opts.context);

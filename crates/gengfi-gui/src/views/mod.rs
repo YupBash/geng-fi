@@ -19,6 +19,7 @@ pub mod queue;
 pub mod scrobble;
 pub mod search;
 pub mod settings;
+pub mod shortcuts_window;
 pub mod sidebar;
 pub mod stats;
 pub mod welcome;
@@ -72,6 +73,8 @@ pub enum Intent {
     SetAutoUpdate(bool),
     /// Offline playlists: pin, unpin, play, sync.
     Offline(crate::offline::OfflineAction),
+    /// Opens the keyboard shortcuts window.
+    ShowShortcuts,
 }
 
 /// Keyboard navigation request for the page's primary track list.
@@ -102,6 +105,8 @@ pub struct Cx<'a> {
     pub update: &'a crate::updater::UpdateState,
     /// Updates were turned back on during this session (a restart applies them).
     pub update_reenabled: bool,
+    /// What the Game companion did to the volume.
+    pub game_mode: &'a crate::game_mode::GameMode,
 }
 
 impl Cx<'_> {

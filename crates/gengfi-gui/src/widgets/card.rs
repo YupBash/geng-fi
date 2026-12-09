@@ -5,7 +5,7 @@ use crate::i18n::tr;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, PlayContext, enqueue_command, play_command};
-use crate::widgets::{art, common};
+use crate::widgets::{art, buttons, common};
 use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, vec2};
 use gengfi_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Command, EnqueuePosition, MediaItem, PlaylistId, PlaylistSummary,
@@ -192,6 +192,8 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     } else if response.clicked() {
         open(cx, data.target);
     }
+    buttons::speak(&response, egui::Role::Button, data.title);
+    buttons::speak(&play_response, egui::Role::Button, &format!("{}: {}", tr("Play"), data.title));
     response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| context_menu(ui, cx, data.target));
     play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Play"));
 }

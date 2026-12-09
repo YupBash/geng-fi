@@ -154,7 +154,7 @@ impl PlaybackCards {
             ui.horizontal(|ui| {
                 common::card_title(ui, tr("Equalizer"));
                 ui.add_space(12.0);
-                if buttons::switch(ui, eq.enabled).clicked() {
+                if buttons::switch(ui, eq.enabled, tr("Equalizer")).clicked() {
                     let mut n = s.clone();
                     n.equalizer.enabled = !eq.enabled;
                     send(cx, n);
@@ -319,7 +319,7 @@ fn toggle_row(
 ) {
     label(ui, title);
     ui.horizontal(|ui| {
-        if buttons::switch(ui, on).clicked() {
+        if buttons::switch(ui, on, title).clicked() {
             let mut n = s.clone();
             set(&mut n, !on);
             send(cx, n);
@@ -359,7 +359,7 @@ fn autoplay_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
         hint(ui, autoplay_mode_help(s.autoplay.mode));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if buttons::switch(ui, s.autoplay.songs_only).clicked() {
+            if buttons::switch(ui, s.autoplay.songs_only, tr("Songs only")).clicked() {
                 let mut n = s.clone();
                 n.autoplay.songs_only = !s.autoplay.songs_only;
                 send(cx, n);

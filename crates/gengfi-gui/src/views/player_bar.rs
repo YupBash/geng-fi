@@ -30,6 +30,7 @@ const VOLUME_SEND_INTERVAL: Duration = Duration::from_millis(120);
 #[derive(Debug, Default)]
 pub struct BarState {
     last_volume_sent: Option<Instant>,
+    wheel: Wheel,
 }
 
 fn child(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
@@ -199,14 +200,32 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     let snap = &cx.player.snapshot;
     let (volume, muted) = (snap.volume, snap.muted);
     let shown = if muted { 0.0 } else { f32::from(volume) / 100.0 };
-    let (change, _) = thin_slider(ui, "volume", shown, width);
-    let icon = if muted || volume == 0 { Icon::Mute } else { Icon::Volume };
-    let tip = if muted { tr("Unmute") } else { tr("Mute") };
-    if buttons::icon_button(ui, icon, 14.0, tip).clicked() {
-        cx.command(Command::SetMuted { muted: !muted });
+    let zone = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let (change, preview, on_slider) = thin_slider(ui, "volume", shown, width, tr("Volume"));
+        let slider = ui.min_rect();
+        mute_button(ui, cx, 14.0);
+        game_badge(ui, cx);
+        (change, preview, on_slider, slider)
+    });
+    let (change, preview, on_slider, slider) = zone.inner;
+    let hovered = ui.rect_contains_pointer(zone.response.rect);
+    if hovered {
+        wheel_volume(ui, cx, state);
+    }
+    if on_slider || hovered {
+        // The value above the slider while the pointer is on the volume.
+        let text = if change.is_some() { volume_label(to_volume(preview), false) } else { volume_label(volume, muted) };
+        let x = (slider.left() + slider.width() * preview).clamp(slider.left() + 12.0, slider.right() - 12.0);
+        ui.painter().text(
+            pos2(x, slider.top() - 2.0),
+            Align2::CENTER_BOTTOM,
+            text,
+            theme::regular(theme::size::CAPTION),
+            palette::text_dim(),
+        );
     }
     let now = Instant::now();
-    let to_volume = |v: f32| (v * 100.0).round().clamp(0.0, 100.0) as u8;
     match change {
         Some(SliderChange::Dragging(v)) => {
             if state.last_volume_sent.is_none_or(|t| now.duration_since(t) >= VOLUME_SEND_INTERVAL) {
@@ -225,9 +244,88 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     }
 }
 
+/// Slider fraction (0..=1) to a volume.
+fn to_volume(v: f32) -> u8 {
+    (v * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+/// The volume as shown next to the slider and in the mini player.
+fn volume_label(volume: u8, muted: bool) -> String {
+    if muted { tr("Muted").to_owned() } else { format!("{volume} %") }
+}
+
+/// Mute / unmute icon button (speaker or crossed speaker).
+fn mute_button(ui: &mut Ui, cx: &mut Cx<'_>, size: f32) {
+    let (volume, muted) = (cx.player.snapshot.volume, cx.player.snapshot.muted);
+    let icon = if muted || volume == 0 { Icon::Mute } else { Icon::Volume };
+    let tip = if muted { tr("Unmute (M)") } else { tr("Mute (M)") };
+    if buttons::icon_button(ui, icon, size, tip).clicked() {
+        cx.command(Command::SetMuted { muted: !muted });
+    }
+}
+
+/// Game controller badge while the Game companion keeps the music lowered.
+fn game_badge(ui: &mut Ui, cx: &mut Cx<'_>) {
+    let Some(lowered) = cx.game_mode.lowered() else {
+        return;
+    };
+    let tip = lowered.tooltip();
+    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
+    common::paint_icon(ui, rect.center(), Icon::Game, 13.0, palette::accent());
+    buttons::speak(&response, egui::Role::Image, &tip);
+    response.on_hover_text(tip);
+}
+
+/// Mouse wheel over the volume: ±2 per notch.
+fn wheel_volume(ui: &Ui, cx: &mut Cx<'_>, state: &mut BarState) {
+    let notches = ui.input(|i| state.wheel.notches(&i.events));
+    if notches != 0 {
+        let delta = (notches * WHEEL_STEP).clamp(-100, 100) as i8;
+        if cx.player.snapshot.muted && delta > 0 {
+            cx.command(Command::SetMuted { muted: false });
+        }
+        cx.command(Command::ChangeVolume { delta });
+    }
+}
+
+/// Volume change per wheel notch.
+const WHEEL_STEP: i32 = 2;
+/// Points of smooth (touchpad) scrolling that count as one notch.
+const POINTS_PER_NOTCH: f32 = 50.0;
+
+/// Turns mouse wheel events into whole notches, keeping the fractions of
+/// high-resolution wheels and touchpads for the next events.
+#[derive(Debug, Default)]
+struct Wheel {
+    rest: f32,
+}
+
+impl Wheel {
+    /// Notches scrolled up (positive) or down (negative) in `events`.
+    fn notches(&mut self, events: &[egui::Event]) -> i32 {
+        for event in events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                let step = match unit {
+                    egui::MouseWheelUnit::Line => delta.y,
+                    egui::MouseWheelUnit::Point => delta.y / POINTS_PER_NOTCH,
+                    egui::MouseWheelUnit::Page => delta.y.signum(),
+                };
+                // Turning back drops what was left of the other direction.
+                if step * self.rest < 0.0 {
+                    self.rest = 0.0;
+                }
+                self.rest += step;
+            }
+        }
+        let whole = self.rest.trunc();
+        self.rest -= whole;
+        whole as i32
+    }
+}
+
 /// The compact mini player (whole window): artwork, two text lines and the
 /// transport, with the slur seek bar along the bottom.
-pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniAction {
+pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_top: bool) -> MiniAction {
     let mut action = MiniAction::None;
     let full = ui.max_rect().shrink2(vec2(12.0, 10.0));
     let strip_h = 22.0;
@@ -287,8 +385,30 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, always_on_top: bool) -> MiniActio
     let controls = Rect::from_min_max(pos2(right.left() - 6.0, right.top() + 40.0), right.max);
     let mut c = child(ui, controls, Layout::left_to_right(Align::Center));
     transport(&mut c, cx, false);
+    let mut v = child(ui, controls, Layout::right_to_left(Align::Center));
+    mini_volume(&mut v, cx, state);
     slur_progress(ui, cx, strip, "mini-seek", 7.0);
     action
+}
+
+/// Volume of the mini player: the value and the mute button (the wheel
+/// over them changes the volume).
+fn mini_volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState) {
+    let zone = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let snap = &cx.player.snapshot;
+        let text = volume_label(snap.volume, snap.muted);
+        let label = egui::Label::new(
+            egui::RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_dim()),
+        )
+        .selectable(false);
+        ui.add(label).on_hover_text(tr("Volume (scroll to change)"));
+        mute_button(ui, cx, 12.0);
+        game_badge(ui, cx);
+    });
+    if ui.rect_contains_pointer(zone.response.rect) {
+        wheel_volume(ui, cx, state);
+    }
 }
 
 /// Window-level requests from the mini player.
@@ -336,6 +456,48 @@ fn sleep_menu(ui: &mut Ui, cx: &mut Cx<'_>, active: bool) {
         if ui.button(tr("Turn off the sleep timer")).clicked() {
             cx.command(Command::SetSleepTimer { minutes: None, end_of_track: false });
         }
+    }
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::{Wheel, to_volume, volume_label};
+    use egui::{Event, Modifiers, MouseWheelUnit, vec2};
+
+    fn wheel(unit: MouseWheelUnit, y: f32) -> Event {
+        Event::MouseWheel {
+            unit,
+            delta: vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn wheel_notches() {
+        let mut w = Wheel::default();
+        assert_eq!(w.notches(&[]), 0);
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Line, 1.0)]), 1, "wheel up: louder");
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Line, -1.0), wheel(MouseWheelUnit::Line, -1.0)]), -2);
+        // High-resolution wheel: half notches add up.
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Line, 0.5)]), 0);
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Line, 0.5)]), 1);
+        // Touchpad: 50 points make a notch.
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Point, 30.0)]), 0);
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Point, 30.0)]), 1);
+        assert_eq!(w.notches(&[wheel(MouseWheelUnit::Page, -3.0)]), -1, "turning back drops the rest");
+        let other = Event::PointerGone;
+        assert_eq!(w.notches(&[other]), 0);
+    }
+
+    #[test]
+    fn volume_values() {
+        assert_eq!(volume_label(45, false), "45 %");
+        assert_eq!(volume_label(45, true), "Muted");
+        assert_eq!(to_volume(0.456), 46);
+        assert_eq!(to_volume(1.2), 100);
+        assert_eq!(to_volume(-0.1), 0);
     }
 }
 

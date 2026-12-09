@@ -441,7 +441,7 @@ fn subheading(ui: &mut Ui, text: &str) {
 fn switch_row(ui: &mut Ui, on: bool, label: &str, caption: &str) -> bool {
     let mut toggled = false;
     ui.horizontal(|ui| {
-        toggled = buttons::switch(ui, on).clicked();
+        toggled = buttons::switch(ui, on, label).clicked();
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.label(RichText::new(label).color(palette::text()));
