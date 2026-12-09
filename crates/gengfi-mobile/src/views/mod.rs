@@ -141,47 +141,68 @@ pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
 /// finger, then glides. egui won't drag a list from a finger on a button,
 /// and most of a list is buttons (songs, cards).
 pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect) -> f32 {
-    let fling_id = ui.make_persistent_id(key);
-    let mut fling: f32 = ui.data(|d| d.get_temp(fling_id)).unwrap_or(0.0);
-    if ui.input(|i| i.pointer.any_pressed()) {
-        // A new touch stops the glide.
-        fling = 0.0;
+    /// Fastest glide, in points per second.
+    const MAX_SPEED: f32 = 4500.0;
+    let id = ui.make_persistent_id(key);
+    #[derive(Clone, Default)]
+    struct Touch {
+        /// The finger's recent heights, with their times (s).
+        trail: Vec<(f64, f32)>,
+        /// Glide speed after the finger lifted (points per second).
+        speed: f32,
+        /// When the last glide step was drawn.
+        at: f64,
     }
-    let delta = ui.input(|i| {
+    let mut t: Touch = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let (now, pressed, released, down, origin, pos, delta) = ui.input(|i| {
         let p = &i.pointer;
-        match (p.press_origin(), p.interact_pos()) {
-            (Some(from), Some(now)) if p.primary_down() && area.contains(from) => {
-                let moved = now - from;
-                let vertical = moved.y.abs() >= moved.x.abs() && moved.y.abs() > 10.0;
-                Some(if vertical { p.delta().y } else { 0.0 })
-            }
-            _ => None,
-        }
+        (i.time, p.any_pressed(), p.any_released(), p.primary_down(), p.press_origin(), p.interact_pos(), p.delta().y)
     });
-    let released = ui.input(|i| i.pointer.any_released());
-    let step = match delta {
-        Some(dy) => {
-            // Points per second, for the glide after the finger lifts.
-            let dt = ui.input(|i| i.stable_dt).max(1.0 / 120.0);
-            if dy != 0.0 {
-                fling = fling * 0.5 + dy / dt * 0.5;
-            }
-            dy
+    if pressed {
+        // A new touch stops the glide.
+        t.speed = 0.0;
+        t.trail.clear();
+    }
+    let mut step = 0.0;
+    let dragging = match (origin, pos) {
+        (Some(from), Some(at)) if down && area.contains(from) => {
+            let moved = at - from;
+            moved.y.abs() >= moved.x.abs() && moved.y.abs() > 10.0
         }
-        None if released => fling * 0.016,
-        None => {
-            let dt = ui.input(|i| i.stable_dt).min(0.05);
-            fling *= (1.0f32 - 3.2 * dt).max(0.0);
-            if fling.abs() < 20.0 {
-                fling = 0.0;
-            }
-            fling * dt
-        }
+        _ => false,
     };
-    if delta.is_some() && delta != Some(0.0) || fling != 0.0 {
+    if dragging {
+        step = delta;
+        if let Some(at) = pos {
+            t.trail.push((now, at.y));
+            t.trail.retain(|(time, _)| now - time <= 0.1);
+        }
+        ui.ctx().request_repaint();
+    } else if released && !t.trail.is_empty() {
+        // Speed over the last tenth of a second, from the real times of the
+        // finger's moves (frames come irregularly).
+        if let (Some(first), Some(last)) = (t.trail.first(), t.trail.last()) {
+            let span = (last.0 - first.0) as f32;
+            if span > 0.01 && now - last.0 < 0.08 {
+                t.speed = ((last.1 - first.1) / span).clamp(-MAX_SPEED, MAX_SPEED);
+            }
+        }
+        if t.speed.abs() < 150.0 {
+            t.speed = 0.0;
+        }
+        t.trail.clear();
+        t.at = now;
+    } else if t.speed != 0.0 {
+        let dt = ((now - t.at) as f32).clamp(0.0, 0.05);
+        t.at = now;
+        step = t.speed * dt;
+        t.speed *= (-3.0 * dt).exp();
+        if t.speed.abs() < 25.0 {
+            t.speed = 0.0;
+        }
         ui.ctx().request_repaint();
     }
-    ui.data_mut(|d| d.insert_temp(fling_id, if delta.is_some() && released { 0.0 } else { fling }));
+    ui.data_mut(|d| d.insert_temp(id, t));
     step
 }
 
