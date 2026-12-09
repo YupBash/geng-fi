@@ -24,11 +24,15 @@ tracing = { workspace = true }
 image = { workspace = true }
 ureq = { workspace = true }
 
+[[example]]
+name = "preview"
+
 [target.'cfg(target_os = "android")'.dependencies]
 # Android has no system OpenSSL: build it into the app.
 openssl = { version = "0.10", features = ["vendored"] }
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
 jni = "0.21"
+winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 ndk-context = "0.1"
 android_logger = "0.15"
 log = "0.4"
