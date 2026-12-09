@@ -289,7 +289,14 @@ impl NowPlayingPage {
             ui.vertical(|ui| {
                 common::section_title(ui, tr("Lyrics"));
                 self.controls_ui(ui, cx);
-                self.lyrics_ui(ui, cx);
+                // The lyrics scroll on their own: following the sung line
+                // must not scroll the page and hide the cover.
+                let height = (ui.clip_rect().bottom() - ui.cursor().top() - 8.0).max(240.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("lyrics")
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.lyrics_ui(ui, cx));
             });
         });
     }
