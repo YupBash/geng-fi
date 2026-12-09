@@ -95,6 +95,7 @@ pub enum Intent {
     SetTheme(ThemeKind),
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
+    SetBuddy(crate::widgets::buddy::Buddy),
     /// Interface language (`None` = the Windows display language).
     SetLanguage(Option<crate::i18n::Lang>),
     /// The first-start screen was closed.

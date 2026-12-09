@@ -43,6 +43,8 @@ pub struct GuiPrefs {
     pub profile_photo: Option<String>,
     /// The desktop shortcut was made once (never again: deleting it sticks).
     pub desktop_shortcut_done: bool,
+    /// The little companion walking on the seek bar.
+    pub buddy: crate::widgets::buddy::Buddy,
 }
 
 impl Default for GuiPrefs {
@@ -63,6 +65,7 @@ impl Default for GuiPrefs {
             seen_version: None,
             profile_photo: None,
             desktop_shortcut_done: false,
+            buddy: Default::default(),
         }
     }
 }
@@ -85,6 +88,7 @@ struct Loose {
     seen_version: Option<toml::Value>,
     profile_photo: Option<toml::Value>,
     desktop_shortcut_done: Option<toml::Value>,
+    buddy: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -134,6 +138,7 @@ impl GuiPrefs {
             seen_version: field(loose.seen_version),
             profile_photo: field(loose.profile_photo),
             desktop_shortcut_done: field(loose.desktop_shortcut_done).unwrap_or(false),
+            buddy: field(loose.buddy).unwrap_or_default(),
         }
         .sanitized()
     }
@@ -209,6 +214,7 @@ mod tests {
             seen_version: Some("0.2.0".to_owned()),
             profile_photo: Some("/covers/profile-1.png".to_owned()),
             desktop_shortcut_done: true,
+            buddy: crate::widgets::buddy::Buddy::Duck,
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);

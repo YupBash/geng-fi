@@ -60,6 +60,19 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
     if let (Some(SliderChange::Committed(v)), Some(d)) = (change, duration) {
         cx.command(Command::Seek { position_ms: (f64::from(v) * d as f64) as u64 });
     }
+    let buddy = cx.prefs.buddy;
+    if buddy != crate::widgets::buddy::Buddy::None && duration.is_some_and(|d| d > 0) {
+        let t = slur::preview(ui, id_salt).unwrap_or_else(|| fraction(cx));
+        let foot = slur::Slur::in_rect(arc.shrink2(vec2(0.0, 3.0)), rise).point(t);
+        let playing = cx.player.is_playing();
+        let time = ui.input(|i| i.time);
+        // Over the page above the bar, under menus.
+        let layer = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with(("buddy", id_salt))));
+        crate::widgets::buddy::paint(&layer, buddy, foot, playing, time);
+        if playing {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+    }
     let (elapsed, total) = format::progress(shown_ms, duration);
     let y = arc.bottom() - 3.0;
     let font = theme::regular(theme::size::CAPTION);
