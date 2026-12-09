@@ -123,7 +123,9 @@ fn add_to_playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
     if matches!(cx.my_playlists, Loadable::Idle) {
         cx.emit(Intent::LoadMyPlaylists);
     }
+    // A fixed width: a wide submenu can't open beside the menu and lands under it.
     ui.set_min_width(240.0);
+    ui.set_max_width(280.0);
     let id = ui.make_persistent_id("new-playlist-name");
     let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     ui.horizontal(|ui| {
@@ -154,7 +156,7 @@ fn add_to_playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
         }
         Loadable::Ready(list) => {
             let list = list.clone();
-            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).max_width(280.0).show(ui, |ui| {
                 for p in &list {
                     if ui.button(format::ellipsize(&p.title, 40)).clicked() {
                         cx.emit(Intent::AddToPlaylist {
