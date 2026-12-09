@@ -20,6 +20,7 @@ use crate::views::connect::{self, Phase};
 use crate::views::diagnostics::{DiagnosticsPage, GuiStats};
 use crate::views::extensions::ExtensionsPage;
 use crate::views::home::HomePage;
+use crate::views::import::ImportDialog;
 use crate::views::library::{LibraryPages, Shelf};
 use crate::views::now_playing::NowPlayingPage;
 use crate::views::player_bar::{self, BarState, MiniAction};
@@ -72,6 +73,8 @@ struct Pages {
     diagnostics: DiagnosticsPage,
     stats: StatsPage,
     welcome: crate::views::welcome::WelcomePage,
+    /// The playlist import: its form and, while it runs, its progress panel over every page.
+    importer: ImportDialog,
 }
 
 /// The eframe application.
@@ -588,7 +591,7 @@ impl GengfiApp {
                         self.set_mini(false);
                     }
                     self.navigate(Route::LibraryPlaylists);
-                    self.pages.library.importer.open = true;
+                    self.pages.importer.open();
                 }
                 Intent::Copy(text) => {
                     self.ctx.copy_text(text);
@@ -597,6 +600,7 @@ impl GengfiApp {
                 Intent::OpenUrl(url) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Intent::Reload => self.reload_current(),
                 Intent::Offline(action) => self.offline.send(&self.net, action),
+                Intent::ImportPlaylist => self.pages.importer.open(),
                 Intent::SetAutoUpdate(on) => {
                     if on && !self.prefs.auto_update {
                         self.update_reenabled = true;
@@ -894,6 +898,10 @@ impl GengfiApp {
                 });
             });
         });
+        pages.importer.show(ui.ctx(), &mut cx);
+        if pages.importer.take_created() {
+            pages.library.reload(Shelf::Playlists, cx.net);
+        }
     }
 }
 

@@ -83,7 +83,6 @@ pub struct LibraryPages {
     liked_selected: Option<usize>,
     pub history: Loadable<Vec<HistorySection>>,
     history_selected: Option<usize>,
-    pub importer: super::import::ImportDialog,
 }
 
 impl LibraryPages {
@@ -184,15 +183,9 @@ impl LibraryPages {
             Shelf::Playlists => {
                 common::page_title(ui, tr("Playlists"), Some(tr("Your saved and created playlists")));
                 if buttons::pill_button(ui, Some(Icon::Add), tr("Import from Spotify or a list"), false).clicked() {
-                    self.importer.open = true;
+                    cx.emit(Intent::ImportPlaylist);
                 }
                 ui.add_space(10.0);
-                self.importer.show(ui, cx);
-                if self.importer.created && !self.importer.open {
-                    self.importer.created = false;
-                    self.playlists = PagedList::default();
-                    self.ensure(Shelf::Playlists, cx.net);
-                }
                 if grid_page(ui, cx, &self.playlists, Icon::Playlist, tr("No playlists yet"), CardData::from_playlist) {
                     self.load_more(shelf, cx.net);
                 }
