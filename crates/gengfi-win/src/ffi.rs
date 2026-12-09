@@ -30,6 +30,10 @@ unsafe extern "system" {
     pub(crate) fn OpenProcess(access: u32, inherit: BOOL, pid: u32) -> HANDLE;
     pub(crate) fn LocalFree(mem: *mut c_void) -> *mut c_void;
     pub(crate) fn CreateMutexW(attributes: *const c_void, initial_owner: BOOL, name: *const u16) -> HANDLE;
+    pub(crate) fn CreateEventW(attributes: *const c_void, manual_reset: BOOL, initial_state: BOOL, name: *const u16) -> HANDLE;
+    pub(crate) fn OpenEventW(access: u32, inherit: BOOL, name: *const u16) -> HANDLE;
+    pub(crate) fn SetEvent(event: HANDLE) -> BOOL;
+    pub(crate) fn WaitForSingleObject(handle: HANDLE, millis: u32) -> u32;
     pub(crate) fn GetUserDefaultLocaleName(buffer: *mut u16, len: i32) -> i32;
     pub(crate) fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, buffer: *mut u16, len: *mut u32) -> BOOL;
     pub(crate) fn AttachConsole(pid: u32) -> BOOL;
