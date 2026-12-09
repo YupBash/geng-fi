@@ -264,6 +264,12 @@ pub(crate) fn route(
             host.emit(Event::AuthChanged { status: account().status() });
             ack()
         }
+        ["spectrum"] => {
+            need(req, Get)?;
+            // 8..=128 bands, 48 by default.
+            let bands = req.query_param("bands").and_then(|b| b.parse::<usize>().ok()).unwrap_or(48).clamp(8, 128);
+            ok(&serde_json::json!({ "bands": host.spectrum(bands) }))
+        }
         ["diagnostics"] => {
             need(req, Get)?;
             let mut d = host.diagnostics();

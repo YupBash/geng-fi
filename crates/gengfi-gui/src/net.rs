@@ -45,6 +45,8 @@ pub enum Msg {
     Failure(String),
     /// A playlist was renamed or deleted: the confirmation text, or the error.
     PlaylistEdited(Result<String>),
+    /// Spectrum levels for the visualizer.
+    Spectrum(Result<Vec<f32>>),
     Home(Result<Vec<Shelf>>),
     Search {
         query: String,
@@ -144,6 +146,11 @@ pub enum Msg {
     Gsi {
         done: Option<String>,
         result: Result<crate::views::extensions::GsiDoc>,
+    },
+    /// Rocket League Stats API state, setup or undo (`done` = toast on success).
+    Rocket {
+        done: Option<String>,
+        result: Result<crate::views::extensions::RocketDoc>,
     },
     /// Game companion status (the live voice-chat line).
     CompanionStatus(Result<crate::views::extensions::CompanionStatusDoc>),

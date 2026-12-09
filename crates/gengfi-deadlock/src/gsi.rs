@@ -237,11 +237,17 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// The game's folder in one of `libraries`, if installed.
 pub fn find_game(game: GsiGame, libraries: &[PathBuf]) -> Option<PathBuf> {
+    find_app(game.appid(), game.default_installdir(), libraries)
+}
+
+/// The folder of Steam app `appid` in one of `libraries`, if installed
+/// (`default_installdir` when its manifest has no `installdir`).
+pub fn find_app(appid: u32, default_installdir: &str, libraries: &[PathBuf]) -> Option<PathBuf> {
     libraries.iter().find_map(|lib| {
         let apps = lib.join("steamapps");
-        let manifest = std::fs::read_to_string(apps.join(format!("appmanifest_{}.acf", game.appid()))).ok()?;
+        let manifest = std::fs::read_to_string(apps.join(format!("appmanifest_{appid}.acf"))).ok()?;
         let installdir =
-            vdf_values(&manifest, "installdir").into_iter().next().unwrap_or_else(|| game.default_installdir().into());
+            vdf_values(&manifest, "installdir").into_iter().next().unwrap_or_else(|| default_installdir.into());
         let dir = apps.join("common").join(installdir);
         dir.is_dir().then_some(dir)
     })

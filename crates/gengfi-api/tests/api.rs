@@ -174,6 +174,7 @@ fn catalog_state_and_queue_json() {
     client.rename_playlist(&created, "Renamed").unwrap();
     client.delete_playlist(&created).unwrap();
     assert!(client.diagnostics().is_ok());
+    assert!(client.spectrum(32).unwrap().is_empty(), "the mock host has no audio");
     assert!(client.extensions().unwrap().is_empty());
     // Search without a query is a client error.
     let (status, _, _) = raw(server.port(), "GET", "/api/v1/search", &local(server.port()), &auth(), b"");

@@ -259,7 +259,7 @@ pub fn shelf<'a>(
         ui.add_space(10.0);
     });
     let view = out.inner_rect;
-    let offset = out.state.offset().x;
+    let offset = out.state.clamped_offset().x;
     let max = (out.content_size.x - view.width()).max(0.0);
     let hovered = ui.rect_contains_pointer(view);
     // Centred on the artwork; a page is most of the visible width.
