@@ -26,6 +26,7 @@ pub mod stats;
 pub mod stats_badges;
 pub mod visualizer;
 pub mod welcome;
+pub mod whats_new;
 
 use crate::artwork::ArtworkCache;
 use crate::nav::Route;
