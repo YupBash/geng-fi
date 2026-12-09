@@ -36,6 +36,9 @@ const DISCORD_RECHECK_WHILE_WAITING: std::time::Duration = std::time::Duration::
 const MAX_DUCK: u8 = 90;
 /// Refresh of the "someone is talking" line while voice-chat ducking is on.
 const VOICE_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
+/// Duck percentage set by "Lower the music when a game starts" (the
+/// companion's own default).
+const DEFAULT_DUCK: u8 = 30;
 
 /// `on_start` of the companion settings (unknown fields are kept as is).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -236,6 +239,20 @@ impl CompanionCfg {
         self.on_start.duck_percent = Some(pct.min(MAX_DUCK));
         // The slider replaces an absolute `volume` set in config.toml.
         self.on_start.volume = None;
+    }
+
+    /// The music changes when a game starts (lowered, or set to a fixed volume).
+    pub fn lowers_music(&self) -> bool {
+        self.on_start.volume.is_some() || self.duck() > 0
+    }
+
+    /// Turns the lowering on (by the companion's default amount) or off.
+    /// Does nothing when it is already as asked.
+    pub fn set_lowers_music(&mut self, on: bool) {
+        if on == self.lowers_music() {
+            return;
+        }
+        self.set_duck(if on { DEFAULT_DUCK } else { 0 });
     }
 }
 
@@ -640,6 +657,62 @@ impl ExtensionsPage {
                 tr("Ctrl+Shift+Alt+O shows or hides it at any time. Ctrl+Shift+Alt+I lets you drag it somewhere else, then press it again."),
             );
         });
+    }
+
+    /// The game step of the first-start screen: the two main switches of the
+    /// Game companion, saved as soon as they are flipped.
+    pub fn welcome_games(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let c = &mut self.companion;
+        if matches!(c.doc, Loadable::Idle) {
+            c.doc = Loadable::Loading;
+            cx.net.fetch(|c| Msg::Companion { saved: false, result: c.ext_get(COMPANION_ID, "/config") });
+        }
+        match &c.doc {
+            Loadable::Ready(doc) => {
+                let mut cfg = doc.config.clone();
+                let lowers = cfg.lowers_music();
+                let mut changed = false;
+                if switch_row(
+                    ui,
+                    lowers,
+                    tr("Lower the music when a game starts"),
+                    tr("It goes back up when the game closes."),
+                ) && !c.saving
+                {
+                    cfg.set_lowers_music(!lowers);
+                    if let Some(draft) = c.draft.as_mut() {
+                        draft.set_lowers_music(!lowers);
+                    }
+                    changed = true;
+                }
+                ui.add_space(8.0);
+                let matched = cfg.match_volume.enabled;
+                if switch_row(
+                    ui,
+                    matched,
+                    tr("Match-aware volume (CS2, Dota 2, League of Legends)"),
+                    tr("Quieter during the action, back up between rounds."),
+                ) && !c.saving
+                {
+                    cfg.match_volume.enabled = !matched;
+                    if let Some(draft) = c.draft.as_mut() {
+                        draft.match_volume.enabled = !matched;
+                    }
+                    changed = true;
+                }
+                if changed {
+                    c.saving = true;
+                    cx.net.fetch(move |client| Msg::Companion {
+                        saved: true,
+                        result: client.ext_put(COMPANION_ID, "/config", &cfg),
+                    });
+                }
+            }
+            Loadable::Failed(_) => {
+                caption_wrapped(ui, tr("The Game companion is off. You can turn it on later in Extensions."));
+            }
+            Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Loading…")),
+        }
     }
 
     fn ensure_details(&mut self, net: &Net, list: &[ExtensionStatus]) {
@@ -1629,6 +1702,28 @@ mod tests {
 
     fn presets() -> Vec<PresetInfo> {
         vec![PresetInfo { id: "cs2".into(), name: "Counter-Strike 2".into(), processes: vec!["cs2.exe".into()] }]
+    }
+
+    #[test]
+    fn lowering_the_music_on_game_start() {
+        let mut cfg = CompanionCfg::default();
+        assert!(!cfg.lowers_music());
+        cfg.set_lowers_music(true);
+        assert_eq!(cfg.on_start.duck_percent, Some(DEFAULT_DUCK));
+        assert!(cfg.lowers_music());
+        // An amount chosen in Extensions is kept when turned on again.
+        cfg.set_duck(60);
+        cfg.set_lowers_music(true);
+        assert_eq!(cfg.duck(), 60);
+        cfg.set_lowers_music(false);
+        assert_eq!(cfg.on_start.duck_percent, Some(0));
+        assert!(!cfg.lowers_music());
+        // A fixed volume from the config file counts as lowering; off removes it.
+        cfg.on_start.volume = Some(20);
+        assert!(cfg.lowers_music());
+        cfg.set_lowers_music(false);
+        assert_eq!(cfg.on_start.volume, None);
+        assert!(!cfg.lowers_music());
     }
 
     #[test]

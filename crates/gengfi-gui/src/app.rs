@@ -71,6 +71,7 @@ struct Pages {
     extensions: ExtensionsPage,
     diagnostics: DiagnosticsPage,
     stats: StatsPage,
+    welcome: crate::views::welcome::WelcomePage,
 }
 
 /// The eframe application.
@@ -546,6 +547,21 @@ impl GengfiApp {
                     self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
                 }
                 Intent::Toast(text) => self.toast(ToastKind::Info, text),
+                Intent::UndoToast { text, undo } => self.toasts.push_undo(text, undo, Instant::now()),
+                Intent::OpenSettings(section) => {
+                    if self.mini.is_some() {
+                        self.set_mini(false);
+                    }
+                    self.navigate(Route::Settings);
+                    self.pages.settings.reveal(section);
+                }
+                Intent::OpenImport => {
+                    if self.mini.is_some() {
+                        self.set_mini(false);
+                    }
+                    self.navigate(Route::LibraryPlaylists);
+                    self.pages.library.importer.open = true;
+                }
                 Intent::Copy(text) => {
                     self.ctx.copy_text(text);
                     self.toast(ToastKind::Info, tr("Copied to the clipboard"));
@@ -761,7 +777,7 @@ impl GengfiApp {
         if !self.prefs.welcome_done {
             CentralPanel::default()
                 .frame(Frame::new().fill(palette::bg()))
-                .show(ui, |ui| crate::views::welcome::show(ui, &mut cx));
+                .show(ui, |ui| crate::views::welcome::show(ui, &mut cx, &mut pages.welcome, &mut pages.extensions));
             return;
         }
 
@@ -945,7 +961,8 @@ impl eframe::App for GengfiApp {
                 if retry {
                     self.reconnect();
                 }
-                self.toasts.show(&ctx, 0.0);
+                // Nothing to undo while the service is unreachable.
+                let _ = self.toasts.show(&ctx, 0.0);
                 return;
             }
         }
@@ -954,7 +971,11 @@ impl eframe::App for GengfiApp {
         self.draw(ui, list_key);
         self.apply_intents();
         let bottom = if self.mini.is_some() { 0.0 } else { player_bar::HEIGHT };
-        self.toasts.show(&ctx, bottom);
+        if let Some(undo) = self.toasts.show(&ctx, bottom) {
+            for command in undo {
+                self.command(command);
+            }
+        }
         self.schedule_repaint();
     }
 

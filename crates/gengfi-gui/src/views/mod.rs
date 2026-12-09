@@ -41,6 +41,15 @@ pub enum Intent {
     /// Toggle the like of a track (optimistic update + `Rate` command).
     ToggleLike(Box<Track>),
     Toast(String),
+    /// A toast with an Undo button that sends these commands.
+    UndoToast {
+        text: String,
+        undo: Vec<Command>,
+    },
+    /// Opens Settings scrolled to one of its cards.
+    OpenSettings(settings::Section),
+    /// Opens the "Import a playlist" dialog (on the Playlists page).
+    OpenImport,
     Copy(String),
     OpenUrl(String),
     /// Reload the current page.
