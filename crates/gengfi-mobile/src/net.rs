@@ -39,6 +39,11 @@ pub enum Msg {
         url: String,
         image: Option<(egui::ColorImage, egui::Color32)>,
     },
+    /// Whether a song is liked (asked when it starts).
+    Like {
+        id: VideoId,
+        result: Result<Option<gengfi_model::LikeStatus>>,
+    },
     /// A command or an action finished (errors are shown).
     Done(Result<()>),
     /// Signed in from the sign-in page.

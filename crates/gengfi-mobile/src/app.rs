@@ -171,6 +171,8 @@ pub struct MobileApp {
     queue_version: Option<u64>,
     pub lyrics: Option<(VideoId, Loadable<Option<Lyrics>>)>,
     pub show_lyrics: bool,
+    /// Likes known for sure (asked, or just changed here).
+    likes: std::collections::HashMap<VideoId, gengfi_model::LikeStatus>,
     pub spectrum: crate::spectrum::Spectrum,
     pub detail: Loadable<Detail>,
     pub detail_key: Option<DetailKey>,
@@ -259,6 +261,7 @@ impl MobileApp {
             queue_version: None,
             lyrics: None,
             show_lyrics: false,
+            likes: Default::default(),
             spectrum: Default::default(),
             detail: Loadable::Idle,
             detail_key: None,
@@ -462,6 +465,40 @@ impl MobileApp {
         self.net.fetch(|c| Msg::Auth(c.auth_status()));
     }
 
+    pub fn liked(&self, track: &Track) -> bool {
+        self.likes.get(&track.video_id).copied().or(track.like_status) == Some(gengfi_model::LikeStatus::Like)
+    }
+
+    /// Likes the song, or takes the like back; shown at once.
+    pub fn toggle_like(&mut self, track: &Track) {
+        use gengfi_model::LikeStatus;
+        if !self.signed_in() {
+            self.toast(tr("Sign in to YouTube Music to like songs."));
+            return;
+        }
+        let liked = self.liked(track);
+        let rating = if liked { LikeStatus::Indifferent } else { LikeStatus::Like };
+        self.likes.insert(track.video_id.clone(), rating);
+        self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
+        self.toast(if liked { tr("Removed from liked songs") } else { tr("Added to liked songs") });
+    }
+
+    /// Songs started from the home page or a search come without their
+    /// like: ask YouTube Music once per song.
+    fn ask_like(&mut self) {
+        let Some(track) = self.current() else { return };
+        if !self.signed_in() || track.like_status.is_some() || self.likes.contains_key(&track.video_id) {
+            return;
+        }
+        let id = track.video_id.clone();
+        // Until the answer: not liked.
+        self.likes.insert(id.clone(), gengfi_model::LikeStatus::Indifferent);
+        self.net.fetch(move |c| {
+            let result = c.track(&id).map(|t| t.like_status);
+            Msg::Like { id, result }
+        });
+    }
+
     /// The lyrics of the playing song, fetched once per song.
     pub fn want_lyrics(&mut self) {
         let Some(id) = self.current().map(|t| t.video_id.clone()) else { return };
@@ -539,6 +576,7 @@ impl MobileApp {
                     let queue_moved = self.queue_version.is_some_and(|v| v != s.queue_version);
                     self.state = Some(s);
                     self.state_at = Instant::now();
+                    self.ask_like();
                     if queue_moved && matches!(self.sheet, Some(Sheet::Queue)) {
                         self.load_queue();
                     }
@@ -561,7 +599,26 @@ impl MobileApp {
                         self.lyrics = Some((id, Loadable::from(result)));
                     }
                 }
-                Msg::Liked(r) | Msg::Playlist(r) => {
+                Msg::Like { id, result } => {
+                    if let Ok(Some(status)) = result {
+                        self.likes.insert(id, status);
+                    }
+                }
+                Msg::Liked(r) => {
+                    if let Ok(p) = &r {
+                        for t in &p.tracks {
+                            self.likes.insert(t.video_id.clone(), gengfi_model::LikeStatus::Like);
+                        }
+                    }
+                    self.detail = Loadable::from(r.map(|p| Detail {
+                        subtitle: p.author.map(|a| a.name).unwrap_or_default(),
+                        title: p.title,
+                        thumbnails: p.thumbnails,
+                        tracks: p.tracks,
+                        albums: Vec::new(),
+                    }));
+                }
+                Msg::Playlist(r) => {
                     self.detail = Loadable::from(r.map(|p| Detail {
                         subtitle: p.author.map(|a| a.name).unwrap_or_default(),
                         title: p.title,
