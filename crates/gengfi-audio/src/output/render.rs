@@ -10,6 +10,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 const SILENT_GAIN: f32 = 1e-4;
 /// Time constant of the gain smoother (fades on play/pause/volume changes).
 const GAIN_TIME_CONSTANT_S: f32 = 0.008;
+/// Time constant of the voice-chat duck going down: within 5 % of the lower
+/// level in about 60 ms, quick enough not to cover the first words.
+const DUCK_DOWN_TIME_CONSTANT_S: f32 = 0.02;
+/// Time constant of the duck coming back: within 5 % in about 400 ms, so the
+/// music returns gently between sentences.
+const DUCK_UP_TIME_CONSTANT_S: f32 = 0.133;
 /// Audio buffered before (re)starting after an underrun or a flush.
 pub const PREBUFFER_MS: u32 = 100;
 
@@ -26,6 +32,8 @@ pub struct RenderShared {
     /// Sample rate of the samples in the ring (= device rate).
     rate: AtomicU32,
     volume: AtomicU32,
+    /// Voice-chat duck factor (0..=1, `f32` bits), on top of `volume`.
+    duck: AtomicU32,
     playing: AtomicBool,
     /// The decoder pushed the last samples of the source.
     eos: AtomicBool,
@@ -60,6 +68,7 @@ impl RenderShared {
             capacity_frames: AtomicUsize::new(0),
             rate: AtomicU32::new(48_000),
             volume: AtomicU32::new(1.0f32.to_bits()),
+            duck: AtomicU32::new(1.0f32.to_bits()),
             playing: AtomicBool::new(false),
             eos: AtomicBool::new(false),
             drained: AtomicBool::new(false),
@@ -143,6 +152,19 @@ impl RenderShared {
         f32::from_bits(self.volume.load(Ordering::Relaxed))
     }
 
+    /// Voice-chat duck factor (0..=1, 1 = none), multiplied with the volume.
+    /// The output reaches a lower factor in about 60 ms and comes back up in
+    /// about 400 ms, both click-free. The volume itself is untouched.
+    pub fn set_duck(&self, factor: f32) {
+        let factor = if factor.is_finite() { factor.clamp(0.0, 1.0) } else { 1.0 };
+        self.duck.store(factor.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Current duck factor (the target; the output may still be fading).
+    pub fn duck(&self) -> f32 {
+        f32::from_bits(self.duck.load(Ordering::Relaxed))
+    }
+
     /// Starts (fade in) or stops (fade out, then silence) consuming samples.
     pub fn set_playing(&self, playing: bool) {
         self.playing.store(playing, Ordering::Release);
@@ -191,6 +213,10 @@ impl RenderShared {
         self.rate.load(Ordering::Acquire)
     }
 
+    fn target_duck(&self) -> f32 {
+        f32::from_bits(self.duck.load(Ordering::Relaxed))
+    }
+
     fn target_gain(&self) -> f32 {
         if self.is_playing() { f32::from_bits(self.volume.load(Ordering::Relaxed)) } else { 0.0 }
     }
@@ -208,6 +234,10 @@ pub struct Renderer {
     gain: f32,
     coef: f32,
     coef_rate: u32,
+    /// Voice-chat duck factor, smoothed separately from the gain.
+    duck: f32,
+    duck_down_coef: f32,
+    duck_up_coef: f32,
 }
 
 impl Default for Renderer {
@@ -219,7 +249,7 @@ impl Default for Renderer {
 impl Renderer {
     /// Starts silent: the first samples fade in.
     pub fn new() -> Self {
-        Self { gain: 0.0, coef: 0.0, coef_rate: 0 }
+        Self { gain: 0.0, coef: 0.0, coef_rate: 0, duck: 1.0, duck_down_coef: 0.0, duck_up_coef: 0.0 }
     }
 
     /// Fills `out` (interleaved, `device_channels` channels) from the ring.
@@ -246,8 +276,16 @@ impl Renderer {
         };
         let rate = shared.rate.load(Ordering::Acquire).max(1);
         if self.coef_rate != rate {
-            self.coef = 1.0 - (-1.0 / (GAIN_TIME_CONSTANT_S * rate as f32)).exp();
+            let coef = |time_constant: f32| 1.0 - (-1.0 / (time_constant * rate as f32)).exp();
+            self.coef = coef(GAIN_TIME_CONSTANT_S);
+            self.duck_down_coef = coef(DUCK_DOWN_TIME_CONSTANT_S);
+            self.duck_up_coef = coef(DUCK_UP_TIME_CONSTANT_S);
             self.coef_rate = rate;
+        }
+        let duck_target = shared.target_duck();
+        if self.gain < SILENT_GAIN {
+            // Nothing audible yet: start right at the ducked level.
+            self.duck = duck_target;
         }
         let rch = shared.ring_channels.load(Ordering::Acquire).max(1);
         let available = consumer.slots() / rch;
@@ -288,8 +326,12 @@ impl Renderer {
         let mut samples = a.iter().chain(b.iter()).copied();
         let mut gain = self.gain;
         let coef = self.coef;
+        let mut duck = self.duck;
+        let duck_coef = if duck_target < duck { self.duck_down_coef } else { self.duck_up_coef };
         for frame in out.chunks_exact_mut(dev_ch).take(n) {
             gain += (target - gain) * coef;
+            duck += (duck_target - duck) * duck_coef;
+            let level = gain * duck;
             let l = samples.next().unwrap_or(0.0);
             let r = if rch > 1 { samples.next().unwrap_or(0.0) } else { l };
             for (c, slot) in frame.iter_mut().enumerate() {
@@ -298,10 +340,11 @@ impl Renderer {
                     1 if rch > 1 => r,
                     _ => 0.0,
                 };
-                *slot = convert((s * gain).clamp(-1.0, 1.0));
+                *slot = convert((s * level).clamp(-1.0, 1.0));
             }
         }
         self.gain = gain;
+        self.duck = duck;
         chunk.commit_all();
         out[n * dev_ch..].fill(silence);
         let played = shared.played_frames.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
@@ -429,6 +472,85 @@ mod tests {
         shared.set_boundary(10_000);
         shared.flush(0);
         assert!(!shared.boundary_pending() && !shared.take_advanced());
+    }
+
+    /// Renders `frames` frames one callback at a time and returns the left
+    /// channel of each frame.
+    fn render_left(r: &mut Renderer, shared: &RenderShared, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; 2 * frames];
+        assert_eq!(r.render(shared, &mut out, 2, 0.0, |s| s), frames);
+        out.chunks(2).map(|f| f[0]).collect()
+    }
+
+    fn assert_smooth(samples: &[f32], max_step: f32) {
+        for w in samples.windows(2) {
+            assert!((w[1] - w[0]).abs() <= max_step, "step {} -> {}", w[0], w[1]);
+        }
+    }
+
+    #[test]
+    fn duck_goes_down_fast_and_comes_back_slowly() {
+        let shared = RenderShared::new();
+        let mut p = shared.install_ring(1000, 2, 10_000);
+        push_frames(&mut p, &[0.5; 2 * 5000], 2);
+        shared.set_playing(true);
+        let mut r = Renderer::new();
+        // Settle the fade-in: full level.
+        let settled = render_left(&mut r, &shared, 200);
+        assert!((settled[199] - 0.5).abs() < 1e-4);
+
+        shared.set_duck(0.3);
+        assert_eq!(shared.volume(), 1.0, "the volume is not touched");
+        let down = render_left(&mut r, &shared, 300);
+        let target = 0.5 * 0.3;
+        assert!(down[0] > 0.45, "no jump: {}", down[0]);
+        assert!(down[20] > target + 0.05, "still fading at 20 ms: {}", down[20]);
+        assert!((down[60] - target).abs() < 0.05 * (0.5 - target), "about 60 ms down: {}", down[60]);
+        assert!((down[299] - target).abs() < 1e-3);
+        assert_smooth(&down, 0.02);
+        assert_smooth(&[settled[199], down[0]], 0.02);
+
+        shared.set_duck(1.0);
+        let up = render_left(&mut r, &shared, 600);
+        assert!(up[100] < 0.45, "slow release: {}", up[100]);
+        assert!((up[400] - 0.5).abs() < 0.05 * (0.5 - target), "about 400 ms up: {}", up[400]);
+        assert!((up[599] - 0.5).abs() < 0.005);
+        assert_smooth(&up, 0.005);
+        assert_smooth(&[down[299], up[0]], 0.005);
+
+        // The duck multiplies whatever the volume is, and both stay separate.
+        shared.set_volume(0.5);
+        shared.set_duck(0.5);
+        let both = render_left(&mut r, &shared, 600);
+        assert!((both[599] - 0.5 * 0.5 * 0.5).abs() < 1e-3);
+        assert_eq!((shared.volume(), shared.duck()), (0.5, 0.5));
+        shared.set_duck(f32::NAN);
+        assert_eq!(shared.duck(), 1.0, "invalid factors mean no ducking");
+        shared.set_duck(-1.0);
+        assert_eq!(shared.duck(), 0.0);
+    }
+
+    #[test]
+    fn duck_set_while_silent_applies_at_once() {
+        let shared = RenderShared::new();
+        let mut p = shared.install_ring(1000, 2, 10_000);
+        push_frames(&mut p, &[0.5; 2 * 2000], 2);
+        shared.set_duck(0.2);
+        shared.set_playing(true);
+        let mut r = Renderer::new();
+        // Fades in straight to the ducked level: never louder than it.
+        let first = render_left(&mut r, &shared, 300);
+        assert!(first.iter().all(|&s| s <= 0.5 * 0.2 + 1e-4), "{:?}", &first[..20]);
+        assert!((first[299] - 0.1).abs() < 1e-3);
+        // Paused, then ducked deeper: playback resumes at the new level.
+        shared.set_playing(false);
+        for _ in 0..10 {
+            r.render(&shared, &mut [0.0f32; 2 * 50], 2, 0.0, |s| s);
+        }
+        shared.set_duck(0.1);
+        shared.set_playing(true);
+        let resumed = render_left(&mut r, &shared, 300);
+        assert!(resumed.iter().all(|&s| s <= 0.5 * 0.1 + 1e-4), "{:?}", &resumed[..20]);
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub enum AudioCall {
     Stop,
     Seek(u64),
     SetVolume(f32),
+    SetDuck(f32),
     SetEffects(gengfi_model::AudioEffects),
     CancelPreload,
 }
@@ -141,6 +142,9 @@ impl AudioBackend for MockAudio {
 
     fn set_volume(&mut self, gain: f32) {
         self.record(AudioCall::SetVolume(gain));
+    }
+    fn set_duck(&mut self, factor: f32) {
+        self.record(AudioCall::SetDuck(factor));
     }
 
     fn status(&self) -> AudioStatus {

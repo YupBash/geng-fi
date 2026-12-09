@@ -329,6 +329,12 @@ pub trait AudioBackend: Send {
     fn seek(&mut self, position_ms: u64);
     /// Linear gain 0.0..=1.0 (the engine applies the perceptual curve).
     fn set_volume(&mut self, gain: f32);
+    /// Voice-chat ducking: a linear factor 0.0..=1.0 applied on top of the
+    /// volume, with its own smoothing (quick down, slow back up). 1.0 = no
+    /// ducking. Backends without it ignore it.
+    fn set_duck(&mut self, factor: f32) {
+        let _ = factor;
+    }
     fn status(&self) -> AudioStatus;
     /// Receiver of audio events. Called once by the engine.
     fn events(&self) -> crossbeam_channel::Receiver<AudioEvent>;

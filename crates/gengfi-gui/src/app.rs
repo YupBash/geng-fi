@@ -276,6 +276,7 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::CompanionStatus(result) => self.pages.extensions.apply_companion_status(result),
             Msg::Discord { saved, result } => match self.pages.extensions.apply_discord(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),

@@ -27,6 +27,72 @@ pub struct CompanionConfig {
     pub poll_secs: u64,
     /// Match-aware volume from Game State Integration (CS2, Dota 2).
     pub match_volume: MatchVolumeConfig,
+    /// Lower the music while someone talks in a voice chat.
+    pub voice: VoiceConfig,
+}
+
+/// `[extensions.game-companion.voice]`: lower only the music while someone
+/// talks in Discord, TeamSpeak or Mumble (unlike Discord's own attenuation,
+/// which lowers every other app, the game included).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    pub enabled: bool,
+    /// Music level while someone talks, in percent of the volume (same
+    /// perceptual scale as the volume slider).
+    pub level_percent: u8,
+    /// 0..=100: higher reacts to quieter voices (see [`VoiceConfig::threshold`]).
+    pub sensitivity: u8,
+    /// Executable names of the voice apps listened to (case-insensitive,
+    /// `.exe` optional).
+    pub apps: Vec<String>,
+}
+
+/// Voice apps watched by default.
+pub const VOICE_APPS: &[&str] =
+    &["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe"];
+
+/// Most voice apps kept.
+pub const MAX_VOICE_APPS: usize = 32;
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            level_percent: 35,
+            sensitivity: 50,
+            apps: VOICE_APPS.iter().map(|a| (*a).to_owned()).collect(),
+        }
+    }
+}
+
+impl VoiceConfig {
+    /// Peak level (0..=1) above which a voice app counts as someone talking:
+    /// -10 dBFS at sensitivity 0, -35 dBFS at 50, -60 dBFS at 100.
+    pub fn threshold(&self) -> f32 {
+        let db = -10.0 - 0.5 * f32::from(self.sensitivity.min(100));
+        10f32.powf(db / 20.0)
+    }
+
+    /// Whether `exe` (any case) is one of the watched voice apps.
+    pub fn watches(&self, exe: &str) -> bool {
+        let exe = normalize_exe(exe);
+        !exe.is_empty() && self.apps.iter().any(|a| normalize_exe(a) == exe)
+    }
+
+    fn sanitize(&mut self) {
+        self.level_percent = self.level_percent.min(100);
+        self.sensitivity = self.sensitivity.min(100);
+        let mut seen = Vec::new();
+        self.apps.retain_mut(|a| {
+            *a = a.trim().to_owned();
+            let key = normalize_exe(a);
+            let keep = !key.is_empty() && !seen.contains(&key);
+            seen.push(key);
+            keep
+        });
+        self.apps.truncate(MAX_VOICE_APPS);
+    }
 }
 
 /// `[extensions.game-companion.match_volume]`: what the CS2 / Dota 2 game
@@ -68,6 +134,7 @@ impl Default for CompanionConfig {
             on_stop: OnStop::default(),
             poll_secs: 3,
             match_volume: MatchVolumeConfig::default(),
+            voice: VoiceConfig::default(),
         }
     }
 }
@@ -181,6 +248,7 @@ impl CompanionConfig {
         self.disabled_presets.dedup();
         self.poll_secs = self.poll_secs.clamp(1, 60);
         self.match_volume.duck_percent = self.match_volume.duck_percent.min(90);
+        self.voice.sanitize();
         self.on_start.duck_percent = self.on_start.duck_percent.map(|p| p.min(100));
         self.on_start.volume = self.on_start.volume.map(|v| v.min(100));
         if self.on_start.equalizer.as_deref().is_some_and(|p| gengfi_model::settings::eq_preset(p).is_none()) {
@@ -444,6 +512,40 @@ mod tests {
         let mut null = serde_json::Value::Null;
         merge_json(&mut null, &serde_json::json!({"a": 1}));
         assert_eq!(null, serde_json::json!({"a": 1}));
+    }
+
+    #[test]
+    fn voice_settings_default_clamp_and_old_configs() {
+        let old: CompanionConfig = serde_json::from_value(serde_json::json!({"poll_secs": 5})).unwrap();
+        assert_eq!(old.voice, VoiceConfig::default(), "configs without a voice table still load");
+        assert!(!old.voice.enabled, "opt-in");
+        assert_eq!(old.voice.level_percent, 35);
+        assert!(old.voice.watches("discord.exe") && old.voice.watches("Mumble"));
+        assert!(old.voice.watches("TS3CLIENT_WIN64.EXE") && old.voice.watches("TeamSpeak.exe"));
+        assert!(!old.voice.watches("chrome.exe") && !old.voice.watches(""));
+
+        let mut c: CompanionConfig = serde_json::from_value(serde_json::json!({
+            "voice": {"enabled": true, "level_percent": 250, "sensitivity": 180,
+                      "apps": [" Discord.exe ", "discord", "", "  ", "Vesktop.exe"]}
+        }))
+        .unwrap();
+        c.sanitize();
+        assert!(c.voice.enabled);
+        assert_eq!((c.voice.level_percent, c.voice.sensitivity), (100, 100));
+        assert_eq!(c.voice.apps, vec!["Discord.exe", "Vesktop.exe"], "trimmed, empty and duplicates dropped");
+        c.voice.apps = (0..100).map(|i| format!("app{i}.exe")).collect();
+        c.sanitize();
+        assert_eq!(c.voice.apps.len(), MAX_VOICE_APPS);
+    }
+
+    #[test]
+    fn voice_sensitivity_maps_to_a_threshold() {
+        let at = |sensitivity| VoiceConfig { sensitivity, ..VoiceConfig::default() }.threshold();
+        assert!((at(0) - 0.316).abs() < 0.001);
+        assert!((at(50) - 0.0178).abs() < 0.0005);
+        assert!((at(100) - 0.001).abs() < 0.0001);
+        assert_eq!(at(200), at(100));
+        assert!(at(30) > at(70), "more sensitive = lower threshold");
     }
 
     #[test]

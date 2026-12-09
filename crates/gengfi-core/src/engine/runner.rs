@@ -179,6 +179,8 @@ pub(crate) struct Runner {
     blocklist_path: PathBuf,
     sleep_deadline: Option<Instant>,
     sleep_fading: bool,
+    /// Voice-chat duck level in percent (100 = none). Never saved.
+    duck_percent: u8,
     segments: Option<SegmentState>,
     http: ureq::Agent,
 }
@@ -234,6 +236,7 @@ impl Runner {
             blocklist_path: data_dir.join(BLOCKLIST_FILE),
             sleep_deadline: None,
             sleep_fading: false,
+            duck_percent: 100,
             segments: None,
             http: store::http_agent(Duration::from_secs(8)),
         };
@@ -413,6 +416,7 @@ impl Runner {
             }
             Command::SetMuted { muted } => self.set_volume(self.snap.volume, muted),
             Command::ToggleMute => self.set_volume(self.snap.volume, !self.snap.muted),
+            Command::SetDuck { percent } => self.set_duck(percent),
             Command::SetShuffle { enabled } => self.set_shuffle(enabled),
             Command::ToggleShuffle => self.set_shuffle(!self.snap.shuffle),
             Command::SetRepeat { mode } => self.set_repeat(mode),
@@ -603,6 +607,17 @@ impl Runner {
         self.audio.set_volume(volume_to_gain(volume, muted));
         self.dirty = true;
         self.emit(Event::VolumeChanged { volume, muted });
+    }
+
+    /// Lowers the music for a voice chat: a factor on top of the volume, on
+    /// the same perceptual curve, so the snapshot and the session keep the
+    /// user's volume.
+    fn set_duck(&mut self, percent: u8) {
+        let percent = percent.min(100);
+        if percent != self.duck_percent {
+            self.duck_percent = percent;
+            self.audio.set_duck(volume_to_gain(percent, false));
+        }
     }
 
     fn set_shuffle(&mut self, enabled: bool) {
