@@ -7,11 +7,11 @@ use crate::platform;
 use crate::views;
 use egui::{Color32, Ui};
 use gengfi_client::Client;
-use gengfi_model::service::AuthStatus;
 use gengfi_model::paths::AppPaths;
+use gengfi_model::service::AuthStatus;
 use gengfi_model::{
-    AlbumId, AlbumSummary, ArtistId, Command, PlaybackStatus, PlayerSnapshot, PlaylistId, PlaylistSummary, SearchResults,
-    Shelf, Thumbnail, Track,
+    AlbumId, AlbumSummary, ArtistId, Command, PlaybackStatus, PlayerSnapshot, PlaylistId, PlaylistSummary,
+    SearchResults, Shelf, Thumbnail, Track,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -306,11 +306,16 @@ impl MobileApp {
                     self.detail = r.map_or_else(
                         |e| Loadable::Failed(e.message),
                         |a| {
-                            let artists = a.summary.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
+                            let artists =
+                                a.summary.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
                             let year = a.summary.year.clone().unwrap_or_default();
                             Loadable::Ready(Detail {
                                 title: a.summary.title,
-                                subtitle: [artists, year].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+                                subtitle: [artists, year]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" · "),
                                 thumbnails: a.summary.thumbnails,
                                 tracks: a.tracks,
                                 albums: Vec::new(),
@@ -391,7 +396,8 @@ impl eframe::App for MobileApp {
             let ppp = ui.pixels_per_point();
             self.insets = (Some(Instant::now()), top as f32 / ppp, bottom as f32 / ppp);
         }
-        let margin = egui::Margin { top: self.insets.1.round() as i8, bottom: self.insets.2.round() as i8, left: 0, right: 0 };
+        let margin =
+            egui::Margin { top: self.insets.1.round() as i8, bottom: self.insets.2.round() as i8, left: 0, right: 0 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(margin)).show(ui, |ui| {
             if self.net.client.is_none() {
                 views::starting(ui);

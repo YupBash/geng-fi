@@ -9,5 +9,9 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size([412.0, 892.0]).with_title("Geng-fi mobile"),
         ..Default::default()
     };
-    eframe::run_native("Geng-fi mobile", options, Box::new(move |cc| Ok(Box::new(gengfi_mobile::MobileApp::new(cc, home, files)))))
+    eframe::run_native(
+        "Geng-fi mobile",
+        options,
+        Box::new(move |cc| Ok(Box::new(gengfi_mobile::MobileApp::new(cc, home, files)))),
+    )
 }

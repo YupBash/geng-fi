@@ -45,10 +45,7 @@ impl Art {
         match self.get(net, thumbs, px) {
             Some(t) => {
                 let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                egui::Image::new((t.id(), rect.size()))
-                    .uv(uv)
-                    .corner_radius(rounding)
-                    .paint_at(ui, rect);
+                egui::Image::new((t.id(), rect.size())).uv(uv).corner_radius(rounding).paint_at(ui, rect);
             }
             None => {
                 ui.painter().rect_filled(rect, rounding, Color32::from_white_alpha(14));

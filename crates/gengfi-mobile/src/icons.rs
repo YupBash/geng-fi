@@ -40,7 +40,11 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Next | Icon::Previous => {
             let f = if icon == Icon::Next { 1.0 } else { -1.0 };
             let x = |v: f32| 12.0 + (v - 12.0) * f;
-            p.add(Shape::convex_polygon(vec![at(x(5.0), 5.0), at(x(16.0), 12.0), at(x(5.0), 19.0)], color, Stroke::NONE));
+            p.add(Shape::convex_polygon(
+                vec![at(x(5.0), 5.0), at(x(16.0), 12.0), at(x(5.0), 19.0)],
+                color,
+                Stroke::NONE,
+            ));
             let bar = Rect::from_two_pos(at(x(16.5), 5.0), at(x(19.0), 19.0));
             p.rect_filled(bar, u, color);
         }
@@ -60,7 +64,15 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Car => {
             p.add(Shape::line(
-                vec![at(3.0, 16.5), at(3.0, 12.0), at(6.0, 6.0), at(18.0, 6.0), at(21.0, 12.0), at(21.0, 16.5), at(3.0, 16.5)],
+                vec![
+                    at(3.0, 16.5),
+                    at(3.0, 12.0),
+                    at(6.0, 6.0),
+                    at(18.0, 6.0),
+                    at(21.0, 12.0),
+                    at(21.0, 16.5),
+                    at(3.0, 16.5),
+                ],
                 line,
             ));
             p.line_segment([at(3.5, 12.0), at(20.5, 12.0)], line);

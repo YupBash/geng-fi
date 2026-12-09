@@ -9,14 +9,20 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 pub enum Msg {
     State(Result<PlayerSnapshot>),
     Home(Result<Vec<Shelf>>),
-    Search { query: String, result: Result<SearchResults> },
+    Search {
+        query: String,
+        result: Result<SearchResults>,
+    },
     Playlists(Result<Page<PlaylistSummary>>),
     Liked(Result<Playlist>),
     Playlist(Result<Playlist>),
     Album(Result<Album>),
     Artist(Result<Artist>),
     Auth(Result<AuthStatus>),
-    Art { url: String, image: Option<egui::ColorImage> },
+    Art {
+        url: String,
+        image: Option<egui::ColorImage>,
+    },
     /// A command or an action finished (errors are shown).
     Done(Result<()>),
     /// Signed in from the sign-in page.

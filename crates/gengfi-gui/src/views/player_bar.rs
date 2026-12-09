@@ -67,7 +67,8 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
         let playing = cx.player.is_playing();
         let time = ui.input(|i| i.time);
         // Over the page above the bar, under menus.
-        let layer = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with(("buddy", id_salt))));
+        let layer =
+            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with(("buddy", id_salt))));
         crate::widgets::buddy::paint(&layer, buddy, foot, playing, time);
         if playing {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -231,7 +232,9 @@ fn sound_effects(ui: &mut Ui, cx: &mut Cx<'_>) {
         for e in SoundEffect::ALL {
             let label = crate::views::playback::sound_label(e);
             if ui.radio(settings.sound == e, label).clicked() && settings.sound != e {
-                cx.command(Command::SetPlaybackSettings { settings: gengfi_model::settings::PlaybackSettings { sound: e, ..settings.clone() } });
+                cx.command(Command::SetPlaybackSettings {
+                    settings: gengfi_model::settings::PlaybackSettings { sound: e, ..settings.clone() },
+                });
                 ui.close();
             }
         }

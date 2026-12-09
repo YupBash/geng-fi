@@ -9,7 +9,8 @@ pub use imp::{
 #[cfg(windows)]
 mod imp {
     use crate::ffi::{
-        AttachConsole, CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, GetUserDefaultLocaleName, GetUserPreferredUILanguages, last_error_code,
+        AttachConsole, CreateEventW, CreateMutexW, GetUserDefaultLocaleName, GetUserPreferredUILanguages, OpenEventW,
+        SetEvent, WaitForSingleObject, last_error_code,
     };
     use crate::util::{OwnedHandle, from_wide, last_error, wide};
     use gengfi_model::{GengfiError, Result};
