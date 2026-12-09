@@ -34,6 +34,7 @@ mod tests {
         let src = [
             "app.rs",
             "look.rs",
+            "update.rs",
             "views/mod.rs",
             "views/pages.rs",
             "views/player.rs",

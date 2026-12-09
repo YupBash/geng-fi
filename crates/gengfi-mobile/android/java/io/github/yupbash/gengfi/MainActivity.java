@@ -1,27 +1,22 @@
 package io.github.yupbash.gengfi;
 
 import android.Manifest;
-import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
+import android.provider.Settings;
 import android.webkit.CookieManager;
-import android.widget.EditText;
 import java.util.Locale;
 
 /**
  * Hosts the Rust interface (libgengfi_mobile.so) and offers it what only
- * Android can do: text input, the sign-in page, the playback service.
+ * Android can do: the sign-in page, the playback service, updates.
  * Every method here is called from Rust through JNI.
  */
 public class MainActivity extends NativeActivity {
-    /** Text typed in the last dialog, taken once by Rust. */
-    private static volatile String typed;
     /** The back button was pressed (handled by Rust: previous screen). */
     private static volatile boolean back;
 
@@ -54,37 +49,6 @@ public class MainActivity extends NativeActivity {
         return Locale.getDefault().getLanguage();
     }
 
-    /** Asks for a line of text with the system keyboard (accents, voice typing...). */
-    public void askText(final String title, final String initial, final String ok, final String cancel) {
-        runOnUiThread(() -> {
-            final EditText field = new EditText(this);
-            field.setText(initial);
-            field.setSelection(field.getText().length());
-            field.setSingleLine(true);
-            field.setImeOptions(EditorInfo.IME_ACTION_DONE);
-            final AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setView(field)
-                    .setPositiveButton(ok, (d, w) -> typed = field.getText().toString())
-                    .setNegativeButton(cancel, null)
-                    .create();
-            field.setOnEditorActionListener((v, action, event) -> {
-                typed = field.getText().toString();
-                dialog.dismiss();
-                return true;
-            });
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-            dialog.show();
-            field.requestFocus();
-        });
-    }
-
-    public static String takeText() {
-        String t = typed;
-        typed = null;
-        return t;
-    }
-
     /** Status bar (top) and navigation bar (bottom) heights, in pixels. */
     public int[] insets() {
         int top = 0, bottom = 0;
@@ -103,16 +67,6 @@ public class MainActivity extends NativeActivity {
     private int dimen(String name) {
         int id = getResources().getIdentifier(name, "dimen", "android");
         return id == 0 ? 0 : getResources().getDimensionPixelSize(id);
-    }
-
-    public void keepScreenOn(final boolean on) {
-        runOnUiThread(() -> {
-            if (on) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            } else {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            }
-        });
     }
 
     public void startLogin() {
@@ -139,6 +93,45 @@ public class MainActivity extends NativeActivity {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (Exception ignored) {
+        }
+    }
+
+    /** An update waiting for "install unknown apps" to be allowed. */
+    private boolean updatePending;
+
+    /**
+     * Opens Android's installer on the update Rust downloaded to
+     * files/update.apk (served by {@link ApkProvider}). Android asks once to
+     * allow installs from Geng-fi, then shows its own "Update" button.
+     */
+    public void installUpdate() {
+        runOnUiThread(() -> {
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                updatePending = true;
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) {
+                }
+                return;
+            }
+            updatePending = false;
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(ApkProvider.uri(this), "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                startActivity(i);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Back from the "install unknown apps" setting: carry on.
+        if (updatePending && getPackageManager().canRequestPackageInstalls()) {
+            installUpdate();
         }
     }
 }

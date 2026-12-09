@@ -10,6 +10,7 @@ use gengfi_model::{Command, PlaylistId};
 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     header(ui, app, tr("Home"), false);
+    update_card(ui, app);
     match app.shelves.clone() {
         Loadable::Idle | Loadable::Loading => loading(ui),
         Loadable::Failed(e) => {
@@ -319,6 +320,7 @@ pub fn settings(ui: &mut Ui, app: &mut MobileApp) {
     personalization(ui, app);
     section(ui, tr("About"));
     dim(ui, &format!("Geng-fi {}", env!("CARGO_PKG_VERSION")));
+    update_card(ui, app);
     if big_button(ui, tr("Website")).clicked() {
         platform::open_url("https://github.com/YupBash/geng-fi");
     }
@@ -386,6 +388,59 @@ fn personalization(ui: &mut Ui, app: &mut MobileApp) {
     if look != app.look {
         let ctx = ui.ctx().clone();
         app.set_look(&ctx, look);
+    }
+}
+
+/// "A new version is out": one tap downloads it and opens Android's
+/// installer. Hidden when up to date.
+pub fn update_card(ui: &mut Ui, app: &mut MobileApp) {
+    use crate::update::Update;
+    let state = app.update.lock().clone();
+    let (title, detail, button) = match &state {
+        Update::None => return,
+        Update::Available(r) => (
+            format!("{} {}", tr("New version"), r.version),
+            tr("Your settings and sign-in are kept.").to_owned(),
+            Some(tr("Update")),
+        ),
+        Update::Downloading(done, total) => (
+            tr("Downloading the update…").to_owned(),
+            if *total > 0 { format!("{} %", done * 100 / total) } else { format!("{} Mo", done >> 20) },
+            None,
+        ),
+        Update::Ready(r) => (
+            format!("{} {}", tr("New version"), r.version),
+            tr("Confirm with Update in the window Android opened.").to_owned(),
+            Some(tr("Install")),
+        ),
+        Update::Failed(e) => (tr("The update failed").to_owned(), e.clone(), Some(tr("Try again"))),
+    };
+    ui.add_space(4.0);
+    let mut clicked = false;
+    super::padded(ui, |ui| {
+        egui::Frame::new().fill(SURFACE).corner_radius(16.0).inner_margin(16.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).strong().size(17.0));
+            ui.label(RichText::new(detail).color(DIM));
+            if let Update::Downloading(done, total) = state
+                && total > 0
+            {
+                ui.add(egui::ProgressBar::new(done as f32 / total as f32).fill(accent()));
+            }
+            if let Some(button) = button {
+                ui.add_space(4.0);
+                clicked = pill(ui, button, true).clicked();
+            }
+        });
+    });
+    if clicked {
+        if let Update::Failed(_) = state {
+            *app.update.lock() = Update::None;
+            crate::update::check(app.update.clone(), ui.ctx().clone());
+        } else {
+            let ctx = ui.ctx().clone();
+            app.start_update(&ctx);
+        }
     }
 }
 
