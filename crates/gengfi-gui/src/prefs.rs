@@ -37,6 +37,8 @@ pub struct GuiPrefs {
     pub playlist_images: std::collections::BTreeMap<String, String>,
     /// Image drawn behind the pages.
     pub background_image: Option<String>,
+    /// Last version that ran ("What's new" after an update).
+    pub seen_version: Option<String>,
 }
 
 impl Default for GuiPrefs {
@@ -54,6 +56,7 @@ impl Default for GuiPrefs {
             hidden_playlists: Vec::new(),
             playlist_images: std::collections::BTreeMap::new(),
             background_image: None,
+            seen_version: None,
         }
     }
 }
@@ -73,6 +76,7 @@ struct Loose {
     hidden_playlists: Option<toml::Value>,
     playlist_images: Option<toml::Value>,
     background_image: Option<toml::Value>,
+    seen_version: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -119,6 +123,7 @@ impl GuiPrefs {
             hidden_playlists: field(loose.hidden_playlists).unwrap_or_default(),
             playlist_images: field(loose.playlist_images).unwrap_or_default(),
             background_image: field(loose.background_image),
+            seen_version: field(loose.seen_version),
         }
         .sanitized()
     }
@@ -191,6 +196,7 @@ mod tests {
             hidden_playlists: vec!["PLhidden".into()],
             playlist_images: [("PLx".to_owned(), r"C:\covers\PLx-1.png".to_owned())].into(),
             background_image: Some("/covers/background-1.jpg".to_owned()),
+            seen_version: Some("0.2.0".to_owned()),
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);
