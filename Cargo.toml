@@ -15,6 +15,7 @@ members = [
     "crates/gengfi-daemon",
     "crates/gengfi-gui",
     "crates/gengfi-cli",
+    "crates/gengfi-mobile",
 ]
 
 [workspace.package]

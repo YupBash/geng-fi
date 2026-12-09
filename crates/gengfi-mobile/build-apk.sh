@@ -1,0 +1,61 @@
+#!/bin/sh
+# Builds geng-fi.apk (arm64 phones) without Gradle: the Rust library with
+# cargo-ndk, the Java part with javac + d8, resources with aapt2, then
+# zipalign and apksigner from the Android SDK build-tools.
+#
+#   ANDROID_HOME=... ANDROID_NDK_HOME=... JAVA_HOME=... ./build-apk.sh [out.apk]
+#
+# Signing: $GENGFI_KEYSTORE (+ $GENGFI_KEYSTORE_PASS), else the standard
+# Android debug key (~/.android/debug.keystore, created if missing).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+out=${1:-"$root/target/geng-fi.apk"}
+: "${ANDROID_HOME:?set ANDROID_HOME}"
+: "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME}"
+platform="$ANDROID_HOME/platforms/android-35/android.jar"
+tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
+work="$root/target/apk-build"
+rm -rf "$work" && mkdir -p "$work/classes" "$work/res" "$work/lib/arm64-v8a"
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
+code=$(echo "$version" | awk -F. '{ print $1 * 10000 + $2 * 100 + $3 }')
+
+echo "== Rust ($version)"
+(cd "$root" && cargo ndk -t arm64-v8a -P 26 build --release -p gengfi-mobile)
+cp "$root/target/aarch64-linux-android/release/libgengfi_mobile.so" "$work/lib/arm64-v8a/"
+
+echo "== Java"
+find "$here/android/java" -name '*.java' > "$work/sources.txt"
+"${java_bin}javac" -source 11 -target 11 -encoding UTF-8 -Xlint:-options \
+    -classpath "$platform" -d "$work/classes" @"$work/sources.txt"
+"$tools/d8" --release --min-api 26 --lib "$platform" --output "$work" $(find "$work/classes" -name '*.class')
+
+echo "== Resources"
+sed -e "s/@VERSION_CODE@/$code/" -e "s/@VERSION_NAME@/$version/" \
+    "$here/android/AndroidManifest.xml" > "$work/AndroidManifest.xml"
+"$tools/aapt2" compile --dir "$here/android/res" -o "$work/res.zip"
+"$tools/aapt2" link -o "$work/base.apk" -I "$platform" --manifest "$work/AndroidManifest.xml" \
+    --min-sdk-version 26 --target-sdk-version 34 "$work/res.zip"
+
+echo "== Package"
+(cd "$work" && zip -q base.apk classes.dex && zip -q -r base.apk lib)
+"$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
+if [ -n "${GENGFI_KEYSTORE:-}" ]; then
+    ks=$GENGFI_KEYSTORE
+    pass=${GENGFI_KEYSTORE_PASS:?set GENGFI_KEYSTORE_PASS}
+else
+    ks="$HOME/.android/debug.keystore"
+    pass=android
+    if [ ! -f "$ks" ]; then
+        mkdir -p "$HOME/.android"
+        "${java_bin}keytool" -genkeypair -keystore "$ks" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+    fi
+fi
+mkdir -p "$(dirname "$out")"
+"$tools/apksigner" sign --ks "$ks" --ks-pass "pass:$pass" --out "$out" "$work/aligned.apk"
+"$tools/apksigner" verify "$out"
+echo "== $out ($(du -h "$out" | cut -f1))"
