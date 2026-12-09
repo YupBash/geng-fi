@@ -1319,6 +1319,19 @@ impl eframe::App for GengfiApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // On Windows closing hides the window (the music and the tray icon
+        // stay): building a new window later is what could hang.
+        use std::sync::atomic::Ordering::Relaxed;
+        if cfg!(windows) && !crate::QUITTING.load(Relaxed) && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.track_geometry();
+            self.save_prefs();
+            crate::HIDDEN.store(true, Relaxed);
+        }
+        if crate::HIDDEN.load(Relaxed) {
+            return;
+        }
         self.art.set_pixels_per_point(ctx.pixels_per_point());
         match &self.conn {
             Conn::Online => {}

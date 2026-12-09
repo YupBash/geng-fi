@@ -100,6 +100,11 @@ enum Wake {
     Quit,
 }
 
+/// The service stopped ("Quit" in the tray): closing the window ends the app.
+pub static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The window is hidden (closed with the music still playing, on Windows).
+pub static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The open window's context, if any.
 type Window = Arc<std::sync::Mutex<Option<egui::Context>>>;
 
@@ -107,6 +112,7 @@ type Window = Arc<std::sync::Mutex<Option<egui::Context>>>;
 fn show(window: &Window, wake: &std::sync::mpsc::Sender<Wake>) {
     match window.lock().ok().and_then(|w| w.clone()) {
         Some(ctx) => {
+            HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -176,6 +182,7 @@ fn start_service(window: &Window, wake: &std::sync::mpsc::Sender<Wake>) {
         }
         gengfi_daemon::run_main_from(["geng-fi"]);
         // Stopped ("Quit" in the tray, or Windows shutting down): close too.
+        QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(ctx) = window.lock().ok().and_then(|w| w.clone()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
