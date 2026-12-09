@@ -207,19 +207,22 @@ impl MockAudioControl {
 
     /// Simulates a gapless / crossfade transition to the preloaded `to_key`.
     pub fn advance(&self, from_key: u64, to_key: u64, duration_ms: Option<u64>) {
-        {
-            let mut s = self.state.lock();
-            s.status = AudioStatus {
-                key: Some(to_key),
-                state: AudioState::Playing,
-                position_ms: 0,
-                duration_ms,
-                ..Default::default()
-            };
-        }
+        self.advance_unannounced(to_key, duration_ms);
         let _ = self.tx.send(AudioEvent::Advanced { from_key, to_key });
         let _ = self.tx.send(AudioEvent::Loaded { key: to_key, duration_ms });
         let _ = self.tx.send(AudioEvent::StateChanged { key: to_key, state: AudioState::Playing });
+    }
+
+    /// Like [`MockAudioControl::advance`], with the events lost: only
+    /// `status()` shows that the backend plays `to_key` now.
+    pub fn advance_unannounced(&self, to_key: u64, duration_ms: Option<u64>) {
+        self.state.lock().status = AudioStatus {
+            key: Some(to_key),
+            state: AudioState::Playing,
+            position_ms: 0,
+            duration_ms,
+            ..Default::default()
+        };
     }
 
     /// Last effects sent to the backend.

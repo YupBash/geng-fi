@@ -1208,6 +1208,7 @@ impl Runner {
         if self.snap.status == PlaybackStatus::Playing {
             self.check_segments();
             self.played += dt;
+            self.adopt_unannounced_advance();
             if let Some(load) = &self.load {
                 let st = self.audio.status();
                 if st.key == Some(load.key) && st.position_ms != self.snap.position_ms {
@@ -1230,6 +1231,16 @@ impl Runner {
         if (self.dirty && since_save >= SAVE_DEBOUNCE) || (self.position_dirty && since_save >= POSITION_SAVE_INTERVAL)
         {
             self.save_session();
+        }
+    }
+
+    /// The backend plays the preloaded source but its `Advanced` event was
+    /// lost (dropped by a full channel): adopt the transition all the same.
+    fn adopt_unannounced_advance(&mut self) {
+        let Some(p) = self.preloaded else { return };
+        if self.load.as_ref().is_some_and(|l| l.key != p.key) && self.audio.status().key == Some(p.key) {
+            tracing::debug!(key = p.key, "the audio backend moved on without telling: adopting the transition");
+            self.on_advanced(p.key);
         }
     }
 

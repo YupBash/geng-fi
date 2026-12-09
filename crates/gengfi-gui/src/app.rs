@@ -178,11 +178,14 @@ impl GengfiApp {
                 self.net.set_client(Some(client.clone()));
                 let tx = self.net.sender();
                 let ctx = self.ctx.clone();
+                let dropped = self.player.dropped_events();
                 self.listener = Some(gengfi_client::spawn_event_listener(client, move |event| {
-                    // Never block the listener: drop events if the UI is far behind.
-                    if tx.try_send(Msg::Event(event)).is_ok() {
-                        ctx.request_repaint();
+                    // Never block the listener: drop events if the UI is far
+                    // behind (it catches up with a snapshot).
+                    if tx.try_send(Msg::Event(event)).is_err() {
+                        dropped.fetch_add(1, std::sync::atomic::Ordering::Release);
                     }
+                    ctx.request_repaint();
                 }));
                 self.conn = Conn::Online;
                 self.offline.reset();
@@ -230,6 +233,11 @@ impl GengfiApp {
                 }
             }
             Msg::Queue(result) => self.pages.queue.apply(result),
+            Msg::Resync { mark, result } => {
+                if let Ok(snapshot) = result {
+                    self.player.resync(snapshot, mark);
+                }
+            }
             Msg::Lyrics { video_id, result } => self.pages.now_playing.apply(&video_id, result),
             Msg::LyricsVersions { video_id, result } => self.pages.now_playing.apply_versions(&video_id, result),
             Msg::LyricsChoice { video_id, result } => {
@@ -973,6 +981,11 @@ impl eframe::App for GengfiApp {
                 Some(msg) => self.handle(msg),
                 None => break,
             }
+        }
+        if matches!(self.conn, Conn::Online)
+            && let Some(mark) = self.player.resync_due(gengfi_model::time::now_ms(), Instant::now())
+        {
+            self.net.fetch(move |c| Msg::Resync { mark, result: c.state() });
         }
         self.art.drain();
         self.poll_game_mode();

@@ -1,7 +1,7 @@
 use super::*;
 use crate::testing::{AudioCall, MockAudio, MockAudioControl, MockResolver, load_video_id};
 use gengfi_model::service::{AudioEvent, AudioState};
-use gengfi_model::{BlockTarget, ErrorKind, LikeStatus, OriginKind, PlaybackStatus, RepeatMode, Track, VideoId};
+use gengfi_model::{BlockTarget, ErrorKind, Event, LikeStatus, OriginKind, PlaybackStatus, RepeatMode, Track, VideoId};
 use gengfi_plugin::testing::{MockCatalog, sample_track};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -631,6 +631,31 @@ fn audio_advance_adopts_preloaded_source_without_reload() {
     wait_status(&r, PlaybackStatus::Playing);
     assert_eq!(r.audio.loads().len(), 1, "no reload: the preloaded source keeps playing");
     // The adopted key is the current one: its end advances the queue again.
+    r.audio.send(AudioEvent::EndOfTrack { key: pre.key });
+    wait_for("third track", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v3"));
+}
+
+#[test]
+fn lost_advance_event_is_caught_up_from_the_backend_status() {
+    let r = rig("lost_advance");
+    let events = r.engine.subscribe();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    r.audio.set_position(180_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 180_000 });
+    wait_for("preload", || !r.audio.preloads().is_empty());
+    let pre = r.audio.preloads().remove(0);
+    // The backend plays the preloaded source, but its `Advanced` event is lost.
+    r.audio.advance_unannounced(pre.key, Some(200_000));
+    wait_for("advanced", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v2"));
+    assert_eq!(r.audio.loads().len(), 1, "no reload: the preloaded source keeps playing");
+    let announced = events
+        .try_iter()
+        .any(|e| matches!(e, Event::TrackChanged { item: Some(item), .. } if item.track.video_id.as_str() == "v2"));
+    assert!(announced, "the change is announced");
     r.audio.send(AudioEvent::EndOfTrack { key: pre.key });
     wait_for("third track", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v3"));
 }
