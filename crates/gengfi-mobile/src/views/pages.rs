@@ -92,7 +92,7 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
 
 pub fn search(ui: &mut Ui, app: &mut MobileApp) {
     header(ui, app, tr("Search"), false);
-    // A field that opens the phone's own keyboard (accents, voice typing).
+    // Typed in place with the phone's keyboard; searches as you type.
     ui.horizontal(|ui| {
         ui.add_space(PAD);
         let w = ui.available_width() - PAD;
@@ -104,14 +104,35 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
             crate::icons::Icon::Search,
             DIM,
         );
-        let (text, color) = if app.search_query.is_empty() {
-            (tr("Songs, artists, albums…").to_owned(), DIM)
-        } else {
-            (app.search_query.clone(), crate::app::TEXT)
-        };
-        super::text_line(ui, pos2(rect.min.x + 48.0, rect.center().y - 10.0), &text, 16.0, color, w - 64.0);
+        let field = Rect::from_min_max(
+            pos2(rect.min.x + 46.0, rect.center().y - 11.0),
+            pos2(rect.max.x - 16.0, rect.center().y + 11.0),
+        );
+        let edit = egui::TextEdit::singleline(&mut app.search_draft)
+            .id_salt("search-field")
+            .hint_text(RichText::new(tr("Songs, artists, albums…")).color(DIM))
+            .font(FontId::proportional(16.0))
+            .text_color(crate::app::TEXT)
+            .frame(egui::Frame::NONE)
+            .desired_width(field.width());
+        let out = ui.put(field, edit);
         if r.clicked() {
-            platform::ask_text(tr("Search"), &app.search_query, tr("Search"), tr("Cancel"));
+            out.request_focus();
+        }
+        if out.changed() {
+            app.search_typed = Some(std::time::Instant::now());
+        }
+        let entered = out.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let paused = app.search_typed.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(600));
+        let draft = app.search_draft.trim().to_owned();
+        if (entered || paused) && !draft.is_empty() && draft != app.search_query {
+            app.search_typed = None;
+            app.run_search(draft);
+        } else if app.search_typed.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        if entered {
+            out.surrender_focus();
         }
     });
     ui.add_space(6.0);
@@ -275,24 +296,25 @@ pub fn settings(ui: &mut Ui, app: &mut MobileApp) {
     }
     section(ui, tr("Sound effects"));
     let current = app.state.as_ref().map(|s| s.settings.sound).unwrap_or_default();
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(PAD);
-        for e in SoundEffect::ALL {
-            let label = match e {
-                SoundEffect::None => tr("None"),
-                SoundEffect::SlowedReverb => tr("Slowed + Reverb"),
-                SoundEffect::Nightcore => tr("Nightcore"),
-                SoundEffect::BassBoost => tr("Bass Boosted"),
-            };
-            if pill(ui, label, current == e).clicked()
-                && current != e
-                && let Some(s) = app.state.as_ref().map(|s| s.settings.clone())
-            {
-                app.command(Command::SetPlaybackSettings {
-                    settings: gengfi_model::settings::PlaybackSettings { sound: e, ..s },
-                });
+    super::padded(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for e in SoundEffect::ALL {
+                let label = match e {
+                    SoundEffect::None => tr("None"),
+                    SoundEffect::SlowedReverb => tr("Slowed + Reverb"),
+                    SoundEffect::Nightcore => tr("Nightcore"),
+                    SoundEffect::BassBoost => tr("Bass Boosted"),
+                };
+                if pill(ui, label, current == e).clicked()
+                    && current != e
+                    && let Some(s) = app.state.as_ref().map(|s| s.settings.clone())
+                {
+                    app.command(Command::SetPlaybackSettings {
+                        settings: gengfi_model::settings::PlaybackSettings { sound: e, ..s },
+                    });
+                }
             }
-        }
+        })
     });
     personalization(ui, app);
     section(ui, tr("About"));
@@ -312,8 +334,7 @@ fn personalization(ui: &mut Ui, app: &mut MobileApp) {
         ui.label(RichText::new(text).color(DIM));
         ui.add_space(4.0);
     };
-    ui.horizontal(|ui| {
-        ui.add_space(PAD);
+    super::padded(ui, |ui| {
         ui.vertical(|ui| {
             label(ui, tr("Accent color"));
             ui.horizontal_wrapped(|ui| {

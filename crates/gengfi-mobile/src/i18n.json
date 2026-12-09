@@ -502,5 +502,29 @@
   "pt": "Abelha",
   "it": "Ape",
   "ru": "Пчела"
+ },
+ "Now playing": {
+  "fr": "En lecture",
+  "es": "Reproduciendo",
+  "de": "Wird gespielt",
+  "pt": "Tocando agora",
+  "it": "In riproduzione",
+  "ru": "Сейчас играет"
+ },
+ "Added to liked songs": {
+  "fr": "Ajouté aux titres likés",
+  "es": "Añadida a canciones que te gustan",
+  "de": "Zu Lieblingssongs hinzugefügt",
+  "pt": "Adicionada às músicas curtidas",
+  "it": "Aggiunto ai brani che ti piacciono",
+  "ru": "Добавлено в понравившиеся"
+ },
+ "Removed from liked songs": {
+  "fr": "Retiré des titres likés",
+  "es": "Quitada de canciones que te gustan",
+  "de": "Aus Lieblingssongs entfernt",
+  "pt": "Removida das músicas curtidas",
+  "it": "Rimosso dai brani che ti piacciono",
+  "ru": "Удалено из понравившихся"
  }
 }

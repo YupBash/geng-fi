@@ -200,10 +200,20 @@ pub fn section(ui: &mut Ui, title: &str) {
 }
 
 pub fn dim(ui: &mut Ui, text: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(PAD);
+    padded(ui, |ui| {
         ui.label(RichText::new(text).color(DIM));
     });
+}
+
+/// Content kept [`PAD`] away from both sides of the screen, wrapped lines too.
+pub fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(PAD as i8, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
 }
 
 pub fn loading(ui: &mut Ui) {

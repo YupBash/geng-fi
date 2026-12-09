@@ -49,33 +49,6 @@ mod imp {
         })
     }
 
-    pub fn ask_text(title: &str, initial: &str, ok: &str, cancel: &str) {
-        with_activity(|env, a| {
-            let args = [title, initial, ok, cancel].map(|t| env.new_string(t));
-            let [t, i, o, c] = args;
-            let (t, i, o, c) = (t?, i?, o?, c?);
-            env.call_method(
-                a,
-                "askText",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                &[JValue::Object(&t), JValue::Object(&i), JValue::Object(&o), JValue::Object(&c)],
-            )
-            .map(|_| ())
-        });
-    }
-
-    pub fn take_text() -> Option<String> {
-        with_activity(|env, a| {
-            let class = env.get_object_class(a)?;
-            let s = env.call_static_method(class, "takeText", "()Ljava/lang/String;", &[])?.l()?;
-            if s.is_null() {
-                return Ok(None);
-            }
-            env.get_string(&JString::from(s)).map(|s| Some(String::from(s)))
-        })
-        .flatten()
-    }
-
     pub fn take_back() -> bool {
         with_activity(|env, a| {
             let class = env.get_object_class(a)?;
@@ -134,19 +107,8 @@ mod imp {
 
 #[cfg(not(target_os = "android"))]
 mod imp {
-    use parking_lot::Mutex;
-
-    static TYPED: Mutex<Option<String>> = Mutex::new(None);
-
     pub fn language() -> Option<String> {
         std::env::var("LANG").ok().map(|l| l.chars().take(2).collect())
-    }
-    /// Preview: answers with the `GENGFI_PREVIEW_TEXT` variable (or nothing).
-    pub fn ask_text(_title: &str, _initial: &str, _ok: &str, _cancel: &str) {
-        *TYPED.lock() = std::env::var("GENGFI_PREVIEW_TEXT").ok();
-    }
-    pub fn take_text() -> Option<String> {
-        TYPED.lock().take()
     }
     pub fn take_back() -> bool {
         false

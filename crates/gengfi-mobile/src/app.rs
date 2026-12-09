@@ -77,6 +77,9 @@ pub struct MobileApp {
     pub stack: Vec<Screen>,
     pub shelves: Loadable<Vec<Shelf>>,
     pub search_query: String,
+    /// What is typed in the search field, and when it last changed.
+    pub search_draft: String,
+    pub search_typed: Option<Instant>,
     pub search: Loadable<SearchResults>,
     pub playlists: Loadable<Vec<PlaylistSummary>>,
     pub detail: Loadable<Detail>,
@@ -130,6 +133,8 @@ impl MobileApp {
             },
             shelves: Loadable::Idle,
             search_query: String::new(),
+            search_draft: String::new(),
+            search_typed: None,
             search: Loadable::Idle,
             playlists: Loadable::Idle,
             detail: Loadable::Idle,
@@ -378,6 +383,7 @@ impl MobileApp {
 impl eframe::App for MobileApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.art.tick();
         self.connect();
         self.handle(&ctx);
         self.check_login();
@@ -386,9 +392,6 @@ impl eframe::App for MobileApp {
             self.net.fetch(|c| Msg::State(c.state()));
         }
         ctx.request_repaint_after(if self.playing() { Duration::from_millis(250) } else { STATE_POLL });
-        if let Some(text) = platform::take_text() {
-            self.run_search(text);
-        }
         // Android's back button (seen by the activity, or as a key by egui).
         let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
         if (platform::take_back() || key) && self.last_back.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
