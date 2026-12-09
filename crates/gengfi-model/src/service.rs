@@ -58,6 +58,7 @@ pub trait Catalog: Send + Sync {
     fn add_to_playlist(&self, playlist: &PlaylistId, videos: &[VideoId]) -> Result<()>;
     fn remove_from_playlist(&self, playlist: &PlaylistId, items: &[PlaylistItemRef]) -> Result<()>;
     fn delete_playlist(&self, playlist: &PlaylistId) -> Result<()>;
+    fn rename_playlist(&self, playlist: &PlaylistId, title: &str) -> Result<()>;
 
     /// Reports a playback to the account's history (best effort, may be a no-op
     /// when signed out or when the feature is disabled in the config).

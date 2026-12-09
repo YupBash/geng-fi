@@ -294,9 +294,12 @@ fn spawn_loader(index: usize, queue: Arc<Queue>, slot: ClientSlot, results: Send
                 };
                 let client = slot.read().clone();
                 let key = request.key;
-                let decoded = client
-                    .and_then(|c| c.artwork(&request.url, Some(key.size)).ok())
-                    .and_then(|bytes| decode_square(&bytes, key.size).ok());
+                // Custom covers are files on this PC; everything else goes through the service.
+                let bytes = match crate::views::playlist_edit::read_local(&request.url) {
+                    Some(local) => local.ok(),
+                    None => client.and_then(|c| c.artwork(&request.url, Some(key.size)).ok()),
+                };
+                let decoded = bytes.and_then(|bytes| decode_square(&bytes, key.size).ok());
                 let (texture, accent) = match decoded {
                     Some(image) => {
                         let accent = image_accent(&image);

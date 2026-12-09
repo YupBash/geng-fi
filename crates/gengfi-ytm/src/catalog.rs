@@ -291,6 +291,16 @@ impl Catalog for YtMusic {
         Self::check_edit(&v, "removing from the playlist")
     }
 
+    fn rename_playlist(&self, playlist: &PlaylistId, title: &str) -> Result<()> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(GengfiError::invalid("playlist title is empty"));
+        }
+        let v = self.call(&request::rename_playlist(playlist, title))?;
+        self.mutated();
+        Self::check_edit(&v, "renaming the playlist")
+    }
+
     fn delete_playlist(&self, playlist: &PlaylistId) -> Result<()> {
         self.call(&request::delete_playlist(playlist))?;
         self.mutated();

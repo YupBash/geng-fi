@@ -6,7 +6,7 @@ use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, PlayContext, enqueue_command, play_command};
 use crate::widgets::{art, buttons, common};
-use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, vec2};
+use egui::{CornerRadius, CursorIcon, Rect, RichText, Sense, Ui, vec2};
 use gengfi_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Command, EnqueuePosition, MediaItem, PlaylistId, PlaylistSummary,
     Thumbnail, Track,
@@ -109,7 +109,7 @@ fn play(cx: &mut Cx<'_>, target: CardTarget<'_>, shuffle: bool) -> Option<()> {
     Some(())
 }
 
-fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>) {
+fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &str) {
     if ui.button(tr("Play")).clicked() {
         play(cx, target, false);
     }
@@ -137,6 +137,29 @@ fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>) {
                 open(cx, target);
             }
         }
+    }
+    if let CardTarget::Playlist(id) = target {
+        playlist_menu(ui, cx, id, title);
+    }
+}
+
+/// Rename, cover, hide and delete, for a playlist card.
+pub fn playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, id: &PlaylistId, title: &str) {
+    use crate::views::playlist_edit::{EditKind, EditRequest};
+    ui.separator();
+    let request = |kind| EditRequest { kind, id: id.clone(), title: title.to_owned() };
+    if ui.button(tr("Rename…")).clicked() {
+        cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Rename)));
+    }
+    if ui.button(tr("Custom cover…")).clicked() {
+        cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Image)));
+    }
+    let hidden = cx.prefs.hidden_playlists.iter().any(|h| h == id.as_str());
+    if ui.button(if hidden { tr("Show in the library") } else { tr("Hide from the library") }).clicked() {
+        cx.emit(crate::views::Intent::HidePlaylist { id: id.as_str().to_owned(), hidden: !hidden });
+    }
+    if ui.button(RichText::new(tr("Delete…")).color(palette::danger())).clicked() {
+        cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Delete)));
     }
 }
 
@@ -196,7 +219,7 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     }
     buttons::speak(&response, egui::Role::Button, data.title);
     buttons::speak(&play_response, egui::Role::Button, &format!("{}: {}", tr("Play"), data.title));
-    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| context_menu(ui, cx, data.target));
+    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| context_menu(ui, cx, data.target, data.title));
     play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Play"));
 }
 

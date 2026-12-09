@@ -75,6 +75,8 @@ struct Pages {
     welcome: crate::views::welcome::WelcomePage,
     /// The playlist import: its form and, while it runs, its progress panel over every page.
     importer: ImportDialog,
+    /// The rename / cover / delete dialog of a playlist.
+    playlist_edit: Option<crate::views::playlist_edit::EditDialog>,
 }
 
 /// The eframe application.
@@ -212,6 +214,13 @@ impl GengfiApp {
             }
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
             Msg::Failure(e) => self.toast(ToastKind::Error, e),
+            Msg::PlaylistEdited(result) => match result {
+                Ok(text) => {
+                    self.toast(ToastKind::Info, text);
+                    self.pages.library.reload(Shelf::Playlists, &self.net);
+                }
+                Err(e) => self.toast(ToastKind::Error, e.to_string()),
+            },
             Msg::Home(result) => self.pages.home.shelves = crate::state::Loadable::from_result(result),
             Msg::Search { query, filter, append, result } => {
                 if let Some(e) = self.pages.search.apply_results(query, filter, append, result) {
@@ -603,6 +612,29 @@ impl GengfiApp {
                 Intent::Reload => self.reload_current(),
                 Intent::Offline(action) => self.offline.send(&self.net, action),
                 Intent::ImportPlaylist => self.pages.importer.open(),
+                Intent::EditPlaylist(request) => {
+                    self.pages.playlist_edit = Some(crate::views::playlist_edit::EditDialog::new(request));
+                }
+                Intent::HidePlaylist { id, hidden } => {
+                    self.prefs.hidden_playlists.retain(|h| *h != id);
+                    if hidden {
+                        self.prefs.hidden_playlists.push(id);
+                    }
+                    self.save_prefs();
+                }
+                Intent::SetPlaylistImage { id, path } => {
+                    match path {
+                        Some(path) => {
+                            self.prefs.playlist_images.insert(id, path);
+                        }
+                        None => {
+                            if let Some(old) = self.prefs.playlist_images.remove(&id) {
+                                let _ = std::fs::remove_file(old);
+                            }
+                        }
+                    }
+                    self.save_prefs();
+                }
                 Intent::SetAutoUpdate(on) => {
                     if on && !self.prefs.auto_update {
                         self.update_reenabled = true;
@@ -901,6 +933,11 @@ impl GengfiApp {
             });
         });
         pages.importer.show(ui.ctx(), &mut cx);
+        if let Some(dialog) = pages.playlist_edit.as_mut()
+            && !dialog.show(ui.ctx(), &mut cx)
+        {
+            pages.playlist_edit = None;
+        }
         if pages.importer.take_created() {
             pages.library.reload(Shelf::Playlists, cx.net);
         }

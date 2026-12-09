@@ -171,6 +171,7 @@ fn catalog_state_and_queue_json() {
         .unwrap();
     assert_eq!(created.as_str(), "PLnew");
     client.add_to_playlist(&created, &[VideoId::new("aaaaaaaaaaa")]).unwrap();
+    client.rename_playlist(&created, "Renamed").unwrap();
     client.delete_playlist(&created).unwrap();
     assert!(client.diagnostics().is_ok());
     assert!(client.extensions().unwrap().is_empty());

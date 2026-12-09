@@ -18,8 +18,8 @@ pub mod sse;
 
 use gengfi_model::api::{
     API_PREFIX, Ack, ApiErrorBody, CreatedPlaylist, Health, LoginCookiesRequest, LoginHeadersRequest,
-    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest,
-    TOKEN_QUERY_PARAM, VolumeRequest, encode_component,
+    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, PlaylistRenameRequest, RateRequest,
+    SeekRequest, TOKEN_QUERY_PARAM, VolumeRequest, encode_component,
 };
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
 use gengfi_model::paths::{AppPaths, RuntimeInfo};
@@ -415,6 +415,14 @@ impl Client {
         let ack: Ack = self.post(
             &format!("/playlist/{}/remove", encode_component(playlist.as_str())),
             &PlaylistRemoveRequest { items: items.to_vec() },
+        )?;
+        self.ack(ack)
+    }
+
+    pub fn rename_playlist(&self, playlist: &PlaylistId, title: &str) -> Result<()> {
+        let ack: Ack = self.post(
+            &format!("/playlist/{}/rename", encode_component(playlist.as_str())),
+            &PlaylistRenameRequest { title: title.to_owned() },
         )?;
         self.ack(ack)
     }

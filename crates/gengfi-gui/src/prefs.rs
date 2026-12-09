@@ -31,6 +31,10 @@ pub struct GuiPrefs {
     pub language: Option<Lang>,
     /// The welcome screen was seen (or skipped).
     pub welcome_done: bool,
+    /// Playlists hidden from the library (ids).
+    pub hidden_playlists: Vec<String>,
+    /// Custom playlist covers: playlist id -> image file.
+    pub playlist_images: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for GuiPrefs {
@@ -45,6 +49,8 @@ impl Default for GuiPrefs {
             auto_update: true,
             language: None,
             welcome_done: false,
+            hidden_playlists: Vec::new(),
+            playlist_images: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -61,6 +67,8 @@ struct Loose {
     auto_update: Option<toml::Value>,
     language: Option<toml::Value>,
     welcome_done: Option<toml::Value>,
+    hidden_playlists: Option<toml::Value>,
+    playlist_images: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -104,6 +112,8 @@ impl GuiPrefs {
             auto_update: field(loose.auto_update).unwrap_or(d.auto_update),
             language: field(loose.language),
             welcome_done: field(loose.welcome_done).unwrap_or(d.welcome_done),
+            hidden_playlists: field(loose.hidden_playlists).unwrap_or_default(),
+            playlist_images: field(loose.playlist_images).unwrap_or_default(),
         }
         .sanitized()
     }
@@ -173,6 +183,8 @@ mod tests {
             auto_update: false,
             language: Some(crate::i18n::Lang::Fr),
             welcome_done: true,
+            hidden_playlists: vec!["PLhidden".into()],
+            playlist_images: [("PLx".to_owned(), r"C:\covers\PLx-1.png".to_owned())].into(),
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);
