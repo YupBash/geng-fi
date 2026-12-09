@@ -24,7 +24,7 @@ code=$(echo "$version" | awk -F. '{ print $1 * 10000 + $2 * 100 + $3 }')
 
 echo "== Rust ($version)"
 (cd "$root" && cargo ndk -t arm64-v8a -P 26 build --release -p gengfi-mobile)
-cp "$root/target/aarch64-linux-android/release/libgengfi_mobile.so" "$work/lib/arm64-v8a/"
+cp "${CARGO_TARGET_DIR:-$root/target}/aarch64-linux-android/release/libgengfi_mobile.so" "$work/lib/arm64-v8a/"
 
 echo "== Java"
 find "$here/android/java" -name '*.java' > "$work/sources.txt"
