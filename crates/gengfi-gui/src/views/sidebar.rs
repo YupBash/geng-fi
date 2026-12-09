@@ -26,6 +26,28 @@ pub fn width(compact: bool) -> f32 {
     if compact { COMPACT_WIDTH } else { WIDTH }
 }
 
+/// How long the sidebar takes to fold or unfold.
+const FOLD_SECS: f32 = 0.22;
+
+/// The sidebar's width this frame, gliding to [`width`] of `compact`, and
+/// whether to draw it folded (icons only) at that width.
+pub fn animated_width(ctx: &egui::Context, compact: bool) -> (f32, bool) {
+    let t = ctx.animate_bool_with_time_and_easing(
+        egui::Id::unique("sidebar-fold"),
+        compact,
+        FOLD_SECS,
+        egui::emath::easing::cubic_in_out,
+    );
+    folded_at(t)
+}
+
+/// Width and folded look at `t` (0 = full, 1 = compact): labels show once
+/// there is room for them.
+fn folded_at(t: f32) -> (f32, bool) {
+    let w = WIDTH + (COMPACT_WIDTH - WIDTH) * t;
+    (w, w < (WIDTH + COMPACT_WIDTH) / 2.0 + 30.0)
+}
+
 fn item(ui: &mut Ui, cx: &mut Cx<'_>, icon: Icon, label: &str, route: Route, current: &Route, compact: bool) {
     let selected = &route == current;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ITEM_HEIGHT), Sense::click());
@@ -273,5 +295,8 @@ mod tests {
         assert!(is_compact(800.0, false), "narrow windows collapse");
         assert_eq!(width(false), WIDTH);
         assert_eq!(width(true), COMPACT_WIDTH);
+        assert_eq!(folded_at(0.0), (WIDTH, false));
+        assert_eq!(folded_at(1.0), (COMPACT_WIDTH, true));
+        assert!(folded_at(0.5).0 < WIDTH && folded_at(0.5).0 > COMPACT_WIDTH);
     }
 }
