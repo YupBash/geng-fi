@@ -75,7 +75,7 @@ pub fn apply_palette(ctx: &egui::Context, p: &Palette) {
 }
 
 fn apply_visuals(v: &mut Visuals, p: &Palette) {
-    v.dark_mode = p.kind != ThemeKind::Light;
+    v.dark_mode = !p.kind.is_light();
     v.override_text_color = None;
     v.panel_fill = p.bg;
     v.window_fill = p.raised;
@@ -87,7 +87,7 @@ fn apply_visuals(v: &mut Visuals, p: &Palette) {
         v.window_shadow = Shadow::NONE;
         v.popup_shadow = Shadow::NONE;
     } else {
-        let (window, popup) = if p.kind == ThemeKind::Light { (40, 32) } else { (110, 90) };
+        let (window, popup) = if p.kind.is_light() { (40, 32) } else { (110, 90) };
         v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(window) };
         v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(popup) };
     }

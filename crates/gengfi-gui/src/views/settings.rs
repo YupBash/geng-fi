@@ -8,6 +8,7 @@ use crate::i18n::{Lang, tr, trf};
 use crate::net::{Msg, Net};
 use crate::shortcuts;
 use crate::state::Loadable;
+use crate::theme::palette::CustomTheme;
 use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
@@ -1193,15 +1194,70 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                         cx.emit(Intent::SetTheme(kind));
                     }
                 }
+                let custom = matches!(prefs.theme, ThemeKind::Custom(_));
+                if buttons::chip(ui, tr("Custom"), custom).clicked() && !custom {
+                    // Start from the colors on screen.
+                    let p = palette::current();
+                    let rgb = |c: egui::Color32| u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
+                    let start = CustomTheme { background: rgb(p.bg), panels: rgb(p.panel), text: rgb(p.text) };
+                    cx.emit(Intent::SetTheme(ThemeKind::Custom(start)));
+                }
                 ui.add_space(6.0);
                 let hint = match prefs.theme {
                     ThemeKind::TrueBlack => tr("Pure black, for OLED screens"),
                     ThemeKind::Dark => tr("Charcoal surfaces, for LCD screens"),
                     ThemeKind::Light => tr("Light surfaces, dark text"),
+                    ThemeKind::Custom(_) => tr("Your own colors"),
                 };
                 ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
             });
             ui.end_row();
+
+            if let ThemeKind::Custom(current) = prefs.theme {
+                ui.label(RichText::new(tr("Your theme")).color(palette::text_dim()));
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, preset) in CustomTheme::presets() {
+                            if buttons::chip(ui, name, current == preset).clicked() && current != preset {
+                                cx.emit(Intent::SetTheme(ThemeKind::Custom(preset)));
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let mut next = current;
+                        let fields: [(&str, &mut u32); 3] = [
+                            (tr("Background"), &mut next.background),
+                            (tr("Panels"), &mut next.panels),
+                            (tr("Text"), &mut next.text),
+                        ];
+                        for (label, value) in fields {
+                            let [_, r, g, b] = value.to_be_bytes();
+                            let mut c = egui::Color32::from_rgb(r, g, b);
+                            if egui::color_picker::color_edit_button_srgba(
+                                ui,
+                                &mut c,
+                                egui::color_picker::Alpha::Opaque,
+                            )
+                            .changed()
+                            {
+                                *value = u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
+                            }
+                            ui.label(RichText::new(label).color(palette::text_dim()));
+                            ui.add_space(12.0);
+                        }
+                        if next != current {
+                            cx.emit(Intent::SetTheme(ThemeKind::Custom(next)));
+                        }
+                    });
+                    ui.label(
+                        RichText::new(tr("Pick an accent below. Text is adjusted if it would be hard to read."))
+                            .font(theme::regular(theme::size::CAPTION))
+                            .color(palette::text_faint()),
+                    );
+                });
+                ui.end_row();
+            }
 
             ui.label(RichText::new(tr("Accent")).color(palette::text_dim()));
             ui.horizontal(|ui| {
