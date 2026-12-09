@@ -23,7 +23,25 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 code=$(echo "$version" | awk -F. '{ print $1 * 10000 + $2 * 100 + $3 }')
 
 echo "== Rust ($version)"
-(cd "$root" && cargo ndk -t arm64-v8a -P 26 build --release -p gengfi-mobile)
+# winit lets a process build one event loop, ever. On Android the process
+# outlives the window while music plays (the playback service), and reopening
+# Geng-fi builds a new one: build against a copy of winit that allows it
+winit_version=$(awk '/^name = "winit"$/ { getline; sub(/version = "/, ""); sub(/"/, ""); print; exit }' "$root/Cargo.lock")
+winit_src=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"winit-$winit_version" | head -1)
+winit_copy="$root/target/winit-android"
+rm -rf "$winit_copy" && cp -R "$winit_src" "$winit_copy" && chmod -R u+w "$winit_copy"
+sed -i.bak 's/if EVENT_LOOP_CREATED.swap(true, Ordering::Relaxed) {/if EVENT_LOOP_CREATED.swap(true, Ordering::Relaxed) \&\& !cfg!(target_os = "android") {/' \
+    "$winit_copy/src/event_loop.rs"
+# ...and the old window's loop must end when Android closes it (winit only logs it).
+perl -0pi -e 's/(warn!\("TODO: forward onDestroy notification to application"\);)/$1 self.window_target.p.exit();/' \
+    "$winit_copy/src/platform_impl/android/mod.rs"
+grep -q 'cfg!(target_os = "android")' "$winit_copy/src/event_loop.rs" \
+    && grep -q 'application"); self.window_target.p.exit();' "$winit_copy/src/platform_impl/android/mod.rs" \
+    || { echo "winit patch failed" >&2; exit 1; }
+cp "$root/Cargo.lock" "$work/Cargo.lock"
+(cd "$root" && cargo ndk -t arm64-v8a -P 26 build --release -p gengfi-mobile \
+    --config "patch.crates-io.winit.path='$winit_copy'") || { cp "$work/Cargo.lock" "$root/Cargo.lock"; exit 1; }
+cp "$work/Cargo.lock" "$root/Cargo.lock"
 cp "${CARGO_TARGET_DIR:-$root/target}/aarch64-linux-android/release/libgengfi_mobile.so" "$work/lib/arm64-v8a/"
 
 echo "== Java"

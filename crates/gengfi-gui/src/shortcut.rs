@@ -17,6 +17,25 @@ fn script(exe: &Path) -> String {
     )
 }
 
+/// The PowerShell script pointing back at `exe` every shortcut (desktop,
+/// Start menu, taskbar) that leads to `old`.
+fn repair_script(exe: &Path, old: &Path) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let exe = exe.display().to_string();
+    format!(
+        "$w=New-Object -ComObject WScript.Shell;$a=[Environment]::GetFolderPath('ApplicationData');foreach($d in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'),(Join-Path $a 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'),(Join-Path $a 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu'))){{if(Test-Path -LiteralPath $d){{Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue|ForEach-Object{{$s=$w.CreateShortcut($_.FullName);if($s.TargetPath -ieq {old}){{$s.TargetPath={exe};$s.IconLocation={icon};$s.Save()}}}}}}}}",
+        old = quote(&old.display().to_string()),
+        exe = quote(&exe),
+        icon = quote(&format!("{exe},0")),
+    )
+}
+
+/// After an update: the running file was renamed to `.old` and Windows let
+/// the shortcuts follow it; they would break once it is deleted.
+pub fn repair(exe: &Path, old: &Path) {
+    let _ = run(&repair_script(exe, old));
+}
+
 /// Creates (or refreshes) the desktop shortcut; returns a sentence for a toast.
 pub fn create_on_desktop() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -57,5 +76,15 @@ mod tests {
         assert!(s.contains("$s.TargetPath='/Users/O''Neil/geng-fi.exe'"), "{s}");
         assert!(s.contains("$s.IconLocation='/Users/O''Neil/geng-fi.exe,0'"));
         assert!(s.contains("GetFolderPath('Desktop')"));
+    }
+
+    #[test]
+    fn the_repair_script_points_old_shortcuts_at_the_new_file() {
+        let s = repair_script(Path::new(r"C:\Apps\geng-fi.exe"), Path::new(r"C:\Apps\geng-fi.exe.old"));
+        assert!(
+            s.contains(r"if($s.TargetPath -ieq 'C:\Apps\geng-fi.exe.old'){$s.TargetPath='C:\Apps\geng-fi.exe'"),
+            "{s}"
+        );
+        assert!(s.contains(r"Quick Launch\User Pinned\TaskBar"), "{s}");
     }
 }

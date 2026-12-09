@@ -379,6 +379,10 @@ fn cleanup(exe: PathBuf, keep_old_for: Duration) {
         return;
     }
     let _ = std::thread::Builder::new().name("gengfi-update-cleanup".into()).spawn(move || {
+        // Windows moved the shortcuts along with the renamed file: bring them back.
+        if cfg!(windows) && keep_old_for == KEEP_OLD_FOR {
+            crate::shortcut::repair(&exe, &old);
+        }
         std::thread::sleep(keep_old_for);
         // The previous process may still be closing: retry for a while.
         for _ in 0..30 {
