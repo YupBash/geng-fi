@@ -24,7 +24,7 @@ mod imp {
         let ctx = ndk_context::android_context();
         // SAFETY: the VM pointer comes from android-activity.
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-        let mut env = vm.attach_current_thread().ok()?;
+        let mut env = vm.attach_current_thread_permanently().ok()?;
         // SAFETY: a global reference held by the AndroidApp for as long as it runs.
         let activity = unsafe { JObject::from_raw(ptr.cast()) };
         let out = f(&mut env, &activity);

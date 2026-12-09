@@ -1,16 +1,20 @@
 //! Screens and the pieces they share, sized for fingers.
 
+pub mod library;
+pub mod more;
 pub mod pages;
 pub mod player;
+pub mod stats;
 
-use crate::app::{DIM, MobileApp, SURFACE, Screen, TEXT, accent, bg};
+use crate::app::{DIM, MobileApp, Move, RAISED, SURFACE, Screen, TEXT, accent, bg};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, Response, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{Command, MediaItem, Track};
 
-pub const NAV_HEIGHT: f32 = 64.0;
-pub const MINI_HEIGHT: f32 = 66.0;
+pub const NAV_HEIGHT: f32 = 62.0;
+pub const MINI_HEIGHT: f32 = 60.0;
+pub const MINI_GAP: f32 = 6.0;
 pub const PAD: f32 = 16.0;
 
 pub fn style(ctx: &egui::Context) {
@@ -63,10 +67,6 @@ fn add_system_fonts(ctx: &egui::Context) {
     }
 }
 
-pub fn bottom_height(has_track: bool) -> f32 {
-    NAV_HEIGHT + if has_track { MINI_HEIGHT } else { 0.0 }
-}
-
 pub fn starting(ui: &mut Ui) {
     ui.centered_and_justified(|ui| {
         ui.vertical_centered(|ui| {
@@ -77,28 +77,90 @@ pub fn starting(ui: &mut Ui) {
     });
 }
 
-pub fn toast(ctx: &egui::Context, text: &str) {
+pub fn toast(ctx: &egui::Context, text: &str, mini: bool) {
+    let lift = NAV_HEIGHT + if mini { MINI_HEIGHT + MINI_GAP } else { 0.0 } + 16.0;
     egui::Area::new(egui::Id::unique("toast"))
-        .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -(NAV_HEIGHT + MINI_HEIGHT + 16.0)))
+        .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -lift))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            egui::Frame::new().fill(Color32::from_rgb(0x2A, 0x2A, 0x31)).corner_radius(14.0).inner_margin(12.0).show(
+            egui::Frame::new().fill(Color32::from_rgb(0xEE, 0xEE, 0xF2)).corner_radius(12.0).inner_margin(12.0).show(
                 ui,
                 |ui| {
                     ui.set_max_width(320.0);
-                    ui.label(text);
+                    ui.label(RichText::new(text).color(Color32::from_rgb(0x10, 0x10, 0x14)));
                 },
             );
         });
 }
 
-/// The current page with its title bar.
-pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
-    ui.add_space(8.0);
-    // Scrolled by hand: egui won't drag a list from a finger on a button,
-    // and most of a page is buttons (songs, cards).
-    let area = ui.available_rect_before_wrap();
-    let fling_id = ui.make_persistent_id(("fling", format!("{screen:?}")));
+/// 0 → 1 over `secs` since `since`, eased (fast, then gently settling).
+pub fn eased(since: std::time::Instant, secs: f32) -> f32 {
+    let t = (since.elapsed().as_secs_f32() / secs).clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// A darker, richer version of a cover color, for backgrounds.
+pub fn deepen(c: Color32, brightness: f32) -> Color32 {
+    let [r, g, b, _] = c.to_array();
+    let max = r.max(g).max(b).max(1) as f32;
+    let k = brightness / max;
+    let f = |v: u8| (v as f32 * k).min(255.0) as u8;
+    Color32::from_rgb(f(r), f(g), f(b))
+}
+
+/// `top` at the top of `rect` fading to `bottom` at its bottom.
+pub fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+/// The whole screen: the page (sliding in) with the mini player and the
+/// tabs, or the player; and the sheet over them.
+pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
+    let rect = ui.max_rect();
+    let screen = app.screen().clone();
+    let (at, how) = app.moved;
+    let t = eased(at, if matches!(how, Move::Up | Move::Down) { 0.32 } else { 0.24 });
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    if screen == Screen::Player {
+        let shift = if how == Move::Up { vec2(0.0, (1.0 - t) * rect.height() * 0.6) } else { vec2(0.0, 0.0) };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.translate(shift)));
+        child.set_clip_rect(rect);
+        player::full(&mut child, app);
+    } else {
+        let body = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - NAV_HEIGHT));
+        let shift = match how {
+            Move::Forward => vec2((1.0 - t) * 60.0, 0.0),
+            Move::Back => vec2(-(1.0 - t) * 60.0, 0.0),
+            Move::Tab => vec2(0.0, (1.0 - t) * 18.0),
+            Move::Up | Move::Down => vec2(0.0, 0.0),
+        };
+        let mut page_ui = ui.new_child(egui::UiBuilder::new().max_rect(body.translate(shift)));
+        page_ui.set_clip_rect(body);
+        if t < 1.0 {
+            page_ui.multiply_opacity(0.2 + 0.8 * t);
+        }
+        page(&mut page_ui, app, &screen);
+        bottom(ui, app, rect, &screen);
+    }
+    if app.sheet.is_some() {
+        player::sheet(ui.ctx(), app, rect);
+    }
+}
+
+/// How far to scroll a list in `area` this frame, by hand: follows the
+/// finger, then glides. egui won't drag a list from a finger on a button,
+/// and most of a list is buttons (songs, cards).
+pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect) -> f32 {
+    let fling_id = ui.make_persistent_id(key);
     let mut fling: f32 = ui.data(|d| d.get_temp(fling_id)).unwrap_or(0.0);
     if ui.input(|i| i.pointer.any_pressed()) {
         // A new touch stops the glide.
@@ -128,7 +190,7 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
         None if released => fling * 0.016,
         None => {
             let dt = ui.input(|i| i.stable_dt).min(0.05);
-            fling *= (1.0f32 - 4.0 * dt).max(0.0);
+            fling *= (1.0f32 - 3.2 * dt).max(0.0);
             if fling.abs() < 20.0 {
                 fling = 0.0;
             }
@@ -139,7 +201,15 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
         ui.ctx().request_repaint();
     }
     ui.data_mut(|d| d.insert_temp(fling_id, if delta.is_some() && released { 0.0 } else { fling }));
+    step
+}
+
+/// The current page, scrolled by hand.
+pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
+    let step = touch_scroll(ui, ("fling", format!("{screen:?}")), ui.max_rect());
+    let mini = app.current().is_some();
     egui::ScrollArea::vertical()
+        .id_salt(("page", format!("{screen:?}")))
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource {
             drag: egui::scroll_area::DragScroll::Never,
@@ -153,33 +223,100 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
             match screen {
                 Screen::Home => pages::home(ui, app),
                 Screen::Search => pages::search(ui, app),
-                Screen::Library => pages::library(ui, app),
+                Screen::Library => library::show(ui, app),
+                Screen::Stats => stats::show(ui, app),
+                Screen::More => more::show(ui, app),
                 Screen::Detail(_) => pages::detail(ui, app),
-                Screen::Settings => pages::settings(ui, app),
                 Screen::Player => {}
             }
-            ui.add_space(24.0);
+            // Room to scroll the last items above the mini player.
+            ui.add_space(if mini { MINI_HEIGHT + MINI_GAP + 24.0 } else { 24.0 });
         });
 }
 
-/// A page title with an optional back arrow and settings gear.
+/// A big page title, with a back arrow under the tabs' own pages.
 pub fn header(ui: &mut Ui, app: &mut MobileApp, title: &str, back: bool) {
+    ui.add_space(10.0);
     ui.horizontal(|ui| {
-        ui.add_space(if back { 4.0 } else { PAD });
+        ui.add_space(if back { 6.0 } else { PAD });
         if back && icon_button(ui, Icon::Back, 44.0, TEXT).clicked() {
             app.back();
         }
-        ui.label(RichText::new(title).font(FontId::proportional(26.0)).strong());
-        if !back {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(8.0);
-                if icon_button(ui, Icon::Settings, 44.0, DIM).clicked() {
-                    app.go(Screen::Settings);
-                }
-            });
-        }
+        ui.label(RichText::new(title).font(FontId::proportional(30.0)).strong());
     });
-    ui.add_space(6.0);
+    ui.add_space(8.0);
+}
+
+/// A soft glow of `color` behind the top of a page (it scrolls with it).
+pub fn glow(ui: &mut Ui, color: Color32, height: f32) {
+    let top = ui.max_rect().top();
+    let rect = Rect::from_min_size(pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), height));
+    gradient(ui, rect, deepen(color, 90.0).gamma_multiply(0.9), Color32::TRANSPARENT);
+}
+
+/// A small rounded choice: filled when `on`.
+pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
+    let font = FontId::proportional(14.5);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, TEXT);
+    let size = vec2(galley.size().x + 30.0, 36.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, text) = if on { (accent(), Color32::from_rgb(0x0E, 0x0E, 0x12)) } else { (RAISED, TEXT) };
+        let fill = if r.is_pointer_button_down_on() { fill.gamma_multiply(0.8) } else { fill };
+        ui.painter().rect_filled(rect, 18.0, fill);
+        ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, text);
+    }
+    r
+}
+
+/// An on/off switch.
+pub fn switch(ui: &mut Ui, on: bool) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(50.0, 30.0), Sense::click());
+    let k = ui.ctx().animate_bool_with_time(r.id, on, 0.15);
+    let fill = lerp_color(Color32::from_rgb(0x3A, 0x3A, 0x44), accent(), k);
+    ui.painter().rect_filled(rect, 15.0, fill);
+    let x = egui::lerp(rect.left() + 15.0..=rect.right() - 15.0, k);
+    ui.painter().circle_filled(pos2(x, rect.center().y), 11.5, TEXT);
+    r
+}
+
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// A rounded panel grouping settings, kept off the screen's edges.
+pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    padded(ui, |ui| {
+        egui::Frame::new()
+            .fill(SURFACE)
+            .corner_radius(18.0)
+            .inner_margin(egui::Margin::symmetric(16, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui)
+            })
+            .inner
+    })
+}
+
+/// A setting with a switch: title, an optional line under it.
+pub fn toggle_row(ui: &mut Ui, title: &str, detail: &str, on: bool) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        let w = ui.available_width() - 60.0;
+        ui.vertical(|ui| {
+            ui.set_width(w);
+            ui.label(RichText::new(title).size(16.0));
+            if !detail.is_empty() {
+                ui.label(RichText::new(detail).size(13.0).color(DIM));
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = switch(ui, on).clicked();
+        });
+    });
+    clicked
 }
 
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> Response {
@@ -298,73 +435,109 @@ pub fn item_subtitle(item: &MediaItem) -> String {
     }
 }
 
-/// The mini player and the tabs.
-pub fn bottom(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
-    let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0x10, 0x10, 0x13));
-    let mut y = rect.min.y;
+/// The floating mini player and the five tabs.
+pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, screen: &Screen) {
+    let nav = Rect::from_min_max(pos2(rect.min.x, rect.max.y - NAV_HEIGHT), rect.max);
+    // The page fades out under the mini player and the tabs.
+    let fade_h = if app.current().is_some() { MINI_HEIGHT + MINI_GAP + 28.0 } else { 24.0 };
+    let fade = Rect::from_min_max(pos2(rect.min.x, nav.min.y - fade_h), pos2(rect.max.x, nav.min.y));
+    gradient(ui, fade, Color32::TRANSPARENT, bg().gamma_multiply(0.92));
+    ui.painter().rect_filled(nav, 0.0, bg());
     if let Some(track) = app.current().cloned() {
-        let mini = Rect::from_min_size(pos2(rect.min.x, y), vec2(rect.width(), MINI_HEIGHT));
-        y += MINI_HEIGHT;
-        let r = ui.interact(mini, ui.scope_id().with("mini"), Sense::click_and_drag());
-        let art = Rect::from_min_size(mini.min + vec2(12.0, 9.0), vec2(48.0, 48.0));
-        app.art.paint(ui, &app.net, art, &track.thumbnails, 6.0);
-        let text_w = mini.width() - 48.0 - 24.0 - 116.0;
-        text_line(ui, pos2(art.max.x + 12.0, mini.min.y + 13.0), &track.title, 15.0, TEXT, text_w);
-        text_line(ui, pos2(art.max.x + 12.0, mini.min.y + 35.0), &artists(&track), 13.0, DIM, text_w);
-        // Progress along the top edge.
-        if let Some(d) = app.state.as_ref().and_then(|s| s.duration_ms).filter(|d| *d > 0) {
-            let f = app.position_ms() as f32 / d as f32;
-            let line = Rect::from_min_size(mini.min, vec2(mini.width() * f.clamp(0.0, 1.0), 2.0));
-            ui.painter().rect_filled(line, 0.0, accent());
-        }
-        let play = Rect::from_center_size(pos2(mini.max.x - 92.0, mini.center().y), vec2(48.0, 48.0));
-        let next = Rect::from_center_size(pos2(mini.max.x - 36.0, mini.center().y), vec2(48.0, 48.0));
-        let pr = ui.interact(play, ui.scope_id().with("mini-play"), Sense::click());
-        let nr = ui.interact(next, ui.scope_id().with("mini-next"), Sense::click());
-        icons::paint(ui.painter(), play.shrink(11.0), if app.playing() { Icon::Pause } else { Icon::Play }, TEXT);
-        icons::paint(ui.painter(), next.shrink(13.0), Icon::Next, TEXT);
-        if pr.clicked() {
-            app.command(Command::TogglePlay);
-        } else if nr.clicked() {
-            app.command(Command::Next);
-        } else if r.clicked() || r.drag_delta().y < -6.0 {
-            app.go(Screen::Player);
-        }
+        mini(ui, app, &track, nav.min.y - MINI_GAP - MINI_HEIGHT);
     }
     let tabs = [
         (Icon::Home, tr("Home"), Screen::Home),
         (Icon::Search, tr("Search"), Screen::Search),
         (Icon::Library, tr("Library"), Screen::Library),
-        (Icon::Play, tr("Now playing"), Screen::Player),
+        (Icon::Chart, tr("Stats"), Screen::Stats),
+        (Icon::More, tr("More"), Screen::More),
     ];
-    let w = rect.width() / tabs.len() as f32;
+    let w = nav.width() / tabs.len() as f32;
     let root = app.stack.first().cloned().unwrap_or(Screen::Home);
+    let index = tabs.iter().position(|t| t.2 == root).unwrap_or(0) as f32;
+    // The highlight glides from one tab to the next.
+    let x = ui.ctx().animate_value_with_time(egui::Id::unique("tab-highlight"), index, 0.22);
+    let lit = Rect::from_center_size(pos2(nav.min.x + w * (x + 0.5), nav.min.y + 21.0), vec2(56.0, 30.0));
+    ui.painter().rect_filled(lit, 15.0, accent().gamma_multiply(0.22));
     for (i, (icon, label, target)) in tabs.into_iter().enumerate() {
-        let cell = Rect::from_min_size(pos2(rect.min.x + w * i as f32, y), vec2(w, NAV_HEIGHT));
-        let selected = target == root && !matches!(screen, Screen::Settings);
-        let color = if selected { accent() } else { DIM };
+        let cell = Rect::from_min_size(pos2(nav.min.x + w * i as f32, nav.min.y), vec2(w, NAV_HEIGHT));
+        let selected = target == root;
+        let color = if selected { TEXT } else { DIM };
+        let r = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click());
+        let size = if r.is_pointer_button_down_on() { 21.0 } else { 23.0 };
         icons::paint(
             ui.painter(),
-            Rect::from_center_size(cell.center() - vec2(0.0, 10.0), vec2(26.0, 26.0)),
+            Rect::from_center_size(pos2(cell.center().x, nav.min.y + 21.0), vec2(size, size)),
             icon,
-            color,
+            if selected { accent() } else { color },
         );
         ui.painter().text(
-            cell.center() + vec2(0.0, 16.0),
+            pos2(cell.center().x, nav.min.y + 47.0),
             egui::Align2::CENTER_CENTER,
             label,
-            FontId::proportional(12.0),
+            FontId::proportional(11.5),
             color,
         );
-        if ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click()).clicked() {
-            if target != Screen::Player {
-                app.go(target);
-            } else if app.current().is_some() {
-                app.go(Screen::Player);
+        if r.clicked() {
+            if selected && app.stack.len() > 1 {
+                // Back to the top of the tab.
+                app.stack.truncate(1);
+                app.moved = (std::time::Instant::now(), Move::Back);
             } else {
-                app.toast(tr("Nothing playing"));
+                app.go(target);
             }
         }
+    }
+    let _ = screen;
+}
+
+/// The song playing, on a rounded card tinted by its cover: a tap opens the
+/// player, a swipe up too, a swipe sideways changes the song.
+fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, top: f32) {
+    let full = ui.max_rect();
+    let card = Rect::from_min_size(pos2(full.min.x + 8.0, top), vec2(full.width() - 16.0, MINI_HEIGHT));
+    let r = ui.interact(card, egui::Id::unique("mini"), Sense::click_and_drag());
+    let tint = app.art.accent(&track.thumbnails).map_or(RAISED, |c| deepen(c, 70.0));
+    let pressed = r.is_pointer_button_down_on();
+    let slide = if r.dragged() { r.drag_delta().x.clamp(-40.0, 40.0) } else { 0.0 };
+    let shown = card.translate(vec2(slide, 0.0));
+    ui.painter().rect_filled(shown, 14.0, if pressed { tint.gamma_multiply(0.85) } else { tint });
+    let art = Rect::from_min_size(shown.min + vec2(8.0, 8.0), vec2(44.0, 44.0));
+    app.art.paint(ui, &app.net, art, &track.thumbnails, 8.0);
+    let text_w = shown.width() - 44.0 - 24.0 - 104.0;
+    text_line(ui, pos2(art.max.x + 12.0, shown.min.y + 11.0), &track.title, 15.0, TEXT, text_w);
+    text_line(ui, pos2(art.max.x + 12.0, shown.min.y + 32.0), &artists(track), 13.0, TEXT.gamma_multiply(0.7), text_w);
+    // Progress along the bottom edge.
+    if let Some(d) = app.state.as_ref().and_then(|s| s.duration_ms).filter(|d| *d > 0) {
+        let f = (app.position_ms() as f32 / d as f32).clamp(0.0, 1.0);
+        let line = Rect::from_min_size(pos2(shown.min.x + 10.0, shown.max.y - 3.0), vec2(shown.width() - 20.0, 2.0));
+        ui.painter().rect_filled(line, 1.0, Color32::from_white_alpha(40));
+        ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * f, 2.0)), 1.0, TEXT);
+    }
+    let liked = track.like_status == Some(gengfi_model::LikeStatus::Like);
+    let heart = Rect::from_center_size(pos2(shown.max.x - 82.0, shown.center().y), vec2(44.0, 44.0));
+    let play = Rect::from_center_size(pos2(shown.max.x - 32.0, shown.center().y), vec2(48.0, 48.0));
+    let hr = ui.interact(heart, egui::Id::unique("mini-like"), Sense::click());
+    let pr = ui.interact(play, egui::Id::unique("mini-play"), Sense::click());
+    icons::paint(
+        ui.painter(),
+        heart.shrink(12.0),
+        if liked { Icon::HeartFilled } else { Icon::Heart },
+        if liked { accent() } else { TEXT },
+    );
+    icons::paint(ui.painter(), play.shrink(13.0), if app.playing() { Icon::Pause } else { Icon::Play }, TEXT);
+    if pr.clicked() {
+        app.command(Command::TogglePlay);
+    } else if hr.clicked() {
+        app.command(Command::ToggleLikeCurrent);
+        app.toast(if liked { tr("Removed from liked songs") } else { tr("Added to liked songs") });
+    } else if r.drag_stopped() && r.drag_delta().x.abs() > 60.0 && r.drag_delta().x.abs() > r.drag_delta().y.abs() {
+        app.command(if r.drag_delta().x < 0.0 { Command::Next } else { Command::Previous });
+    } else if r.clicked() || r.drag_stopped() && r.drag_delta().y < -20.0 {
+        app.go(Screen::Player);
+    }
+    if r.dragged() {
+        ui.ctx().request_repaint();
     }
 }

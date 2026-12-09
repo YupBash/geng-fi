@@ -13,6 +13,7 @@ mod icons;
 mod look;
 mod net;
 pub mod platform;
+mod spectrum;
 mod update;
 mod views;
 

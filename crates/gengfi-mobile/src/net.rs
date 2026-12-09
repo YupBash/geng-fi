@@ -3,7 +3,10 @@
 
 use gengfi_client::Client;
 use gengfi_model::service::AuthStatus;
-use gengfi_model::{Album, Artist, Page, PlayerSnapshot, Playlist, PlaylistSummary, Result, SearchResults, Shelf};
+use gengfi_model::{
+    Album, AlbumSummary, Artist, ArtistSummary, HistorySection, Lyrics, Page, PlayerSnapshot, Playlist,
+    PlaylistSummary, QueueSnapshot, Result, SearchResults, Shelf, StatsReport, VideoId,
+};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 pub enum Msg {
@@ -14,6 +17,15 @@ pub enum Msg {
         result: Result<SearchResults>,
     },
     Playlists(Result<Page<PlaylistSummary>>),
+    Albums(Result<Page<AlbumSummary>>),
+    Artists(Result<Page<ArtistSummary>>),
+    History(Result<Vec<HistorySection>>),
+    Stats(Result<StatsReport>),
+    Queue(Result<QueueSnapshot>),
+    Lyrics {
+        id: VideoId,
+        result: Result<Option<Lyrics>>,
+    },
     Liked(Result<Playlist>),
     Playlist(Result<Playlist>),
     Album(Result<Album>),

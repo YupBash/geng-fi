@@ -1,94 +1,121 @@
-//! Home, search, library, a playlist / album / artist, settings.
+//! Home, search, and a playlist / album / artist.
 
-use super::{PAD, dim, header, loading, open_item, row, section};
-use crate::app::{DIM, DetailKey, Loadable, MobileApp, SURFACE, Screen, accent};
+use super::{PAD, TEXT, deepen, dim, glow, gradient, header, loading, open_item, row, section, text_line};
+use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, accent};
 use crate::i18n::tr;
-use crate::platform;
-use egui::{FontId, Rect, RichText, Sense, Ui, pos2, vec2};
-use gengfi_model::settings::SoundEffect;
-use gengfi_model::{Command, PlaylistId};
+use crate::icons::{self, Icon};
+use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
+use gengfi_model::{Command, MediaItem, PlaylistId};
 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {
+    glow(ui, accent(), 260.0);
     header(ui, app, tr("Home"), false);
     update_card(ui, app);
-    match app.shelves.clone() {
-        Loadable::Idle | Loadable::Loading => loading(ui),
+    let shelves = match app.shelves.clone() {
+        Loadable::Idle | Loadable::Loading => return loading(ui),
         Loadable::Failed(e) => {
             dim(ui, &e);
             if big_button(ui, tr("Try again")).clicked() {
                 app.load_home();
             }
+            return;
         }
-        Loadable::Ready(shelves) => {
-            for (s, shelf) in shelves.iter().enumerate() {
-                section(ui, &shelf.title);
-                // Cards in a row, swiped sideways.
-                // The row never takes the finger itself: a vertical swipe on a
-                // card scrolls the page, a sideways one moves the row (below).
-                let id = ui.make_persistent_id(("shelf-x", s));
-                let x: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
-                let out = egui::ScrollArea::horizontal()
-                    .id_salt(("shelf", s))
-                    .auto_shrink([false, true])
-                    .scroll_source(egui::scroll_area::ScrollSource {
-                        drag: egui::scroll_area::DragScroll::Never,
-                        ..Default::default()
-                    })
-                    .horizontal_scroll_offset(x)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_space(PAD - 10.0);
-                            for item in &shelf.items {
-                                let round = matches!(item, gengfi_model::MediaItem::Artist(_));
-                                let (rect, r) = ui.allocate_exact_size(vec2(148.0, 200.0), Sense::click());
-                                let art = Rect::from_min_size(rect.min, vec2(148.0, 148.0));
-                                app.art.paint(ui, &app.net, art, item.thumbnails(), if round { 74.0 } else { 10.0 });
-                                super::text_line(
-                                    ui,
-                                    pos2(rect.min.x, art.max.y + 8.0),
-                                    item.title(),
-                                    14.0,
-                                    crate::app::TEXT,
-                                    148.0,
-                                );
-                                super::text_line(
-                                    ui,
-                                    pos2(rect.min.x, art.max.y + 28.0),
-                                    &super::item_subtitle(item),
-                                    12.5,
-                                    DIM,
-                                    148.0,
-                                );
-                                if r.clicked() {
-                                    open_item(app, item);
-                                }
-                            }
-                            ui.add_space(PAD);
-                        });
-                    });
-                let area = out.inner_rect;
-                let max = (out.content_size.x - area.width()).max(0.0);
-                let dx = ui.input(|i| {
-                    let p = &i.pointer;
-                    match (p.press_origin(), p.interact_pos()) {
-                        (Some(from), Some(now)) if p.primary_down() && area.contains(from) => {
-                            let moved = now - from;
-                            (moved.x.abs() > moved.y.abs() && moved.x.abs() > 10.0).then(|| p.delta().x)
-                        }
-                        _ => None,
-                    }
-                });
-                let x = match dx {
-                    Some(dx) => {
-                        ui.ctx().request_repaint();
-                        (out.state.clamped_offset().x - dx).clamp(0.0, max)
-                    }
-                    None => out.state.clamped_offset().x,
-                };
-                ui.data_mut(|d| d.insert_temp(id, x));
-            }
+        Loadable::Ready(shelves) => shelves,
+    };
+    // Six songs or playlists to start right away, two per line.
+    if let Some(first) = shelves.first() {
+        quick_grid(ui, app, &first.items);
+    }
+    for (s, shelf) in shelves.iter().enumerate().skip(usize::from(shelves.first().is_some_and(|f| f.items.len() >= 4)))
+    {
+        section(ui, &shelf.title);
+        shelf_row(ui, app, s, &shelf.items);
+    }
+}
+
+/// Up to six tiles: cover on the left, title beside it.
+fn quick_grid(ui: &mut Ui, app: &mut MobileApp, items: &[MediaItem]) {
+    let items: Vec<&MediaItem> = items.iter().take(6).collect();
+    if items.len() < 4 {
+        return;
+    }
+    ui.add_space(4.0);
+    let gap = 8.0;
+    let w = (ui.available_width() - PAD * 2.0 - gap) / 2.0;
+    let h = 56.0;
+    let (area, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), (h + gap) * items.len().div_ceil(2) as f32), Sense::hover());
+    for (i, item) in items.into_iter().enumerate() {
+        let x = area.min.x + PAD + (i % 2) as f32 * (w + gap);
+        let y = area.min.y + (i / 2) as f32 * (h + gap);
+        let tile = Rect::from_min_size(pos2(x, y), vec2(w, h));
+        let r = ui.interact(tile, ui.scope_id().with(("quick", i)), Sense::click());
+        let fill = if r.is_pointer_button_down_on() { SURFACE } else { RAISED };
+        ui.painter().rect_filled(tile, 8.0, fill);
+        let art = Rect::from_min_size(tile.min, vec2(h, h));
+        app.art.paint(ui, &app.net, art, item.thumbnails(), 8.0);
+        text_line(ui, pos2(art.max.x + 10.0, tile.center().y - 9.0), item.title(), 14.0, TEXT, w - h - 16.0);
+        if r.clicked() {
+            open_item(app, item);
         }
     }
+}
+
+/// Cards in a row, swiped sideways. The row never takes the finger itself:
+/// a vertical swipe on a card scrolls the page, a sideways one the row.
+fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
+    let id = ui.make_persistent_id(("shelf-x", s));
+    let x: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    let out = egui::ScrollArea::horizontal()
+        .id_salt(("shelf", s))
+        .auto_shrink([false, true])
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
+        .horizontal_scroll_offset(x)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(PAD - 10.0);
+                for item in items {
+                    let round = matches!(item, MediaItem::Artist(_));
+                    let (rect, r) = ui.allocate_exact_size(vec2(150.0, 204.0), Sense::click());
+                    // Off screen (sideways or not): nothing to draw.
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let press = if r.is_pointer_button_down_on() { 4.0 } else { 0.0 };
+                    let art = Rect::from_min_size(rect.min, vec2(150.0, 150.0)).shrink(press);
+                    app.art.paint(ui, &app.net, art, item.thumbnails(), if round { 75.0 } else { 10.0 });
+                    text_line(ui, pos2(rect.min.x, rect.min.y + 158.0), item.title(), 14.0, TEXT, 150.0);
+                    text_line(ui, pos2(rect.min.x, rect.min.y + 178.0), &super::item_subtitle(item), 12.5, DIM, 150.0);
+                    if r.clicked() {
+                        open_item(app, item);
+                    }
+                }
+                ui.add_space(PAD);
+            });
+        });
+    let area = out.inner_rect;
+    let max = (out.content_size.x - area.width()).max(0.0);
+    let dx = ui.input(|i| {
+        let p = &i.pointer;
+        match (p.press_origin(), p.interact_pos()) {
+            (Some(from), Some(now)) if p.primary_down() && area.contains(from) => {
+                let moved = now - from;
+                (moved.x.abs() > moved.y.abs() && moved.x.abs() > 10.0).then(|| p.delta().x)
+            }
+            _ => None,
+        }
+    });
+    let x = match dx {
+        Some(dx) => {
+            ui.ctx().request_repaint();
+            (out.state.clamped_offset().x - dx).clamp(0.0, max)
+        }
+        None => out.state.clamped_offset().x,
+    };
+    ui.data_mut(|d| d.insert_temp(id, x));
 }
 
 pub fn search(ui: &mut Ui, app: &mut MobileApp) {
@@ -142,6 +169,7 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         Loadable::Loading => loading(ui),
         Loadable::Failed(e) => dim(ui, &e),
         Loadable::Ready(results) => {
+            let results = &*results;
             if let Some(top) = &results.top_result {
                 section(ui, tr("Top result"));
                 let round = matches!(top, gengfi_model::MediaItem::Artist(_));
@@ -167,61 +195,37 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
     }
 }
 
-pub fn library(ui: &mut Ui, app: &mut MobileApp) {
-    header(ui, app, tr("Library"), false);
-    if !app.signed_in() {
-        dim(ui, tr("Sign in to YouTube Music to see your playlists and liked songs."));
-        ui.add_space(6.0);
-        if big_button(ui, tr("Sign in")).clicked() {
-            app.sign_in();
-        }
-        return;
-    }
-    if row(ui, app, &[], tr("Liked songs"), tr("Your likes on YouTube Music"), false, false).clicked() {
-        app.go(Screen::Detail(DetailKey::Liked));
-    }
-    section(ui, tr("Playlists"));
-    match app.playlists.clone() {
-        Loadable::Idle | Loadable::Loading => loading(ui),
-        Loadable::Failed(e) => {
-            dim(ui, &e);
-            if big_button(ui, tr("Try again")).clicked() {
-                app.load_library();
-            }
-        }
-        Loadable::Ready(list) if list.is_empty() => dim(ui, tr("No playlists yet")),
-        Loadable::Ready(list) => {
-            for p in &list {
-                let sub = p.subtitle.clone().or_else(|| p.author.clone()).unwrap_or_default();
-                if row(ui, app, &p.thumbnails, &p.title, &sub, false, false).clicked() {
-                    app.go(Screen::Detail(DetailKey::Playlist(p.id.clone())));
-                }
-            }
-        }
-    }
-}
-
 pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
     let key = app.detail_key.clone();
-    header(ui, app, "", true);
     let detail = match app.detail.clone() {
         Loadable::Ready(d) => d,
-        Loadable::Failed(e) => return dim(ui, &e),
-        _ => return loading(ui),
+        Loadable::Failed(e) => {
+            header(ui, app, "", true);
+            return dim(ui, &e);
+        }
+        _ => {
+            header(ui, app, "", true);
+            return loading(ui);
+        }
     };
-    // Cover and title.
+    // The cover's color behind the top of the page.
+    let tint = app.art.accent(&detail.thumbnails).unwrap_or(accent());
+    let top = ui.max_rect();
+    gradient(ui, Rect::from_min_size(top.min, vec2(top.width(), 420.0)), deepen(tint, 120.0), Color32::TRANSPARENT);
+    header(ui, app, "", true);
+    let round = matches!(key, Some(DetailKey::Artist(_)));
     ui.vertical_centered(|ui| {
-        let side = (ui.available_width() * 0.6).min(260.0);
+        let side = (ui.available_width() * 0.62).min(250.0);
         let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-        let round = matches!(key, Some(DetailKey::Artist(_)));
-        app.art.paint(ui, &app.net, rect, &detail.thumbnails, if round { side / 2.0 } else { 12.0 });
-        ui.add_space(6.0);
-        ui.label(RichText::new(&detail.title).font(FontId::proportional(22.0)).strong());
+        app.art.paint(ui, &app.net, rect, &detail.thumbnails, if round { side / 2.0 } else { 10.0 });
+    });
+    ui.add_space(14.0);
+    super::padded(ui, |ui| {
+        ui.label(RichText::new(&detail.title).font(FontId::proportional(24.0)).strong());
         if !detail.subtitle.is_empty() {
             ui.label(RichText::new(&detail.subtitle).color(DIM));
         }
     });
-    ui.add_space(8.0);
     // Play and shuffle.
     let play = |shuffle: bool, start: usize| -> Option<Command> {
         match &key {
@@ -237,35 +241,42 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
             _ => None,
         }
     };
-    let tracks = detail.tracks.clone();
-    let title = detail.title.clone();
-    let list_play = move |i: usize| Command::PlayTracks {
-        tracks: tracks.clone(),
-        start_index: i,
-        origin_title: Some(title.clone()),
+    let list_play = |i: usize, shuffled: bool| {
+        let mut tracks = detail.tracks.clone();
+        if shuffled {
+            shuffle(&mut tracks);
+        }
+        Command::PlayTracks { tracks, start_index: i, origin_title: Some(detail.title.clone()) }
     };
-    ui.columns(2, |cols| {
-        if pill(&mut cols[0], tr("Play"), true).clicked() {
-            let c = play(false, 0).unwrap_or_else(|| list_play(0));
-            app.command(c);
-        }
-        if pill(&mut cols[1], tr("Shuffle"), false).clicked() {
-            let c = play(true, 0).unwrap_or_else(|| {
-                let mut c = list_play(0);
-                if let Command::PlayTracks { tracks, .. } = &mut c {
-                    shuffle(tracks);
-                }
-                c
-            });
-            app.command(c);
-        }
-    });
     ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        let count = detail.tracks.len();
+        if count > 0 {
+            ui.label(RichText::new(format!("{count} {}", tr("songs"))).color(DIM).size(14.0));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(PAD);
+            let (big, r) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::click());
+            let k = if r.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+            ui.painter().circle_filled(big.center(), 28.0 * k, accent());
+            icons::paint(ui.painter(), big.shrink(17.0), Icon::Play, Color32::from_rgb(0x0E, 0x0E, 0x12));
+            if r.clicked() {
+                let c = play(false, 0).unwrap_or_else(|| list_play(0, false));
+                app.command(c);
+            }
+            ui.add_space(6.0);
+            if super::icon_button(ui, Icon::Shuffle, 48.0, TEXT).clicked() {
+                let c = play(true, 0).unwrap_or_else(|| list_play(0, true));
+                app.command(c);
+            }
+        });
+    });
+    ui.add_space(4.0);
     if matches!(key, Some(DetailKey::Artist(_))) && !detail.tracks.is_empty() {
         section(ui, tr("Top songs"));
     }
-    let tracks = detail.tracks.clone();
-    super::tracks(ui, app, &tracks, |i| play(false, i).unwrap_or_else(|| list_play(i)));
+    super::tracks(ui, app, &detail.tracks, |i| play(false, i).unwrap_or_else(|| list_play(i, false)));
     if !detail.albums.is_empty() {
         section(ui, tr("Albums"));
         for a in &detail.albums {
@@ -273,121 +284,6 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
                 app.go(Screen::Detail(DetailKey::Album(a.id.clone())));
             }
         }
-    }
-}
-
-pub fn settings(ui: &mut Ui, app: &mut MobileApp) {
-    header(ui, app, tr("Settings"), true);
-    section(ui, tr("Account"));
-    match &app.auth {
-        Some(a) if a.signed_in => {
-            let name = a.account.as_ref().map(|x| x.name.clone()).unwrap_or_default();
-            dim(ui, &format!("{} {name}", tr("Signed in as")));
-            if big_button(ui, tr("Sign out")).clicked() {
-                app.sign_out();
-            }
-        }
-        _ => {
-            dim(ui, tr("Sign in to YouTube Music to see your playlists and liked songs."));
-            let label = if app.signing_in { tr("Signing in…") } else { tr("Sign in") };
-            if big_button(ui, label).clicked() {
-                app.sign_in();
-            }
-        }
-    }
-    section(ui, tr("Sound effects"));
-    let current = app.state.as_ref().map(|s| s.settings.sound).unwrap_or_default();
-    super::padded(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for e in SoundEffect::ALL {
-                let label = match e {
-                    SoundEffect::None => tr("None"),
-                    SoundEffect::SlowedReverb => tr("Slowed + Reverb"),
-                    SoundEffect::Nightcore => tr("Nightcore"),
-                    SoundEffect::BassBoost => tr("Bass Boosted"),
-                };
-                if pill(ui, label, current == e).clicked()
-                    && current != e
-                    && let Some(s) = app.state.as_ref().map(|s| s.settings.clone())
-                {
-                    app.command(Command::SetPlaybackSettings {
-                        settings: gengfi_model::settings::PlaybackSettings { sound: e, ..s },
-                    });
-                }
-            }
-        })
-    });
-    personalization(ui, app);
-    section(ui, tr("About"));
-    dim(ui, &format!("Geng-fi {}", env!("CARGO_PKG_VERSION")));
-    update_card(ui, app);
-    if big_button(ui, tr("Website")).clicked() {
-        platform::open_url("https://github.com/YupBash/geng-fi");
-    }
-}
-
-/// Accent color, background, cover style, companion, text size.
-fn personalization(ui: &mut Ui, app: &mut MobileApp) {
-    use crate::look::{ACCENTS, Buddy, Cover, SIZES, rgb};
-    section(ui, tr("Personalization"));
-    let mut look = app.look.clone();
-    let label = |ui: &mut Ui, text: &str| {
-        ui.add_space(6.0);
-        ui.label(RichText::new(text).color(DIM));
-        ui.add_space(4.0);
-    };
-    super::padded(ui, |ui| {
-        ui.vertical(|ui| {
-            label(ui, tr("Accent color"));
-            ui.horizontal_wrapped(|ui| {
-                for c in ACCENTS {
-                    let (rect, r) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
-                    ui.painter().circle_filled(rect.center(), 18.0, rgb(c));
-                    if look.accent == c {
-                        ui.painter().circle_stroke(rect.center(), 21.0, egui::Stroke::new(2.5, crate::app::TEXT));
-                    }
-                    if r.clicked() {
-                        look.accent = c;
-                    }
-                }
-            });
-            label(ui, tr("Background"));
-            ui.horizontal_wrapped(|ui| {
-                for (black, text) in [(false, tr("Dark")), (true, tr("Black"))] {
-                    if pill(ui, text, look.black == black).clicked() {
-                        look.black = black;
-                    }
-                }
-            });
-            label(ui, tr("Cover of the playing song"));
-            ui.horizontal_wrapped(|ui| {
-                for c in Cover::ALL {
-                    if pill(ui, c.label(), look.cover == c).clicked() {
-                        look.cover = c;
-                    }
-                }
-            });
-            label(ui, tr("Seek bar companion"));
-            ui.horizontal_wrapped(|ui| {
-                for b in Buddy::ALL {
-                    if pill(ui, b.label(), look.buddy == b).clicked() {
-                        look.buddy = b;
-                    }
-                }
-            });
-            label(ui, tr("Text size"));
-            ui.horizontal_wrapped(|ui| {
-                for s in SIZES {
-                    if pill(ui, &format!("{s} %"), look.text_size == s).clicked() {
-                        look.text_size = s;
-                    }
-                }
-            });
-        });
-    });
-    if look != app.look {
-        let ctx = ui.ctx().clone();
-        app.set_look(&ctx, look);
     }
 }
 

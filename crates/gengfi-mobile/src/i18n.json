@@ -1,4 +1,36 @@
 {
+ "12 months": {
+  "fr": "12 mois",
+  "es": "12 meses",
+  "de": "12 Monate",
+  "pt": "12 meses",
+  "it": "12 mesi",
+  "ru": "12 месяцев"
+ },
+ "30 days": {
+  "fr": "30 jours",
+  "es": "30 días",
+  "de": "30 Tage",
+  "pt": "30 dias",
+  "it": "30 giorni",
+  "ru": "30 дней"
+ },
+ "7 days": {
+  "fr": "7 jours",
+  "es": "7 días",
+  "de": "7 Tage",
+  "pt": "7 dias",
+  "it": "7 giorni",
+  "ru": "7 дней"
+ },
+ "A to Z": {
+  "fr": "De A à Z",
+  "es": "De la A a la Z",
+  "de": "A bis Z",
+  "pt": "De A a Z",
+  "it": "Dalla A alla Z",
+  "ru": "От А до Я"
+ },
  "About": {
   "fr": "À propos",
   "es": "Acerca de",
@@ -6,6 +38,14 @@
   "pt": "Sobre",
   "it": "Informazioni",
   "ru": "О приложении"
+ },
+ "Accent color": {
+  "fr": "Couleur d'accent",
+  "es": "Color de acento",
+  "de": "Akzentfarbe",
+  "pt": "Cor de destaque",
+  "it": "Colore principale",
+  "ru": "Цвет акцента"
  },
  "Account": {
   "fr": "Compte",
@@ -15,6 +55,14 @@
   "it": "Account",
   "ru": "Аккаунт"
  },
+ "Added to liked songs": {
+  "fr": "Ajouté aux titres likés",
+  "es": "Añadida a canciones que te gustan",
+  "de": "Zu Lieblingssongs hinzugefügt",
+  "pt": "Adicionada às músicas curtidas",
+  "it": "Aggiunto ai brani che ti piacciono",
+  "ru": "Добавлено в понравившиеся"
+ },
  "Albums": {
   "fr": "Albums",
   "es": "Álbumes",
@@ -22,6 +70,14 @@
   "pt": "Álbuns",
   "it": "Album",
   "ru": "Альбомы"
+ },
+ "All time": {
+  "fr": "Depuis toujours",
+  "es": "Siempre",
+  "de": "Gesamt",
+  "pt": "Desde sempre",
+  "it": "Da sempre",
+  "ru": "За всё время"
  },
  "Artist": {
   "fr": "Artiste",
@@ -31,6 +87,46 @@
   "it": "Artista",
   "ru": "Исполнитель"
  },
+ "Artists": {
+  "fr": "Artistes",
+  "es": "Artistas",
+  "de": "Künstler",
+  "pt": "Artistas",
+  "it": "Artisti",
+  "ru": "Исполнители"
+ },
+ "Autoplay": {
+  "fr": "Lecture automatique",
+  "es": "Reproducción automática",
+  "de": "Automatische Wiedergabe",
+  "pt": "Reprodução automática",
+  "it": "Riproduzione automatica",
+  "ru": "Автовоспроизведение"
+ },
+ "Avoids the same artist twice in a row": {
+  "fr": "Évite le même artiste deux fois de suite",
+  "es": "Evita el mismo artista dos veces seguidas",
+  "de": "Vermeidet denselben Künstler zweimal hintereinander",
+  "pt": "Evita o mesmo artista duas vezes seguidas",
+  "it": "Evita lo stesso artista due volte di fila",
+  "ru": "Не ставит одного исполнителя дважды подряд"
+ },
+ "Background": {
+  "fr": "Fond",
+  "es": "Fondo",
+  "de": "Hintergrund",
+  "pt": "Fundo",
+  "it": "Sfondo",
+  "ru": "Фон"
+ },
+ "Balanced": {
+  "fr": "Équilibré",
+  "es": "Equilibrado",
+  "de": "Ausgewogen",
+  "pt": "Equilibrado",
+  "it": "Bilanciato",
+  "ru": "Сбалансированно"
+ },
  "Bass Boosted": {
   "fr": "Basses boostées",
   "es": "Graves potenciados",
@@ -38,6 +134,38 @@
   "pt": "Graves reforçados",
   "it": "Bassi potenziati",
   "ru": "Усиленный бас"
+ },
+ "Bass boost": {
+  "fr": "Basses renforcées",
+  "es": "Refuerzo de graves",
+  "de": "Bass-Boost",
+  "pt": "Reforço de graves",
+  "it": "Bassi potenziati",
+  "ru": "Усиление басов"
+ },
+ "Bee": {
+  "fr": "Abeille",
+  "es": "Abeja",
+  "de": "Biene",
+  "pt": "Abelha",
+  "it": "Ape",
+  "ru": "Пчела"
+ },
+ "Black": {
+  "fr": "Noir",
+  "es": "Negro",
+  "de": "Schwarz",
+  "pt": "Preto",
+  "it": "Nero",
+  "ru": "Чёрный"
+ },
+ "Bunny": {
+  "fr": "Lapin",
+  "es": "Conejo",
+  "de": "Hase",
+  "pt": "Coelho",
+  "it": "Coniglio",
+  "ru": "Кролик"
  },
  "Cancel": {
   "fr": "Annuler",
@@ -47,6 +175,14 @@
   "it": "Annulla",
   "ru": "Отмена"
  },
+ "Car": {
+  "fr": "Voiture",
+  "es": "Coche",
+  "de": "Auto",
+  "pt": "Carro",
+  "it": "Auto",
+  "ru": "Авто"
+ },
  "Car mode": {
   "fr": "Mode voiture",
   "es": "Modo coche",
@@ -55,13 +191,157 @@
   "it": "Modalità auto",
   "ru": "Режим авто"
  },
- "Car": {
-  "fr": "Voiture",
-  "es": "Coche",
-  "de": "Auto",
-  "pt": "Carro",
-  "it": "Auto",
-  "ru": "Авто"
+ "Cat": {
+  "fr": "Chat",
+  "es": "Gato",
+  "de": "Katze",
+  "pt": "Gato",
+  "it": "Gatto",
+  "ru": "Кот"
+ },
+ "Clear": {
+  "fr": "Vider",
+  "es": "Vaciar",
+  "de": "Leeren",
+  "pt": "Limpar",
+  "it": "Svuota",
+  "ru": "Очистить"
+ },
+ "Competitive": {
+  "fr": "Compétitif",
+  "es": "Competitivo",
+  "de": "Kompetitiv",
+  "pt": "Competitivo",
+  "it": "Competitivo",
+  "ru": "Соревновательный"
+ },
+ "Confirm with Update in the window Android opened.": {
+  "fr": "Confirmez avec « Mettre à jour » dans la fenêtre ouverte par Android.",
+  "es": "Confirma con «Actualizar» en la ventana que abrió Android.",
+  "de": "Bestätigen Sie mit „Aktualisieren“ im Android-Fenster.",
+  "pt": "Confirme com “Atualizar” na janela aberta pelo Android.",
+  "it": "Conferma con «Aggiorna» nella finestra aperta da Android.",
+  "ru": "Подтвердите «Обновить» в окне Android."
+ },
+ "Couldn't load this list.": {
+  "fr": "Impossible de charger cette liste.",
+  "es": "No se pudo cargar esta lista.",
+  "de": "Diese Liste konnte nicht geladen werden.",
+  "pt": "Não foi possível carregar esta lista.",
+  "it": "Impossibile caricare questo elenco.",
+  "ru": "Не удалось загрузить список."
+ },
+ "Cover of the playing song": {
+  "fr": "Pochette du titre en cours",
+  "es": "Portada de la canción en curso",
+  "de": "Cover des laufenden Titels",
+  "pt": "Capa da música atual",
+  "it": "Copertina del brano in riproduzione",
+  "ru": "Обложка текущей песни"
+ },
+ "Crossfade": {
+  "fr": "Fondu enchaîné",
+  "es": "Fundido",
+  "de": "Überblendung",
+  "pt": "Transição suave",
+  "it": "Dissolvenza incrociata",
+  "ru": "Плавный переход"
+ },
+ "Dark": {
+  "fr": "Sombre",
+  "es": "Oscuro",
+  "de": "Dunkel",
+  "pt": "Escuro",
+  "it": "Scuro",
+  "ru": "Тёмный"
+ },
+ "Deep cuts": {
+  "fr": "Pépites cachées",
+  "es": "Joyas ocultas",
+  "de": "Geheimtipps",
+  "pt": "Pérolas escondidas",
+  "it": "Chicche nascoste",
+  "ru": "Редкие треки"
+ },
+ "Dino": {
+  "fr": "Dino",
+  "es": "Dino",
+  "de": "Dino",
+  "pt": "Dino",
+  "it": "Dino",
+  "ru": "Дино"
+ },
+ "Discover": {
+  "fr": "Découverte",
+  "es": "Descubrir",
+  "de": "Entdecken",
+  "pt": "Descobrir",
+  "it": "Scoperta",
+  "ru": "Открытия"
+ },
+ "Download failed": {
+  "fr": "Échec du téléchargement",
+  "es": "Error de descarga",
+  "de": "Download fehlgeschlagen",
+  "pt": "Falha no download",
+  "it": "Download non riuscito",
+  "ru": "Ошибка загрузки"
+ },
+ "Downloading the update…": {
+  "fr": "Téléchargement de la mise à jour…",
+  "es": "Descargando la actualización…",
+  "de": "Update wird geladen…",
+  "pt": "Baixando a atualização…",
+  "it": "Download dell'aggiornamento…",
+  "ru": "Загрузка обновления…"
+ },
+ "Duck": {
+  "fr": "Canard",
+  "es": "Pato",
+  "de": "Ente",
+  "pt": "Pato",
+  "it": "Papera",
+  "ru": "Утка"
+ },
+ "Electronic": {
+  "fr": "Électro",
+  "es": "Electrónica",
+  "de": "Elektronisch",
+  "pt": "Eletrônica",
+  "it": "Elettronica",
+  "ru": "Электроника"
+ },
+ "End of song": {
+  "fr": "Fin du titre",
+  "es": "Fin de la canción",
+  "de": "Ende des Titels",
+  "pt": "Fim da música",
+  "it": "Fine del brano",
+  "ru": "Конец трека"
+ },
+ "Equalizer": {
+  "fr": "Égaliseur",
+  "es": "Ecualizador",
+  "de": "Equalizer",
+  "pt": "Equalizador",
+  "it": "Equalizzatore",
+  "ru": "Эквалайзер"
+ },
+ "Evens out loud and quiet songs": {
+  "fr": "Égalise les titres forts et faibles",
+  "es": "Iguala las canciones fuertes y suaves",
+  "de": "Gleicht laute und leise Titel an",
+  "pt": "Iguala músicas altas e baixas",
+  "it": "Uniforma i brani forti e deboli",
+  "ru": "Выравнивает громкие и тихие треки"
+ },
+ "Familiar": {
+  "fr": "Familier",
+  "es": "Conocido",
+  "de": "Vertraut",
+  "pt": "Familiar",
+  "it": "Familiare",
+  "ru": "Знакомое"
  },
  "Find any song on YouTube Music.": {
   "fr": "Trouvez n'importe quel titre sur YouTube Music.",
@@ -71,6 +351,70 @@
   "it": "Trova qualsiasi brano su YouTube Music.",
   "ru": "Найдите любую песню в YouTube Music."
  },
+ "Flat": {
+  "fr": "Neutre",
+  "es": "Plano",
+  "de": "Neutral",
+  "pt": "Plano",
+  "it": "Neutro",
+  "ru": "Ровный"
+ },
+ "Fox": {
+  "fr": "Renard",
+  "es": "Zorro",
+  "de": "Fuchs",
+  "pt": "Raposa",
+  "it": "Volpe",
+  "ru": "Лиса"
+ },
+ "Free music player for YouTube Music.": {
+  "fr": "Lecteur de musique gratuit pour YouTube Music.",
+  "es": "Reproductor de música gratuito para YouTube Music.",
+  "de": "Kostenloser Musikplayer für YouTube Music.",
+  "pt": "Player de música gratuito para o YouTube Music.",
+  "it": "Lettore musicale gratuito per YouTube Music.",
+  "ru": "Бесплатный плеер для YouTube Music."
+ },
+ "Frog": {
+  "fr": "Grenouille",
+  "es": "Rana",
+  "de": "Frosch",
+  "pt": "Sapo",
+  "it": "Rana",
+  "ru": "Лягушка"
+ },
+ "Gapless": {
+  "fr": "Sans blanc",
+  "es": "Sin pausas",
+  "de": "Lückenlos",
+  "pt": "Sem pausas",
+  "it": "Senza pause",
+  "ru": "Без пауз"
+ },
+ "Ghost": {
+  "fr": "Fantôme",
+  "es": "Fantasma",
+  "de": "Geist",
+  "pt": "Fantasma",
+  "it": "Fantasma",
+  "ru": "Призрак"
+ },
+ "Headphones": {
+  "fr": "Écouteurs",
+  "es": "Auriculares",
+  "de": "Kopfhörer",
+  "pt": "Fones de ouvido",
+  "it": "Cuffie",
+  "ru": "Наушники"
+ },
+ "History": {
+  "fr": "Historique",
+  "es": "Historial",
+  "de": "Verlauf",
+  "pt": "Histórico",
+  "it": "Cronologia",
+  "ru": "История"
+ },
  "Home": {
   "fr": "Accueil",
   "es": "Inicio",
@@ -78,6 +422,22 @@
   "pt": "Início",
   "it": "Home",
   "ru": "Главная"
+ },
+ "Imported": {
+  "fr": "Importé",
+  "es": "Importado",
+  "de": "Importiert",
+  "pt": "Importado",
+  "it": "Importato",
+  "ru": "Импорт"
+ },
+ "Install": {
+  "fr": "Installer",
+  "es": "Instalar",
+  "de": "Installieren",
+  "pt": "Instalar",
+  "it": "Installa",
+  "ru": "Установить"
  },
  "Library": {
   "fr": "Bibliothèque",
@@ -103,6 +463,30 @@
   "it": "Brani piaciuti",
   "ru": "Понравившиеся"
  },
+ "More": {
+  "fr": "Plus",
+  "es": "Más",
+  "de": "Mehr",
+  "pt": "Mais",
+  "it": "Altro",
+  "ru": "Ещё"
+ },
+ "New version": {
+  "fr": "Nouvelle version",
+  "es": "Nueva versión",
+  "de": "Neue Version",
+  "pt": "Nova versão",
+  "it": "Nuova versione",
+  "ru": "Новая версия"
+ },
+ "Next up": {
+  "fr": "À suivre",
+  "es": "A continuación",
+  "de": "Als Nächstes",
+  "pt": "A seguir",
+  "it": "Prossimi brani",
+  "ru": "Далее"
+ },
  "Nightcore": {
   "fr": "Nightcore",
   "es": "Nightcore",
@@ -110,6 +494,46 @@
   "pt": "Nightcore",
   "it": "Nightcore",
   "ru": "Nightcore"
+ },
+ "No albums yet": {
+  "fr": "Aucun album pour l'instant",
+  "es": "Aún no hay álbumes",
+  "de": "Noch keine Alben",
+  "pt": "Nenhum álbum ainda",
+  "it": "Ancora nessun album",
+  "ru": "Альбомов пока нет"
+ },
+ "No artists yet": {
+  "fr": "Aucun artiste pour l'instant",
+  "es": "Aún no hay artistas",
+  "de": "Noch keine Künstler",
+  "pt": "Nenhum artista ainda",
+  "it": "Ancora nessun artista",
+  "ru": "Исполнителей пока нет"
+ },
+ "No lyrics for this song": {
+  "fr": "Pas de paroles pour ce titre",
+  "es": "No hay letra para esta canción",
+  "de": "Kein Songtext für diesen Titel",
+  "pt": "Sem letra para esta música",
+  "it": "Nessun testo per questo brano",
+  "ru": "Нет текста для этого трека"
+ },
+ "No music videos in autoplay": {
+  "fr": "Pas de clips en lecture automatique",
+  "es": "Sin videoclips en reproducción automática",
+  "de": "Keine Musikvideos bei automatischer Wiedergabe",
+  "pt": "Sem videoclipes na reprodução automática",
+  "it": "Niente videoclip nella riproduzione automatica",
+  "ru": "Без клипов в автовоспроизведении"
+ },
+ "No other output connected": {
+  "fr": "Aucune autre sortie connectée",
+  "es": "No hay otra salida conectada",
+  "de": "Keine andere Ausgabe verbunden",
+  "pt": "Nenhuma outra saída conectada",
+  "it": "Nessun'altra uscita collegata",
+  "ru": "Других выходов нет"
  },
  "No playlists yet": {
   "fr": "Aucune playlist pour l'instant",
@@ -119,6 +543,14 @@
   "it": "Ancora nessuna playlist",
   "ru": "Плейлистов пока нет"
  },
+ "No silence between songs of an album": {
+  "fr": "Pas de silence entre les titres d'un album",
+  "es": "Sin silencio entre canciones de un álbum",
+  "de": "Keine Stille zwischen den Titeln eines Albums",
+  "pt": "Sem silêncio entre as faixas de um álbum",
+  "it": "Nessun silenzio tra i brani di un album",
+  "ru": "Без тишины между треками альбома"
+ },
  "None": {
   "fr": "Aucun",
   "es": "Ninguno",
@@ -126,6 +558,86 @@
   "pt": "Nenhum",
   "it": "Nessuno",
   "ru": "Нет"
+ },
+ "Normal": {
+  "fr": "Normal",
+  "es": "Normal",
+  "de": "Normal",
+  "pt": "Normal",
+  "it": "Normale",
+  "ru": "Обычный"
+ },
+ "Nothing listened to in this period yet. Play some music and come back!": {
+  "fr": "Rien d'écouté sur cette période. Lancez de la musique et revenez !",
+  "es": "Nada escuchado en este periodo. ¡Pon música y vuelve!",
+  "de": "In diesem Zeitraum noch nichts gehört. Spielen Sie Musik und kommen Sie zurück!",
+  "pt": "Nada ouvido neste período. Toque música e volte!",
+  "it": "Ancora nulla ascoltato in questo periodo. Fai partire la musica e torna!",
+  "ru": "За этот период ничего не прослушано. Включите музыку и возвращайтесь!"
+ },
+ "Nothing playing": {
+  "fr": "Rien en lecture",
+  "es": "No se está reproduciendo nada",
+  "de": "Es läuft nichts",
+  "pt": "Nada tocando",
+  "it": "Niente in riproduzione",
+  "ru": "Ничего не играет"
+ },
+ "Now playing": {
+  "fr": "En lecture",
+  "es": "Reproduciendo",
+  "de": "Wird gespielt",
+  "pt": "Tocando agora",
+  "it": "In riproduzione",
+  "ru": "Сейчас играет"
+ },
+ "Octopus": {
+  "fr": "Pieuvre",
+  "es": "Pulpo",
+  "de": "Krake",
+  "pt": "Polvo",
+  "it": "Polpo",
+  "ru": "Осьминог"
+ },
+ "Off": {
+  "fr": "Désactivé",
+  "es": "Desactivado",
+  "de": "Aus",
+  "pt": "Desligado",
+  "it": "Disattivato",
+  "ru": "Выкл."
+ },
+ "Panda": {
+  "fr": "Panda",
+  "es": "Panda",
+  "de": "Panda",
+  "pt": "Panda",
+  "it": "Panda",
+  "ru": "Панда"
+ },
+ "Pause the music after a while.": {
+  "fr": "Met la musique en pause au bout d'un moment.",
+  "es": "Pausa la música después de un tiempo.",
+  "de": "Pausiert die Musik nach einer Weile.",
+  "pt": "Pausa a música depois de um tempo.",
+  "it": "Mette in pausa la musica dopo un po'.",
+  "ru": "Ставит музыку на паузу через некоторое время."
+ },
+ "Penguin": {
+  "fr": "Pingouin",
+  "es": "Pingüino",
+  "de": "Pinguin",
+  "pt": "Pinguim",
+  "it": "Pinguino",
+  "ru": "Пингвин"
+ },
+ "Personalization": {
+  "fr": "Personnalisation",
+  "es": "Personalización",
+  "de": "Personalisierung",
+  "pt": "Personalização",
+  "it": "Personalizzazione",
+  "ru": "Персонализация"
  },
  "Play": {
   "fr": "Lecture",
@@ -135,6 +647,22 @@
   "it": "Riproduci",
   "ru": "Слушать"
  },
+ "Play on": {
+  "fr": "Écouter sur",
+  "es": "Escuchar en",
+  "de": "Wiedergabe auf",
+  "pt": "Ouvir em",
+  "it": "Ascolta su",
+  "ru": "Воспроизводить на"
+ },
+ "Playback": {
+  "fr": "Lecture",
+  "es": "Reproducción",
+  "de": "Wiedergabe",
+  "pt": "Reprodução",
+  "it": "Riproduzione",
+  "ru": "Воспроизведение"
+ },
  "Playlists": {
   "fr": "Playlists",
   "es": "Playlists",
@@ -142,6 +670,62 @@
   "pt": "Playlists",
   "it": "Playlist",
   "ru": "Плейлисты"
+ },
+ "Popular": {
+  "fr": "Populaire",
+  "es": "Popular",
+  "de": "Beliebt",
+  "pt": "Popular",
+  "it": "Popolare",
+  "ru": "Популярное"
+ },
+ "Queue": {
+  "fr": "File d'attente",
+  "es": "Cola",
+  "de": "Warteschlange",
+  "pt": "Fila",
+  "it": "Coda",
+  "ru": "Очередь"
+ },
+ "Recently added": {
+  "fr": "Ajouts récents",
+  "es": "Añadidos recientemente",
+  "de": "Zuletzt hinzugefügt",
+  "pt": "Adicionados recentemente",
+  "it": "Aggiunti di recente",
+  "ru": "Недавно добавленные"
+ },
+ "Removed from liked songs": {
+  "fr": "Retiré des titres likés",
+  "es": "Quitada de canciones que te gustan",
+  "de": "Aus Lieblingssongs entfernt",
+  "pt": "Removida das músicas curtidas",
+  "it": "Rimosso dai brani che ti piacciono",
+  "ru": "Удалено из понравившихся"
+ },
+ "Robot": {
+  "fr": "Robot",
+  "es": "Robot",
+  "de": "Roboter",
+  "pt": "Robô",
+  "it": "Robot",
+  "ru": "Робот"
+ },
+ "Round": {
+  "fr": "Rond",
+  "es": "Redondo",
+  "de": "Rund",
+  "pt": "Redondo",
+  "it": "Rotondo",
+  "ru": "Круглые"
+ },
+ "Same volume for every song": {
+  "fr": "Même volume pour chaque titre",
+  "es": "Mismo volumen para cada canción",
+  "de": "Gleiche Lautstärke für jeden Titel",
+  "pt": "Mesmo volume para cada música",
+  "it": "Stesso volume per ogni brano",
+  "ru": "Одинаковая громкость"
  },
  "Search": {
   "fr": "Rechercher",
@@ -151,6 +735,14 @@
   "it": "Cerca",
   "ru": "Поиск"
  },
+ "Seek bar companion": {
+  "fr": "Compagnon de la barre",
+  "es": "Compañero de la barra",
+  "de": "Begleiter der Zeitleiste",
+  "pt": "Companheiro da barra",
+  "it": "Compagno della barra",
+  "ru": "Спутник на полосе"
+ },
  "Settings": {
   "fr": "Paramètres",
   "es": "Ajustes",
@@ -158,14 +750,6 @@
   "pt": "Configurações",
   "it": "Impostazioni",
   "ru": "Настройки"
- },
- "Shuffle my liked songs": {
-  "fr": "Mes titres likés en aléatoire",
-  "es": "Mis favoritas en aleatorio",
-  "de": "Lieblingssongs zufällig",
-  "pt": "Minhas curtidas no aleatório",
-  "it": "I miei preferiti in casuale",
-  "ru": "Понравившиеся вперемешку"
  },
  "Shuffle": {
   "fr": "Aléatoire",
@@ -175,13 +759,13 @@
   "it": "Casuale",
   "ru": "Перемешать"
  },
- "Sign in to YouTube Music to see your playlists and liked songs.": {
-  "fr": "Connectez-vous à YouTube Music pour voir vos playlists et vos titres likés.",
-  "es": "Inicie sesión en YouTube Music para ver sus playlists y canciones que le gustan.",
-  "de": "Melden Sie sich bei YouTube Music an, um Ihre Playlists und Lieblingssongs zu sehen.",
-  "pt": "Entre no YouTube Music para ver suas playlists e músicas curtidas.",
-  "it": "Accedi a YouTube Music per vedere le tue playlist e i brani piaciuti.",
-  "ru": "Войдите в YouTube Music, чтобы видеть свои плейлисты и понравившиеся песни."
+ "Shuffle my liked songs": {
+  "fr": "Mes titres likés en aléatoire",
+  "es": "Mis favoritas en aleatorio",
+  "de": "Lieblingssongs zufällig",
+  "pt": "Minhas curtidas no aleatório",
+  "it": "I miei preferiti in casuale",
+  "ru": "Понравившиеся вперемешку"
  },
  "Sign in": {
   "fr": "Se connecter",
@@ -190,6 +774,14 @@
   "pt": "Entrar",
   "it": "Accedi",
   "ru": "Войти"
+ },
+ "Sign in to YouTube Music to see your playlists and liked songs.": {
+  "fr": "Connectez-vous à YouTube Music pour voir vos playlists et vos titres likés.",
+  "es": "Inicie sesión en YouTube Music para ver sus playlists y canciones que le gustan.",
+  "de": "Melden Sie sich bei YouTube Music an, um Ihre Playlists und Lieblingssongs zu sehen.",
+  "pt": "Entre no YouTube Music para ver suas playlists e músicas curtidas.",
+  "it": "Accedi a YouTube Music per vedere le tue playlist e i brani piaciuti.",
+  "ru": "Войдите в YouTube Music, чтобы видеть свои плейлисты и понравившиеся песни."
  },
  "Sign out": {
   "fr": "Se déconnecter",
@@ -207,14 +799,6 @@
   "it": "Accesso non riuscito",
   "ru": "Не удалось войти"
  },
- "Signed in as": {
-  "fr": "Connecté en tant que",
-  "es": "Sesión iniciada como",
-  "de": "Angemeldet als",
-  "pt": "Conectado como",
-  "it": "Accesso come",
-  "ru": "Вы вошли как"
- },
  "Signed in": {
   "fr": "Connecté",
   "es": "Sesión iniciada",
@@ -222,6 +806,14 @@
   "pt": "Conectado",
   "it": "Accesso eseguito",
   "ru": "Вход выполнен"
+ },
+ "Signed in as": {
+  "fr": "Connecté en tant que",
+  "es": "Sesión iniciada como",
+  "de": "Angemeldet als",
+  "pt": "Conectado como",
+  "it": "Accesso come",
+  "ru": "Вы вошли как"
  },
  "Signing in…": {
   "fr": "Connexion…",
@@ -231,181 +823,37 @@
   "it": "Accesso…",
   "ru": "Вход…"
  },
- "Slowed + Reverb": {
-  "fr": "Slowed + Reverb",
-  "es": "Slowed + Reverb",
-  "de": "Slowed + Reverb",
-  "pt": "Slowed + Reverb",
-  "it": "Slowed + Reverb",
-  "ru": "Slowed + Reverb"
+ "Similar songs once the queue ends": {
+  "fr": "Titres similaires à la fin de la file",
+  "es": "Canciones similares al terminar la cola",
+  "de": "Ähnliche Titel nach dem Ende der Warteschlange",
+  "pt": "Músicas parecidas quando a fila acaba",
+  "it": "Brani simili alla fine della coda",
+  "ru": "Похожие треки после конца очереди"
  },
- "Songs, artists, albums…": {
-  "fr": "Titres, artistes, albums…",
-  "es": "Canciones, artistas, álbumes…",
-  "de": "Titel, Künstler, Alben…",
-  "pt": "Músicas, artistas, álbuns…",
-  "it": "Brani, artisti, album…",
-  "ru": "Песни, исполнители, альбомы…"
+ "Skip non-music": {
+  "fr": "Passer les parties sans musique",
+  "es": "Saltar partes sin música",
+  "de": "Nicht-Musik überspringen",
+  "pt": "Pular partes sem música",
+  "it": "Salta le parti senza musica",
+  "ru": "Пропускать не-музыку"
  },
- "Sound effects": {
-  "fr": "Effets sonores",
-  "es": "Efectos de sonido",
-  "de": "Soundeffekte",
-  "pt": "Efeitos sonoros",
-  "it": "Effetti sonori",
-  "ru": "Звуковые эффекты"
+ "Skips intros and talk in music videos": {
+  "fr": "Passe les intros et dialogues des clips",
+  "es": "Salta intros y diálogos de los videoclips",
+  "de": "Überspringt Intros und Gerede in Musikvideos",
+  "pt": "Pula introduções e falas dos videoclipes",
+  "it": "Salta intro e dialoghi nei videoclip",
+  "ru": "Пропускает вступления и разговоры в клипах"
  },
- "Starting Geng-fi…": {
-  "fr": "Démarrage de Geng-fi…",
-  "es": "Iniciando Geng-fi…",
-  "de": "Geng-fi startet…",
-  "pt": "Iniciando o Geng-fi…",
-  "it": "Avvio di Geng-fi…",
-  "ru": "Запуск Geng-fi…"
- },
- "Top result": {
-  "fr": "Meilleur résultat",
-  "es": "Mejor resultado",
-  "de": "Top-Ergebnis",
-  "pt": "Melhor resultado",
-  "it": "Risultato principale",
-  "ru": "Лучший результат"
- },
- "Top songs": {
-  "fr": "Titres populaires",
-  "es": "Canciones populares",
-  "de": "Top-Titel",
-  "pt": "Músicas populares",
-  "it": "Brani popolari",
-  "ru": "Популярные песни"
- },
- "Try again": {
-  "fr": "Réessayer",
-  "es": "Reintentar",
-  "de": "Erneut versuchen",
-  "pt": "Tentar novamente",
-  "it": "Riprova",
-  "ru": "Повторить"
- },
- "Website": {
-  "fr": "Site web",
-  "es": "Sitio web",
-  "de": "Website",
-  "pt": "Site",
-  "it": "Sito web",
-  "ru": "Сайт"
- },
- "Your likes on YouTube Music": {
-  "fr": "Vos j'aime sur YouTube Music",
-  "es": "Sus me gusta en YouTube Music",
-  "de": "Ihre Likes auf YouTube Music",
-  "pt": "Suas curtidas no YouTube Music",
-  "it": "I tuoi Mi piace su YouTube Music",
-  "ru": "Ваши отметки в YouTube Music"
- },
- "Personalization": {
-  "fr": "Personnalisation",
-  "es": "Personalización",
-  "de": "Personalisierung",
-  "pt": "Personalização",
-  "it": "Personalizzazione",
-  "ru": "Персонализация"
- },
- "Accent color": {
-  "fr": "Couleur d'accent",
-  "es": "Color de acento",
-  "de": "Akzentfarbe",
-  "pt": "Cor de destaque",
-  "it": "Colore principale",
-  "ru": "Цвет акцента"
- },
- "Background": {
-  "fr": "Fond",
-  "es": "Fondo",
-  "de": "Hintergrund",
-  "pt": "Fundo",
-  "it": "Sfondo",
-  "ru": "Фон"
- },
- "Dark": {
-  "fr": "Sombre",
-  "es": "Oscuro",
-  "de": "Dunkel",
-  "pt": "Escuro",
-  "it": "Scuro",
-  "ru": "Тёмный"
- },
- "Black": {
-  "fr": "Noir",
-  "es": "Negro",
-  "de": "Schwarz",
-  "pt": "Preto",
-  "it": "Nero",
-  "ru": "Чёрный"
- },
- "Cover of the playing song": {
-  "fr": "Pochette du titre en cours",
-  "es": "Portada de la canción en curso",
-  "de": "Cover des laufenden Titels",
-  "pt": "Capa da música atual",
-  "it": "Copertina del brano in riproduzione",
-  "ru": "Обложка текущей песни"
- },
- "Seek bar companion": {
-  "fr": "Compagnon de la barre",
-  "es": "Compañero de la barra",
-  "de": "Begleiter der Zeitleiste",
-  "pt": "Companheiro da barra",
-  "it": "Compagno della barra",
-  "ru": "Спутник на полосе"
- },
- "Text size": {
-  "fr": "Taille du texte",
-  "es": "Tamaño del texto",
-  "de": "Textgröße",
-  "pt": "Tamanho do texto",
-  "it": "Dimensione del testo",
-  "ru": "Размер текста"
- },
- "Square": {
-  "fr": "Carré",
-  "es": "Cuadrado",
-  "de": "Eckig",
-  "pt": "Quadrado",
-  "it": "Quadrato",
-  "ru": "Квадрат"
- },
- "Round": {
-  "fr": "Rond",
-  "es": "Redondo",
-  "de": "Rund",
-  "pt": "Redondo",
-  "it": "Rotondo",
-  "ru": "Круглые"
- },
- "Vinyl": {
-  "fr": "Vinyle",
-  "es": "Vinilo",
-  "de": "Vinyl",
-  "pt": "Vinil",
-  "it": "Vinile",
-  "ru": "Винил"
- },
- "Cat": {
-  "fr": "Chat",
-  "es": "Gato",
-  "de": "Katze",
-  "pt": "Gato",
-  "it": "Gatto",
-  "ru": "Кот"
- },
- "Duck": {
-  "fr": "Canard",
-  "es": "Pato",
-  "de": "Ente",
-  "pt": "Pato",
-  "it": "Papera",
-  "ru": "Утка"
+ "Sleep timer": {
+  "fr": "Minuteur de veille",
+  "es": "Temporizador",
+  "de": "Schlaftimer",
+  "pt": "Timer de suspensão",
+  "it": "Timer di spegnimento",
+  "ru": "Таймер сна"
  },
  "Slime": {
   "fr": "Slime",
@@ -415,69 +863,13 @@
   "it": "Slime",
   "ru": "Слайм"
  },
- "Ghost": {
-  "fr": "Fantôme",
-  "es": "Fantasma",
-  "de": "Geist",
-  "pt": "Fantasma",
-  "it": "Fantasma",
-  "ru": "Призрак"
- },
- "Robot": {
-  "fr": "Robot",
-  "es": "Robot",
-  "de": "Roboter",
-  "pt": "Robô",
-  "it": "Robot",
-  "ru": "Робот"
- },
- "Penguin": {
-  "fr": "Pingouin",
-  "es": "Pingüino",
-  "de": "Pinguin",
-  "pt": "Pinguim",
-  "it": "Pinguino",
-  "ru": "Пингвин"
- },
- "Frog": {
-  "fr": "Grenouille",
-  "es": "Rana",
-  "de": "Frosch",
-  "pt": "Sapo",
-  "it": "Rana",
-  "ru": "Лягушка"
- },
- "Bunny": {
-  "fr": "Lapin",
-  "es": "Conejo",
-  "de": "Hase",
-  "pt": "Coelho",
-  "it": "Coniglio",
-  "ru": "Кролик"
- },
- "Fox": {
-  "fr": "Renard",
-  "es": "Zorro",
-  "de": "Fuchs",
-  "pt": "Raposa",
-  "it": "Volpe",
-  "ru": "Лиса"
- },
- "Panda": {
-  "fr": "Panda",
-  "es": "Panda",
-  "de": "Panda",
-  "pt": "Panda",
-  "it": "Panda",
-  "ru": "Панда"
- },
- "Octopus": {
-  "fr": "Pieuvre",
-  "es": "Pulpo",
-  "de": "Krake",
-  "pt": "Polvo",
-  "it": "Polpo",
-  "ru": "Осьминог"
+ "Slowed + Reverb": {
+  "fr": "Slowed + Reverb",
+  "es": "Slowed + Reverb",
+  "de": "Slowed + Reverb",
+  "pt": "Slowed + Reverb",
+  "it": "Slowed + Reverb",
+  "ru": "Slowed + Reverb"
  },
  "Snail": {
   "fr": "Escargot",
@@ -487,149 +879,101 @@
   "it": "Lumaca",
   "ru": "Улитка"
  },
- "Dino": {
-  "fr": "Dino",
-  "es": "Dino",
-  "de": "Dino",
-  "pt": "Dino",
-  "it": "Dino",
-  "ru": "Дино"
+ "Songs only": {
+  "fr": "Titres uniquement",
+  "es": "Solo canciones",
+  "de": "Nur Titel",
+  "pt": "Somente músicas",
+  "it": "Solo brani",
+  "ru": "Только треки"
  },
- "Bee": {
-  "fr": "Abeille",
-  "es": "Abeja",
-  "de": "Biene",
-  "pt": "Abelha",
-  "it": "Ape",
-  "ru": "Пчела"
+ "Songs, artists, albums…": {
+  "fr": "Titres, artistes, albums…",
+  "es": "Canciones, artistas, álbumes…",
+  "de": "Titel, Künstler, Alben…",
+  "pt": "Músicas, artistas, álbuns…",
+  "it": "Brani, artisti, album…",
+  "ru": "Песни, исполнители, альбомы…"
  },
- "Now playing": {
-  "fr": "En lecture",
-  "es": "Reproduciendo",
-  "de": "Wird gespielt",
-  "pt": "Tocando agora",
-  "it": "In riproduzione",
-  "ru": "Сейчас играет"
+ "Sound": {
+  "fr": "Son",
+  "es": "Sonido",
+  "de": "Klang",
+  "pt": "Som",
+  "it": "Suono",
+  "ru": "Звук"
  },
- "Added to liked songs": {
-  "fr": "Ajouté aux titres likés",
-  "es": "Añadida a canciones que te gustan",
-  "de": "Zu Lieblingssongs hinzugefügt",
-  "pt": "Adicionada às músicas curtidas",
-  "it": "Aggiunto ai brani che ti piacciono",
-  "ru": "Добавлено в понравившиеся"
+ "Sound effects": {
+  "fr": "Effets sonores",
+  "es": "Efectos de sonido",
+  "de": "Soundeffekte",
+  "pt": "Efeitos sonoros",
+  "it": "Effetti sonori",
+  "ru": "Звуковые эффекты"
  },
- "Removed from liked songs": {
-  "fr": "Retiré des titres likés",
-  "es": "Quitada de canciones que te gustan",
-  "de": "Aus Lieblingssongs entfernt",
-  "pt": "Removida das músicas curtidas",
-  "it": "Rimosso dai brani che ti piacciono",
-  "ru": "Удалено из понравившихся"
+ "Sound mode": {
+  "fr": "Mode de son",
+  "es": "Modo de sonido",
+  "de": "Klangmodus",
+  "pt": "Modo de som",
+  "it": "Modalità audio",
+  "ru": "Режим звука"
  },
- "Play on": {
-  "fr": "Écouter sur",
-  "es": "Escuchar en",
-  "de": "Wiedergabe auf",
-  "pt": "Ouvir em",
-  "it": "Ascolta su",
-  "ru": "Воспроизводить на"
+ "Spread artists out": {
+  "fr": "Varier les artistes",
+  "es": "Variar los artistas",
+  "de": "Künstler abwechseln",
+  "pt": "Variar os artistas",
+  "it": "Varia gli artisti",
+  "ru": "Чередовать исполнителей"
  },
- "This phone": {
-  "fr": "Ce téléphone",
-  "es": "Este teléfono",
-  "de": "Dieses Telefon",
-  "pt": "Este telefone",
-  "it": "Questo telefono",
-  "ru": "Этот телефон"
+ "Square": {
+  "fr": "Carré",
+  "es": "Cuadrado",
+  "de": "Eckig",
+  "pt": "Quadrado",
+  "it": "Quadrato",
+  "ru": "Квадрат"
  },
- "Headphones": {
-  "fr": "Écouteurs",
-  "es": "Auriculares",
-  "de": "Kopfhörer",
-  "pt": "Fones de ouvido",
-  "it": "Cuffie",
-  "ru": "Наушники"
+ "Starting Geng-fi…": {
+  "fr": "Démarrage de Geng-fi…",
+  "es": "Iniciando Geng-fi…",
+  "de": "Geng-fi startet…",
+  "pt": "Iniciando o Geng-fi…",
+  "it": "Avvio di Geng-fi…",
+  "ru": "Запуск Geng-fi…"
  },
- "No other output connected": {
-  "fr": "Aucune autre sortie connectée",
-  "es": "No hay otra salida conectada",
-  "de": "Keine andere Ausgabe verbunden",
-  "pt": "Nenhuma outra saída conectada",
-  "it": "Nessun'altra uscita collegata",
-  "ru": "Других выходов нет"
+ "Stats": {
+  "fr": "Statistiques",
+  "es": "Estadísticas",
+  "de": "Statistiken",
+  "pt": "Estatísticas",
+  "it": "Statistiche",
+  "ru": "Статистика"
  },
- "Nothing playing": {
-  "fr": "Rien en lecture",
-  "es": "No se está reproduciendo nada",
-  "de": "Es läuft nichts",
-  "pt": "Nada tocando",
-  "it": "Niente in riproduzione",
-  "ru": "Ничего не играет"
+ "Stops at the end of this song": {
+  "fr": "S'arrête à la fin de ce titre",
+  "es": "Se detiene al final de esta canción",
+  "de": "Stoppt am Ende dieses Titels",
+  "pt": "Para no fim desta música",
+  "it": "Si ferma alla fine di questo brano",
+  "ru": "Остановится в конце трека"
  },
- "New version": {
-  "fr": "Nouvelle version",
-  "es": "Nueva versión",
-  "de": "Neue Version",
-  "pt": "Nova versão",
-  "it": "Nuova versione",
-  "ru": "Новая версия"
+ "Stops in": {
+  "fr": "S'arrête dans",
+  "es": "Se detiene en",
+  "de": "Stoppt in",
+  "pt": "Para em",
+  "it": "Si ferma tra",
+  "ru": "Остановится через"
  },
- "Your settings and sign-in are kept.": {
-  "fr": "Vos réglages et votre connexion sont conservés.",
-  "es": "Se conservan tus ajustes y tu sesión.",
-  "de": "Einstellungen und Anmeldung bleiben erhalten.",
-  "pt": "Suas configurações e login são mantidos.",
-  "it": "Impostazioni e accesso vengono mantenuti.",
-  "ru": "Настройки и вход сохранятся."
- },
- "Update": {
-  "fr": "Mettre à jour",
-  "es": "Actualizar",
-  "de": "Aktualisieren",
-  "pt": "Atualizar",
-  "it": "Aggiorna",
-  "ru": "Обновить"
- },
- "Downloading the update…": {
-  "fr": "Téléchargement de la mise à jour…",
-  "es": "Descargando la actualización…",
-  "de": "Update wird geladen…",
-  "pt": "Baixando a atualização…",
-  "it": "Download dell'aggiornamento…",
-  "ru": "Загрузка обновления…"
- },
- "Confirm with Update in the window Android opened.": {
-  "fr": "Confirmez avec « Mettre à jour » dans la fenêtre ouverte par Android.",
-  "es": "Confirma con «Actualizar» en la ventana que abrió Android.",
-  "de": "Bestätigen Sie mit „Aktualisieren“ im Android-Fenster.",
-  "pt": "Confirme com “Atualizar” na janela aberta pelo Android.",
-  "it": "Conferma con «Aggiorna» nella finestra aperta da Android.",
-  "ru": "Подтвердите «Обновить» в окне Android."
- },
- "Install": {
-  "fr": "Installer",
-  "es": "Instalar",
-  "de": "Installieren",
-  "pt": "Instalar",
-  "it": "Installa",
-  "ru": "Установить"
- },
- "The update failed": {
-  "fr": "La mise à jour a échoué",
-  "es": "La actualización falló",
-  "de": "Das Update ist fehlgeschlagen",
-  "pt": "A atualização falhou",
-  "it": "Aggiornamento non riuscito",
-  "ru": "Обновление не удалось"
- },
- "Download failed": {
-  "fr": "Échec du téléchargement",
-  "es": "Error de descarga",
-  "de": "Download fehlgeschlagen",
-  "pt": "Falha no download",
-  "it": "Download non riuscito",
-  "ru": "Ошибка загрузки"
+ "Text size": {
+  "fr": "Taille du texte",
+  "es": "Tamaño del texto",
+  "de": "Textgröße",
+  "pt": "Tamanho do texto",
+  "it": "Dimensione del testo",
+  "ru": "Размер текста"
  },
  "The download is incomplete": {
   "fr": "Le téléchargement est incomplet",
@@ -647,12 +991,156 @@
   "it": "Impossibile verificare l'aggiornamento",
   "ru": "Не удалось проверить обновление"
  },
- "Imported": {
-  "fr": "Importé",
-  "es": "Importado",
-  "de": "Importiert",
-  "pt": "Importado",
-  "it": "Importato",
-  "ru": "Импорт"
+ "The update failed": {
+  "fr": "La mise à jour a échoué",
+  "es": "La actualización falló",
+  "de": "Das Update ist fehlgeschlagen",
+  "pt": "A atualização falhou",
+  "it": "Aggiornamento non riuscito",
+  "ru": "Обновление не удалось"
+ },
+ "This phone": {
+  "fr": "Ce téléphone",
+  "es": "Este teléfono",
+  "de": "Dieses Telefon",
+  "pt": "Este telefone",
+  "it": "Questo telefono",
+  "ru": "Этот телефон"
+ },
+ "Top artists": {
+  "fr": "Artistes préférés",
+  "es": "Artistas principales",
+  "de": "Top-Künstler",
+  "pt": "Artistas favoritos",
+  "it": "Artisti preferiti",
+  "ru": "Любимые исполнители"
+ },
+ "Top result": {
+  "fr": "Meilleur résultat",
+  "es": "Mejor resultado",
+  "de": "Top-Ergebnis",
+  "pt": "Melhor resultado",
+  "it": "Risultato principale",
+  "ru": "Лучший результат"
+ },
+ "Top songs": {
+  "fr": "Titres populaires",
+  "es": "Canciones populares",
+  "de": "Top-Titel",
+  "pt": "Músicas populares",
+  "it": "Brani popolari",
+  "ru": "Популярные песни"
+ },
+ "Treble boost": {
+  "fr": "Aigus renforcés",
+  "es": "Refuerzo de agudos",
+  "de": "Höhen-Boost",
+  "pt": "Reforço de agudos",
+  "it": "Alti potenziati",
+  "ru": "Усиление высоких"
+ },
+ "Try again": {
+  "fr": "Réessayer",
+  "es": "Reintentar",
+  "de": "Erneut versuchen",
+  "pt": "Tentar novamente",
+  "it": "Riprova",
+  "ru": "Повторить"
+ },
+ "Update": {
+  "fr": "Mettre à jour",
+  "es": "Actualizar",
+  "de": "Aktualisieren",
+  "pt": "Atualizar",
+  "it": "Aggiorna",
+  "ru": "Обновить"
+ },
+ "Vinyl": {
+  "fr": "Vinyle",
+  "es": "Vinilo",
+  "de": "Vinyl",
+  "pt": "Vinil",
+  "it": "Vinile",
+  "ru": "Винил"
+ },
+ "Vocal": {
+  "fr": "Voix",
+  "es": "Voz",
+  "de": "Gesang",
+  "pt": "Vocal",
+  "it": "Voce",
+  "ru": "Вокал"
+ },
+ "Website": {
+  "fr": "Site web",
+  "es": "Sitio web",
+  "de": "Website",
+  "pt": "Site",
+  "it": "Sito web",
+  "ru": "Сайт"
+ },
+ "When you listen": {
+  "fr": "Quand vous écoutez",
+  "es": "Cuándo escuchas",
+  "de": "Wann Sie hören",
+  "pt": "Quando você ouve",
+  "it": "Quando ascolti",
+  "ru": "Когда вы слушаете"
+ },
+ "Your likes on YouTube Music": {
+  "fr": "Vos j'aime sur YouTube Music",
+  "es": "Sus me gusta en YouTube Music",
+  "de": "Ihre Likes auf YouTube Music",
+  "pt": "Suas curtidas no YouTube Music",
+  "it": "I tuoi Mi piace su YouTube Music",
+  "ru": "Ваши отметки в YouTube Music"
+ },
+ "Your settings and sign-in are kept.": {
+  "fr": "Vos réglages et votre connexion sont conservés.",
+  "es": "Se conservan tus ajustes y tu sesión.",
+  "de": "Einstellungen und Anmeldung bleiben erhalten.",
+  "pt": "Suas configurações e login são mantidos.",
+  "it": "Impostazioni e accesso vengono mantenuti.",
+  "ru": "Настройки и вход сохранятся."
+ },
+ "Z to A": {
+  "fr": "De Z à A",
+  "es": "De la Z a la A",
+  "de": "Z bis A",
+  "pt": "De Z a A",
+  "it": "Dalla Z alla A",
+  "ru": "От Я до А"
+ },
+ "artists": {
+  "fr": "artistes",
+  "es": "artistas",
+  "de": "Künstler",
+  "pt": "artistas",
+  "it": "artisti",
+  "ru": "исполнителей"
+ },
+ "listened": {
+  "fr": "d'écoute",
+  "es": "escuchado",
+  "de": "gehört",
+  "pt": "ouvidos",
+  "it": "di ascolto",
+  "ru": "прослушано"
+ },
+ "plays": {
+  "fr": "écoutes",
+  "es": "reproducciones",
+  "de": "Wiedergaben",
+  "pt": "reproduções",
+  "it": "ascolti",
+  "ru": "прослушиваний"
+ },
+ "songs": {
+  "fr": "titres",
+  "es": "canciones",
+  "de": "Titel",
+  "pt": "músicas",
+  "it": "brani",
+  "ru": "треков"
  }
 }
