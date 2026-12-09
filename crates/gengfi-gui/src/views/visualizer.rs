@@ -34,6 +34,12 @@ pub enum VisualizerStyle {
     Bars,
     /// A glowing wave across the page.
     Wave,
+    /// Circles pulsing out from the cover.
+    Circles,
+    /// A spiral of stars turning with the music.
+    Galaxy,
+    /// Bars from the top and the bottom, like a reflection.
+    Mirror,
 }
 
 /// Where the visualizer's colors come from.
@@ -99,7 +105,7 @@ impl VisualizerPage {
                 .map(vivid)
                 .unwrap_or_else(palette::accent),
             VisualizerColors::Theme => palette::accent(),
-            VisualizerColors::Rainbow => color::from_hsl((t * 25.0) % 360.0, 0.8, 0.62),
+            VisualizerColors::Rainbow => color::from_hsl(t * 25.0 / 360.0, 0.8, 0.62),
         };
         let accent = match self.color {
             Some(c) if colors != VisualizerColors::Rainbow => color::lerp(c, target, 0.06),
@@ -111,7 +117,7 @@ impl VisualizerPage {
         self.color = Some(accent);
         let (h, s, l) = color::to_hsl(accent);
         // Two companions of the accent: a warmer and a lighter shade.
-        let warm = color::from_hsl((h + 40.0) % 360.0, (s * 1.1).min(1.0), (l + 0.08).min(0.8));
+        let warm = color::from_hsl(h + 40.0 / 360.0, (s * 1.1).min(1.0), (l + 0.08).min(0.8));
         let light = color::lighten(accent, 0.35);
 
         // Backdrop: the cover, huge and dark, then a glow in the middle.
@@ -137,7 +143,7 @@ impl VisualizerPage {
         liquid_ring(&painter, center, cover_r + size * 0.20, &self.levels, t, warm.gamma_multiply(0.55));
 
         let rainbow = colors == VisualizerColors::Rainbow;
-        let hue = |i: f32, count: f32| color::from_hsl((i / count * 360.0 + t * 30.0) % 360.0, 0.8, 0.62);
+        let hue = |i: f32, count: f32| color::from_hsl(i / count + t * 30.0 / 360.0, 0.8, 0.62);
         match style {
             VisualizerStyle::Ring => {}
             VisualizerStyle::Bars => {
@@ -157,6 +163,59 @@ impl VisualizerPage {
                             Rect::from_center_size(pos2(x, strip.bottom() - h / 2.0), vec2((w - 2.0).max(1.5), h));
                         painter.rect_filled(bar.expand(2.0), 3.0, tone.gamma_multiply(0.10 + 0.2 * level));
                         painter.rect_filled(bar, 2.0, tone.gamma_multiply(0.6 + 0.4 * level));
+                    }
+                }
+            }
+            VisualizerStyle::Circles => {
+                let n = self.levels.len().max(1);
+                // Eight rings, each following a slice of the spectrum.
+                for k in 0..8 {
+                    let lo = (k * n / 8).min(n - 1);
+                    let hi = ((k + 1) * n / 8).clamp(lo + 1, n);
+                    let level = self.levels.get(lo..hi).map_or(0.0, |s| s.iter().sum::<f32>() / s.len().max(1) as f32);
+                    let r = cover_r + 30.0 + k as f32 * size * 0.045 + level * size * 0.05;
+                    let tone = if rainbow { hue(k as f32, 8.0) } else { color::lerp(accent, light, k as f32 / 8.0) };
+                    painter.circle_stroke(
+                        center,
+                        r,
+                        Stroke::new(6.0 + level * 10.0, tone.gamma_multiply(0.05 + 0.10 * level)),
+                    );
+                    painter.circle_stroke(
+                        center,
+                        r,
+                        Stroke::new(1.2 + level * 3.0, tone.gamma_multiply(0.35 + 0.6 * level)),
+                    );
+                }
+            }
+            VisualizerStyle::Galaxy => {
+                for i in 0..360 {
+                    let f = i as f32 / 360.0;
+                    let level = sample(&self.levels, f);
+                    // Two arms winding out from the cover.
+                    let arm = if i % 2 == 0 { 0.0 } else { PI };
+                    let a = arm + f * TAU * 1.6 + t * (0.15 + 0.25 * self.bass);
+                    let r = cover_r + 24.0 + f * size * 0.42 + level * 18.0;
+                    let p = center + vec2(a.cos(), a.sin()) * r;
+                    let tone = if rainbow { hue(f * 360.0, 360.0) } else { color::lerp(accent, light, level) };
+                    // A soft halo, then the star.
+                    painter.circle_filled(p, 4.0 + level * 6.0, tone.gamma_multiply(0.06 + 0.12 * level));
+                    painter.circle_filled(p, 1.8 + level * 3.5, tone.gamma_multiply(0.65 + 0.35 * level));
+                }
+            }
+            VisualizerStyle::Mirror => {
+                let n = self.levels.len().max(1);
+                let w = (area.width() - 48.0) / (n * 2) as f32;
+                let bw = (w - 2.0).max(1.5) / 2.0;
+                let reach = area.height() * 0.22;
+                for (i, level) in self.levels.iter().enumerate() {
+                    let tone = if rainbow { hue(i as f32, n as f32) } else { color::lerp(accent, light, *level * 0.7) };
+                    let h = 2.0 + level * reach;
+                    for side in [-1.0f32, 1.0] {
+                        let x = area.center().x + side * (i as f32 + 0.5) * w;
+                        for (y, grow) in [(area.top() + 8.0, 1.0f32), (area.bottom() - 8.0, -1.0)] {
+                            let bar = Rect::from_two_pos(pos2(x - bw, y), pos2(x + bw, y + grow * h));
+                            painter.rect_filled(bar, 2.0, tone.gamma_multiply(0.45 + 0.5 * level));
+                        }
                     }
                 }
             }
@@ -293,13 +352,16 @@ fn controls(ui: &mut Ui, cx: &mut Cx<'_>, area: Rect) {
     use crate::widgets::buttons::chip;
     let (style, colors) = (cx.prefs.visualizer_style, cx.prefs.visualizer_colors);
     let rect =
-        Rect::from_min_max(pos2(area.right() - 520.0, area.top() + 12.0), pos2(area.right() - 16.0, area.top() + 80.0));
+        Rect::from_min_max(pos2(area.right() - 760.0, area.top() + 12.0), pos2(area.right() - 16.0, area.top() + 80.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Max)));
     c.horizontal(|ui| {
         for (s, label) in [
             (VisualizerStyle::Ring, tr("Ring")),
             (VisualizerStyle::Bars, tr("Bars")),
             (VisualizerStyle::Wave, tr("Wave")),
+            (VisualizerStyle::Circles, tr("Circles")),
+            (VisualizerStyle::Galaxy, tr("Galaxy")),
+            (VisualizerStyle::Mirror, tr("Mirror")),
         ]
         .into_iter()
         .rev()
@@ -375,6 +437,9 @@ fn liquid_ring(painter: &egui::Painter, center: Pos2, radius: f32, levels: &[f32
 
 /// `levels` read at `x` (0..=1), linearly between bands.
 fn sample(levels: &[f32], x: f32) -> f32 {
+    if levels.is_empty() {
+        return 0.0;
+    }
     let f = x.clamp(0.0, 1.0) * (levels.len() - 1) as f32;
     let i = f.floor() as usize;
     let j = (i + 1).min(levels.len() - 1);
@@ -459,6 +524,12 @@ mod tests {
         let p = peaks(&[0.9], &[0.2]);
         assert!((p[0] - (0.9 - PEAK_FALL)).abs() < 1e-6, "caps fall slowly");
         assert_eq!(peaks(&[0.1], &[0.6]), [0.6]);
+    }
+
+    #[test]
+    fn sampling_no_levels_yet_is_silence() {
+        assert_eq!(sample(&[], 0.5), 0.0);
+        assert_eq!(sample(&[0.4], 1.0), 0.4);
     }
 
     #[test]
