@@ -25,6 +25,7 @@ pub mod shortcuts_window;
 pub mod sidebar;
 pub mod stats;
 pub mod stats_badges;
+pub mod together;
 pub mod visualizer;
 pub mod welcome;
 pub mod whats_new;

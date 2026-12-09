@@ -81,6 +81,8 @@ impl PlaybackCards {
         let settings = cx.player.snapshot.settings.clone();
         self.equalizer_card(ui, cx, &settings);
         ui.add_space(theme::GAP);
+        sound_card(ui, cx, &settings);
+        ui.add_space(theme::GAP);
         autoplay_card(ui, cx, &settings);
         ui.add_space(theme::GAP);
         self.blocklist_card(ui, cx);
@@ -465,6 +467,34 @@ fn autoplay_mode_help(mode: AutoplayMode) -> &'static str {
         AutoplayMode::Popular => tr("YouTube Music's Popular radio: the big songs around the last one you played."),
         AutoplayMode::DeepCuts => tr("YouTube Music's Deep cuts radio: lesser-known songs and B-sides."),
     }
+}
+
+fn sound_label(e: gengfi_model::settings::SoundEffect) -> &'static str {
+    use gengfi_model::settings::SoundEffect as S;
+    match e {
+        S::None => tr("None"),
+        S::SlowedReverb => tr("Slowed + Reverb"),
+        S::Nightcore => tr("Nightcore"),
+        S::BassBoost => tr("Bass Boosted"),
+    }
+}
+
+/// Slowed + reverb, nightcore or bass boost, on top of the equalizer.
+fn sound_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
+    common::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        common::card_title(ui, tr("Sound effects"));
+        ui.add_space(6.0);
+        hint(ui, tr("On everything you play, in game too. Slowed and Nightcore change the speed and the pitch."));
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            for e in gengfi_model::settings::SoundEffect::ALL {
+                if crate::widgets::buttons::chip(ui, sound_label(e), s.sound == e).clicked() && s.sound != e {
+                    send(cx, PlaybackSettings { sound: e, ..s.clone() });
+                }
+            }
+        });
+    });
 }
 
 #[cfg(test)]

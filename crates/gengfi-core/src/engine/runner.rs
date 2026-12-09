@@ -1501,6 +1501,7 @@ impl Runner {
             crossfade_ms: if transitions { self.snap.settings.crossfade_ms() } else { 0 },
             gapless: transitions && self.snap.settings.gapless,
             equalizer,
+            sound: self.snap.settings.sound,
         }
     }
 

@@ -114,6 +114,22 @@ pub trait Host: Send + Sync {
         let _ = bands;
         Vec::new()
     }
+    /// The listening room this PC is in, if any.
+    fn room_status(&self) -> gengfi_model::api::RoomStatus {
+        gengfi_model::api::RoomStatus::default()
+    }
+    /// Opens a listening room hosted on this PC.
+    fn room_host(&self, name: &str) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
+        let _ = name;
+        Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
+    }
+    /// Joins the room of `code`.
+    fn room_join(&self, code: &str, name: &str) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
+        let _ = (code, name);
+        Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
+    }
+    /// Leaves (or closes) the room.
+    fn room_leave(&self) {}
     /// Image bytes for a thumbnail URL, resized to `size` px when supported,
     /// served from the disk cache when possible.
     fn artwork(&self, url: &str, size: Option<u32>) -> Result<ArtworkBytes>;

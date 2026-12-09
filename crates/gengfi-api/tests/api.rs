@@ -175,6 +175,9 @@ fn catalog_state_and_queue_json() {
     client.delete_playlist(&created).unwrap();
     assert!(client.diagnostics().is_ok());
     assert!(client.spectrum(32).unwrap().is_empty(), "the mock host has no audio");
+    assert_eq!(client.room().unwrap().role, None);
+    assert!(client.room_host("Ben").is_err(), "the mock host has no rooms");
+    assert_eq!(client.room_leave().unwrap().role, None);
     assert!(client.extensions().unwrap().is_empty());
     // Search without a query is a client error.
     let (status, _, _) = raw(server.port(), "GET", "/api/v1/search", &local(server.port()), &auth(), b"");

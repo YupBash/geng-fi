@@ -63,6 +63,8 @@ pub struct DaemonHost {
     stats: StatsStore,
     lyrics: LyricsService,
     started: Instant,
+    /// The listening room this PC is in.
+    room: parking_lot::Mutex<Option<crate::room::Room>>,
     /// Downloads of tracks kept offline (created on first use).
     offline_loader: OnceLock<gengfi_audio::LoaderContext>,
 }
@@ -95,6 +97,7 @@ impl DaemonHost {
             paths: parts.paths,
             started: Instant::now(),
             offline_loader: OnceLock::new(),
+            room: parking_lot::Mutex::new(None),
         })
     }
 
@@ -193,6 +196,36 @@ impl Host for DaemonHost {
             return Err(GengfiError::invalid("this URL may not be opened"));
         }
         gengfi_win::open_url(url)
+    }
+
+    fn room_status(&self) -> gengfi_model::api::RoomStatus {
+        self.room.lock().as_ref().map(crate::room::Room::status).unwrap_or_default()
+    }
+
+    fn room_host(&self, name: &str) -> Result<gengfi_model::api::RoomStatus> {
+        if let Some(old) = self.room.lock().take() {
+            old.leave();
+        }
+        let room = crate::room::Room::host(Arc::new(self.engine.clone()), name, true)?;
+        let status = room.status();
+        *self.room.lock() = Some(room);
+        Ok(status)
+    }
+
+    fn room_join(&self, code: &str, name: &str) -> Result<gengfi_model::api::RoomStatus> {
+        if let Some(old) = self.room.lock().take() {
+            old.leave();
+        }
+        let room = crate::room::Room::join(Arc::new(self.engine.clone()), code, name)?;
+        let status = room.status();
+        *self.room.lock() = Some(room);
+        Ok(status)
+    }
+
+    fn room_leave(&self) {
+        if let Some(room) = self.room.lock().take() {
+            room.leave();
+        }
     }
 
     fn spectrum(&self, bands: usize) -> Vec<f32> {

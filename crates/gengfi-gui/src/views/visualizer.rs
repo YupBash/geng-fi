@@ -1,39 +1,49 @@
-//! The visualizer: a floating window with bars around the cover that follow
-//! the frequencies of what is playing.
+//! The visualizer page: the cover in the middle, breathing with the bass,
+//! glowing bars all around that follow the frequencies, a liquid ring, slow
+//! particles and the song's progress.
 
+use crate::color;
+use crate::format;
 use crate::i18n::tr;
 use crate::net::Msg;
-use crate::theme::palette;
+use crate::theme::{self, palette};
 use crate::views::Cx;
 use crate::widgets::art;
-use egui::{Color32, Pos2, Stroke, Vec2, vec2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
 
 /// Bands asked from the service; drawn mirrored, so twice as many bars.
-pub const BANDS: usize = 48;
-/// About 30 refreshes a second.
-const INTERVAL: Duration = Duration::from_millis(33);
+pub const BANDS: usize = 64;
+/// About 40 refreshes a second.
+const INTERVAL: Duration = Duration::from_millis(25);
 /// How much of the previous level stays each refresh (bars fall smoothly).
-const DECAY: f32 = 0.82;
+const DECAY: f32 = 0.86;
+/// How fast the peak caps fall (per refresh).
+const PEAK_FALL: f32 = 0.012;
+const PARTICLES: usize = 90;
 
 #[derive(Debug, Default)]
-pub struct Visualizer {
+pub struct VisualizerPage {
     levels: Vec<f32>,
+    peaks: Vec<f32>,
+    /// Smoothed bass level (0..=1), for the breathing cover.
+    bass: f32,
     asked_at: Option<Instant>,
     waiting: bool,
 }
 
-impl Visualizer {
+impl VisualizerPage {
     /// A spectrum answer from the service.
     pub fn apply(&mut self, result: gengfi_model::Result<Vec<f32>>) {
         self.waiting = false;
         if let Ok(fresh) = result {
             self.levels = smooth(&self.levels, &fresh);
+            self.peaks = peaks(&self.peaks, &self.levels);
         }
     }
 
-    /// Draws the window; returns `false` once it is closed.
-    pub fn show(&mut self, ctx: &egui::Context, cx: &mut Cx<'_>) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let playing = cx.player.is_playing();
         if playing && !self.waiting && self.asked_at.is_none_or(|t| t.elapsed() >= INTERVAL) {
             self.waiting = true;
@@ -41,66 +51,236 @@ impl Visualizer {
             cx.net.fetch(|c| Msg::Spectrum(c.spectrum(BANDS)));
         }
         if !playing {
-            // Let the bars fall back down.
             self.levels = smooth(&self.levels, &[]);
+            self.peaks = peaks(&self.peaks, &self.levels);
         }
-        if playing || self.levels.iter().any(|&l| l > 0.01) {
-            ctx.request_repaint_after(INTERVAL);
+        let bass_now = self.levels.iter().take(6).sum::<f32>() / 6.0;
+        self.bass = self.bass * 0.7 + bass_now * 0.3;
+        ui.ctx().request_repaint_after(INTERVAL);
+
+        let area = ui.available_rect_before_wrap();
+        ui.allocate_rect(area, egui::Sense::hover());
+        let painter = ui.painter_at(area);
+        let t = ui.input(|i| i.time) as f32;
+        let accent = palette::accent();
+        let (h, s, l) = color::to_hsl(accent);
+        // Two companions of the accent: a warmer and a lighter shade.
+        let warm = color::from_hsl((h + 40.0) % 360.0, (s * 1.1).min(1.0), (l + 0.08).min(0.8));
+        let light = color::lighten(accent, 0.35);
+
+        let track = cx.player.current_track().cloned();
+        // Backdrop: the cover, huge and dark, then a glow in the middle.
+        if let Some(song) = &track {
+            let side = area.width().max(area.height()) * 1.15;
+            let r = Rect::from_center_size(area.center(), Vec2::splat(side));
+            let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            clipped.set_clip_rect(area);
+            art::paint(&clipped, cx.art, r, &song.thumbnails, 0, &song.title);
+            painter.rect_filled(area, 0.0, palette::bg().gamma_multiply(0.82));
+        } else {
+            painter.rect_filled(area, 0.0, palette::bg());
         }
-        let mut open = true;
-        egui::Window::new(tr("Visualizer"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size(vec2(380.0, 380.0))
-            .min_size(vec2(220.0, 220.0))
-            .show(ctx, |ui| {
-                let area = ui.available_rect_before_wrap();
-                let side = area.width().min(area.height()).max(180.0);
-                ui.allocate_rect(area, egui::Sense::hover());
-                let center = area.center();
-                let cover = side * 0.30;
-                let art_rect = egui::Rect::from_center_size(center, Vec2::splat(cover * 2.0));
-                let track = cx.player.current_track().cloned();
-                match &track {
-                    Some(t) => art::paint(ui, cx.art, art_rect, &t.thumbnails, cover.min(255.0) as u8, &t.title),
-                    None => {
-                        ui.painter().circle_stroke(center, cover, Stroke::new(1.0, palette::hairline()));
-                    }
-                }
-                let accent = palette::accent();
-                for (angle, level) in bars(&self.levels) {
-                    let dir = vec2(angle.cos(), angle.sin());
-                    let start = center + dir * (cover + 6.0);
-                    let length = 4.0 + level * side * 0.17;
-                    let alpha = 0.35 + 0.65 * level;
-                    let color = Color32::from(accent.gamma_multiply(alpha));
-                    ui.painter().line_segment([start, start + dir * length], Stroke::new(3.0, color));
-                }
-                if track.is_none() {
-                    ui.painter().text(
-                        Pos2::new(center.x, center.y),
-                        egui::Align2::CENTER_CENTER,
-                        tr("Nothing playing"),
-                        crate::theme::regular(crate::theme::size::SECONDARY),
-                        palette::text_faint(),
-                    );
-                }
-            });
-        open
+        glow(&painter, area, accent.gamma_multiply(0.10 + 0.25 * self.bass));
+
+        let size = area.width().min(area.height() - 120.0).max(240.0);
+        let center = pos2(area.center().x, area.top() + (area.height() - 110.0) / 2.0 + 10.0);
+        let breathe = 1.0 + 0.045 * self.bass;
+        let cover_r = size * 0.21 * breathe;
+        let ring_r = cover_r + 10.0;
+
+        particles(&painter, center, size, t, self.bass, light);
+        liquid_ring(&painter, center, cover_r + size * 0.20, &self.levels, t, warm.gamma_multiply(0.55));
+
+        // Bars: mirrored, slowly turning, glowing.
+        let spin = t * 0.08;
+        let base = ring_r + 8.0;
+        let reach = size * 0.24;
+        let count = bars(&self.levels).len().max(1) as f32;
+        for (i, (angle, level)) in bars(&self.levels).into_iter().enumerate() {
+            let a = angle + spin;
+            let dir = vec2(a.cos(), a.sin());
+            let start = center + dir * base;
+            let end = start + dir * (3.0 + level * reach);
+            let tone = color::lerp(accent, warm, (i as f32 / count * 2.0 - 1.0).abs());
+            let tone = color::lerp(tone, light, level * 0.6);
+            painter.line_segment([start, end], Stroke::new(7.0, tone.gamma_multiply(0.12 + 0.25 * level)));
+            painter.line_segment([start, end], Stroke::new(2.6, tone.gamma_multiply(0.55 + 0.45 * level)));
+            painter.circle_filled(end, 1.5, tone);
+        }
+        // Peak caps.
+        for (angle, peak) in bars(&self.peaks) {
+            if peak < 0.03 {
+                continue;
+            }
+            let a = angle + spin;
+            let p = center + vec2(a.cos(), a.sin()) * (base + 6.0 + peak * reach);
+            painter.circle_filled(p, 1.6, light.gamma_multiply(0.8));
+        }
+
+        // Cover with a soft halo and the song's progress around it.
+        for k in 1..=4 {
+            let k = k as f32;
+            painter.circle_filled(center, cover_r + k * 6.0, accent.gamma_multiply(0.05 * (1.0 + self.bass) / k));
+        }
+        match &track {
+            Some(song) => {
+                let r = Rect::from_center_size(center, Vec2::splat(cover_r * 2.0));
+                art::paint(ui, cx.art, r, &song.thumbnails, 255, &song.title);
+            }
+            None => {
+                painter.circle_filled(center, cover_r, palette::current().surface);
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    "♪",
+                    theme::display(cover_r * 0.6),
+                    palette::text_faint(),
+                );
+            }
+        }
+        painter.circle_stroke(center, ring_r, Stroke::new(2.0, palette::hairline()));
+        let done = progress(cx);
+        if done > 0.0 {
+            arc(&painter, center, ring_r, -PI / 2.0, -PI / 2.0 + TAU * done, Stroke::new(3.0, light));
+        }
+
+        // Title, artist and times.
+        let text_y = (center.y + size * 0.5).min(area.bottom() - 80.0);
+        match &track {
+            Some(song) => {
+                painter.text(
+                    pos2(center.x, text_y),
+                    egui::Align2::CENTER_TOP,
+                    format::ellipsize(&song.title, 60),
+                    theme::display(26.0),
+                    palette::text(),
+                );
+                painter.text(
+                    pos2(center.x, text_y + 34.0),
+                    egui::Align2::CENTER_TOP,
+                    format::ellipsize(&format::artists(&song.artists), 70),
+                    theme::regular(theme::size::BODY),
+                    palette::text_dim(),
+                );
+                let (elapsed, total) = format::progress(cx.player.position(cx.now_ms), cx.player.snapshot.duration_ms);
+                painter.text(
+                    pos2(center.x, text_y + 58.0),
+                    egui::Align2::CENTER_TOP,
+                    format!("{elapsed}  ·  {total}"),
+                    theme::regular(theme::size::CAPTION),
+                    palette::text_faint(),
+                );
+            }
+            None => {
+                painter.text(
+                    pos2(center.x, text_y),
+                    egui::Align2::CENTER_TOP,
+                    tr("Play a song to see it come alive"),
+                    theme::regular(theme::size::BODY),
+                    palette::text_dim(),
+                );
+            }
+        }
     }
+}
+
+fn progress(cx: &Cx<'_>) -> f32 {
+    match cx.player.snapshot.duration_ms {
+        Some(d) if d > 0 => (cx.player.position(cx.now_ms) as f32 / d as f32).clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+/// A soft radial glow in the middle of `area` (a mesh: center color fading out).
+fn glow(painter: &egui::Painter, area: Rect, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let c = area.center();
+    let r = area.width().max(area.height()) * 0.6;
+    mesh.colored_vertex(c, color);
+    let n = 48u32;
+    for i in 0..=n {
+        let a = i as f32 / n as f32 * TAU;
+        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * r, Color32::TRANSPARENT);
+    }
+    for i in 1..=n {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// A closed, smooth ring whose radius swells with the levels.
+fn liquid_ring(painter: &egui::Painter, center: Pos2, radius: f32, levels: &[f32], t: f32, color: Color32) {
+    if levels.is_empty() {
+        painter.circle_stroke(center, radius, Stroke::new(1.5, color.gamma_multiply(0.5)));
+        return;
+    }
+    let n = 180;
+    let points: Vec<Pos2> = (0..n)
+        .map(|i| {
+            let a = i as f32 / n as f32 * TAU;
+            // The bands mirrored around the ring, blended between neighbours.
+            let x = (a / TAU * 2.0).fract();
+            let x = if x > 0.5 { 1.0 - x } else { x } * 2.0;
+            let level = sample(levels, x);
+            let wobble = (a * 3.0 + t * 0.9).sin() * 2.0;
+            let turn = a - t * 0.05;
+            center + vec2(turn.cos(), turn.sin()) * (radius + level * 26.0 + wobble)
+        })
+        .collect();
+    painter.add(Shape::closed_line(points.clone(), Stroke::new(5.0, color.gamma_multiply(0.25))));
+    painter.add(Shape::closed_line(points, Stroke::new(1.6, color)));
+}
+
+/// `levels` read at `x` (0..=1), linearly between bands.
+fn sample(levels: &[f32], x: f32) -> f32 {
+    let f = x.clamp(0.0, 1.0) * (levels.len() - 1) as f32;
+    let i = f.floor() as usize;
+    let j = (i + 1).min(levels.len() - 1);
+    levels[i] + (levels[j] - levels[i]) * (f - i as f32)
+}
+
+/// Slow dots around the circle, pushed out by the bass.
+fn particles(painter: &egui::Painter, center: Pos2, size: f32, t: f32, bass: f32, color: Color32) {
+    for i in 0..PARTICLES {
+        let seed = i as f32 * 12.9898;
+        let r0 = (seed.sin() * 43_758.547).fract().abs();
+        let speed = 0.02 + 0.05 * (seed * 1.7).cos().abs();
+        let a = r0 * TAU + t * speed * if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dist = size * (0.36 + 0.30 * (seed * 0.37).sin().abs()) * (1.0 + 0.12 * bass);
+        let twinkle = 0.25 + 0.5 * ((t * (0.6 + r0) + seed).sin() * 0.5 + 0.5);
+        let p = center + vec2(a.cos(), a.sin()) * dist;
+        painter.circle_filled(p, 1.0 + 1.4 * r0, color.gamma_multiply(twinkle * (0.35 + 0.65 * bass)));
+    }
+}
+
+fn arc(painter: &egui::Painter, center: Pos2, r: f32, from: f32, to: f32, stroke: Stroke) {
+    let steps = ((to - from).abs() / TAU * 120.0).ceil().max(2.0) as usize;
+    let points: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let a = from + (to - from) * i as f32 / steps as f32;
+            center + vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    painter.add(Shape::line(points, stroke));
 }
 
 /// New levels rise at once and fall slowly; an empty `fresh` only falls.
 fn smooth(old: &[f32], fresh: &[f32]) -> Vec<f32> {
     let n = old.len().max(fresh.len());
+    if n == 0 {
+        return Vec::new();
+    }
     (0..n)
         .map(|i| {
             let o = old.get(i).copied().unwrap_or(0.0) * DECAY;
             o.max(fresh.get(i).copied().unwrap_or(0.0))
         })
-        .filter(|_| n > 0)
         .collect()
+}
+
+/// Peak caps: pushed up by the bars, falling back slowly.
+fn peaks(old: &[f32], levels: &[f32]) -> Vec<f32> {
+    levels.iter().enumerate().map(|(i, &l)| (old.get(i).copied().unwrap_or(0.0) - PEAK_FALL).max(l)).collect()
 }
 
 /// (angle, level) of every bar: the bands go up the right side from the
@@ -110,8 +290,8 @@ fn bars(levels: &[f32]) -> Vec<(f32, f32)> {
     if n == 0 {
         return Vec::new();
     }
-    let step = std::f32::consts::PI / n as f32;
-    let bottom = std::f32::consts::FRAC_PI_2;
+    let step = PI / n as f32;
+    let bottom = PI / 2.0;
     levels
         .iter()
         .enumerate()
@@ -134,13 +314,17 @@ mod tests {
         let down = smooth(&up, &[]);
         assert!(down[0] < up[0] && down[0] > 0.5);
         assert!(smooth(&[], &[]).is_empty());
+        let p = peaks(&[0.9], &[0.2]);
+        assert!((p[0] - (0.9 - PEAK_FALL)).abs() < 1e-6, "caps fall slowly");
+        assert_eq!(peaks(&[0.1], &[0.6]), [0.6]);
     }
 
     #[test]
-    fn bars_mirror_around_the_vertical() {
+    fn bars_mirror_around_the_vertical_and_sampling_blends() {
         let b = bars(&[0.5; 4]);
         assert_eq!(b.len(), 8);
-        let (a, m) = (b[0].0, b[1].0);
-        assert!(((a + m) / 2.0 - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "mirrored around the bottom");
+        assert!(((b[0].0 + b[1].0) / 2.0 - PI / 2.0).abs() < 1e-5);
+        assert!((sample(&[0.0, 1.0], 0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(sample(&[0.3], 0.9), 0.3);
     }
 }
