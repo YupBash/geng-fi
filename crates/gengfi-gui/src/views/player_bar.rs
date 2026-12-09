@@ -178,6 +178,9 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
     if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, tr("Queue (Ctrl+Q)")).clicked() {
         cx.emit(Intent::ToggleQueuePanel);
     }
+    if buttons::icon_button(ui, Icon::Stats, 14.0, tr("Visualizer")).clicked() {
+        cx.emit(Intent::ToggleVisualizer);
+    }
     let sleep = cx.player.snapshot.sleep_timer;
     let tip = sleep_tooltip(sleep, cx.now_ms);
     let moon = buttons::icon_toggle(ui, Icon::Moon, 14.0, sleep.is_some(), &tip);
@@ -330,7 +333,7 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     let mut action = MiniAction::None;
     let window = ui.max_rect();
     // Registered first, so every button drawn after it wins the clicks.
-    let drag = ui.interact(window, ui.id().with("mini-drag"), Sense::drag());
+    let drag = ui.interact(window, ui.scope_id().with("mini-drag"), Sense::drag());
     if drag.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }

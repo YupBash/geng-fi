@@ -108,6 +108,12 @@ pub trait Host: Send + Sync {
     fn catalog(&self) -> Arc<dyn Catalog>;
     fn account(&self) -> Arc<dyn AccountService>;
     fn diagnostics(&self) -> Diagnostics;
+    /// Levels (0..=1) of `bands` frequency bands of what is playing, low to
+    /// high, for visualizers. Empty when the host has no audio output.
+    fn spectrum(&self, bands: usize) -> Vec<f32> {
+        let _ = bands;
+        Vec::new()
+    }
     /// Image bytes for a thumbnail URL, resized to `size` px when supported,
     /// served from the disk cache when possible.
     fn artwork(&self, url: &str, size: Option<u32>) -> Result<ArtworkBytes>;

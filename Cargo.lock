@@ -1583,6 +1583,7 @@ dependencies = [
  "fastrand",
  "gengfi-model",
  "parking_lot 0.13.0",
+ "realfft",
  "rtrb",
  "rubato",
  "serde",

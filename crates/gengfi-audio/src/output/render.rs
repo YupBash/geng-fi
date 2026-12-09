@@ -25,6 +25,8 @@ pub const PREBUFFER_MS: u32 = 100;
 #[derive(Debug)]
 pub struct RenderShared {
     consumer: Mutex<Option<Consumer<f32>>>,
+    /// The last samples played, for the visualizer.
+    tap: Mutex<crate::spectrum::Tap>,
     /// Channels of the samples in the ring (1 or 2).
     ring_channels: AtomicUsize,
     /// Ring capacity in frames.
@@ -64,6 +66,7 @@ impl RenderShared {
     pub fn new() -> Self {
         Self {
             consumer: Mutex::new(None),
+            tap: Mutex::new(crate::spectrum::Tap::default()),
             ring_channels: AtomicUsize::new(2),
             capacity_frames: AtomicUsize::new(0),
             rate: AtomicU32::new(48_000),
@@ -114,6 +117,16 @@ impl RenderShared {
     /// `true` while a transition is queued but not reached by the output.
     pub fn boundary_pending(&self) -> bool {
         self.boundary.load(Ordering::Acquire) != NO_BOUNDARY
+    }
+
+    /// Levels (0..=1) of `bands` frequency bands of what was just played;
+    /// all zero while nothing plays.
+    pub fn spectrum(&self, bands: usize) -> Vec<f32> {
+        if !self.is_playing() {
+            return vec![0.0; bands];
+        }
+        let samples = self.tap.lock().snapshot();
+        crate::spectrum::bands(&samples, self.rate.load(Ordering::Acquire), bands)
     }
 
     /// `true` once after the output crossed the boundary.
@@ -328,12 +341,18 @@ impl Renderer {
         let coef = self.coef;
         let mut duck = self.duck;
         let duck_coef = if duck_target < duck { self.duck_down_coef } else { self.duck_up_coef };
+        // Never waits: the visualizer only misses a few samples when busy.
+        let mut tap = shared.tap.try_lock();
         for frame in out.chunks_exact_mut(dev_ch).take(n) {
             gain += (target - gain) * coef;
             duck += (duck_target - duck) * duck_coef;
             let level = gain * duck;
             let l = samples.next().unwrap_or(0.0);
             let r = if rch > 1 { samples.next().unwrap_or(0.0) } else { l };
+            if let Some(t) = tap.as_mut() {
+                // Before the volume: the visualizer moves whatever the volume.
+                t.push((l + r) * 0.5);
+            }
             for (c, slot) in frame.iter_mut().enumerate() {
                 let s = match c {
                     0 => l,
