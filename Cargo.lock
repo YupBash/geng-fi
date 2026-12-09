@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-mobile"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "android_logger",
  "eframe",

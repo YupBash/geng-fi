@@ -105,7 +105,13 @@ impl MobileApp {
             state: None,
             state_at: Instant::now(),
             auth: None,
-            stack: vec![Screen::Home],
+            stack: match std::env::var("GENGFI_MOBILE_SCREEN").as_deref() {
+                // Desktop preview only (screenshots of a given screen).
+                Ok("player") => vec![Screen::Home, Screen::Player],
+                Ok("car") => vec![Screen::Home, Screen::Car],
+                Ok("settings") => vec![Screen::Home, Screen::Settings],
+                _ => vec![Screen::Home],
+            },
             shelves: Loadable::Idle,
             search_query: String::new(),
             search: Loadable::Idle,
