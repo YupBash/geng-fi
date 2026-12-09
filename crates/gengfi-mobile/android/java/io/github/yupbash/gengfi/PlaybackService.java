@@ -48,6 +48,7 @@ public class PlaybackService extends Service {
     private String base;
     private String token;
     private HandlerThread thread;
+    private boolean pollFailed;
     private Handler handler;
     private MediaSession session;
     private AudioManager audio;
@@ -173,7 +174,11 @@ public class PlaybackService extends Service {
                     apply(new JSONObject(body));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            if (!pollFailed) {
+                pollFailed = true;
+                android.util.Log.w("geng-fi", "state: " + e);
+            }
         }
         handler.postDelayed(this::poll, POLL_MS);
     }

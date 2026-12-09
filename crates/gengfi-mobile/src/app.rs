@@ -89,6 +89,7 @@ pub struct MobileApp {
     pub signing_in: bool,
     screen_on: bool,
     last_back: Option<Instant>,
+    insets: (Option<Instant>, f32, f32),
 }
 
 impl MobileApp {
@@ -124,6 +125,7 @@ impl MobileApp {
             signing_in: false,
             screen_on: false,
             last_back: None,
+            insets: (None, 0.0, 0.0),
         }
     }
 
@@ -383,7 +385,14 @@ impl eframe::App for MobileApp {
             platform::keep_screen_on(car);
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ui, |ui| {
+        // Keep clear of the status bar and the navigation bar.
+        if self.insets.0.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+            let (top, bottom) = platform::insets();
+            let ppp = ui.pixels_per_point();
+            self.insets = (Some(Instant::now()), top as f32 / ppp, bottom as f32 / ppp);
+        }
+        let margin = egui::Margin { top: self.insets.1.round() as i8, bottom: self.insets.2.round() as i8, left: 0, right: 0 };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(margin)).show(ui, |ui| {
             if self.net.client.is_none() {
                 views::starting(ui);
                 return;

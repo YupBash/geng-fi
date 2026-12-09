@@ -85,6 +85,26 @@ public class MainActivity extends NativeActivity {
         return t;
     }
 
+    /** Status bar (top) and navigation bar (bottom) heights, in pixels. */
+    public int[] insets() {
+        int top = 0, bottom = 0;
+        android.view.WindowInsets w = getWindow().getDecorView().getRootWindowInsets();
+        if (w != null) {
+            top = w.getSystemWindowInsetTop();
+            bottom = w.getSystemWindowInsetBottom();
+        }
+        // The native surface spans the whole screen while the window may
+        // report no insets: fall back on the system bar sizes.
+        if (top == 0) top = dimen("status_bar_height");
+        if (bottom == 0) bottom = dimen("navigation_bar_height");
+        return new int[] {top, bottom};
+    }
+
+    private int dimen(String name) {
+        int id = getResources().getIdentifier(name, "dimen", "android");
+        return id == 0 ? 0 : getResources().getDimensionPixelSize(id);
+    }
+
     public void keepScreenOn(final boolean on) {
         runOnUiThread(() -> {
             if (on) {

@@ -43,6 +43,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             break;
         }
     }
+    platform::set_activity(app.activity_as_ptr());
     let files = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let home = files.join("geng-fi");
     start_engine(home.clone());

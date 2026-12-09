@@ -6,15 +6,34 @@ mod imp {
     use jni::JavaVM;
     use jni::objects::{JObject, JString, JValue};
 
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    /// The MainActivity (ndk-context's context is the Application, which has
+    /// none of our methods). Set at each `android_main`.
+    static ACTIVITY: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+    pub fn set_activity(ptr: *mut std::ffi::c_void) {
+        ACTIVITY.store(ptr, Ordering::Release);
+    }
+
     fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<R>) -> Option<R> {
+        let ptr = ACTIVITY.load(Ordering::Acquire);
+        if ptr.is_null() {
+            return None;
+        }
         let ctx = ndk_context::android_context();
-        // SAFETY: the pointers come from the running activity (android-activity sets them).
+        // SAFETY: the VM pointer comes from android-activity.
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
         let mut env = vm.attach_current_thread().ok()?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        // SAFETY: a global reference held by the AndroidApp for as long as it runs.
+        let activity = unsafe { JObject::from_raw(ptr.cast()) };
         let out = f(&mut env, &activity);
         if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
             let _ = env.exception_clear();
+        }
+        if let Err(e) = &out {
+            log::warn!("JNI: {e}");
         }
         out.ok()
     }
@@ -67,6 +86,17 @@ mod imp {
 
     pub fn leave() {
         call_void("leave", "()V", &[]);
+    }
+
+    /// Status and navigation bar heights, in pixels.
+    pub fn insets() -> (i32, i32) {
+        with_activity(|env, a| {
+            let arr = jni::objects::JIntArray::from(env.call_method(a, "insets", "()[I", &[])?.l()?);
+            let mut out = [0i32; 2];
+            env.get_int_array_region(&arr, 0, &mut out)?;
+            Ok((out[0], out[1]))
+        })
+        .unwrap_or((0, 0))
     }
 
     pub fn keep_screen_on(on: bool) {
@@ -122,6 +152,10 @@ mod imp {
         false
     }
     pub fn leave() {}
+    pub fn insets() -> (i32, i32) {
+        (0, 0)
+    }
+    pub fn set_activity(_ptr: *mut std::ffi::c_void) {}
     pub fn keep_screen_on(_on: bool) {}
     pub fn start_login() {}
     pub fn clear_login() {}
