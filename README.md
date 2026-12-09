@@ -113,7 +113,7 @@ The app speaks English, French, Spanish, German, Portuguese, Italian and Russian
 - **Game mode**: lowers the music when a game starts (40 games known out of the box: Deadlock, CS2, Dota 2, Valorant, League of Legends, Fortnite, Apex, Overwatch 2, Rocket League, Marvel Rivals, PUBG, Rainbow Six Siege, Call of Duty, Battlefield 6, The Finals, Tarkov, Rust, Helldivers 2, World of Warcraft, Path of Exile, Minecraft Bedrock, osu!, Genshin Impact and more; any game you add, or anything fullscreen) and puts it back when it closes
 - **Match-aware volume in CS2 and Dota 2**, through Valve's official Game State Integration. One click in Geng-fi sets it up (Dota 2 also needs the `-gamestateintegration` launch option)
 - **Match-aware volume in League of Legends**, through Riot's official Live Client Data API, with nothing to set up: the music comes back while you're dead and when the nexus falls
-- A **Competitive** equalizer while you play, which turns down the music where footsteps and voice chat are
+- A **Competitive** equalizer while you play, which turns down the music where footsteps and voice chat are. If you turned on your own equalizer, it stays on in game
 - An **in-game overlay**: a small click-through card with the cover, the current lyrics line and the progress bar. It's off by default: turn it on in **Settings → In-game overlay**, or show it anytime with `Ctrl+Shift+Alt+O`. It works in borderless and windowed mode.
 - A remote control page for the **Steam overlay browser** (`Shift+Tab`) or your phone
 

@@ -316,6 +316,10 @@ pub struct OnStart {
     /// Equalizer preset used while the game runs (`competitive` cuts the
     /// mids where footsteps are); `None` keeps the user's equalizer.
     pub equalizer: Option<String>,
+    /// The preset only replaces an equalizer that is off: when the user turned
+    /// theirs on, it stays on in game. On by default, also for configs saved
+    /// before it existed.
+    pub keep_my_equalizer: bool,
 }
 
 impl Default for OnStart {
@@ -326,11 +330,21 @@ impl Default for OnStart {
             show_overlay: false,
             resume_playback: false,
             equalizer: Some("competitive".into()),
+            keep_my_equalizer: true,
         }
     }
 }
 
 impl OnStart {
+    /// Equalizer preset to use in game, given the user's own equalizer
+    /// (`None`: the user's equalizer stays).
+    pub fn game_equalizer(&self, mine: &gengfi_model::Equalizer) -> Option<&str> {
+        if self.keep_my_equalizer && mine.enabled {
+            return None;
+        }
+        self.equalizer.as_deref()
+    }
+
     /// Volume to apply given the current one, if any change is configured.
     pub fn target_volume(&self, current: u8) -> Option<u8> {
         if let Some(v) = self.volume {
@@ -558,5 +572,33 @@ mod tests {
         let off: CompanionConfig =
             serde_json::from_value(serde_json::json!({"on_start": {"equalizer": null}})).unwrap();
         assert_eq!(off.on_start.equalizer, None);
+    }
+
+    #[test]
+    fn game_equalizer_keeps_the_users_own() {
+        use gengfi_model::Equalizer;
+        let mine = Equalizer {
+            enabled: true,
+            preset: "custom".into(),
+            bands_db: [4.0, 3.0, 0.0, 0.0, -2.0, 0.0, 0.0, 1.0, 2.0, 3.0],
+            preamp_db: -4.0,
+        };
+        let off = Equalizer::default();
+        // Default: the game preset only stands in for an equalizer that is off.
+        let s = OnStart::default();
+        assert!(s.keep_my_equalizer);
+        assert_eq!(s.game_equalizer(&mine), None);
+        assert_eq!(s.game_equalizer(&Equalizer::from_preset("flat")), None, "on, even flat, is a choice");
+        assert_eq!(s.game_equalizer(&off), Some("competitive"));
+        // Settings saved before the switch existed (the whole table, preset included) keep the user's too.
+        let saved: CompanionConfig =
+            serde_json::from_value(serde_json::json!({"on_start": {"equalizer": "competitive", "duck_percent": 30}}))
+                .unwrap();
+        assert_eq!(saved.on_start.game_equalizer(&mine), None);
+        // "Always": the preset wins; "Keep my equalizer": never a preset.
+        let always = OnStart { keep_my_equalizer: false, ..OnStart::default() };
+        assert_eq!(always.game_equalizer(&mine), Some("competitive"));
+        let keep = OnStart { equalizer: None, ..OnStart::default() };
+        assert_eq!(keep.game_equalizer(&off), None);
     }
 }

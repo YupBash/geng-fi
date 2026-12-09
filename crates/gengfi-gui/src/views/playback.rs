@@ -7,19 +7,42 @@ use crate::state::Loadable;
 use crate::theme::{self, palette};
 use crate::views::Cx;
 use crate::widgets::{buttons, common};
-use egui::{RichText, Ui, vec2};
+use egui::{CornerRadius, RichText, Ui, vec2};
 use gengfi_model::settings::{EQ_BANDS_HZ, EQ_MAX_DB, EQ_PRESETS, MAX_CROSSFADE_SECS};
 use gengfi_model::{AutoplayMode, BlockTarget, Blocklist, Command, PlaybackSettings};
+use std::time::{Duration, Instant};
+
+/// While a band or the preamp is dragged, the curve is sent this often so
+/// the change is heard during the drag, not only on release.
+const LIVE_EQ_EVERY: Duration = Duration::from_millis(120);
 
 /// Playback cards state (drafts while dragging, the blocklist listing).
 #[derive(Debug, Default)]
 pub struct PlaybackCards {
     /// Crossfade being dragged (sent on release).
     crossfade_draft: Option<f32>,
-    /// Custom bands being dragged (sent on release).
+    /// Custom bands being dragged (sent on release, and every
+    /// [`LIVE_EQ_EVERY`] meanwhile).
     bands_draft: Option<[f32; 10]>,
     preamp_draft: Option<f32>,
+    /// Last equalizer send during a drag.
+    eq_sent_at: Option<Instant>,
     blocklist: Loadable<Blocklist>,
+}
+
+/// Whether a dragged equalizer change can be sent now.
+fn live_eq_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|t| now.duration_since(t) >= LIVE_EQ_EVERY)
+}
+
+/// `s` with custom band gains: moving a band leaves the preset for
+/// "Custom" and turns the equalizer on.
+fn with_custom_bands(s: &PlaybackSettings, bands: [f32; 10]) -> PlaybackSettings {
+    let mut n = s.clone();
+    n.equalizer.bands_db = bands;
+    n.equalizer.preset = "custom".into();
+    n.equalizer.enabled = true;
+    n
 }
 
 /// Short label of a band centre frequency.
@@ -147,6 +170,19 @@ impl PlaybackCards {
         });
     }
 
+    /// During a drag: whether to send the equalizer now; asks for a repaint
+    /// to send it a bit later otherwise.
+    fn live_eq_send(&mut self, ui: &Ui) -> bool {
+        let now = Instant::now();
+        if live_eq_due(self.eq_sent_at, now) {
+            self.eq_sent_at = Some(now);
+            true
+        } else {
+            ui.ctx().request_repaint_after(LIVE_EQ_EVERY);
+            false
+        }
+    }
+
     fn equalizer_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
         let eq = &s.equalizer;
         common::card_frame().show(ui, |ui| {
@@ -160,16 +196,9 @@ impl PlaybackCards {
                     send(cx, n);
                 }
             });
-            if let Some(over) = cx.player.snapshot.eq_override.as_deref() {
-                let name = gengfi_model::settings::eq_preset(over).map_or(over, |p| tr(p.label));
-                ui.label(
-                    RichText::new(trf(
-                        "{name} is active while a game runs (Game companion); your settings return after.",
-                        &[("name", name)],
-                    ))
-                    .font(theme::regular(theme::size::CAPTION))
-                    .color(palette::accent()),
-                );
+            if let Some(over) = cx.player.snapshot.eq_override.clone() {
+                ui.add_space(10.0);
+                game_override_notice(ui, cx, &over);
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -195,6 +224,7 @@ impl PlaybackCards {
             let shown = self.bands_draft.unwrap_or_else(|| eq.effective_bands());
             let mut bands = shown;
             let mut released = false;
+            let mut dragging = false;
             ui.add_enabled_ui(eq.enabled, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().slider_width = 110.0;
@@ -212,6 +242,7 @@ impl PlaybackCards {
                                 &[("hz", &(band_label(*hz)).to_string()), ("i", &format!("{:+.1}", bands[i]))],
                             ));
                             released |= r.drag_stopped() || (r.changed() && !r.dragged());
+                            dragging |= r.dragged();
                             ui.label(
                                 RichText::new(band_label(*hz))
                                     .font(theme::regular(theme::size::CAPTION))
@@ -235,9 +266,13 @@ impl PlaybackCards {
                         if r.changed() {
                             self.preamp_draft = Some(pre);
                         }
-                        if (r.drag_stopped() || (r.changed() && !r.dragged()))
-                            && let Some(p) = self.preamp_draft.take()
+                        let release = r.drag_stopped() || (r.changed() && !r.dragged());
+                        if let Some(p) = self.preamp_draft
+                            && (release || (r.dragged() && p != eq.preamp_db && self.live_eq_send(ui)))
                         {
+                            if release {
+                                self.preamp_draft = None;
+                            }
                             let mut n = s.clone();
                             n.equalizer.preamp_db = p;
                             send(cx, n);
@@ -253,12 +288,14 @@ impl PlaybackCards {
             if bands != shown {
                 self.bands_draft = Some(bands);
             }
-            if released && let Some(b) = self.bands_draft.take() {
-                let mut n = s.clone();
-                n.equalizer.bands_db = b;
-                n.equalizer.preset = "custom".into();
-                n.equalizer.enabled = true;
-                send(cx, n);
+            if let Some(b) = self.bands_draft {
+                let unsent = b != eq.effective_bands() || eq.preset != "custom";
+                if released {
+                    self.bands_draft = None;
+                    send(cx, with_custom_bands(s, b));
+                } else if dragging && unsent && self.live_eq_send(ui) {
+                    send(cx, with_custom_bands(s, b));
+                }
             }
         });
     }
@@ -294,6 +331,38 @@ impl PlaybackCards {
             }
         });
     }
+}
+
+/// Game mode plays one of its presets instead of the user's equalizer: say
+/// so, with a one-click way back to the user's own.
+fn game_override_notice(ui: &mut Ui, cx: &mut Cx<'_>, preset: &str) {
+    let name = gengfi_model::settings::eq_preset(preset).map_or(preset, |p| tr(p.label));
+    let accent = palette::accent();
+    egui::Frame::new()
+        .fill(accent.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.45)))
+        .corner_radius(CornerRadius::same(theme::RADIUS_ART))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(trf("Game mode is using {name} instead of your equalizer.", &[("name", name)]))
+                    .font(theme::strong(theme::size::BODY))
+                    .color(palette::text()),
+            );
+            ui.add_space(2.0);
+            hint(ui, tr("Any change to your equalizer below also brings it back."));
+            ui.add_space(8.0);
+            let button = buttons::pill_button(ui, None, tr("Use my equalizer in game"), true)
+                .on_hover_text(tr("Games will keep your equalizer from now on (Game companion setting)."));
+            if button.clicked() {
+                cx.command(Command::SetEqOverride { preset: None });
+                cx.net.fetch(|c| Msg::Companion {
+                    saved: true,
+                    result: crate::views::extensions::keep_my_equalizer_in_game(c),
+                });
+            }
+        });
 }
 
 fn label(ui: &mut Ui, text: &str) {
@@ -400,12 +469,35 @@ fn autoplay_mode_help(mode: AutoplayMode) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::band_label;
+    use super::*;
 
     #[test]
     fn band_labels() {
         assert_eq!(band_label(31.0), "31");
         assert_eq!(band_label(1000.0), "1k");
         assert_eq!(band_label(16000.0), "16k");
+    }
+
+    #[test]
+    fn moving_a_band_switches_to_custom() {
+        let mut s = PlaybackSettings::default();
+        s.equalizer.preset = "rock".into();
+        s.equalizer.preamp_db = -2.0;
+        let mut bands = s.equalizer.effective_bands();
+        bands[3] = 4.5;
+        let n = with_custom_bands(&s, bands);
+        assert_eq!(n.equalizer.preset, "custom", "a preset chip would hide the edit");
+        assert!(n.equalizer.enabled);
+        assert_eq!(n.equalizer.effective_bands(), bands);
+        assert_eq!(n.equalizer.preamp_db, -2.0);
+        assert!(n.equalizer.is_active());
+    }
+
+    #[test]
+    fn dragged_edits_are_sent_while_dragging() {
+        let t = Instant::now();
+        assert!(live_eq_due(None, t), "the first move is heard at once");
+        assert!(!live_eq_due(Some(t), t + Duration::from_millis(30)));
+        assert!(live_eq_due(Some(t), t + LIVE_EQ_EVERY));
     }
 }

@@ -105,9 +105,13 @@ pub enum Event {
         artists: usize,
         tracks: usize,
     },
-    /// Playback settings changed (also visible in the snapshot).
+    /// Playback settings or the temporary equalizer changed (also visible in
+    /// the snapshot).
     SettingsChanged {
         settings: PlaybackSettings,
+        /// Temporary equalizer preset in effect (see `PlayerSnapshot::eq_override`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eq_override: Option<String>,
     },
     /// A non-music segment of the current video was skipped.
     SegmentSkipped {
@@ -208,5 +212,18 @@ mod tests {
             let back: Event = serde_json::from_value(v).unwrap();
             assert_eq!(back, e);
         }
+    }
+
+    #[test]
+    fn settings_changed_carries_the_temporary_equalizer() {
+        let e =
+            Event::SettingsChanged { settings: PlaybackSettings::default(), eq_override: Some("competitive".into()) };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["eq_override"], "competitive");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), e);
+        // Older senders did not have the field: no override.
+        let old: Event =
+            serde_json::from_value(serde_json::json!({"type": "settings_changed", "settings": {}})).unwrap();
+        assert_eq!(old, Event::SettingsChanged { settings: PlaybackSettings::default(), eq_override: None });
     }
 }

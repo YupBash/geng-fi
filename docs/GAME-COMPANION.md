@@ -100,6 +100,12 @@ applies the **on start** policy:
 | `duck_percent` | `30` | lower the current volume by this percentage (70 → 49) |
 | `show_overlay` | `false` | show the in-game mini player |
 | `resume_playback` | `false` | start playing if paused with a track loaded |
+| `equalizer` | `"competitive"` | equalizer preset while the game runs (`"competitive"`, `"low_volume"`, `"vocal"`...); unset keeps your equalizer |
+| `keep_my_equalizer` | `true` | if your own equalizer is on, it stays on: the preset only replaces an equalizer that is off |
+
+Changing your equalizer during a game always wins: the game preset is dropped
+until the next game. The Equalizer card says when a game preset is playing and
+has a **Use my equalizer in game** button.
 
 When the game exits, it applies the **on stop** policy:
 

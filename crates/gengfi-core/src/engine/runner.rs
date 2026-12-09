@@ -493,8 +493,7 @@ impl Runner {
                 if self.snap.eq_override != preset {
                     self.snap.eq_override = preset;
                     self.apply_effects();
-                    let settings = self.snap.settings.clone();
-                    self.emit(Event::SettingsChanged { settings });
+                    self.settings_changed();
                 }
             }
             // Routed by the daemon; Shutdown is handled by the handle.
@@ -1455,14 +1454,26 @@ impl Runner {
             return;
         }
         let skip_turned_off = self.snap.settings.skip_non_music && !settings.skip_non_music;
+        // The user touched the equalizer: their choice wins over a temporary
+        // preset (game mode) at once, for the rest of that override.
+        if settings.equalizer != self.snap.settings.equalizer && self.snap.eq_override.take().is_some() {
+            tracing::info!("equalizer changed: temporary preset dropped");
+        }
         if let Err(e) = store::save_json(&self.settings_path, &settings) {
             tracing::warn!("cannot save the playback settings: {e}");
         }
-        self.install_settings(settings.clone());
+        self.install_settings(settings);
         if skip_turned_off {
             self.segments = None;
         }
-        self.emit(Event::SettingsChanged { settings });
+        self.settings_changed();
+    }
+
+    /// Tells subscribers about the settings and the temporary equalizer.
+    fn settings_changed(&mut self) {
+        let settings = self.snap.settings.clone();
+        let eq_override = self.snap.eq_override.clone();
+        self.emit(Event::SettingsChanged { settings, eq_override });
     }
 
     /// Effects the audio backend should apply now.

@@ -1,7 +1,7 @@
 //! Client-side mirrors of daemon state, updated from events.
 
 use crate::lru::Lru;
-use gengfi_model::{Event, LikeStatus, PlaybackStatus, PlayerSnapshot, Track, VideoId};
+use gengfi_model::{Command, Event, LikeStatus, PlaybackStatus, PlayerSnapshot, Track, VideoId};
 
 /// Data fetched from the daemon for one page or panel.
 #[derive(Clone, Debug, Default)]
@@ -119,11 +119,32 @@ impl PlayerState {
                 self.snapshot.error = Some(error.message.clone());
             }
             Event::SleepTimerChanged { timer } => self.snapshot.sleep_timer = *timer,
-            Event::SettingsChanged { settings } => self.snapshot.settings = settings.clone(),
+            Event::SettingsChanged { settings, eq_override } => {
+                self.snapshot.settings = settings.clone();
+                self.snapshot.eq_override = eq_override.clone();
+            }
             Event::BlocklistChanged { artists, tracks } => self.snapshot.blocked_count = artists + tracks,
             _ => {}
         }
         false
+    }
+
+    /// Optimistic update for a command just sent, so sliders do not jump back
+    /// while the event is in flight.
+    pub fn optimistic(&mut self, command: &Command) {
+        let s = &mut self.snapshot;
+        match command {
+            Command::Seek { position_ms } => {
+                s.position_ms = *position_ms;
+                s.captured_at_ms = gengfi_model::time::now_ms();
+            }
+            Command::SetVolume { volume } => s.volume = (*volume).min(100),
+            Command::SetMuted { muted } => s.muted = *muted,
+            // Quick equalizer edits build on each other, not on the last event.
+            Command::SetPlaybackSettings { settings } => s.settings = settings.clone(),
+            Command::SetEqOverride { preset } => s.eq_override = preset.clone(),
+            _ => {}
+        }
     }
 
     /// Position extrapolated to `now_ms`.
@@ -211,6 +232,37 @@ mod tests {
         assert!(p.snapshot.muted && p.snapshot.volume == 80);
         p.apply(&Event::ModeChanged { shuffle: true, repeat: RepeatMode::One, autoplay: false }, 0);
         assert!(p.snapshot.shuffle && p.snapshot.repeat == RepeatMode::One);
+    }
+
+    #[test]
+    fn game_equalizer_is_followed_live() {
+        let mut p = PlayerState::default();
+        p.apply(&Event::Snapshot { snapshot: Box::default() }, 0);
+        let settings = gengfi_model::PlaybackSettings::default();
+        // A game starts after the window connected: the Equalizer card must know.
+        p.apply(&Event::SettingsChanged { settings: settings.clone(), eq_override: Some("competitive".into()) }, 0);
+        assert_eq!(p.snapshot.eq_override.as_deref(), Some("competitive"));
+        p.apply(&Event::SettingsChanged { settings, eq_override: None }, 0);
+        assert_eq!(p.snapshot.eq_override, None);
+    }
+
+    #[test]
+    fn quick_equalizer_edits_build_on_each_other() {
+        let mut p = PlayerState::default();
+        p.apply(&Event::Snapshot { snapshot: Box::default() }, 0);
+        // A band is released, then the next one is moved before the event is back.
+        let mut first = p.snapshot.settings.clone();
+        first.equalizer.preset = "custom".into();
+        first.equalizer.enabled = true;
+        first.equalizer.bands_db[0] = 4.0;
+        p.optimistic(&Command::SetPlaybackSettings { settings: first });
+        let mut second = p.snapshot.settings.clone();
+        second.equalizer.bands_db[9] = -3.0;
+        assert_eq!(second.equalizer.bands_db[0], 4.0, "the first edit is not lost");
+        // "Use my equalizer in game" hides the notice at once.
+        p.snapshot.eq_override = Some("competitive".into());
+        p.optimistic(&Command::SetEqOverride { preset: None });
+        assert_eq!(p.snapshot.eq_override, None);
     }
 
     #[test]
