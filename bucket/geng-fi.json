@@ -1,15 +1,15 @@
 {
-    "version": "0.2.5",
+    "version": "0.2.6",
     "description": "Light YouTube Music player for Windows: no ads, synced lyrics, game mode",
     "homepage": "https://github.com/YupBash/geng-fi",
     "license": "MIT",
     "url": [
-        "https://github.com/YupBash/geng-fi/releases/download/v0.2.5/geng-fi.exe",
-        "https://github.com/YupBash/geng-fi/releases/download/v0.2.5/geng-fi-cli.exe"
+        "https://github.com/YupBash/geng-fi/releases/download/v0.2.6/geng-fi.exe",
+        "https://github.com/YupBash/geng-fi/releases/download/v0.2.6/geng-fi-cli.exe"
     ],
     "hash": [
-        "e23139c066b52455e419e9834160330f5d7ec957c53612322f55a519f9658170",
-        "5063a9603f2da7bd8a12f3bbd49779227f675e5ad050fc30afea96a1a36eefd5"
+        "51332d5b9b552849552e800a3b18159c4a410f8789bd56771382cec24e884dba",
+        "1f030b0de976af9b460b551faaaf949d8dd0fc02107ad2d50f9a665c2487e591"
     ],
     "bin": [
         "geng-fi.exe",
