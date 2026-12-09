@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-api"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "gengfi-client",
@@ -1629,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-audio"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-cli"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "clap",
  "gengfi-client",
@@ -1661,7 +1661,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-client"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "gengfi-model",
  "serde",
@@ -1671,7 +1671,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-core"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "fastrand",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-daemon"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-deadlock"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "gengfi-model",
  "gengfi-plugin",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-extensions"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "fastrand",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-gui"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "eframe",
@@ -1768,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-innertube"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "gengfi-model",
  "serde_json",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-mobile"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "android_logger",
  "eframe",
@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-model"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "directories",
@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-plugin"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "gengfi-model",
@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-win"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "crossbeam-channel",
  "gengfi-model",
@@ -1836,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "gengfi-ytm"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "fastrand",
  "gengfi-innertube",
