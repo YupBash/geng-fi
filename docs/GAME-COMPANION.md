@@ -230,6 +230,44 @@ League works as soon as the match starts.
 - Turn it off with `league = false` under
   `[extensions.game-companion.match_volume]`, or the League switch in the GUI.
 
+## Voice chat: lower only the music while friends talk
+
+Discord's own "attenuation" lowers every other app while someone talks, the
+game included, so you lose footsteps exactly when your team calls them out.
+With **Extensions → Game companion → Voice chat** on, Geng-fi lowers only the
+music while someone talks in Discord, TeamSpeak or Mumble, then brings it back
+once they are quiet.
+
+- The music goes down after about 80 ms of voice (short clicks and
+  notification sounds are ignored) and comes back after 700 ms of silence, so
+  it doesn't pump between words. Both changes are smooth fades.
+- `level_percent` (35 % by default) is the music level while someone talks, on
+  the same scale as the volume slider. Your volume itself never changes: the
+  slider, the saved session and the game mode volume stay yours.
+- `sensitivity` (0 to 100, 50 by default) sets how quiet a voice can be and
+  still count: raise it if quiet friends don't lower the music, lower it if
+  other sounds from the voice app (a shared stream, a soundboard) do.
+- `apps` lists the executables listened to: `Discord.exe`, `DiscordPTB.exe`,
+  `DiscordCanary.exe`, `ts3client_win64.exe`, `TeamSpeak.exe` and `mumble.exe`
+  by default. Add a client like `Vesktop.exe` in the config file.
+- How it works: every 50 ms Geng-fi reads the output level of those apps'
+  audio sessions through the public Windows Core Audio API, the same meter the
+  Windows volume mixer shows. Nothing is recorded or captured, no process is
+  opened, and the game is never touched. Listening only runs while the switch
+  is on.
+- The GUI shows who is talking ("Someone is talking in Discord").
+  `GET /api/v1/ext/game-companion/status` has the same in `voice`
+  (`enabled`, `talking`, `app`).
+- Off by default. It works with or without a game running.
+
+```toml
+[extensions.game-companion.voice]
+enabled = true
+level_percent = 35   # music level while someone talks, in % of the volume
+sensitivity = 50     # 0..100, higher reacts to quieter voices
+apps = ["Discord.exe", "ts3client_win64.exe", "mumble.exe", "Vesktop.exe"]
+```
+
 ## Hotkeys
 
 Global hotkeys work while the game has focus. Bindings map an action to a key

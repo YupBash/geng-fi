@@ -46,16 +46,24 @@
 //! League of Legends needs nothing installed: while it runs, the companion
 //! reads Riot's official Live Client Data API (see [`live`]) and the music
 //! comes back while you wait to respawn and once the nexus has fallen.
+//!
+//! ## Voice chat
+//! With `voice.enabled`, a polling thread watches the output level of
+//! Discord, TeamSpeak and Mumble and lowers only the music while someone
+//! talks (see [`voice`]); `GET /status` tells who is talking.
 
 pub mod config;
 pub mod gsi;
 pub mod live;
+pub mod voice;
 
 pub use config::{
-    CompanionConfig, FULLSCREEN_LABEL, GameDef, MatchVolumeConfig, OnStart, OnStop, PRESETS, Preset, merge_json,
+    CompanionConfig, FULLSCREEN_LABEL, GameDef, MatchVolumeConfig, OnStart, OnStop, PRESETS, Preset, VoiceConfig,
+    merge_json,
 };
 pub use gsi::{GsiGame, Moment};
 pub use live::LiveProbe;
+pub use voice::{MeterFactory, VoiceStatus};
 
 use gengfi_model::paths::{RuntimeInfo, write_atomic};
 use gengfi_model::{Command, Event, GengfiError, OverlayAction, PlaybackStatus, Result, time};
@@ -127,6 +135,8 @@ pub struct CompanionStatus<'a> {
     pub detect_fullscreen: bool,
     pub policy: Policy<'a>,
     pub poll_secs: u64,
+    /// Voice-chat ducking: listening, and who is talking.
+    pub voice: VoiceStatus,
 }
 
 /// The start/stop policy (part of [`CompanionStatus`]).
@@ -299,6 +309,10 @@ pub struct GameCompanion {
     /// The volume put back at start, so its `VolumeChanged` is not taken for
     /// the user's.
     restore_echo: Option<(u8, Instant)>,
+    /// Creates the voice apps' level meter (on the polling thread).
+    meter: MeterFactory,
+    /// Voice-chat polling thread, while `voice.enabled`.
+    voice: Option<voice::VoiceWatch>,
 }
 
 /// Former name of [`GameCompanion`].
@@ -320,6 +334,12 @@ impl GameCompanion {
     /// Replaces the League Live Client Data probe (tests).
     pub fn with_live_probe(mut self, live: LiveProbe) -> Self {
         self.live = live;
+        self
+    }
+
+    /// Replaces the voice apps' level meter (tests).
+    pub fn with_meter(mut self, meter: MeterFactory) -> Self {
+        self.meter = meter;
         self
     }
 
@@ -345,6 +365,8 @@ impl GameCompanion {
             saved_restore: None,
             restored: None,
             restore_echo: None,
+            meter: voice::default_meter(),
+            voice: None,
         }
     }
 
@@ -561,6 +583,26 @@ impl GameCompanion {
             detect_fullscreen: self.config.detect_fullscreen,
             policy: Policy { on_start: &self.config.on_start, on_stop: &self.config.on_stop },
             poll_secs: self.config.poll_secs.max(1),
+            voice: self.voice.as_ref().map(voice::VoiceWatch::status).unwrap_or_default(),
+        }
+    }
+
+    /// Starts, updates or stops the voice-chat polling thread to match the
+    /// settings.
+    fn apply_voice(&mut self, ctx: &ExtensionContext) {
+        let config = &self.config.voice;
+        match (&self.voice, config.enabled) {
+            (Some(watch), true) => watch.set_config(config.clone()),
+            (None, true) => match voice::VoiceWatch::start(ctx.host().clone(), config.clone(), self.meter.clone()) {
+                Ok(watch) => self.voice = Some(watch),
+                Err(e) => tracing::warn!("voice chat: cannot start listening: {e}"),
+            },
+            (Some(_), false) => {
+                if let Some(watch) = self.voice.take() {
+                    watch.stop();
+                }
+            }
+            (None, false) => {}
         }
     }
 
@@ -818,6 +860,7 @@ impl GameCompanion {
             .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
         self.config = config;
         self.overridden = true;
+        self.apply_voice(ctx);
         self.poll(ctx);
         Ok(())
     }
@@ -863,6 +906,7 @@ impl Extension for GameCompanion {
         self.config = config;
         self.overridden = overridden;
         self.restore_after_crash(ctx);
+        self.apply_voice(ctx);
         self.poll(ctx);
         self.restored = None;
         self.save_restore(ctx);
@@ -900,6 +944,9 @@ impl Extension for GameCompanion {
     }
 
     fn stop(&mut self, ctx: &ExtensionContext) {
+        if let Some(watch) = self.voice.take() {
+            watch.stop();
+        }
         // Restore what we changed if the daemon stops mid-game.
         if let Some(game) = self.active.as_ref().map(|a| a.game.clone()) {
             self.game_stopped(ctx, &game);
@@ -1250,6 +1297,59 @@ mod tests {
         *f.fullscreen.lock().unwrap() = false;
         f.ext.on_tick(&f.ctx);
         assert_eq!(f.game_events(), vec![("Counter-Strike 2".to_string(), false)]);
+    }
+
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !f() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn voice_chat_follows_the_setting_and_shows_in_status() {
+        let mut f = fixture(serde_json::Value::Null);
+        let discord = Arc::new(Mutex::new(0.0f32));
+        let level = discord.clone();
+        f.ext = std::mem::take(&mut f.ext).with_meter(Arc::new(move || {
+            let level = level.clone();
+            Box::new(move |wanted: &dyn Fn(&str) -> bool| {
+                let peak = gengfi_win::SessionPeak { pid: 7, exe: "discord.exe".into(), peak: *level.lock().unwrap() };
+                if wanted(&peak.exe) { vec![peak] } else { Vec::new() }
+            })
+        }));
+        f.ext.start(&f.ctx).unwrap();
+        let (_, status) = http(&mut f, "GET", "/status", serde_json::Value::Null);
+        assert_eq!(status["voice"], serde_json::json!({"enabled": false, "talking": false}), "off by default");
+        let (_, view) = http(&mut f, "GET", "/config", serde_json::Value::Null);
+        assert_eq!(view["config"]["voice"]["level_percent"], 35);
+
+        let mut config = view["config"].clone();
+        config["voice"]["enabled"] = true.into();
+        let (code, view) = http(&mut f, "PUT", "/config", config.clone());
+        assert_eq!(code, 200);
+        assert_eq!(view["config"]["voice"]["enabled"], true);
+        f.host.take_commands();
+        *discord.lock().unwrap() = 0.5;
+        wait_for("duck", || f.host.take_commands().contains(&Command::SetDuck { percent: 35 }));
+        let (_, status) = http(&mut f, "GET", "/status", serde_json::Value::Null);
+        assert_eq!(status["voice"], serde_json::json!({"enabled": true, "talking": true, "app": "Discord"}));
+        assert_eq!(f.host.snapshot().volume, 70, "the volume is untouched");
+
+        // Turning it off brings the music back at once.
+        config["voice"]["enabled"] = false.into();
+        http(&mut f, "PUT", "/config", config.clone());
+        assert_eq!(f.host.take_commands(), vec![Command::SetDuck { percent: 100 }]);
+        let (_, status) = http(&mut f, "GET", "/status", serde_json::Value::Null);
+        assert_eq!(status["voice"]["enabled"], false);
+
+        // And so does stopping the extension.
+        config["voice"]["enabled"] = true.into();
+        http(&mut f, "PUT", "/config", config);
+        wait_for("duck again", || f.host.take_commands().contains(&Command::SetDuck { percent: 35 }));
+        f.ext.stop(&f.ctx);
+        assert!(f.host.take_commands().contains(&Command::SetDuck { percent: 100 }));
     }
 
     #[test]

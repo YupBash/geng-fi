@@ -34,6 +34,8 @@ const MAX_MATCH_DUCK: u8 = 90;
 const DISCORD_RECHECK_WHILE_WAITING: std::time::Duration = std::time::Duration::from_secs(5);
 /// Largest duck percentage offered by the slider.
 const MAX_DUCK: u8 = 90;
+/// Refresh of the "someone is talking" line while voice-chat ducking is on.
+const VOICE_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// `on_start` of the companion settings (unknown fields are kept as is).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -71,8 +73,56 @@ pub struct CompanionCfg {
     pub detect_fullscreen: bool,
     pub on_start: OnStartCfg,
     pub match_volume: MatchVolumeCfg,
+    pub voice: VoiceCfg,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `voice` of the companion settings: lower only the music while someone
+/// talks in Discord, TeamSpeak or Mumble.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceCfg {
+    pub enabled: bool,
+    /// Music level while someone talks, in percent of the volume.
+    pub level_percent: u8,
+    /// 0..=100: higher reacts to quieter voices.
+    pub sensitivity: u8,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for VoiceCfg {
+    fn default() -> Self {
+        Self { enabled: false, level_percent: 35, sensitivity: 50, extra: serde_json::Map::new() }
+    }
+}
+
+/// `voice` of `GET /ext/game-companion/status`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct VoiceStatusDoc {
+    pub enabled: bool,
+    pub talking: bool,
+    /// Who is talking ("Discord", "TeamSpeak", "Mumble"...).
+    pub app: Option<String>,
+}
+
+/// `GET /ext/game-companion/status` (only the part shown here).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct CompanionStatusDoc {
+    pub voice: VoiceStatusDoc,
+}
+
+/// The live voice-chat line.
+pub fn voice_status_text(status: &VoiceStatusDoc) -> String {
+    match (status.talking, &status.app) {
+        (true, Some(app)) => trf("Someone is talking in {app}: music lowered.", &[("app", app)]),
+        (true, None) => tr("Someone is talking: music lowered.").to_owned(),
+        (false, _) if status.enabled => tr("Listening. Nobody is talking right now.").to_owned(),
+        (false, _) => tr("Not listening.").to_owned(),
+    }
 }
 
 /// `match_volume` of the companion settings (CS2 / Dota 2 game state,
@@ -301,6 +351,10 @@ struct CompanionUi {
     /// An install / removal is in flight.
     gsi_busy: bool,
     gsi_recheck_at: Option<std::time::Instant>,
+    /// Live voice-chat state (polled while the setting is on).
+    voice: Option<VoiceStatusDoc>,
+    voice_loading: bool,
+    voice_recheck_at: Option<std::time::Instant>,
 }
 
 /// Now-playing section state.
@@ -442,6 +496,14 @@ impl ExtensionsPage {
                 None
             }
         }
+    }
+
+    /// Result of a companion status load (the live voice-chat line).
+    pub fn apply_companion_status(&mut self, result: gengfi_model::Result<CompanionStatusDoc>) {
+        let c = &mut self.companion;
+        c.voice_loading = false;
+        c.voice = result.ok().map(|doc| doc.voice);
+        c.voice_recheck_at = Some(std::time::Instant::now() + VOICE_RECHECK);
     }
 
     /// Result of a match-aware volume status load, install or removal
@@ -594,6 +656,13 @@ impl ExtensionsPage {
             }
             c.gsi_recheck_at = None;
             net.fetch(|c| Msg::Gsi { done: None, result: c.ext_get(COMPANION_ID, "/gsi") });
+        }
+        let voice_on = c.doc.ready().is_some_and(|d| d.config.voice.enabled);
+        let voice_due = c.voice_recheck_at.is_none_or(|t| std::time::Instant::now() >= t);
+        if running(COMPANION_ID) && voice_on && voice_due && !c.voice_loading {
+            c.voice_loading = true;
+            c.voice_recheck_at = None;
+            net.fetch(|c| Msg::CompanionStatus(c.ext_get(COMPANION_ID, "/status")));
         }
         if running(NOW_PLAYING_ID) && matches!(self.now_playing.doc, Loadable::Idle) {
             self.now_playing.doc = Loadable::Loading;
@@ -965,6 +1034,48 @@ impl ExtensionsPage {
                 "\"Set up\" puts a small text file in the game's cfg folder: Valve's official Game State Integration, which tools like SteelSeries GG also use. Nothing touches the game itself, so it's VAC-safe.",
             ),
         );
+
+        subheading(ui, tr("Voice chat"));
+        if switch_row(
+            ui,
+            draft.voice.enabled,
+            tr("Lower the music while friends talk"),
+            tr(
+                "In Discord, TeamSpeak or Mumble. Only the music goes down, unlike Discord's attenuation, which lowers the game too. Nothing is recorded: Geng-fi only reads their output level, like the Windows volume mixer.",
+            ),
+        ) {
+            draft.voice.enabled = !draft.voice.enabled;
+        }
+        ui.add_enabled_ui(draft.voice.enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Music level while someone talks")).color(palette::text()));
+                let mut level = draft.voice.level_percent.min(100);
+                if ui.add(egui::Slider::new(&mut level, 0..=100).suffix(" %")).changed() {
+                    draft.voice.level_percent = level;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Sensitivity")).color(palette::text()));
+                let mut sensitivity = draft.voice.sensitivity.min(100);
+                if ui.add(egui::Slider::new(&mut sensitivity, 0..=100).suffix(" %")).changed() {
+                    draft.voice.sensitivity = sensitivity;
+                }
+            });
+            caption_wrapped(ui, tr("Raise it if quiet voices don't lower the music, lower it if other sounds do."));
+        });
+        if doc.config.voice.enabled {
+            ui.add_space(4.0);
+            let (text, color) = match &c.voice {
+                Some(status) => {
+                    (voice_status_text(status), if status.talking { palette::accent() } else { palette::text_dim() })
+                }
+                None => (tr("Checking…").to_owned(), palette::text_faint()),
+            };
+            ui.label(RichText::new(text).color(color));
+            if let Some(at) = c.voice_recheck_at {
+                ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
+            }
+        }
 
         ui.add_space(14.0);
         let dirty = c.draft.as_ref() != Some(&doc.config);
@@ -1595,6 +1706,36 @@ mod tests {
             Some("Last news from Counter-Strike 2: in action, music lowered (4 s ago).")
         );
         assert_eq!(gsi_last_text(&GsiDoc::default()), None);
+    }
+
+    #[test]
+    fn voice_chat_settings_and_status() {
+        // Older configs without voice get the extension's defaults (off, 35 %).
+        let cfg: CompanionCfg = serde_json::from_value(serde_json::json!({ "detect_known_games": true })).unwrap();
+        assert_eq!(cfg.voice, VoiceCfg::default());
+        assert!(!cfg.voice.enabled);
+        assert_eq!(cfg.voice.level_percent, 35);
+        // The app list edited in the config file is kept on save.
+        let cfg: CompanionCfg = serde_json::from_value(serde_json::json!({
+            "voice": { "enabled": true, "level_percent": 20, "sensitivity": 70, "apps": ["Discord.exe", "Vesktop.exe"] }
+        }))
+        .unwrap();
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(
+            back["voice"],
+            serde_json::json!({ "enabled": true, "level_percent": 20, "sensitivity": 70, "apps": ["Discord.exe", "Vesktop.exe"] })
+        );
+
+        // What the companion serves on GET /status.
+        let doc: CompanionStatusDoc = serde_json::from_value(serde_json::json!({
+            "running": null, "games": [], "detect_fullscreen": false, "poll_secs": 3,
+            "voice": { "enabled": true, "talking": true, "app": "Discord" }
+        }))
+        .unwrap();
+        assert_eq!(voice_status_text(&doc.voice), "Someone is talking in Discord: music lowered.");
+        let quiet = VoiceStatusDoc { enabled: true, ..VoiceStatusDoc::default() };
+        assert_eq!(voice_status_text(&quiet), "Listening. Nobody is talking right now.");
+        assert_eq!(voice_status_text(&VoiceStatusDoc::default()), "Not listening.");
     }
 
     #[test]

@@ -5,6 +5,8 @@
 //! * [`overlay`] — an anti-cheat-safe, click-through, top-most mini player
 //!   window owned by our own process (layered window + GDI/DIB painting),
 //! * [`process`] — running process names (game detection) and memory stats,
+//! * [`audio_meter`] — output level of other apps' audio sessions (voice-chat
+//!   ducking), read through the public Core Audio API,
 //! * [`dpapi`] — per-user secret encryption,
 //! * [`random`] — secure random bytes for secrets (API token, game keys),
 //! * [`misc`] — single-instance mutex, user locale, console attach.
@@ -15,6 +17,7 @@
 //!
 //! None of these features inject into, read from, or hook other processes.
 
+pub mod audio_meter;
 pub mod dpapi;
 #[cfg(windows)]
 mod ffi;
@@ -28,6 +31,7 @@ mod sync;
 pub mod tray;
 mod util;
 
+pub use audio_meter::{SessionMeter, SessionPeak};
 pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
 pub use media_controls::{MediaButton, MediaControls, MediaInfo, MediaStatus};
 pub use misc::{

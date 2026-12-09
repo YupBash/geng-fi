@@ -45,6 +45,9 @@ impl AudioBackend for SharedAudio {
     fn set_volume(&mut self, gain: f32) {
         self.0.lock().set_volume(gain)
     }
+    fn set_duck(&mut self, factor: f32) {
+        self.0.lock().set_duck(factor)
+    }
     fn status(&self) -> AudioStatus {
         self.0.lock().status()
     }

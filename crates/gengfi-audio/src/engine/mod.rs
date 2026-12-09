@@ -223,6 +223,10 @@ impl AudioBackend for AudioEngine {
         self.render.set_volume(gain);
     }
 
+    fn set_duck(&mut self, factor: f32) {
+        self.render.set_duck(factor);
+    }
+
     fn set_effects(&mut self, effects: AudioEffects) {
         self.send(CtlCmd::Effects(effects));
     }

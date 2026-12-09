@@ -291,6 +291,26 @@ fn volume_curve_and_mute() {
 }
 
 #[test]
+fn duck_lowers_the_music_without_touching_the_volume() {
+    let r = rig("duck");
+    r.engine.dispatch(Command::SetVolume { volume: 80 }).unwrap();
+    r.engine.dispatch(Command::SetDuck { percent: 50 }).unwrap();
+    // Same perceptual scale as the volume: 50 % of it is a gain of 0.5^3.
+    wait_for("duck set", || r.audio.calls().contains(&AudioCall::SetDuck(0.125)));
+    let s = r.engine.snapshot();
+    assert_eq!((s.volume, s.muted), (80, false), "the volume stays the user's");
+    r.engine.dispatch(Command::SetDuck { percent: 100 }).unwrap();
+    wait_for("duck released", || r.audio.calls().last() == Some(&AudioCall::SetDuck(1.0)));
+    assert!(r.engine.dispatch(Command::SetDuck { percent: 101 }).is_err(), "above 100 is refused");
+    let ducks = r.audio.calls().iter().filter(|c| matches!(c, AudioCall::SetDuck(_))).count();
+    r.engine.dispatch(Command::SetDuck { percent: 100 }).unwrap();
+    r.engine.dispatch(Command::SetVolume { volume: 81 }).unwrap();
+    wait_for("volume set", || r.engine.snapshot().volume == 81);
+    let after = r.audio.calls().iter().filter(|c| matches!(c, AudioCall::SetDuck(_))).count();
+    assert_eq!(after, ducks, "an unchanged duck level is not sent again");
+}
+
+#[test]
 fn previous_restarts_or_goes_back() {
     let r = rig("previous");
     r.engine
