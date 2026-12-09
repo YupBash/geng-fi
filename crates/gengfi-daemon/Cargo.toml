@@ -11,6 +11,7 @@ name = "geng-fi-service"
 path = "src/main.rs"
 
 [dependencies]
+igd-next = { workspace = true }
 gengfi-model = { workspace = true }
 gengfi-plugin = { workspace = true }
 gengfi-ytm = { workspace = true }

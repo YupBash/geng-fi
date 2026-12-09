@@ -165,6 +165,7 @@ pub fn show(
             group(ui, None, compact);
             item(ui, cx, Icon::Queue, tr("Queue"), Route::Queue, current, compact);
             item(ui, cx, Icon::Stats, tr("Stats"), Route::Stats, current, compact);
+            item(ui, cx, Icon::Radio, tr("Listen together"), Route::Together, current, compact);
             group(ui, None, compact);
             item(ui, cx, Icon::Settings, tr("Settings"), Route::Settings, current, compact);
             item(ui, cx, Icon::Extensions, tr("Extensions"), Route::Extensions, current, compact);

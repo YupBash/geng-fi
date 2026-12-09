@@ -279,3 +279,52 @@ mod tests {
         );
     }
 }
+
+/// This PC's part in a listening room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomRole {
+    /// Opened the room: the others follow its music.
+    Host,
+    /// Follows the host's music.
+    Guest,
+}
+
+/// The listening room, as `GET /api/v1/room` reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomStatus {
+    /// `None` when not in a room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoomRole>,
+    /// Code to give friends (host only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Name of the host.
+    #[serde(default)]
+    pub host_name: String,
+    /// Names of the guests connected.
+    #[serde(default)]
+    pub members: Vec<String>,
+    /// How friends can reach this PC (host only), e.g. "router port opened".
+    #[serde(default)]
+    pub reachability: Vec<String>,
+    /// `false` while joining, or once the host left.
+    #[serde(default)]
+    pub connected: bool,
+    /// Why the room ended or couldn't be joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomHostRequest {
+    /// Name shown to the guests.
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomJoinRequest {
+    pub code: String,
+    /// Name shown to the host.
+    pub name: String,
+}

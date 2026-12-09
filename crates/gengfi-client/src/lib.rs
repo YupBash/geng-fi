@@ -234,6 +234,26 @@ impl Client {
         self.get("/queue")
     }
 
+    /// The listening room this PC is in.
+    pub fn room(&self) -> Result<gengfi_model::api::RoomStatus> {
+        self.get("/room")
+    }
+
+    /// Opens a listening room on this PC.
+    pub fn room_host(&self, name: &str) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/host", &gengfi_model::api::RoomHostRequest { name: name.to_owned() })
+    }
+
+    /// Joins a friend's room.
+    pub fn room_join(&self, code: &str, name: &str) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/join", &gengfi_model::api::RoomJoinRequest { code: code.to_owned(), name: name.to_owned() })
+    }
+
+    /// Leaves (or closes) the room.
+    pub fn room_leave(&self) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/leave", &serde_json::json!({}))
+    }
+
     /// Levels (0..=1) of `bands` frequency bands of what is playing.
     pub fn spectrum(&self, bands: usize) -> Result<Vec<f32>> {
         #[derive(serde::Deserialize)]
