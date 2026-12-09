@@ -548,6 +548,51 @@ fn settings_persist_and_reach_audio() {
 }
 
 #[test]
+fn changing_the_equalizer_beats_the_game_preset() {
+    let r = rig("eq_override");
+    let events = r.engine.subscribe();
+    let mut s = r.engine.snapshot().settings;
+    s.equalizer = gengfi_model::Equalizer {
+        enabled: true,
+        preset: "custom".into(),
+        bands_db: [6.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 3.0],
+        preamp_db: -3.0,
+    };
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s.clone() }).unwrap();
+    r.engine.dispatch(Command::SetEqOverride { preset: Some("competitive".into()) }).unwrap();
+    wait_for("game preset heard", || {
+        r.audio.last_effects().is_some_and(|fx| fx.equalizer.preset == "competitive" && fx.equalizer.preamp_db == -3.0)
+    });
+    // Subscribers (the GUI) learn that the game preset hides the user's equalizer.
+    let seen = |events: &Receiver<Event>, want: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Ok(e) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if let Event::SettingsChanged { eq_override, .. } = e
+                && eq_override.as_deref() == want
+            {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(seen(&events, Some("competitive")), "override announced");
+
+    // Settings that leave the equalizer alone keep the game preset.
+    s.crossfade_secs = 3.0;
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s.clone() }).unwrap();
+    wait_for("crossfade", || r.audio.last_effects().is_some_and(|fx| fx.crossfade_ms == 3_000));
+    assert_eq!(r.engine.snapshot().eq_override.as_deref(), Some("competitive"));
+    assert_eq!(r.audio.last_effects().unwrap().equalizer.preset, "competitive");
+
+    // A band edit is the user's choice: heard right away, the game preset is dropped.
+    s.equalizer.bands_db[4] = -5.0;
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s.clone() }).unwrap();
+    wait_for("custom bands heard", || r.audio.last_effects().is_some_and(|fx| fx.equalizer == s.equalizer));
+    assert_eq!(r.engine.snapshot().eq_override, None);
+    assert!(seen(&events, None), "override end announced");
+}
+
+#[test]
 fn sleep_timer_end_of_track_pauses_on_next() {
     let r = rig("sleep");
     r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["a", "b"]), start_index: 0, origin_title: None }).unwrap();

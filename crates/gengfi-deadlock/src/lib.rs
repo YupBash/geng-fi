@@ -2,9 +2,10 @@
 //!
 //! [`GameCompanion`] is a Geng-fi extension (id `game-companion`, formerly
 //! `deadlock`) that notices when a game starts or stops and applies a "game
-//! mode" policy: duck or set the volume, show the in-game overlay, optionally
-//! resume or pause playback. Everything it changed is restored when the game
-//! exits, unless the user changed it meanwhile.
+//! mode" policy: duck or set the volume, show the in-game overlay, use a game
+//! equalizer preset (unless the user's own equalizer is on), optionally resume
+//! or pause playback. Everything it changed is restored when the game exits,
+//! unless the user changed it meanwhile.
 //!
 //! While game mode or a match has lowered the volume, the user's own volume is
 //! kept in `<data>/extensions/game-companion/volume_restore.json`: if the
@@ -454,8 +455,8 @@ impl GameCompanion {
         if policy.show_overlay && ctx.dispatch(Command::Overlay(OverlayAction::Show)).is_ok() {
             applied.overlay_shown = true;
         }
-        if let Some(preset) = &policy.equalizer
-            && ctx.dispatch(Command::SetEqOverride { preset: Some(preset.clone()) }).is_ok()
+        if let Some(preset) = policy.game_equalizer(&snap.settings.equalizer)
+            && ctx.dispatch(Command::SetEqOverride { preset: Some(preset.to_owned()) }).is_ok()
         {
             applied.equalizer = true;
         }
@@ -858,11 +859,28 @@ impl GameCompanion {
         let json = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
         gengfi_model::paths::write_atomic(&ctx.data_dir().join(OVERRIDE_FILE), &json)
             .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
+        let (old, new) = (&self.config.on_start, &config.on_start);
+        let equalizer_changed = (&old.equalizer, old.keep_my_equalizer) != (&new.equalizer, new.keep_my_equalizer);
         self.config = config;
         self.overridden = true;
         self.apply_voice(ctx);
+        if equalizer_changed {
+            self.apply_game_equalizer(ctx);
+        }
         self.poll(ctx);
         Ok(())
+    }
+
+    /// The in-game equalizer setting changed while a game runs: applies it
+    /// now instead of at the next game.
+    fn apply_game_equalizer(&mut self, ctx: &ExtensionContext) {
+        let Some(active) = self.active.as_mut() else { return };
+        let preset = self.config.on_start.game_equalizer(&ctx.snapshot().settings.equalizer).map(str::to_owned);
+        if (preset.is_some() || active.applied.equalizer)
+            && ctx.dispatch(Command::SetEqOverride { preset: preset.clone() }).is_ok()
+        {
+            active.applied.equalizer = preset.is_some();
+        }
     }
 }
 
@@ -1173,6 +1191,56 @@ mod tests {
         // The overlay is off by default, so there is nothing to hide either.
         assert_eq!(f.host.take_commands(), vec![eq_off()]);
         assert_eq!(f.host.snapshot().volume, 80);
+    }
+
+    #[test]
+    fn users_own_equalizer_stays_on_in_game() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.host.snapshot.lock().settings.equalizer = gengfi_model::Equalizer {
+            enabled: true,
+            preset: "custom".into(),
+            bands_db: [5.0, 3.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 2.0, 4.0],
+            preamp_db: -5.0,
+        };
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }], "no game preset");
+        assert!(!f.ext.active().unwrap().applied.equalizer);
+        f.set_procs(&[]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }], "nothing to give back");
+    }
+
+    #[test]
+    fn game_equalizer_setting_applies_during_the_game() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, eq_on()]);
+        let (_, view) = http(&mut f, "GET", "/config", serde_json::Value::Null);
+        let mut config = view["config"].clone();
+
+        // Saving something else does not bring back a preset the user dismissed.
+        config["on_start"]["show_overlay"] = serde_json::json!(true);
+        assert_eq!(http(&mut f, "PUT", "/config", config.clone()).0, 200);
+        assert!(f.host.take_commands().is_empty());
+
+        // "Keep my equalizer" chosen mid-game: the user's equalizer is back now.
+        config["on_start"]["equalizer"] = serde_json::Value::Null;
+        assert_eq!(http(&mut f, "PUT", "/config", config.clone()).0, 200);
+        assert_eq!(f.host.take_commands(), vec![eq_off()]);
+        assert!(!f.ext.active().unwrap().applied.equalizer);
+
+        // Another preset chosen mid-game is heard now and given back at the end.
+        config["on_start"]["equalizer"] = serde_json::json!("vocal");
+        assert_eq!(http(&mut f, "PUT", "/config", config).0, 200);
+        assert_eq!(f.host.take_commands(), vec![Command::SetEqOverride { preset: Some("vocal".into()) }]);
+        f.set_procs(&[]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }, eq_off()]);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
     }
 
     #[test]

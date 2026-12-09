@@ -41,7 +41,7 @@ const VOICE_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 const DEFAULT_DUCK: u8 = 30;
 
 /// `on_start` of the companion settings (unknown fields are kept as is).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnStartCfg {
     pub volume: Option<u8>,
@@ -49,8 +49,23 @@ pub struct OnStartCfg {
     pub show_overlay: bool,
     /// Equalizer preset while a game runs (`None` = the user's own).
     pub equalizer: Option<String>,
+    /// The preset only replaces the user's equalizer when theirs is off.
+    pub keep_my_equalizer: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for OnStartCfg {
+    fn default() -> Self {
+        Self {
+            volume: None,
+            duck_percent: None,
+            show_overlay: false,
+            equalizer: None,
+            keep_my_equalizer: true,
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 /// A user-added game.
@@ -273,6 +288,14 @@ pub struct CompanionDoc {
     pub presets: Vec<PresetInfo>,
     pub running: Option<String>,
     pub overridden: bool,
+}
+
+/// "Use my equalizer in game" (Equalizer card): saves "Keep my equalizer"
+/// as the companion's in-game equalizer, keeping every other setting.
+pub fn keep_my_equalizer_in_game(client: &gengfi_client::Client) -> gengfi_model::Result<CompanionDoc> {
+    let mut doc: CompanionDoc = client.ext_get(COMPANION_ID, "/config")?;
+    doc.config.on_start.equalizer = None;
+    client.ext_put(COMPANION_ID, "/config", &doc.config)
 }
 
 /// `GET /ext/now-playing/status`.
@@ -992,7 +1015,7 @@ impl ExtensionsPage {
         ui.label(RichText::new(tr("Equalizer")).color(palette::text()));
         ui.horizontal_wrapped(|ui| {
             let current = draft.on_start.equalizer.clone();
-            if buttons::chip(ui, tr("Keep mine"), current.is_none()).clicked() {
+            if buttons::chip(ui, tr("Keep my equalizer"), current.is_none()).clicked() {
                 draft.on_start.equalizer = None;
             }
             for id in ["competitive", "low_volume", "vocal"] {
@@ -1002,6 +1025,17 @@ impl ExtensionsPage {
                 }
             }
         });
+        if draft.on_start.equalizer.is_some() {
+            ui.add_space(4.0);
+            if switch_row(
+                ui,
+                draft.on_start.keep_my_equalizer,
+                tr("Only when my equalizer is off"),
+                tr("If you turned your own equalizer on, it stays on in game."),
+            ) {
+                draft.on_start.keep_my_equalizer = !draft.on_start.keep_my_equalizer;
+            }
+        }
         caption_wrapped(
             ui,
             tr(
@@ -1744,6 +1778,20 @@ mod tests {
         assert_eq!(back["on_stop"], json["on_stop"]);
         assert_eq!(back["poll_secs"], 3);
         assert_eq!(back["on_start"]["resume_playback"], true);
+    }
+
+    #[test]
+    fn game_equalizer_settings_round_trip() {
+        // As served by the companion: the preset plus "keep my equalizer".
+        let json = serde_json::json!({"on_start": {"equalizer": "competitive", "keep_my_equalizer": true}});
+        let mut cfg: CompanionCfg = serde_json::from_value(json).unwrap();
+        assert!(cfg.on_start.keep_my_equalizer);
+        cfg.on_start.keep_my_equalizer = false;
+        cfg.on_start.equalizer = None;
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(back["on_start"]["keep_my_equalizer"], false);
+        assert_eq!(back["on_start"]["equalizer"], serde_json::Value::Null, "null = keep my equalizer");
+        assert!(OnStartCfg::default().keep_my_equalizer, "same default as the companion");
     }
 
     #[test]

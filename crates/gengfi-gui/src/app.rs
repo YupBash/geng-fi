@@ -482,17 +482,7 @@ impl GengfiApp {
     // ---- actions & intents --------------------------------------------------------
 
     fn command(&mut self, command: Command) {
-        // Optimistic updates so sliders do not jump back while the event is in flight.
-        let s = &mut self.player.snapshot;
-        match &command {
-            Command::Seek { position_ms } => {
-                s.position_ms = *position_ms;
-                s.captured_at_ms = gengfi_model::time::now_ms();
-            }
-            Command::SetVolume { volume } => s.volume = (*volume).min(100),
-            Command::SetMuted { muted } => s.muted = *muted,
-            _ => {}
-        }
+        self.player.optimistic(&command);
         self.net.command(command);
     }
 
