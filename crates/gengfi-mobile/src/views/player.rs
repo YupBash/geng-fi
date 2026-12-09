@@ -160,7 +160,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     // Title, artist and the like button.
     text_line(ui, pos2(left, title_y), &track.title, 23.0, TEXT, w - 56.0);
     text_line(ui, pos2(left, title_y + 33.0), &artists(&track), 16.5, TEXT.gamma_multiply(0.7), w - 56.0);
-    let liked = track.like_status == Some(gengfi_model::LikeStatus::Like);
+    let liked = app.liked(&track);
     let heart = Rect::from_center_size(pos2(rect.max.x - pad - 16.0, title_y + 24.0), vec2(48.0, 48.0));
     let hr = ui.interact(heart, ui.scope_id().with("like"), Sense::click());
     let k = ui.ctx().animate_bool_with_time(ui.scope_id().with("liked"), liked, 0.25);
@@ -172,8 +172,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
         if liked { accent() } else { TEXT },
     );
     if hr.clicked() {
-        app.command(Command::ToggleLikeCurrent);
-        app.toast(if liked { tr("Removed from liked songs") } else { tr("Added to liked songs") });
+        app.toggle_like(&track);
     }
 
     seek_bar(ui, app, Rect::from_min_size(pos2(left, seek_y), vec2(w, 8.0)), TEXT, 4.0);

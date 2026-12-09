@@ -107,9 +107,11 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             ));
         }
         Icon::Heart | Icon::HeartFilled => {
-            let mut pts = Vec::with_capacity(40);
-            for i in 0..40 {
-                let t = i as f32 / 40.0 * std::f32::consts::TAU;
+            let mut pts = Vec::with_capacity(48);
+            for i in 0..48 {
+                // Half a step off: no point right on the tip, whose sharp
+                // angle would stick out of the outline.
+                let t = (i as f32 + 0.5) / 48.0 * std::f32::consts::TAU;
                 let x = 16.0 * t.sin().powi(3);
                 let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
                 pts.push(at(12.0 + x * 0.56, 11.6 - y * 0.56));

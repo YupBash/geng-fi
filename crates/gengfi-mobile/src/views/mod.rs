@@ -497,7 +497,7 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, top: f32) {
         ui.painter().rect_filled(line, 1.0, Color32::from_white_alpha(40));
         ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * f, 2.0)), 1.0, TEXT);
     }
-    let liked = track.like_status == Some(gengfi_model::LikeStatus::Like);
+    let liked = app.liked(track);
     let heart = Rect::from_center_size(pos2(shown.max.x - 82.0, shown.center().y), vec2(44.0, 44.0));
     let play = Rect::from_center_size(pos2(shown.max.x - 32.0, shown.center().y), vec2(48.0, 48.0));
     let hr = ui.interact(heart, egui::Id::unique("mini-like"), Sense::click());
@@ -512,8 +512,7 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, top: f32) {
     if pr.clicked() {
         app.command(Command::TogglePlay);
     } else if hr.clicked() {
-        app.command(Command::ToggleLikeCurrent);
-        app.toast(if liked { tr("Removed from liked songs") } else { tr("Added to liked songs") });
+        app.toggle_like(track);
     } else if r.drag_stopped() && r.drag_delta().x.abs() > 60.0 && r.drag_delta().x.abs() > r.drag_delta().y.abs() {
         app.command(if r.drag_delta().x < 0.0 { Command::Next } else { Command::Previous });
     } else if r.clicked() || r.drag_stopped() && r.drag_delta().y < -20.0 {
