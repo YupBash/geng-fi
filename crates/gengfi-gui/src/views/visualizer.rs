@@ -99,11 +99,14 @@ impl VisualizerPage {
         let track = cx.player.current_track().cloned();
         let (style, colors) = (cx.prefs.visualizer_style, cx.prefs.visualizer_colors);
         let target = match colors {
-            VisualizerColors::Cover => track
-                .as_ref()
-                .and_then(|s| cx.art.accent(&s.thumbnails).flatten())
-                .map(vivid)
-                .unwrap_or_else(palette::accent),
+            VisualizerColors::Cover => match track.as_ref().and_then(|s| cx.art.accent(&s.thumbnails)) {
+                Some(Some(c)) => vivid(c),
+                // A black-and-white cover: white bars (black on a light theme),
+                // not the theme's color.
+                Some(None) => neutral(),
+                // Still decoding: keep the color shown.
+                None => self.color.unwrap_or_else(palette::accent),
+            },
             VisualizerColors::Theme => palette::accent(),
             VisualizerColors::Rainbow => color::from_hsl(t * 25.0 / 360.0, 0.8, 0.62),
         };
@@ -342,6 +345,12 @@ impl VisualizerPage {
 }
 
 /// A cover color bright and lively enough to glow on a dark page.
+/// White on a dark page, near black on a light one.
+fn neutral() -> Color32 {
+    let (_, _, l) = color::to_hsl(palette::bg());
+    if l < 0.5 { Color32::from_gray(232) } else { Color32::from_gray(28) }
+}
+
 fn vivid(c: Color32) -> Color32 {
     let (h, s, l) = color::to_hsl(c);
     color::from_hsl(h, s.max(0.55), l.clamp(0.55, 0.72))
