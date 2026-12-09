@@ -185,7 +185,7 @@ The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 
 <br>
 
-Sign in: Settings → Account → "Sign in with browser". A separate browser window opens with a new, empty profile, so your usual browser data is never read. Once you're signed in to Google, it closes on its own. If that doesn't work, the same menu has manual options (browser headers or a cookies.txt file). Your account cookies are encrypted with Windows DPAPI and stay on your PC.
+Sign in: Settings → Account → "Sign in with …" (your default browser when it is Chrome, Edge, Brave, Vivaldi or Opera). A separate window of that browser opens with a new, empty profile, so your usual browser data (session, passwords) is never read: you sign in to Google there once. Once YouTube Music shows up, it closes on its own. Geng-fi then has a session of its own, which your usual browser can't end. If that doesn't work, the same menu has manual options (browser headers or a cookies.txt file): copy them from a private window and close it afterwards, because headers copied from your everyday window stop working as soon as that browser renews its cookies. If YouTube ends the session anyway, Geng-fi tells you and keeps it until you sign in again. Your account cookies are encrypted with Windows DPAPI and stay on your PC.
 
 Folders: settings are in `%APPDATA%\Geng-fi\config` (`config.toml` explains every option), data in `%LOCALAPPDATA%\Geng-fi\data` and caches in `%LOCALAPPDATA%\Geng-fi\cache`. Set `GENGFI_HOME` to keep everything in one folder instead.
 

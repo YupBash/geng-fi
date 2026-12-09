@@ -139,6 +139,8 @@ pub struct SettingsPage {
     oauth: OAuthFlow,
     browser: BrowserFlow,
     busy: bool,
+    /// The user was told that YouTube ended the session (once per ended session).
+    ended_told: bool,
     /// Playback, equalizer, autoplay and blocklist cards.
     pub playback: crate::views::playback::PlaybackCards,
     /// Card to scroll to on the next frame.
@@ -165,6 +167,40 @@ pub fn read_cookies_file(path: &std::path::Path) -> gengfi_model::Result<String>
 pub fn clean_path(input: &str) -> PathBuf {
     PathBuf::from(input.trim().trim_matches('"').trim())
 }
+
+/// Name of a sign-in method.
+fn method_label(method: AuthMethod) -> &'static str {
+    match method {
+        AuthMethod::None => "anonymous",
+        AuthMethod::Browser => tr("browser window"),
+        AuthMethod::BrowserHeaders => tr("browser headers"),
+        AuthMethod::Cookies => "cookies.txt",
+        AuthMethod::OAuth => "OAuth",
+    }
+}
+
+/// Why YouTube ended a session signed in with `method`, and what to do.
+fn ended_explanation(method: AuthMethod) -> &'static str {
+    match method {
+        AuthMethod::BrowserHeaders | AuthMethod::Cookies => tr(
+            "YouTube ended the session copied from your browser. This happens when that browser renews its cookies or signs out. Sign in again below: Geng-fi then gets a session of its own.",
+        ),
+        AuthMethod::OAuth => tr("Google no longer accepts this sign-in. Sign in again."),
+        AuthMethod::Browser | AuthMethod::None => tr(
+            "YouTube ended this session (signed out of Google everywhere, password changed or session too old). Sign in again below.",
+        ),
+    }
+}
+
+/// First step of the manual sign-in: a private window, whose session the
+/// browser does not renew (and so end) once it is closed.
+const PRIVATE_WINDOW_STEP: &str = crate::n_!(
+    "Open a private window (Ctrl+Shift+N, in Firefox Ctrl+Shift+P), go to music.youtube.com and sign in. Your browser can fill in your saved password."
+);
+/// Shown under the manual steps.
+const PRIVATE_WINDOW_NOTE: &str = crate::n_!(
+    "Then close the private window without signing out: that session stays with Geng-fi. Headers copied from your everyday window stop working once that browser renews its cookies."
+);
 
 impl SettingsPage {
     /// Fetches the account status (on page entry / auth events).
@@ -195,7 +231,7 @@ impl SettingsPage {
                 let toast = match st.state {
                     BrowserLoginPhase::Done if was_active => {
                         if let Some(status) = st.status.clone() {
-                            self.auth = Loadable::Ready(status);
+                            self.set_auth(status);
                         }
                         self.browser.fallback = false;
                         Some(Ok(st.message.clone().unwrap_or_else(|| "Signed in".into())))
@@ -239,18 +275,17 @@ impl SettingsPage {
         }
     }
 
-    /// Applies an account status response (login, logout, refresh).
+    /// Applies an account status response (login, logout, refresh). Returns an
+    /// error toast.
     pub fn apply_auth(&mut self, result: gengfi_model::Result<AuthStatus>) -> Option<String> {
         self.busy = false;
         match result {
             Ok(status) => {
-                let signed_in = status.signed_in;
-                self.auth = Loadable::Ready(status);
-                if signed_in {
+                if status.signed_in {
                     self.headers_open = false;
                     self.headers_text.clear();
                 }
-                None
+                self.set_auth(status)
             }
             Err(e) => {
                 if self.auth.ready().is_none() {
@@ -261,9 +296,13 @@ impl SettingsPage {
         }
     }
 
-    /// The `AuthChanged` event carries the new status.
-    pub fn set_auth(&mut self, status: AuthStatus) {
+    /// The `AuthChanged` event carries the new status. Returns an error toast
+    /// the first time the status says that YouTube ended the session.
+    pub fn set_auth(&mut self, status: AuthStatus) -> Option<String> {
+        let told = std::mem::replace(&mut self.ended_told, status.expired);
+        let tell = status.expired && !told;
         self.auth = Loadable::Ready(status);
+        tell.then(|| tr("YouTube ended your session. Sign in again in Settings.").to_owned())
     }
 
     /// Applies the OAuth start response.
@@ -294,7 +333,7 @@ impl SettingsPage {
                 self.oauth.device = None;
                 self.oauth.next_poll = None;
                 self.oauth.client_secret.clear();
-                self.auth = Loadable::Ready(status);
+                self.set_auth(status);
                 Some(tr("Signed in with Google").into())
             }
             Ok(OAuthPoll::Expired) => {
@@ -409,13 +448,28 @@ impl SettingsPage {
             let auth = self.auth.clone();
             match &auth {
                 Loadable::Ready(status) => {
-                    let method = match status.method {
-                        AuthMethod::None => "anonymous",
-                        AuthMethod::BrowserHeaders => tr("browser headers"),
-                        AuthMethod::Cookies => "cookies.txt",
-                        AuthMethod::OAuth => "OAuth",
-                    };
-                    if status.signed_in {
+                    let method = method_label(status.method);
+                    if status.expired && !status.signed_in {
+                        let name = status.account.as_ref().map_or(tr("your account"), |a| a.name.as_str());
+                        let headline = ui.add(
+                            egui::Label::new(
+                                RichText::new(trf("The YouTube Music session of {name} ended.", &[("name", name)]))
+                                    .font(theme::strong(theme::size::BODY))
+                                    .color(palette::danger()),
+                            )
+                            .wrap(),
+                        );
+                        // The technical reason, in English, for bug reports.
+                        if let Some(err) = &status.error {
+                            headline.on_hover_text(err);
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(ended_explanation(status.method)).color(palette::text_dim()),
+                            )
+                            .wrap(),
+                        );
+                    } else if status.signed_in {
                         let name = status.account.as_ref().map_or(tr("your account"), |a| a.name.as_str());
                         let handle = status.account.as_ref().and_then(|a| a.handle.as_deref()).unwrap_or("");
                         ui.label(
@@ -429,24 +483,24 @@ impl SettingsPage {
                                 .color(palette::text_dim()),
                         );
                     }
-                    if let Some(err) = &status.error {
+                    if let Some(err) = status.error.as_ref().filter(|_| !status.expired) {
                         ui.label(RichText::new(err).color(palette::danger()));
                     }
                     let signed_in = status.signed_in;
+                    // An ended session is kept until a new sign-in: it can be checked again or removed.
+                    let stored = signed_in || status.expired;
                     ui.add_space(10.0);
                     if !signed_in || self.browser.waiting() {
                         self.browser_sign_in(ui, cx);
                     }
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(!self.busy, |ui| {
-                            if signed_in && buttons::pill_button(ui, Some(Icon::Refresh), tr("Check"), false).clicked()
-                            {
+                            let check = if signed_in { tr("Check") } else { tr("Check again") };
+                            if stored && buttons::pill_button(ui, Some(Icon::Refresh), check, false).clicked() {
                                 self.busy = true;
                                 cx.net.fetch(|c| Msg::Auth(c.auth_refresh()));
                             }
-                            if status.signed_in
-                                && buttons::pill_button(ui, Some(Icon::Close), tr("Log out"), false).clicked()
-                            {
+                            if stored && buttons::pill_button(ui, Some(Icon::Close), tr("Log out"), false).clicked() {
                                 self.busy = true;
                                 cx.net.fetch(|c| Msg::Auth(c.logout().and_then(|()| c.auth_status())));
                             }
@@ -659,8 +713,14 @@ impl SettingsPage {
             }
         } else {
             let starting = self.browser.starting;
+            // The daemon names the browser a start opens (the default one when it can).
+            let browser = self.browser.state.as_ref().and_then(|s| s.browser.clone());
+            let label = match &browser {
+                Some(b) => trf("Sign in with {browser}", &[("browser", b)]),
+                None => tr("Sign in with browser").to_owned(),
+            };
             ui.add_enabled_ui(!starting && !self.busy, |ui| {
-                if buttons::big_button(ui, Some(Icon::Music), tr("Sign in with browser")).clicked() {
+                if buttons::big_button(ui, Some(Icon::Music), &label).clicked() {
                     self.browser.starting = true;
                     cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_start()));
                 }
@@ -668,13 +728,21 @@ impl SettingsPage {
             if starting {
                 ui.add(egui::Spinner::new().color(palette::text_dim()));
             }
-            ui.label(
-                RichText::new(
-                    tr("Opens a separate browser window (fresh profile) on the Google sign-in page; Geng-fi reads the session once you close it."),
-                )
-                    .font(theme::regular(theme::size::CAPTION))
-                    .color(palette::text_faint()),
-            );
+            let name = browser.as_deref().unwrap_or(tr("a browser"));
+            for text in [
+                trf(
+                    "Opens {browser} in a separate window on the Google sign-in page. Once YouTube Music shows up, Geng-fi closes it and you are signed in.",
+                    &[("browser", name)],
+                ),
+                tr("Why sign in again? Geng-fi never reads the session or the passwords of your usual browser: a session of its own is not cut off when that browser renews its cookies.").to_owned(),
+            ] {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                    )
+                    .wrap(),
+                );
+            }
             if let Some(st) = &self.browser.state {
                 let color = match st.state {
                     BrowserLoginPhase::Failed => Some(palette::danger()),
@@ -691,7 +759,7 @@ impl SettingsPage {
             common::card_frame().show(ui, |ui| {
                 ui.label(RichText::new(tr("Sign in manually")).font(theme::strong(14.0)));
                 let steps = [
-                    "Sign in at https://music.youtube.com in your browser.",
+                    tr(PRIVATE_WINDOW_STEP),
                     tr("Press F12, open the Network tab and type \"browse\" in the filter box, then click Home."),
                     tr("Right-click a \"browse\" request, choose Copy, then Copy request headers (Firefox: Raw), and paste them here."),
                 ];
@@ -701,6 +769,12 @@ impl SettingsPage {
                         ui.add(egui::Label::new(*step).wrap());
                     });
                 }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr(PRIVATE_WINDOW_NOTE)).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(6.0);
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if buttons::pill_button(ui, Some(Icon::Copy), tr("Paste browser headers"), true).clicked() {
@@ -719,7 +793,7 @@ impl SettingsPage {
             ui.label(RichText::new(tr("Sign in with browser headers")).font(theme::display(theme::size::SECTION + 2.0)));
             ui.add_space(6.0);
             let steps = [
-                tr("Open music.youtube.com in Chrome, Edge or Firefox and sign in."),
+                tr(PRIVATE_WINDOW_STEP),
                 tr("Press F12 to open the developer tools and select the Network tab."),
                 tr("Type \"browse\" in the filter box, then click Home or Library on the page."),
                 tr("Select a \"browse\" request (POST, status 200)."),
@@ -732,6 +806,12 @@ impl SettingsPage {
                     ui.add(egui::Label::new(*step).wrap());
                 });
             }
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr(PRIVATE_WINDOW_NOTE)).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                )
+                .wrap(),
+            );
             ui.add_space(8.0);
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                 ui.add(
@@ -1121,6 +1201,43 @@ mod tests {
         };
         assert_eq!(page.apply_browser_login(Ok(failed)), Some(Err("policy".into())));
         assert!(page.browser.fallback);
+    }
+
+    #[test]
+    fn an_ended_session_is_told_once() {
+        let mut page = SettingsPage::default();
+        let account = Some(gengfi_model::AccountInfo { name: "Ada".into(), ..Default::default() });
+        let signed_in =
+            AuthStatus { method: AuthMethod::BrowserHeaders, signed_in: true, account, ..Default::default() };
+        let ended = AuthStatus { signed_in: false, expired: true, error: Some("HTTP 401".into()), ..signed_in.clone() };
+        assert!(page.apply_auth(Ok(signed_in.clone())).is_none());
+        // The event of the automatic check, then the status fetched on page entry.
+        assert!(page.set_auth(ended.clone()).is_some_and(|m| m.contains("Sign in again")));
+        assert!(page.apply_auth(Ok(ended.clone())).is_none(), "told once");
+        assert!(page.set_auth(ended.clone()).is_none());
+        assert_eq!(page.account_name(), None);
+        // Known at start (GUI opened after the session ended): told too.
+        let mut fresh = SettingsPage::default();
+        assert!(fresh.apply_auth(Ok(ended.clone())).is_some());
+        // Signed in again, then ended again: told again.
+        let done =
+            BrowserLoginState { state: BrowserLoginPhase::Done, status: Some(signed_in.clone()), ..Default::default() };
+        fresh.browser.starting = true;
+        fresh.apply_browser_login(Ok(done));
+        assert_eq!(fresh.account_name(), Some("Ada"));
+        assert!(fresh.set_auth(ended).is_some());
+        // A plain signed-out status is not a session that ended.
+        assert!(SettingsPage::default().apply_auth(Ok(AuthStatus::default())).is_none());
+    }
+
+    #[test]
+    fn ended_sessions_are_explained_by_method() {
+        let copied = ended_explanation(AuthMethod::BrowserHeaders);
+        assert!(copied.contains("renews its cookies"), "{copied}");
+        assert_eq!(ended_explanation(AuthMethod::Cookies), copied);
+        assert!(ended_explanation(AuthMethod::Browser).contains("signed out of Google"));
+        assert!(ended_explanation(AuthMethod::OAuth).contains("no longer accepts"));
+        assert_eq!(method_label(AuthMethod::Browser), "browser window");
     }
 
     #[test]

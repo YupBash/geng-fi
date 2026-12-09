@@ -199,6 +199,12 @@ pub fn find_browser() -> Option<BrowserExe> {
     choose_browser(prog_id.as_deref(), &registry::open_command, &env, &|p: &Path| p.is_file())
 }
 
+/// Keeps the Google session of the sign-in window from being bound to that
+/// browser's device key (Device Bound Session Credentials): a bound session
+/// needs the browser to renew it, and Geng-fi uses it after the browser is
+/// closed. Unknown feature names are ignored by older browsers.
+const UNBOUND_SESSION: &str = "--disable-features=EnableBoundSessionCredentials,DeviceBoundSessions";
+
 /// Arguments of the interactive sign-in window: a normal window, no DevTools
 /// endpoint, no automation switch.
 pub fn sign_in_args(profile_dir: &Path) -> Vec<String> {
@@ -206,6 +212,7 @@ pub fn sign_in_args(profile_dir: &Path) -> Vec<String> {
         format!("--user-data-dir={}", profile_dir.display()),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
+        UNBOUND_SESSION.to_owned(),
         "--new-window".to_owned(),
         LOGIN_URL.to_owned(),
     ]
@@ -219,6 +226,7 @@ pub fn harvest_args(profile_dir: &Path) -> Vec<String> {
         "--remote-debugging-port=0".to_owned(),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
+        UNBOUND_SESSION.to_owned(),
         "about:blank".to_owned(),
     ]
 }
@@ -1193,6 +1201,9 @@ mod tests {
         assert!(args.contains(&"--new-window".to_owned()) && args.contains(&"--no-first-run".to_owned()));
         assert_eq!(args.last().map(String::as_str), Some(LOGIN_URL));
         assert!(LOGIN_URL.ends_with("continue=https%3A%2F%2Fmusic.youtube.com%2F"));
+        // The session is used outside this browser: it must not be bound to its device key.
+        let unbound = "--disable-features=EnableBoundSessionCredentials,DeviceBoundSessions".to_owned();
+        assert!(args.contains(&unbound), "{args:?}");
 
         let args = harvest_args(profile);
         assert!(args.contains(&r"--user-data-dir=C:\data\login-profile".to_owned()));
@@ -1200,6 +1211,7 @@ mod tests {
         assert!(args.contains(&"--remote-debugging-port=0".to_owned()));
         assert_eq!(args.last().map(String::as_str), Some("about:blank"));
         assert!(!args.iter().any(|a| a.contains("enable-automation")));
+        assert!(args.contains(&unbound));
     }
 
     #[test]

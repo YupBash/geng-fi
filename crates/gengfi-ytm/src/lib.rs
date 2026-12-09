@@ -39,8 +39,9 @@ use gengfi_model::diagnostics::NetworkStats;
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::StreamResolver;
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 /// The YouTube Music backend: catalog, account service and stream resolver factory.
 pub struct YtMusic {
@@ -55,6 +56,16 @@ pub struct YtMusic {
     data_dir: PathBuf,
     /// One-click browser sign-in state, shared with its worker thread.
     browser_login: Arc<Mutex<account::BrowserLoginSlot>>,
+    /// Serializes writes to the secret store (latest credentials win).
+    save_lock: Mutex<()>,
+    /// Last save of cookies YouTube renewed.
+    cookies_saved: Mutex<Option<Instant>>,
+    /// YouTube cleared a sign-in cookie of the current session.
+    cookies_cleared: AtomicBool,
+    /// Start of the last automatic session check.
+    recheck: Mutex<Option<Instant>>,
+    /// Told when an automatic check changes the account status.
+    auth_listener: OnceLock<account::AuthListener>,
     /// Weak self reference (handed to background threads).
     this: Weak<YtMusic>,
 }
@@ -73,17 +84,31 @@ impl YtMusic {
         let transport = Arc::new(InnerTubeClient::new(&config, Some(state_path))?);
         let auth = AuthState::load(secrets.as_ref());
         let cache = TtlCache::new(Duration::from_secs(config.cache_ttl_secs), config.cache_max_entries.min(4096));
-        Ok(Arc::new_cyclic(|this| YtMusic {
-            config,
-            transport,
-            secrets,
-            auth: RwLock::new(auth),
-            oauth_refresh: Mutex::new(()),
-            oauth_pending: Mutex::new(None),
-            cache: Mutex::new(cache),
-            data_dir: paths.data_dir.clone(),
-            browser_login: Arc::new(Mutex::new(account::BrowserLoginSlot::default())),
-            this: this.clone(),
+        Ok(Arc::new_cyclic(|this: &Weak<YtMusic>| {
+            // Cookies YouTube renews on authenticated answers update the stored session.
+            let weak = this.clone();
+            transport.observe_cookies(Box::new(move |host, sent, set_cookies| {
+                if let Some(ytm) = weak.upgrade() {
+                    ytm.absorb_cookies(host, sent, set_cookies);
+                }
+            }));
+            YtMusic {
+                config,
+                transport,
+                secrets,
+                auth: RwLock::new(auth),
+                oauth_refresh: Mutex::new(()),
+                oauth_pending: Mutex::new(None),
+                cache: Mutex::new(cache),
+                data_dir: paths.data_dir.clone(),
+                browser_login: Arc::new(Mutex::new(account::BrowserLoginSlot::default())),
+                save_lock: Mutex::new(()),
+                cookies_saved: Mutex::new(None),
+                cookies_cleared: AtomicBool::new(false),
+                recheck: Mutex::new(None),
+                auth_listener: OnceLock::new(),
+                this: this.clone(),
+            }
         }))
     }
 

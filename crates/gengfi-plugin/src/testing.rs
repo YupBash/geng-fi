@@ -389,6 +389,7 @@ impl AccountService for MockAccount {
             signed_in: true,
             account: Some(AccountInfo { name: "Test User".into(), ..Default::default() }),
             error: None,
+            expired: false,
         };
         *self.status.lock() = st.clone();
         Ok(st)
