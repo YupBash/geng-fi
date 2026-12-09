@@ -142,7 +142,10 @@ impl VisualizerPage {
             VisualizerStyle::Ring => {}
             VisualizerStyle::Bars => {
                 let n = self.levels.len().max(1);
-                let strip = Rect::from_min_max(pos2(area.left() + 24.0, area.bottom() - area.height() * 0.32), pos2(area.right() - 24.0, area.bottom() - 8.0));
+                let strip = Rect::from_min_max(
+                    pos2(area.left() + 24.0, area.bottom() - area.height() * 0.32),
+                    pos2(area.right() - 24.0, area.bottom() - 8.0),
+                );
                 let w = strip.width() / (n * 2) as f32;
                 // Mirrored from the middle: bass in the centre.
                 for (i, level) in self.levels.iter().enumerate() {
@@ -150,7 +153,8 @@ impl VisualizerPage {
                     let h = 3.0 + level * strip.height();
                     for side in [-1.0f32, 1.0] {
                         let x = strip.center().x + side * (i as f32 + 0.5) * w;
-                        let bar = Rect::from_center_size(pos2(x, strip.bottom() - h / 2.0), vec2((w - 2.0).max(1.5), h));
+                        let bar =
+                            Rect::from_center_size(pos2(x, strip.bottom() - h / 2.0), vec2((w - 2.0).max(1.5), h));
                         painter.rect_filled(bar.expand(2.0), 3.0, tone.gamma_multiply(0.10 + 0.2 * level));
                         painter.rect_filled(bar, 2.0, tone.gamma_multiply(0.6 + 0.4 * level));
                     }
@@ -166,7 +170,11 @@ impl VisualizerPage {
                             let x = i as f32 / n as f32;
                             // Bass in the middle, highs at both ends.
                             let level = sample(&self.levels, (x * 2.0 - 1.0).abs());
-                            let y = y0 - level * area.height() * (0.22 - k * 0.05) * (x * 5.0 + t * (1.4 + k * 0.6)).sin().abs().max(0.35);
+                            let y = y0
+                                - level
+                                    * area.height()
+                                    * (0.22 - k * 0.05)
+                                    * (x * 5.0 + t * (1.4 + k * 0.6)).sin().abs().max(0.35);
                             pos2(area.left() + x * area.width(), y)
                         })
                         .collect();
@@ -284,10 +292,18 @@ fn vivid(c: Color32) -> Color32 {
 fn controls(ui: &mut Ui, cx: &mut Cx<'_>, area: Rect) {
     use crate::widgets::buttons::chip;
     let (style, colors) = (cx.prefs.visualizer_style, cx.prefs.visualizer_colors);
-    let rect = Rect::from_min_max(pos2(area.right() - 520.0, area.top() + 12.0), pos2(area.right() - 16.0, area.top() + 80.0));
+    let rect =
+        Rect::from_min_max(pos2(area.right() - 520.0, area.top() + 12.0), pos2(area.right() - 16.0, area.top() + 80.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Max)));
     c.horizontal(|ui| {
-        for (s, label) in [(VisualizerStyle::Ring, tr("Ring")), (VisualizerStyle::Bars, tr("Bars")), (VisualizerStyle::Wave, tr("Wave"))].into_iter().rev() {
+        for (s, label) in [
+            (VisualizerStyle::Ring, tr("Ring")),
+            (VisualizerStyle::Bars, tr("Bars")),
+            (VisualizerStyle::Wave, tr("Wave")),
+        ]
+        .into_iter()
+        .rev()
+        {
             if chip(ui, label, style == s).clicked() && style != s {
                 cx.emit(crate::views::Intent::SetVisualizer(s, colors));
             }
@@ -295,7 +311,14 @@ fn controls(ui: &mut Ui, cx: &mut Cx<'_>, area: Rect) {
     });
     c.add_space(6.0);
     c.horizontal(|ui| {
-        for (k, label) in [(VisualizerColors::Cover, tr("Cover colors")), (VisualizerColors::Theme, tr("Theme color")), (VisualizerColors::Rainbow, tr("Rainbow"))].into_iter().rev() {
+        for (k, label) in [
+            (VisualizerColors::Cover, tr("Cover colors")),
+            (VisualizerColors::Theme, tr("Theme color")),
+            (VisualizerColors::Rainbow, tr("Rainbow")),
+        ]
+        .into_iter()
+        .rev()
+        {
             if chip(ui, label, colors == k).clicked() && colors != k {
                 cx.emit(crate::views::Intent::SetVisualizer(style, k));
             }

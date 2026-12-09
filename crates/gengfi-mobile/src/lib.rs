@@ -48,9 +48,5 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let home = files.join("geng-fi");
     start_engine(home.clone());
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
-    let _ = eframe::run_native(
-        "Geng-fi",
-        options,
-        Box::new(move |cc| Ok(Box::new(MobileApp::new(cc, home, files)))),
-    );
+    let _ = eframe::run_native("Geng-fi", options, Box::new(move |cc| Ok(Box::new(MobileApp::new(cc, home, files)))));
 }

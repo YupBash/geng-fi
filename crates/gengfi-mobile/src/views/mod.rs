@@ -141,22 +141,25 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     ui.data_mut(|d| d.insert_temp(fling_id, if delta.is_some() && released { 0.0 } else { fling }));
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
-        .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() })
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
         .show(ui, |ui| {
-        if step != 0.0 {
-            ui.scroll_with_delta(egui::vec2(0.0, step));
-        }
-        ui.set_width(ui.available_width());
-        match screen {
-            Screen::Home => pages::home(ui, app),
-            Screen::Search => pages::search(ui, app),
-            Screen::Library => pages::library(ui, app),
-            Screen::Detail(_) => pages::detail(ui, app),
-            Screen::Settings => pages::settings(ui, app),
-            Screen::Player | Screen::Car => {}
-        }
-        ui.add_space(24.0);
-    });
+            if step != 0.0 {
+                ui.scroll_with_delta(egui::vec2(0.0, step));
+            }
+            ui.set_width(ui.available_width());
+            match screen {
+                Screen::Home => pages::home(ui, app),
+                Screen::Search => pages::search(ui, app),
+                Screen::Library => pages::library(ui, app),
+                Screen::Detail(_) => pages::detail(ui, app),
+                Screen::Settings => pages::settings(ui, app),
+                Screen::Player | Screen::Car => {}
+            }
+            ui.add_space(24.0);
+        });
 }
 
 /// A page title with an optional back arrow and settings gear.
@@ -235,7 +238,10 @@ pub fn row(
 
 /// Text cut with "…" to `width`.
 pub fn text_line(ui: &Ui, pos: egui::Pos2, text: &str, size: f32, color: Color32, width: f32) {
-    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(FontId::proportional(size), color));
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(FontId::proportional(size), color),
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     ui.painter().galley(pos, galley, color);
@@ -260,7 +266,9 @@ pub fn tracks(ui: &mut Ui, app: &mut MobileApp, tracks: &[Track], play: impl Fn(
 pub fn open_item(app: &mut MobileApp, item: &MediaItem) {
     use crate::app::DetailKey;
     match item {
-        MediaItem::Track(t) => app.command(Command::PlayTracks { tracks: vec![t.clone()], start_index: 0, origin_title: None }),
+        MediaItem::Track(t) => {
+            app.command(Command::PlayTracks { tracks: vec![t.clone()], start_index: 0, origin_title: None })
+        }
         MediaItem::Album(a) => app.go(Screen::Detail(DetailKey::Album(a.id.clone()))),
         MediaItem::Artist(a) => app.go(Screen::Detail(DetailKey::Artist(a.id.clone()))),
         MediaItem::Playlist(p) => app.go(Screen::Detail(DetailKey::Playlist(p.id.clone()))),
@@ -322,8 +330,19 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
         let cell = Rect::from_min_size(pos2(rect.min.x + w * i as f32, y), vec2(w, NAV_HEIGHT));
         let selected = target == root && !matches!(screen, Screen::Settings);
         let color = if selected { ACCENT } else { DIM };
-        icons::paint(ui.painter(), Rect::from_center_size(cell.center() - vec2(0.0, 10.0), vec2(26.0, 26.0)), icon, color);
-        ui.painter().text(cell.center() + vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, label, FontId::proportional(12.0), color);
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(cell.center() - vec2(0.0, 10.0), vec2(26.0, 26.0)),
+            icon,
+            color,
+        );
+        ui.painter().text(
+            cell.center() + vec2(0.0, 16.0),
+            egui::Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(12.0),
+            color,
+        );
         if ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click()).clicked() {
             app.go(target);
         }

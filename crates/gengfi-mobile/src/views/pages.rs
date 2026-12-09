@@ -29,25 +29,42 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
                 let out = egui::ScrollArea::horizontal()
                     .id_salt(("shelf", s))
                     .auto_shrink([false, true])
-                    .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() })
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        drag: egui::scroll_area::DragScroll::Never,
+                        ..Default::default()
+                    })
                     .horizontal_scroll_offset(x)
                     .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(PAD - 10.0);
-                        for item in &shelf.items {
-                            let round = matches!(item, gengfi_model::MediaItem::Artist(_));
-                            let (rect, r) = ui.allocate_exact_size(vec2(148.0, 200.0), Sense::click());
-                            let art = Rect::from_min_size(rect.min, vec2(148.0, 148.0));
-                            app.art.paint(ui, &app.net, art, item.thumbnails(), if round { 74.0 } else { 10.0 });
-                            super::text_line(ui, pos2(rect.min.x, art.max.y + 8.0), item.title(), 14.0, crate::app::TEXT, 148.0);
-                            super::text_line(ui, pos2(rect.min.x, art.max.y + 28.0), &super::item_subtitle(item), 12.5, DIM, 148.0);
-                            if r.clicked() {
-                                open_item(app, item);
+                        ui.horizontal(|ui| {
+                            ui.add_space(PAD - 10.0);
+                            for item in &shelf.items {
+                                let round = matches!(item, gengfi_model::MediaItem::Artist(_));
+                                let (rect, r) = ui.allocate_exact_size(vec2(148.0, 200.0), Sense::click());
+                                let art = Rect::from_min_size(rect.min, vec2(148.0, 148.0));
+                                app.art.paint(ui, &app.net, art, item.thumbnails(), if round { 74.0 } else { 10.0 });
+                                super::text_line(
+                                    ui,
+                                    pos2(rect.min.x, art.max.y + 8.0),
+                                    item.title(),
+                                    14.0,
+                                    crate::app::TEXT,
+                                    148.0,
+                                );
+                                super::text_line(
+                                    ui,
+                                    pos2(rect.min.x, art.max.y + 28.0),
+                                    &super::item_subtitle(item),
+                                    12.5,
+                                    DIM,
+                                    148.0,
+                                );
+                                if r.clicked() {
+                                    open_item(app, item);
+                                }
                             }
-                        }
-                        ui.add_space(PAD);
+                            ui.add_space(PAD);
+                        });
                     });
-                });
                 let area = out.inner_rect;
                 let max = (out.content_size.x - area.width()).max(0.0);
                 let dx = ui.input(|i| {
@@ -63,9 +80,9 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
                 let x = match dx {
                     Some(dx) => {
                         ui.ctx().request_repaint();
-                        (out.state.offset().x - dx).clamp(0.0, max)
+                        (out.state.clamped_offset().x - dx).clamp(0.0, max)
                     }
-                    None => out.state.offset().x,
+                    None => out.state.clamped_offset().x,
                 };
                 ui.data_mut(|d| d.insert_temp(id, x));
             }
@@ -81,7 +98,12 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         let w = ui.available_width() - PAD;
         let (rect, r) = ui.allocate_exact_size(vec2(w, 50.0), Sense::click());
         ui.painter().rect_filled(rect, 25.0, SURFACE);
-        crate::icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.min.x + 26.0, rect.center().y), vec2(22.0, 22.0)), crate::icons::Icon::Search, DIM);
+        crate::icons::paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.min.x + 26.0, rect.center().y), vec2(22.0, 22.0)),
+            crate::icons::Icon::Search,
+            DIM,
+        );
         let (text, color) = if app.search_query.is_empty() {
             (tr("Songs, artists, albums…").to_owned(), DIM)
         } else {
@@ -112,7 +134,9 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
                 section(ui, &s.title);
                 for item in s.items.iter().take(8) {
                     let round = matches!(item, gengfi_model::MediaItem::Artist(_));
-                    if row(ui, app, item.thumbnails(), item.title(), &super::item_subtitle(item), round, false).clicked() {
+                    if row(ui, app, item.thumbnails(), item.title(), &super::item_subtitle(item), round, false)
+                        .clicked()
+                    {
                         open_item(app, item);
                     }
                 }
@@ -179,17 +203,25 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
     // Play and shuffle.
     let play = |shuffle: bool, start: usize| -> Option<Command> {
         match &key {
-            Some(DetailKey::Playlist(id)) => Some(Command::PlayPlaylist { playlist_id: id.clone(), start_index: start, shuffle }),
+            Some(DetailKey::Playlist(id)) => {
+                Some(Command::PlayPlaylist { playlist_id: id.clone(), start_index: start, shuffle })
+            }
             Some(DetailKey::Liked) => {
                 Some(Command::PlayPlaylist { playlist_id: PlaylistId::new("LM"), start_index: start, shuffle })
             }
-            Some(DetailKey::Album(id)) => Some(Command::PlayAlbum { album_id: id.clone(), start_index: start, shuffle }),
+            Some(DetailKey::Album(id)) => {
+                Some(Command::PlayAlbum { album_id: id.clone(), start_index: start, shuffle })
+            }
             _ => None,
         }
     };
     let tracks = detail.tracks.clone();
     let title = detail.title.clone();
-    let list_play = move |i: usize| Command::PlayTracks { tracks: tracks.clone(), start_index: i, origin_title: Some(title.clone()) };
+    let list_play = move |i: usize| Command::PlayTracks {
+        tracks: tracks.clone(),
+        start_index: i,
+        origin_title: Some(title.clone()),
+    };
     ui.columns(2, |cols| {
         if pill(&mut cols[0], tr("Play"), true).clicked() {
             let c = play(false, 0).unwrap_or_else(|| list_play(0));
@@ -256,7 +288,9 @@ pub fn settings(ui: &mut Ui, app: &mut MobileApp) {
                 && current != e
                 && let Some(s) = app.state.as_ref().map(|s| s.settings.clone())
             {
-                app.command(Command::SetPlaybackSettings { settings: gengfi_model::settings::PlaybackSettings { sound: e, ..s } });
+                app.command(Command::SetPlaybackSettings {
+                    settings: gengfi_model::settings::PlaybackSettings { sound: e, ..s },
+                });
             }
         }
     });
@@ -273,7 +307,9 @@ pub fn big_button(ui: &mut Ui, label: &str) -> egui::Response {
     ui.horizontal(|ui| {
         ui.add_space(PAD);
         let w = ui.available_width() - PAD;
-        r = Some(ui.add_sized([w, 50.0], egui::Button::new(RichText::new(label).strong()).fill(SURFACE).corner_radius(25.0)));
+        r = Some(
+            ui.add_sized([w, 50.0], egui::Button::new(RichText::new(label).strong()).fill(SURFACE).corner_radius(25.0)),
+        );
     });
     r.expect("button")
 }
@@ -281,12 +317,15 @@ pub fn big_button(ui: &mut Ui, label: &str) -> egui::Response {
 /// A pill: filled with the accent when `on`.
 pub fn pill(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
     let text = RichText::new(label).strong().color(if on { egui::Color32::BLACK } else { crate::app::TEXT });
-    ui.add(egui::Button::new(text).fill(if on { ACCENT } else { SURFACE }).corner_radius(22.0).min_size(vec2(0.0, 44.0)))
+    ui.add(
+        egui::Button::new(text).fill(if on { ACCENT } else { SURFACE }).corner_radius(22.0).min_size(vec2(0.0, 44.0)),
+    )
 }
 
 /// Fisher–Yates with a clock seed (good enough to mix a list).
 fn shuffle<T>(v: &mut [T]) {
-    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
+    let mut seed =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
     for i in (1..v.len()).rev() {
         seed ^= seed << 13;
         seed ^= seed >> 7;

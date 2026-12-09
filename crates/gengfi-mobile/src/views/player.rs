@@ -37,7 +37,13 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
     let shown = app.seek_drag.map_or_else(|| app.position_ms(), |f| (f as f64 * duration as f64) as u64);
     let below = rect.max.y + 10.0;
     ui.painter().text(pos2(rect.min.x, below), egui::Align2::LEFT_TOP, time(shown), FontId::proportional(13.0), DIM);
-    ui.painter().text(pos2(rect.max.x, below), egui::Align2::RIGHT_TOP, time(duration), FontId::proportional(13.0), DIM);
+    ui.painter().text(
+        pos2(rect.max.x, below),
+        egui::Align2::RIGHT_TOP,
+        time(duration),
+        FontId::proportional(13.0),
+        DIM,
+    );
 }
 
 pub fn full(ui: &mut Ui, app: &mut MobileApp) {
@@ -59,7 +65,10 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     let pad = 24.0;
     let w = rect.width() - pad * 2.0;
     let mut y = rect.min.y + 8.0;
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.min.x + 8.0, y), vec2(rect.width() - 16.0, 48.0))));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_size(pos2(rect.min.x + 8.0, y), vec2(rect.width() - 16.0, 48.0))),
+    );
     child.horizontal(|ui| {
         if icon_button(ui, Icon::Down, 48.0, TEXT).clicked() {
             app.back();
@@ -139,16 +148,32 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
         DIM,
     );
     let controls_h = (rect.height() * 0.30).clamp(150.0, 260.0);
-    let info = Rect::from_min_max(pos2(rect.min.x, rect.min.y + 80.0), pos2(rect.max.x, rect.max.y - controls_h - 70.0));
+    let info =
+        Rect::from_min_max(pos2(rect.min.x, rect.min.y + 80.0), pos2(rect.max.x, rect.max.y - controls_h - 70.0));
     let Some(track) = app.current().cloned() else {
         // Nothing playing: one big way to start.
         let start = Rect::from_center_size(info.center(), vec2(rect.width() - pad * 2.0, 120.0));
         ui.painter().rect_filled(start, 24.0, SURFACE);
-        icons::paint(ui.painter(), Rect::from_center_size(start.center() - vec2(0.0, 18.0), vec2(40.0, 40.0)), Icon::Shuffle, ACCENT);
-        ui.painter().text(start.center() + vec2(0.0, 28.0), egui::Align2::CENTER_CENTER, tr("Shuffle my liked songs"), FontId::proportional(22.0), TEXT);
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(start.center() - vec2(0.0, 18.0), vec2(40.0, 40.0)),
+            Icon::Shuffle,
+            ACCENT,
+        );
+        ui.painter().text(
+            start.center() + vec2(0.0, 28.0),
+            egui::Align2::CENTER_CENTER,
+            tr("Shuffle my liked songs"),
+            FontId::proportional(22.0),
+            TEXT,
+        );
         if ui.interact(start, ui.scope_id().with("car-start"), Sense::click()).clicked() {
             if app.signed_in() {
-                app.command(Command::PlayPlaylist { playlist_id: PlaylistId::new("LM"), start_index: 0, shuffle: true });
+                app.command(Command::PlayPlaylist {
+                    playlist_id: PlaylistId::new("LM"),
+                    start_index: 0,
+                    shuffle: true,
+                });
             } else {
                 app.toast(tr("Sign in to YouTube Music to see your playlists and liked songs."));
             }
@@ -159,7 +184,8 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
     let swipe = ui.interact(info, ui.scope_id().with("car-swipe"), Sense::click_and_drag());
     if swipe.drag_stopped() {
         let dx = swipe.drag_delta().x;
-        let total = ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(dx);
+        let total =
+            ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(dx);
         if total < -80.0 {
             app.command(Command::Next);
         } else if total > 80.0 {
@@ -173,14 +199,30 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
     let title_y = art.max.y + 18.0;
     centered_line(ui, pos2(rect.center().x, title_y), &track.title, 30.0, TEXT, tw);
     centered_line(ui, pos2(rect.center().x, title_y + 42.0), &artists(&track), 21.0, DIM, tw);
-    seek_bar(ui, app, Rect::from_min_size(pos2(rect.min.x + pad, rect.max.y - controls_h - 44.0), vec2(tw, 10.0)), ACCENT, 6.0);
+    seek_bar(
+        ui,
+        app,
+        Rect::from_min_size(pos2(rect.min.x + pad, rect.max.y - controls_h - 44.0), vec2(tw, 10.0)),
+        ACCENT,
+        6.0,
+    );
     // Three huge buttons across the bottom.
-    let controls = Rect::from_min_max(pos2(rect.min.x + 10.0, rect.max.y - controls_h), pos2(rect.max.x - 10.0, rect.max.y - 10.0));
+    let controls = Rect::from_min_max(
+        pos2(rect.min.x + 10.0, rect.max.y - controls_h),
+        pos2(rect.max.x - 10.0, rect.max.y - 10.0),
+    );
     let gap = 10.0;
     let bw = (controls.width() - gap * 2.0) / 3.0;
-    let items = [(Icon::Previous, Command::Previous), (if app.playing() { Icon::Pause } else { Icon::Play }, Command::TogglePlay), (Icon::Next, Command::Next)];
+    let items = [
+        (Icon::Previous, Command::Previous),
+        (if app.playing() { Icon::Pause } else { Icon::Play }, Command::TogglePlay),
+        (Icon::Next, Command::Next),
+    ];
     for (i, (icon, command)) in items.into_iter().enumerate() {
-        let b = Rect::from_min_size(pos2(controls.min.x + (bw + gap) * i as f32, controls.min.y), vec2(bw, controls.height()));
+        let b = Rect::from_min_size(
+            pos2(controls.min.x + (bw + gap) * i as f32, controls.min.y),
+            vec2(bw, controls.height()),
+        );
         let r = ui.interact(b, ui.scope_id().with(("car", i)), Sense::click());
         let main = i == 1;
         let fill = if r.is_pointer_button_down_on() {
@@ -192,7 +234,12 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
         };
         ui.painter().rect_filled(b, 26.0, fill);
         let s = bw.min(b.height()) * 0.42;
-        icons::paint(ui.painter(), Rect::from_center_size(b.center(), vec2(s, s)), icon, if main { Color32::BLACK } else { TEXT });
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(b.center(), vec2(s, s)),
+            icon,
+            if main { Color32::BLACK } else { TEXT },
+        );
         if r.clicked() {
             app.command(command);
         }
@@ -200,7 +247,10 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
 }
 
 fn centered_line(ui: &Ui, top: egui::Pos2, text: &str, size: f32, color: Color32, width: f32) {
-    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(FontId::proportional(size), color));
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(FontId::proportional(size), color),
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let pos = pos2(top.x - galley.size().x / 2.0, top.y);
