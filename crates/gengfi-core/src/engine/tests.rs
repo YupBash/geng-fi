@@ -1,7 +1,7 @@
 use super::*;
 use crate::testing::{AudioCall, MockAudio, MockAudioControl, MockResolver, load_video_id};
 use gengfi_model::service::{AudioEvent, AudioState};
-use gengfi_model::{BlockTarget, ErrorKind, LikeStatus, OriginKind, PlaybackStatus, RepeatMode, Track, VideoId};
+use gengfi_model::{BlockTarget, ErrorKind, Event, LikeStatus, OriginKind, PlaybackStatus, RepeatMode, Track, VideoId};
 use gengfi_plugin::testing::{MockCatalog, sample_track};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -291,6 +291,26 @@ fn volume_curve_and_mute() {
 }
 
 #[test]
+fn duck_lowers_the_music_without_touching_the_volume() {
+    let r = rig("duck");
+    r.engine.dispatch(Command::SetVolume { volume: 80 }).unwrap();
+    r.engine.dispatch(Command::SetDuck { percent: 50 }).unwrap();
+    // Same perceptual scale as the volume: 50 % of it is a gain of 0.5^3.
+    wait_for("duck set", || r.audio.calls().contains(&AudioCall::SetDuck(0.125)));
+    let s = r.engine.snapshot();
+    assert_eq!((s.volume, s.muted), (80, false), "the volume stays the user's");
+    r.engine.dispatch(Command::SetDuck { percent: 100 }).unwrap();
+    wait_for("duck released", || r.audio.calls().last() == Some(&AudioCall::SetDuck(1.0)));
+    assert!(r.engine.dispatch(Command::SetDuck { percent: 101 }).is_err(), "above 100 is refused");
+    let ducks = r.audio.calls().iter().filter(|c| matches!(c, AudioCall::SetDuck(_))).count();
+    r.engine.dispatch(Command::SetDuck { percent: 100 }).unwrap();
+    r.engine.dispatch(Command::SetVolume { volume: 81 }).unwrap();
+    wait_for("volume set", || r.engine.snapshot().volume == 81);
+    let after = r.audio.calls().iter().filter(|c| matches!(c, AudioCall::SetDuck(_))).count();
+    assert_eq!(after, ducks, "an unchanged duck level is not sent again");
+}
+
+#[test]
 fn previous_restarts_or_goes_back() {
     let r = rig("previous");
     r.engine
@@ -528,6 +548,51 @@ fn settings_persist_and_reach_audio() {
 }
 
 #[test]
+fn changing_the_equalizer_beats_the_game_preset() {
+    let r = rig("eq_override");
+    let events = r.engine.subscribe();
+    let mut s = r.engine.snapshot().settings;
+    s.equalizer = gengfi_model::Equalizer {
+        enabled: true,
+        preset: "custom".into(),
+        bands_db: [6.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 3.0],
+        preamp_db: -3.0,
+    };
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s.clone() }).unwrap();
+    r.engine.dispatch(Command::SetEqOverride { preset: Some("competitive".into()) }).unwrap();
+    wait_for("game preset heard", || {
+        r.audio.last_effects().is_some_and(|fx| fx.equalizer.preset == "competitive" && fx.equalizer.preamp_db == -3.0)
+    });
+    // Subscribers (the GUI) learn that the game preset hides the user's equalizer.
+    let seen = |events: &Receiver<Event>, want: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Ok(e) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if let Event::SettingsChanged { eq_override, .. } = e
+                && eq_override.as_deref() == want
+            {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(seen(&events, Some("competitive")), "override announced");
+
+    // Settings that leave the equalizer alone keep the game preset.
+    s.crossfade_secs = 3.0;
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s.clone() }).unwrap();
+    wait_for("crossfade", || r.audio.last_effects().is_some_and(|fx| fx.crossfade_ms == 3_000));
+    assert_eq!(r.engine.snapshot().eq_override.as_deref(), Some("competitive"));
+    assert_eq!(r.audio.last_effects().unwrap().equalizer.preset, "competitive");
+
+    // A band edit is the user's choice: heard right away, the game preset is dropped.
+    s.equalizer.bands_db[4] = -5.0;
+    r.engine.dispatch(Command::SetPlaybackSettings { settings: s.clone() }).unwrap();
+    wait_for("custom bands heard", || r.audio.last_effects().is_some_and(|fx| fx.equalizer == s.equalizer));
+    assert_eq!(r.engine.snapshot().eq_override, None);
+    assert!(seen(&events, None), "override end announced");
+}
+
+#[test]
 fn sleep_timer_end_of_track_pauses_on_next() {
     let r = rig("sleep");
     r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["a", "b"]), start_index: 0, origin_title: None }).unwrap();
@@ -566,6 +631,31 @@ fn audio_advance_adopts_preloaded_source_without_reload() {
     wait_status(&r, PlaybackStatus::Playing);
     assert_eq!(r.audio.loads().len(), 1, "no reload: the preloaded source keeps playing");
     // The adopted key is the current one: its end advances the queue again.
+    r.audio.send(AudioEvent::EndOfTrack { key: pre.key });
+    wait_for("third track", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v3"));
+}
+
+#[test]
+fn lost_advance_event_is_caught_up_from_the_backend_status() {
+    let r = rig("lost_advance");
+    let events = r.engine.subscribe();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    r.audio.set_position(180_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 180_000 });
+    wait_for("preload", || !r.audio.preloads().is_empty());
+    let pre = r.audio.preloads().remove(0);
+    // The backend plays the preloaded source, but its `Advanced` event is lost.
+    r.audio.advance_unannounced(pre.key, Some(200_000));
+    wait_for("advanced", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v2"));
+    assert_eq!(r.audio.loads().len(), 1, "no reload: the preloaded source keeps playing");
+    let announced = events
+        .try_iter()
+        .any(|e| matches!(e, Event::TrackChanged { item: Some(item), .. } if item.track.video_id.as_str() == "v2"));
+    assert!(announced, "the change is announced");
     r.audio.send(AudioEvent::EndOfTrack { key: pre.key });
     wait_for("third track", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == "v3"));
 }
@@ -622,4 +712,150 @@ fn autoplay_modes_pick_the_tuned_radio_and_fall_back() {
         assert_eq!(*catalog.radio_requests.lock(), vec![None]);
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn panicking_resolver_skips_instead_of_staying_loading() {
+    let r = rig("resolve-panic");
+    r.resolver.panic_on("p1");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["p1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    assert_eq!(vid(&l[0]), "v2", "skipped after the failure");
+}
+
+#[test]
+fn panicking_autoplay_stops_at_the_end_and_recovers() {
+    let cfg = EngineConfig { autoplay: true, ..test_config() };
+    let r = rig_with("autoplay-panic", cfg, None);
+    *r.catalog.radio_panics.lock() = true;
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1"]), start_index: 0, origin_title: None }).unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    r.audio.send(AudioEvent::EndOfTrack { key: l[0].key });
+    wait_status(&r, PlaybackStatus::Stopped);
+    // Autoplay is not stuck "in flight": the next end of queue asks again.
+    *r.catalog.radio_panics.lock() = false;
+    r.engine.dispatch(Command::Play).unwrap();
+    let l = wait_loads(&r, 2);
+    r.audio.send(AudioEvent::EndOfTrack { key: l[1].key });
+    let l = wait_loads(&r, 3);
+    assert_eq!(vid(&l[2]), "aaaaaaaaaaa");
+}
+
+#[test]
+fn late_autoplay_is_dropped_after_the_queue_is_replaced_or_cleared() {
+    let cfg = EngineConfig { autoplay: true, ..test_config() };
+    let r = rig_with("autoplay-late", cfg, None);
+    *r.catalog.radio_held.lock() = true;
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1"]), start_index: 0, origin_title: None }).unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    r.audio.set_position(190_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 190_000 });
+    wait_for("autoplay request", || r.catalog.radio_requests.lock().len() == 1);
+    // The user plays something else while the radio request is in flight.
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["x1"]), start_index: 0, origin_title: None }).unwrap();
+    let l = wait_loads(&r, 2);
+    *r.catalog.radio_held.lock() = false;
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.engine.queue().items.len(), 1, "radio of the old track not appended");
+
+    // Same with Clear.
+    *r.catalog.radio_held.lock() = true;
+    r.audio.set_position(190_000);
+    r.audio.send(AudioEvent::Position { key: l[1].key, position_ms: 190_000 });
+    wait_for("second autoplay request", || r.catalog.radio_requests.lock().len() == 2);
+    r.engine.dispatch(Command::ClearQueue { keep_current: true }).unwrap();
+    *r.catalog.radio_held.lock() = false;
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.engine.queue().items.len(), 1, "cleared queue not refilled");
+}
+
+#[test]
+fn seek_while_resolving_starts_at_the_new_position() {
+    let r = rig("seek-resolving");
+    r.resolver.hold("v1");
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1"]), start_index: 0, origin_title: None }).unwrap();
+    wait_for("resolve started", || r.resolver.calls_for("v1") == 1);
+    r.engine.dispatch(Command::Seek { position_ms: 60_000 }).unwrap();
+    wait_for("seek", || r.engine.snapshot().position_ms == 60_000);
+    r.resolver.release("v1");
+    let l = wait_loads(&r, 1);
+    assert_eq!(l[0].start_ms, 60_000);
+
+    // Same while an expired URL is re-resolved.
+    wait_status(&r, PlaybackStatus::Playing);
+    r.resolver.hold("v1");
+    r.audio.send(AudioEvent::Error {
+        key: l[0].key,
+        error: GengfiError::new(ErrorKind::StreamExpired, "HTTP 403"),
+        position_ms: 42_000,
+    });
+    wait_for("re-resolve started", || r.resolver.calls_for("v1") == 2);
+    r.engine.dispatch(Command::Seek { position_ms: 90_000 }).unwrap();
+    wait_for("seek", || r.engine.snapshot().position_ms == 90_000);
+    r.resolver.release("v1");
+    let l = wait_loads(&r, 2);
+    assert_eq!(l[1].start_ms, 90_000);
+}
+
+#[test]
+fn pause_after_a_playback_error_cancels_the_auto_skip() {
+    let r = rig("pause-error");
+    r.resolver.fail("bad1");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["bad1", "good"]), start_index: 0, origin_title: None })
+        .unwrap();
+    wait_for("error", || r.engine.snapshot().error.is_some());
+    r.engine.dispatch(Command::Pause).unwrap();
+    wait_status(&r, PlaybackStatus::Paused);
+    std::thread::sleep(Duration::from_millis(2_000));
+    assert!(r.audio.loads().is_empty(), "nothing started while paused");
+    assert_eq!(r.engine.snapshot().index, Some(0));
+    // Play retries the track, then skips as usual.
+    r.engine.dispatch(Command::Play).unwrap();
+    let l = wait_loads(&r, 1);
+    assert_eq!(vid(&l[0]), "good");
+    assert_eq!(r.resolver.calls_for("bad1"), 2, "retried once on play");
+}
+
+#[test]
+fn blocking_the_current_track_while_paused_stays_paused() {
+    let r = rig("block-paused");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["a", "b", "c"]), start_index: 0, origin_title: None })
+        .unwrap();
+    wait_status(&r, PlaybackStatus::Playing);
+    r.engine.dispatch(Command::Pause).unwrap();
+    wait_status(&r, PlaybackStatus::Paused);
+    let target = BlockTarget::Track { video_id: "a".into(), title: "Title a".into(), artist: String::new() };
+    r.engine.dispatch(Command::Block { target }).unwrap();
+    let l = wait_loads(&r, 2);
+    assert_eq!(vid(&l[1]), "b");
+    assert!(!l[1].autoplay, "the next track is loaded paused");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.engine.snapshot().status, PlaybackStatus::Paused);
+}
+
+#[test]
+fn repeat_one_announces_each_replay() {
+    let r = rig("repeat-restart");
+    let events = r.engine.subscribe();
+    r.engine.dispatch(Command::SetRepeat { mode: RepeatMode::One }).unwrap();
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    let item_id = r.engine.snapshot().current.map(|c| c.id).unwrap();
+    r.audio.send(AudioEvent::EndOfTrack { key: l[0].key });
+    wait_loads(&r, 2);
+    let mut restarted = false;
+    wait_for("track_restarted", || {
+        restarted |= events.try_iter().any(
+            |e| matches!(e, Event::TrackRestarted { item_id: id, ref video_id } if id == item_id && video_id.as_str() == "v1"),
+        );
+        restarted
+    });
 }

@@ -27,6 +27,9 @@ clap = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
-fastrand = { workspace = true }
 parking_lot = { workspace = true }
 crossbeam-channel = { workspace = true }
+
+[dev-dependencies]
+# The token tests check that it no longer follows fastrand's thread generator.
+fastrand = { workspace = true }

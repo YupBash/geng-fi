@@ -43,6 +43,8 @@ pub enum Msg {
     Event(ClientEvent),
     /// A background request failed; shown as a toast.
     Failure(String),
+    /// A playlist was renamed or deleted: the confirmation text, or the error.
+    PlaylistEdited(Result<String>),
     Home(Result<Vec<Shelf>>),
     Search {
         query: String,
@@ -85,9 +87,24 @@ pub enum Msg {
     },
     History(Result<Vec<HistorySection>>),
     Queue(Result<QueueSnapshot>),
+    /// Snapshot asked for to catch up with missed events.
+    Resync {
+        mark: crate::state::ResyncMark,
+        result: Result<gengfi_model::PlayerSnapshot>,
+    },
     Lyrics {
         video_id: VideoId,
         result: Result<Option<Lyrics>>,
+    },
+    /// The lyrics versions of a song ("Wrong lyrics?" menu).
+    LyricsVersions {
+        video_id: VideoId,
+        result: Result<gengfi_model::LyricsVersions>,
+    },
+    /// A saved lyrics choice and the song's lyrics that follow it.
+    LyricsChoice {
+        video_id: VideoId,
+        result: Result<(gengfi_model::LyricsChoice, Option<Lyrics>)>,
     },
     Auth(Result<AuthStatus>),
     OAuthStarted(Result<DeviceCode>),
@@ -111,6 +128,8 @@ pub enum Msg {
         saved: bool,
         result: Result<crate::views::extensions::CompanionDoc>,
     },
+    /// Game companion status (game mode badge and toasts).
+    GameStatus(Result<crate::game_mode::StatusDoc>),
     /// Now-playing files status (`saved` = answer to a save).
     NowPlaying {
         saved: bool,
@@ -126,6 +145,8 @@ pub enum Msg {
         done: Option<String>,
         result: Result<crate::views::extensions::GsiDoc>,
     },
+    /// Game companion status (the live voice-chat line).
+    CompanionStatus(Result<crate::views::extensions::CompanionStatusDoc>),
     /// Discord status extension settings and connection (`saved` = answer to a save).
     Discord {
         saved: bool,

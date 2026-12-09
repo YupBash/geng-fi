@@ -3,7 +3,7 @@
 use crate::config::ApiConfig;
 use crate::http::{ApiError, ApiRequest, Method, Reply};
 use crate::routes::{self, Routed};
-use crate::security::{host_ok, token_ok};
+use crate::security::{GSI_ROUTE, host_ok, token_exempt, token_ok};
 use crate::sse::{MAX_CLIENTS, SseHub};
 use gengfi_model::api::Health;
 use gengfi_model::{API_VERSION, Command, GengfiError, Result};
@@ -250,7 +250,14 @@ fn process(ctx: &Ctx, req: &mut ApiRequest, request: &mut tiny_http::Request) ->
         }
         _ => {}
     }
-    if !token_ok(req.header("authorization"), &req.query, &ctx.token) {
+    let origin = req.header("origin");
+    if !token_exempt(req.method().as_str(), &segs, origin)
+        && !token_ok(req.header("authorization"), &req.query, &ctx.token)
+    {
+        // A web page posting a game state is refused like a foreign Host.
+        if segs == GSI_ROUTE && origin.is_some() {
+            return Err(ApiError::forbidden_origin());
+        }
         return Err(ApiError::unauthorized());
     }
     match segs.as_slice() {

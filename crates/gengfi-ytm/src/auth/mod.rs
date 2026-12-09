@@ -6,6 +6,7 @@
 //! redacting `Debug` implementation.
 
 pub mod browser_login;
+pub mod cookie_jar;
 pub mod cookies_txt;
 pub mod headers;
 pub mod oauth;
@@ -73,7 +74,12 @@ impl BrowserCredentials {
 
     /// The SAPISID used for `SAPISIDHASH` (`SAPISID`, else `__Secure-3PAPISID`).
     pub fn sapisid(&self) -> Option<&str> {
-        self.cookie_value("SAPISID").or_else(|| self.cookie_value("__Secure-3PAPISID"))
+        sapisid_of(&self.cookie)
+    }
+
+    /// `true` when `cookie_header` belongs to the same sign-in (same SAPISID).
+    pub fn same_session(&self, cookie_header: &str) -> bool {
+        self.sapisid().is_some_and(|mine| sapisid_of(cookie_header) == Some(mine))
     }
 
     /// Request headers for a call to `origin` at unix time `ts`.
@@ -96,6 +102,11 @@ impl BrowserCredentials {
         }
         out
     }
+}
+
+/// The SAPISID of a `Cookie` header (`SAPISID`, else `__Secure-3PAPISID`).
+fn sapisid_of(cookie_header: &str) -> Option<&str> {
+    cookie_value(cookie_header, "SAPISID").or_else(|| cookie_value(cookie_header, "__Secure-3PAPISID"))
 }
 
 /// Value of cookie `name` in a `Cookie` header (`a=1; b=2`).
@@ -170,6 +181,16 @@ mod tests {
         let only3p = BrowserCredentials::from_cookie("__Secure-3PAPISID=def").unwrap();
         assert_eq!(only3p.sapisid(), Some("def"));
         assert!(BrowserCredentials::from_cookie("HSID=x; SID=y").is_err());
+    }
+
+    #[test]
+    fn same_session_compares_the_sapisid() {
+        let c = BrowserCredentials::from_cookie("SID=a; SAPISID=abc; SIDCC=1").unwrap();
+        assert!(c.same_session("SAPISID=abc; SIDCC=2"));
+        assert!(!c.same_session("SAPISID=other"));
+        assert!(!c.same_session("SID=a"));
+        let only3p = BrowserCredentials::from_cookie("__Secure-3PAPISID=def").unwrap();
+        assert!(only3p.same_session("__Secure-3PAPISID=def; x=1"));
     }
 
     #[test]

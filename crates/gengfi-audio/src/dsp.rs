@@ -85,6 +85,8 @@ impl Coefs {
 /// One biquad with per-channel state (transposed direct form II).
 #[derive(Clone, Debug)]
 struct Biquad {
+    /// Index of its band in [`EQ_BANDS_HZ`].
+    band: usize,
     c: Coefs,
     z: Vec<[f64; 2]>,
 }
@@ -147,12 +149,14 @@ impl Equalizer {
                 _ => Shape::Peak,
             };
             let c = Coefs::design(shape, f64::from(hz), f64::from(db), rate_f);
-            // Keep the state of the filter at the same position when possible.
+            // Keep the state of the same band (bands turned on or off shift the
+            // others in the list): no click on an edit.
             let z = old
-                .get(self.filters.len())
+                .iter()
+                .find(|b| b.band == i)
                 .filter(|_| same_format)
                 .map_or_else(|| vec![[0.0; 2]; self.channels], |b| b.z.clone());
-            self.filters.push(Biquad { c, z });
+            self.filters.push(Biquad { band: i, c, z });
         }
         let boost = bands.iter().copied().fold(0.0f32, f32::max);
         let preamp = settings.preamp_db.clamp(-EQ_MAX_DB, EQ_MAX_DB);
@@ -271,6 +275,46 @@ mod tests {
         let mid = sine_gain(&mut eq, 3_000.0, 44_100);
         assert!(bass <= 1.15, "bass {bass}");
         assert!(mid < bass);
+    }
+
+    fn custom(bands_db: [f32; 10]) -> Settings {
+        Settings { enabled: true, preset: "custom".into(), bands_db, preamp_db: 0.0 }
+    }
+
+    /// Interleaved stereo 1 kHz sine, frames `from..to`.
+    fn sine_1k(from: usize, to: usize) -> Vec<f32> {
+        (from..to)
+            .flat_map(|i| {
+                let v = (2.0 * std::f32::consts::PI * 1_000.0 * i as f32 / 48_000.0).sin() * 0.25;
+                [v, v]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn custom_band_edits_apply_at_once_without_a_click() {
+        let mut both = custom([3.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0]);
+        let one = custom([0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0]);
+        // The 31 Hz band is set back to 0 dB mid-stream: the 1 kHz band goes on
+        // as if it had always been alone.
+        let mut eq = Equalizer::new();
+        eq.configure(&both, 48_000, 2);
+        eq.process(&mut sine_1k(0, 24_000));
+        eq.configure(&one, 48_000, 2);
+        let mut after = sine_1k(24_000, 24_096);
+        eq.process(&mut after);
+        let mut reference = Equalizer::new();
+        reference.configure(&one, 48_000, 2);
+        reference.process(&mut sine_1k(0, 24_000));
+        let mut expected = sine_1k(24_000, 24_096);
+        reference.process(&mut expected);
+        let jump = after.iter().zip(&expected).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(jump < 0.01, "click of {jump} when a band is turned off");
+        // A new curve changes the very next samples.
+        both.bands_db[5] = -6.0;
+        eq.configure(&both, 48_000, 2);
+        let cut = sine_gain(&mut eq, 1_000.0, 48_000);
+        assert!(cut < 0.5, "1 kHz now cut: {cut}");
     }
 
     #[test]

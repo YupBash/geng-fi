@@ -18,8 +18,16 @@ fn slider_id(id_salt: &str) -> Id {
 
 /// A minimal horizontal slider over `0..=1`. While dragging, the preview value
 /// is kept in egui memory so the caller can keep showing the server value
-/// until the change is committed.
-pub fn thin_slider(ui: &mut Ui, id_salt: &str, value: f32, width: f32) -> (Option<SliderChange>, f32) {
+/// until the change is committed. `label` names it for screen readers.
+/// Returns the change, the value shown and whether the pointer is on it
+/// (hovered or dragging).
+pub fn thin_slider(
+    ui: &mut Ui,
+    id_salt: &str,
+    value: f32,
+    width: f32,
+    label: &str,
+) -> (Option<SliderChange>, f32, bool) {
     let height = 18.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width.max(20.0), height), Sense::click_and_drag());
     let id = slider_id(id_salt);
@@ -47,9 +55,10 @@ pub fn thin_slider(ui: &mut Ui, id_salt: &str, value: f32, width: f32) -> (Optio
         }
     }
 
+    let active = response.hovered() || response.dragged();
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from((shown * 100.0).round()), label));
     if ui.is_rect_visible(rect) {
         // A hairline rail like the slur's rest stroke; the knob only on hover.
-        let active = response.hovered() || response.dragged();
         let y = rect.center().y;
         let x = rect.left() + rect.width() * shown;
         let painter = ui.painter();
@@ -65,5 +74,5 @@ pub fn thin_slider(ui: &mut Ui, id_salt: &str, value: f32, width: f32) -> (Optio
         }
     }
     response.on_hover_cursor(CursorIcon::PointingHand);
-    (change, shown)
+    (change, shown, active)
 }

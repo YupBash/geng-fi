@@ -29,6 +29,8 @@
 //! | GET | `/api/v1/artist/{artist_id}` | – | [`crate::Artist`] |
 //! | GET | `/api/v1/radio/{video_id}` | – | `Vec<`[`crate::Track`]`>` |
 //! | GET | `/api/v1/lyrics/{video_id}` | – | `Option<`[`crate::Lyrics`]`>` |
+//! | GET | `/api/v1/lyrics/{video_id}/versions` | – | [`crate::LyricsVersions`] (LRCLIB records and YouTube Music's lyrics; the user's choice) |
+//! | PUT | `/api/v1/lyrics/{video_id}/choice` | [`crate::LyricsChoice`] | [`Ack`] (per-song version and timing; `offset_ms` within ±5000) |
 //! | GET | `/api/v1/library/playlists?continuation=` | – | `Page<PlaylistSummary>` |
 //! | GET | `/api/v1/library/liked?continuation=` | – | [`crate::Playlist`] |
 //! | GET | `/api/v1/library/albums?continuation=` | – | `Page<AlbumSummary>` |
@@ -166,6 +168,11 @@ pub fn is_allowed_open_url(url: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatedPlaylist {
     pub playlist_id: PlaylistId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistRenameRequest {
+    pub title: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

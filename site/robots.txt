@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://yupbash.github.io/geng-fi/sitemap.xml

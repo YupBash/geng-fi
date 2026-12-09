@@ -280,7 +280,8 @@ pub(crate) struct DecoderThread {
     preload: Option<Preload>,
     effects: AudioEffects,
     eq: Equalizer,
-    /// Frames pushed into the ring since the last flush.
+    /// Frames pushed into the ring since the last flush or source switch: the
+    /// output counts its frames from the same point (`RenderShared::set_boundary`).
     pushed: u64,
     tail: Option<Tail>,
 }
@@ -344,6 +345,9 @@ impl DecoderThread {
     fn adopt_next(&mut self, from: u64, next: Box<Prepared>) {
         let to = next.request.key;
         self.render.set_boundary(self.pushed);
+        // Crossing the boundary restarts the output's frame count at the next
+        // source: count from there too, or the following boundary lands late.
+        self.pushed = 0;
         self.send(DecEvent::Advancing { from, to });
         let request = next.request.clone();
         self.active = Some(Active::new(request, Opening::FromPreload(Preload::Ready(next))));
@@ -649,6 +653,11 @@ impl DecoderThread {
         }
         if a.eof {
             if (effects.gapless || effects.crossfade_ms > 0) && preload_ready_for(preload, a.request.key) {
+                // One switch at a time: the output must reach this source first
+                // (only a source shorter than the ring gets here that early).
+                if render.boundary_pending() {
+                    return Step::Wait(ring_wait);
+                }
                 return Step::Advance;
             }
             render.set_eos();
@@ -661,6 +670,7 @@ impl DecoderThread {
         if effects.crossfade_ms > 0
             && tail.is_none()
             && a.want_seek.is_none()
+            && !render.boundary_pending()
             && let Some(duration) = a.duration_ms
             && duration >= MIN_CROSSFADE_TRACK_MS.max(effects.crossfade_ms * 3)
             && preload_ready_for(preload, a.request.key)
@@ -853,6 +863,122 @@ mod tests {
         // No silent hole at the junction (the first block is the fade-in, the last may be partial).
         let inner = &run.rms[1..run.rms.len() - 1];
         assert!(inner.iter().all(|r| *r > 0.3), "silence between tracks: {inner:?}");
+    }
+
+    /// Runs the body of `DecoderThread::run` until the decoder would wait
+    /// (on this thread: the caller decides when the output consumes).
+    fn drive(t: &mut DecoderThread) {
+        loop {
+            t.poll_preload();
+            match t.step() {
+                Step::Busy => {}
+                Step::Wait(_) => return,
+                Step::Fail(e) => panic!("decoder failed: {e}"),
+                Step::StartCrossfade { remaining_ms } => t.start_crossfade(remaining_ms),
+                Step::Advance => t.advance(),
+            }
+        }
+    }
+
+    /// Plays files of `secs` seconds back to back, each one preloaded once the
+    /// previous one is active (with a full ring, like a real output playing in
+    /// real time), and returns the output frames at which the switches were
+    /// crossed, plus the total frames played.
+    fn chain_crossings(name: &str, secs: &[f32], effects: AudioEffects) -> (Vec<u64>, u64) {
+        let dir = std::env::temp_dir().join(format!("gengfi-dec-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<PathBuf> = (0..secs.len()).map(|i| dir.join(format!("{i}.wav"))).collect();
+        for (i, (path, s)) in paths.iter().zip(secs).enumerate() {
+            write_wav(path, *s, 300.0 + 100.0 * i as f32, 0.5);
+        }
+        let key = |i: usize| i as u64 + 1;
+        let config = AudioConfig { output: crate::config::OutputKind::Null, ..Default::default() };
+        let render = Arc::new(RenderShared::new());
+        let format = OutputFormat { sample_rate: RATE, channels: 2 };
+        let producer = render.install_ring(RATE, 2, config.buffer_ms_clamped());
+        let (_tx, rx) = crossbeam_channel::unbounded();
+        let (etx, erx) = crossbeam_channel::unbounded();
+        let ctx = LoaderContext::new(&config);
+        let interrupt = Arc::new(AtomicUsize::new(0));
+        let mut t = DecoderThread::new(rx, etx, render.clone(), ctx, config, interrupt, producer, format);
+        t.handle(DecCmd::Effects(effects));
+        t.handle(DecCmd::Load(file_request(key(0), paths[0].clone())));
+        let mut events: Vec<DecEvent> = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        // Preloads the source after `active` and waits until it is ready,
+        // consuming nothing meanwhile.
+        let preload_after = |t: &mut DecoderThread, active: usize, events: &mut Vec<DecEvent>| {
+            let Some(path) = paths.get(active + 1) else { return };
+            let next = key(active + 1);
+            t.handle(DecCmd::Preload(file_request(next, path.clone())));
+            while !events.iter().any(|e| matches!(e, DecEvent::Preloaded { key } if *key == next)) {
+                assert!(std::time::Instant::now() < deadline, "no preload: {events:?}");
+                drive(t);
+                events.extend(erx.try_iter());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        preload_after(&mut t, 0, &mut events);
+        render.set_playing(true);
+        let mut r = Renderer::new();
+        // 10 ms blocks: crossings are located to within one block.
+        let mut out = vec![0.0f32; 2 * 480];
+        let (mut crossings, mut total) = (Vec::new(), 0u64);
+        let last = key(secs.len() - 1);
+        loop {
+            drive(&mut t);
+            let mut became_active = Vec::new();
+            for ev in erx.try_iter() {
+                if let DecEvent::Advancing { to, .. } = ev {
+                    became_active.push(to as usize - 1);
+                }
+                events.push(ev);
+            }
+            for active in became_active {
+                preload_after(&mut t, active, &mut events);
+            }
+            if events.iter().any(|e| matches!(e, DecEvent::Ended { key } if *key == last)) && render.is_drained() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "did not finish: {events:?}");
+            total += r.render(&render, &mut out, 2, 0.0, |s| s) as u64;
+            if render.take_advanced() {
+                crossings.push(total);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        (crossings, total)
+    }
+
+    #[test]
+    fn chained_switches_are_crossed_where_each_source_starts() {
+        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::default() };
+        // The second source is shorter than the ring (400 ms): its successor
+        // waits until the output reaches it.
+        let secs = [1.0, 0.15, 1.0, 0.5];
+        let (crossings, total) = chain_crossings("chain", &secs, fx);
+        let frames: Vec<u64> = secs.iter().map(|s| (s * RATE as f32) as u64).collect();
+        let starts: Vec<u64> = frames.iter().scan(0, |at, f| Some(std::mem::replace(at, *at + f))).skip(1).collect();
+        assert_eq!(crossings.len(), starts.len(), "crossings {crossings:?}, sources start at {starts:?}");
+        for (crossed, start) in crossings.iter().zip(&starts) {
+            assert!((*start..start + 480 + 100).contains(crossed), "crossed at {crossed}, source starts at {start}");
+        }
+        let expected: u64 = frames.iter().sum();
+        assert!(total.abs_diff(expected) < 100, "total {total} vs {expected}");
+    }
+
+    #[test]
+    fn chained_crossfades_are_crossed_where_each_fade_starts() {
+        let fx = AudioEffects { crossfade_ms: 2_000, gapless: true, equalizer: EqSettings::default() };
+        let (crossings, total) = chain_crossings("xfade_chain", &[31.0, 31.0, 31.0], fx);
+        // Each fade starts 2 s before the end of the source it leaves.
+        let starts = [29 * u64::from(RATE), 58 * u64::from(RATE)];
+        assert_eq!(crossings.len(), starts.len(), "crossings {crossings:?}, fades start at {starts:?}");
+        for (crossed, start) in crossings.iter().zip(&starts) {
+            assert!(crossed.abs_diff(*start) < u64::from(RATE) / 20, "crossed at {crossed}, fade starts at {start}");
+        }
+        let expected = 89 * u64::from(RATE);
+        assert!(total.abs_diff(expected) < u64::from(RATE) / 10, "total {total} vs {expected}");
     }
 
     #[test]

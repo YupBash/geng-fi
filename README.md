@@ -14,9 +14,14 @@
 </p>
 
 <p align="center">
+  <a href="https://yupbash.github.io/geng-fi/">Website</a> · <a href="https://github.com/YupBash/geng-fi/releases/latest">Releases</a> · <a href="#questions">Questions</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/YupBash/geng-fi/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/YupBash/geng-fi?label=version&style=flat-square&color=C4B5FD&labelColor=120B22"></a>
   <a href="https://github.com/YupBash/geng-fi/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/YupBash/geng-fi/total?label=downloads&style=flat-square&color=C4B5FD&labelColor=120B22"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-C4B5FD?style=flat-square&labelColor=120B22">
+  <a href="https://github.com/YupBash/geng-fi/actions/workflows/ci.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/YupBash/geng-fi/ci.yml?branch=main&label=build&style=flat-square&color=C4B5FD&labelColor=120B22"></a>
   <img alt="Made with Rust" src="https://img.shields.io/badge/made%20with-Rust-C4B5FD?style=flat-square&labelColor=120B22">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-C4B5FD?style=flat-square&labelColor=120B22"></a>
 </p>
@@ -31,14 +36,18 @@ I made it because I listen to music while I play. Geng-fi is written in Rust, so
 
 ## Why Geng-fi
 
-|  |  |
-|---|---|
-| **No ads, no Premium needed** | Geng-fi doesn't run YouTube's web player. It fetches the song's audio and plays it itself, so the ads YouTube Music normally inserts are never loaded. Playing with the window closed or the screen locked works without Premium too. |
-| **Light** | About 25 MB of RAM. No embedded browser, no Electron. |
-| **Made for games** | The music goes down when a game starts and comes back when it closes. In CS2 and Dota 2 it drops during live rounds and comes back during buy time, when you die and on pauses. In League of Legends it comes back while you wait to respawn. |
-| **Safe with anti-cheat** | It never touches the game: no injection, no memory reading, no keyboard hook. Fine with VAC, Vanguard and EAC. |
-| **Synced lyrics** | Lyrics follow the song, line by line, in the app and in the in-game overlay. |
-| **Free and open** | MIT license, no account required, every release built from this repo. |
+<table>
+<tr>
+<td width="33%" valign="top">🚫 <b>No ads, no Premium</b><br>Geng-fi plays the audio itself, so YouTube's ads never load. Works with the window closed too.</td>
+<td width="33%" valign="top">🪶 <b>Light</b><br>About 25 MB of RAM. No browser, no Electron.</td>
+<td width="33%" valign="top">🎮 <b>Made for games</b><br>The music goes down when a game starts, and follows the match in CS2, Dota 2 and League.</td>
+</tr>
+<tr>
+<td valign="top">🎙️ <b>Hear your friends</b><br>Only the music goes down while someone talks in Discord, TeamSpeak or Mumble.</td>
+<td valign="top">🛡️ <b>Safe with anti-cheat</b><br>Never touches the game: no injection, no memory reading. Fine with VAC, Vanguard and EAC.</td>
+<td valign="top">💜 <b>Free and open</b><br>MIT license, no account needed, every release built from this repo.</td>
+</tr>
+</table>
 
 ## Install
 
@@ -82,63 +91,19 @@ The app speaks English, French, Spanish, German, Portuguese, Italian and Russian
 
 ## Everything it does
 
-### Listening
+<table>
+<tr><td align="center">🎵</td><td>Search, your library once signed in, <b>synced lyrics</b> (pick another version if they're wrong), gapless, crossfade, 10-band <b>equalizer</b></td></tr>
+<tr><td align="center">📥</td><td><b>Import Spotify playlists</b> in the background, with a progress panel</td></tr>
+<tr><td align="center">📴</td><td><b>Offline playlists</b>, sleep timer, blocklist, tunable autoplay, <b>listening stats</b></td></tr>
+<tr><td align="center">🎮</td><td><b>Game mode</b> for 40+ games or anything fullscreen; <b>match-aware volume</b> in CS2, Dota 2 and League of Legends</td></tr>
+<tr><td align="center">🎙️</td><td><b>Voice chat ducking</b>: only the music goes down while friends talk</td></tr>
+<tr><td align="center">🖼️</td><td><b>In-game overlay</b> with the cover and the lyrics line (<code>Ctrl+Shift+Alt+O</code>), and a remote page for the Steam overlay or your phone</td></tr>
+<tr><td align="center">💬</td><td><b>Discord</b> "Listening to Geng-fi", <b>OBS</b> overlays, <b>Last.fm</b> and <b>ListenBrainz</b> scrobbling</td></tr>
+<tr><td align="center">⌨️</td><td>Media keys, Windows media flyout, global hotkeys that work in games, mini player (<code>Ctrl+M</code>), shortcuts list on <code>?</code></td></tr>
+<tr><td align="center">🛠️</td><td>Local HTTP API, Rhai scripts, hooks, extensions in Rust, and <code>geng-fi-cli.exe</code></td></tr>
+</table>
 
-- Search songs, albums, artists, playlists and videos
-- Your library when signed in: playlists, liked songs, albums, artists, history
-- **Import from Spotify**: paste a Spotify playlist, album or song link (or a CSV export, or a list of "Artist - Title" lines) in **Library → Playlists** and Geng-fi finds every song on YouTube Music and makes a playlist of it, or plays it right away
-- **Scrobbling** to **Last.fm** and **ListenBrainz** (Settings → Scrobbling)
-- **Synced lyrics** that scroll with the song (from LRCLIB)
-- Gapless playback, crossfade and volume normalization
-- 10-band **equalizer** with presets (Bass boost, Vocal, Rock, Electronic, Competitive...)
-- **Autoplay you can tune**: Balanced, Familiar, Discover, Popular or Deep cuts
-- **Offline playlists**: press "Keep offline" on a playlist and it plays without a connection
-- **Sleep timer**
-- A shuffle that keeps the same artist from playing twice in a row
-- A **blocklist** for artists and songs you never want to hear
-- **SponsorBlock**: skips the talking parts of music videos
-- Optional Opus audio (better sound at the same size)
-- Your listening **stats**: top artists and songs, per day and per game
-- A **mini player** (`Ctrl+M`) and a queue panel (`Ctrl+Q`)
-
-### On Windows
-
-- Media keys, the Windows volume flyout, the lock screen and the Game Bar media widget (`Win+G`)
-- Close the window and the music keeps playing; an icon stays in the notification area
-- Global hotkeys that work in every app, even in a game: `Ctrl+Shift+Alt+↑/↓` for the volume
-- True black theme for OLED screens, or dark; pick an accent color or let it follow the cover
-
-### In games
-
-- **Game mode**: lowers the music when a game starts (40 games known out of the box: Deadlock, CS2, Dota 2, Valorant, League of Legends, Fortnite, Apex, Overwatch 2, Rocket League, Marvel Rivals, PUBG, Rainbow Six Siege, Call of Duty, Battlefield 6, The Finals, Tarkov, Rust, Helldivers 2, World of Warcraft, Path of Exile, Minecraft Bedrock, osu!, Genshin Impact and more; any game you add, or anything fullscreen) and puts it back when it closes
-- **Match-aware volume in CS2 and Dota 2**, through Valve's official Game State Integration. One click in Geng-fi sets it up (Dota 2 also needs the `-gamestateintegration` launch option)
-- **Match-aware volume in League of Legends**, through Riot's official Live Client Data API, with nothing to set up: the music comes back while you're dead and when the nexus falls
-- A **Competitive** equalizer while you play, which turns down the music where footsteps and voice chat are
-- An **in-game overlay**: a small click-through card with the cover, the current lyrics line and the progress bar. It's off by default: turn it on in **Settings → In-game overlay**, or show it anytime with `Ctrl+Shift+Alt+O`. It works in borderless and windowed mode.
-- A remote control page for the **Steam overlay browser** (`Shift+Tab`) or your phone
-
-More in [docs/GAME-COMPANION.md](docs/GAME-COMPANION.md).
-
-### Streaming and Discord
-
-- Discord shows **"Listening to Geng-fi"** with the cover, the song and a progress bar (turn it off in Extensions)
-- An **OBS overlay** page with three styles (card, compact pill, full-width bar)
-- Now-playing text files and cover image for OBS text and image sources
-
-### For tinkerers
-
-- A local HTTP API with a live event stream, usable from any language
-- **Rhai scripts** (examples: game volume, night volume, skip artists, sleep timer) and **hooks** that run programs on events
-- Extensions in Rust
-- `geng-fi-cli.exe`, a command-line remote attached to each release:
-
-```powershell
-geng-fi-cli search "daft punk" --play 1
-geng-fi-cli vol +5
-geng-fi-cli events --json
-```
-
-The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
+Details: [game companion](docs/GAME-COMPANION.md) · [extensions and API](docs/EXTENSIONS.md)
 
 ## Geng-fi or the YouTube Music website?
 
@@ -185,7 +150,7 @@ The extensions are documented in [docs/EXTENSIONS.md](docs/EXTENSIONS.md).
 
 <br>
 
-Sign in: Settings → Account → "Sign in with browser". A separate browser window opens with a new, empty profile, so your usual browser data is never read. Once you're signed in to Google, it closes on its own. If that doesn't work, the same menu has manual options (browser headers or a cookies.txt file). Your account cookies are encrypted with Windows DPAPI and stay on your PC.
+Sign in: Settings → Account → "Sign in with …" (your default browser when it is Chrome, Edge, Brave, Vivaldi or Opera). A separate window of that browser opens with a new, empty profile, so your usual browser data (session, passwords) is never read: you sign in to Google there once. Once YouTube Music shows up, it closes on its own. Geng-fi keeps that window's profile, so signing in again later is one click: the window opens already signed in and closes by itself. Signing out deletes it. Geng-fi then has a session of its own, which your usual browser can't end. If that doesn't work, the same menu has manual options (browser headers or a cookies.txt file): copy them from a private window and close it afterwards, because headers copied from your everyday window stop working as soon as that browser renews its cookies. If YouTube ends the session anyway, Geng-fi tells you and keeps it until you sign in again. Your account cookies are encrypted with Windows DPAPI and stay on your PC.
 
 Folders: settings are in `%APPDATA%\Geng-fi\config` (`config.toml` explains every option), data in `%LOCALAPPDATA%\Geng-fi\data` and caches in `%LOCALAPPDATA%\Geng-fi\cache`. Set `GENGFI_HOME` to keep everything in one folder instead.
 

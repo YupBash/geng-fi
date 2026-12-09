@@ -171,12 +171,38 @@ fn catalog_state_and_queue_json() {
         .unwrap();
     assert_eq!(created.as_str(), "PLnew");
     client.add_to_playlist(&created, &[VideoId::new("aaaaaaaaaaa")]).unwrap();
+    client.rename_playlist(&created, "Renamed").unwrap();
     client.delete_playlist(&created).unwrap();
     assert!(client.diagnostics().is_ok());
     assert!(client.extensions().unwrap().is_empty());
     // Search without a query is a client error.
     let (status, _, _) = raw(server.port(), "GET", "/api/v1/search", &local(server.port()), &auth(), b"");
     assert_eq!(status, 400);
+    server.shutdown();
+}
+
+#[test]
+fn lyrics_versions_and_choice() {
+    use gengfi_model::{LyricsChoice, LyricsPick};
+    let (host, server, client) = start();
+    let id = VideoId::new("aaaaaaaaaaa");
+    let list = client.lyrics_versions(&id).unwrap();
+    assert_eq!(list.versions.len(), 2);
+    assert!(list.versions[0].auto);
+    assert!(list.choice.is_default());
+    let choice = LyricsChoice { version: LyricsPick::Ytm, offset_ms: -500 };
+    client.set_lyrics_choice(&id, choice).unwrap();
+    assert_eq!(host.lyrics_choices.lock().as_slice(), &[(id.clone(), choice)]);
+    assert_eq!(client.lyrics_versions(&id).unwrap().choice, choice);
+    // Out of range offsets and unknown versions are client errors.
+    let too_far = LyricsChoice { offset_ms: 60_000, ..choice };
+    assert_eq!(client.set_lyrics_choice(&id, too_far).unwrap_err().kind, ErrorKind::InvalidInput);
+    let path = "/api/v1/lyrics/aaaaaaaaaaa/choice";
+    let body = br#"{"version":"spotify"}"#;
+    let (status, _, _) = raw(server.port(), "PUT", path, &local(server.port()), &auth(), body);
+    assert_eq!(status, 400);
+    let (status, _, _) = raw(server.port(), "GET", path, &local(server.port()), &auth(), b"");
+    assert_eq!(status, 405);
     server.shutdown();
 }
 
@@ -374,4 +400,46 @@ fn busy_port_falls_back_to_a_random_one() {
     assert!(ApiServer::start(disabled, MockHost::new() as Arc<dyn Host>, TOKEN.into()).is_err());
     let cfg = ApiConfig { port: 0, ..Default::default() };
     assert!(ApiServer::start(cfg, MockHost::new() as Arc<dyn Host>, "short".into()).is_err());
+}
+
+#[test]
+fn game_state_posts_need_no_api_token() {
+    let host = MockHost::new();
+    let config = ApiConfig { port: 0, max_body_kib: 1, ..Default::default() };
+    let server = ApiServer::start(config, host.clone() as Arc<dyn Host>, TOKEN.into()).unwrap();
+    let port = server.port();
+    *host.ext_http_response.lock() = Some(ExtHttpResponse::no_content());
+    let gsi = "/api/v1/ext/game-companion/gsi";
+    let body = br#"{"provider":{"appid":730},"auth":{"token":"gsi-secret"}}"#;
+    // The game posts without the API token; the companion checks auth.token.
+    let (status, head, _) = raw(port, "POST", gsi, &local(port), "Content-Type: application/json\r\n", body);
+    assert_eq!(status, 204, "{head}");
+    let (id, req) = host.ext_http_requests.lock()[0].clone();
+    assert_eq!((id.as_str(), req.method.as_str(), req.path.as_str()), ("game-companion", "POST", "/gsi"));
+    assert_eq!(req.body, body);
+    // The other checks still apply to that route.
+    let (status, _, _) = raw(port, "POST", gsi, &format!("evil.example:{port}"), "", body);
+    assert_eq!(status, 403, "Host check");
+    let origin = "Origin: https://evil.example\r\n";
+    let (status, _, _) = raw(port, "POST", gsi, &local(port), origin, body);
+    assert_eq!(status, 403, "web pages can't post game states");
+    let (status, _, _) = raw(port, "POST", gsi, &local(port), "", &[b' '; 4096]);
+    assert_eq!(status, 413, "body limit");
+    // Only that exact route and method go without the API token.
+    for (method, path) in [
+        ("GET", gsi),
+        ("PUT", gsi),
+        ("POST", "/api/v1/ext/game-companion/gsi/install"),
+        ("POST", "/api/v1/ext/game-companion/config"),
+        ("POST", "/api/v1/ext/deadlock/gsi"),
+        ("POST", "/api/v1/ext/now-playing/gsi"),
+        ("POST", "/api/v1/ext/now-playing/status"),
+        ("POST", "/api/v1/command"),
+    ] {
+        let (status, _, _) = raw(port, method, path, &local(port), "", br#"{"type":"next"}"#);
+        assert_eq!(status, 401, "{method} {path}");
+    }
+    assert_eq!(host.ext_http_requests.lock().len(), 1);
+    assert!(host.commands.lock().is_empty());
+    server.shutdown();
 }

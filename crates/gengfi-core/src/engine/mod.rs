@@ -194,6 +194,7 @@ impl EngineHandle {
             Command::SetSleepTimer { minutes: Some(m), .. } if *m > 24 * 60 => {
                 return invalid("sleep timer longer than 24 hours");
             }
+            Command::SetDuck { percent } if *percent > 100 => return invalid("duck level above 100 %"),
             Command::SetEqOverride { preset: Some(p) } if gengfi_model::settings::eq_preset(p).is_none() => {
                 return invalid("unknown equalizer preset");
             }

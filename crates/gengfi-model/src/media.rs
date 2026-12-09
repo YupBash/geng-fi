@@ -396,6 +396,120 @@ pub struct Lyrics {
     /// Present only when time-synced lyrics are available.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub synced: Vec<LyricLine>,
+    /// The timing shift already applied to `synced` (the song's
+    /// [`LyricsChoice::offset_ms`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset_ms: i32,
+}
+
+fn is_zero(n: &i32) -> bool {
+    *n == 0
+}
+
+/// Which lyrics a song uses. On the wire: `"auto"`, `"none"`, `"ytm"` or
+/// `"lrclib:<record id>"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum LyricsPick {
+    /// The player picks (LRCLIB's synced lyrics first, then YouTube Music's).
+    #[default]
+    Auto,
+    /// No lyrics for this song.
+    Off,
+    /// YouTube Music's own lyrics.
+    Ytm,
+    /// One LRCLIB record.
+    Lrclib(u64),
+}
+
+impl std::fmt::Display for LyricsPick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LyricsPick::Auto => f.write_str("auto"),
+            LyricsPick::Off => f.write_str("none"),
+            LyricsPick::Ytm => f.write_str("ytm"),
+            LyricsPick::Lrclib(id) => write!(f, "lrclib:{id}"),
+        }
+    }
+}
+
+impl std::str::FromStr for LyricsPick {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "auto" | "" => Ok(LyricsPick::Auto),
+            "none" => Ok(LyricsPick::Off),
+            "ytm" => Ok(LyricsPick::Ytm),
+            other => other
+                .strip_prefix("lrclib:")
+                .and_then(|id| id.parse().ok())
+                .map(LyricsPick::Lrclib)
+                .ok_or_else(|| format!("unknown lyrics version {other:?} (auto, none, ytm or lrclib:<id>)")),
+        }
+    }
+}
+
+impl TryFrom<String> for LyricsPick {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl From<LyricsPick> for String {
+    fn from(p: LyricsPick) -> String {
+        p.to_string()
+    }
+}
+
+/// Largest timing shift of a song's lyrics, either way (ms).
+pub const LYRICS_OFFSET_MAX_MS: i32 = 5_000;
+
+/// The user's lyrics choice for one song.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsChoice {
+    #[serde(default)]
+    pub version: LyricsPick,
+    /// Added to the start of every synced line: positive shows the lyrics
+    /// later, negative earlier. Within ±[`LYRICS_OFFSET_MAX_MS`].
+    #[serde(default)]
+    pub offset_ms: i32,
+}
+
+impl LyricsChoice {
+    /// The default: automatic pick, no shift.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One lyrics version available for a song.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsVersion {
+    pub version: LyricsPick,
+    pub track: String,
+    pub artist: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Time-synced lines (otherwise plain text only).
+    #[serde(default)]
+    pub synced: bool,
+    #[serde(default)]
+    pub instrumental: bool,
+    /// The version the automatic pick uses.
+    #[serde(default)]
+    pub auto: bool,
+}
+
+/// The lyrics versions of a song and the user's current choice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsVersions {
+    pub versions: Vec<LyricsVersion>,
+    pub choice: LyricsChoice,
 }
 
 /// Public information about the signed-in account (never the email address).
@@ -420,6 +534,27 @@ mod tests {
         assert_eq!(resize_thumbnail_url(u, 226), "https://lh3.googleusercontent.com/abc=w226-h226-l90-rj");
         let yt = "https://i.ytimg.com/vi/x/hqdefault.jpg";
         assert_eq!(resize_thumbnail_url(yt, 120), yt);
+    }
+
+    #[test]
+    fn lyrics_choice_wire_format() {
+        for (text, pick) in [
+            ("auto", LyricsPick::Auto),
+            ("none", LyricsPick::Off),
+            ("ytm", LyricsPick::Ytm),
+            ("lrclib:42", LyricsPick::Lrclib(42)),
+        ] {
+            assert_eq!(text.parse::<LyricsPick>().unwrap(), pick);
+            assert_eq!(pick.to_string(), text);
+        }
+        assert!("lrclib:x".parse::<LyricsPick>().is_err());
+        assert!("spotify".parse::<LyricsPick>().is_err());
+        let c: LyricsChoice = serde_json::from_str(r#"{"version":"lrclib:7","offset_ms":-500}"#).unwrap();
+        assert_eq!(c, LyricsChoice { version: LyricsPick::Lrclib(7), offset_ms: -500 });
+        assert_eq!(serde_json::to_string(&c).unwrap(), r#"{"version":"lrclib:7","offset_ms":-500}"#);
+        let empty: LyricsChoice = serde_json::from_str("{}").unwrap();
+        assert!(empty.is_default());
+        assert!(serde_json::from_str::<LyricsChoice>(r#"{"version":"nope"}"#).is_err());
     }
 
     #[test]

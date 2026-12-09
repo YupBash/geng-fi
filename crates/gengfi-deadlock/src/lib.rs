@@ -2,9 +2,15 @@
 //!
 //! [`GameCompanion`] is a Geng-fi extension (id `game-companion`, formerly
 //! `deadlock`) that notices when a game starts or stops and applies a "game
-//! mode" policy: duck or set the volume, show the in-game overlay, optionally
-//! resume or pause playback. Everything it changed is restored when the game
-//! exits, unless the user changed it meanwhile.
+//! mode" policy: duck or set the volume, show the in-game overlay, use a game
+//! equalizer preset (unless the user's own equalizer is on), optionally resume
+//! or pause playback. Everything it changed is restored when the game exits,
+//! unless the user changed it meanwhile.
+//!
+//! While game mode or a match has lowered the volume, the user's own volume is
+//! kept in `<data>/extensions/game-companion/volume_restore.json`: if the
+//! service is killed or crashes before restoring it, the next start puts it
+//! back (unless the user picked another volume meanwhile).
 //!
 //! Detection modes (see [`CompanionConfig`]):
 //! * known games: built-in [`PRESETS`] (Deadlock, CS2, Dota 2, Valorant, ...)
@@ -25,7 +31,9 @@
 //! * `PUT /config`: a [`CompanionConfig`] JSON body; saved to
 //!   `<data>/extensions/game-companion/config.json`, which overrides the
 //!   `config.toml` table, and applied immediately;
-//! * `POST /gsi`: Game State Integration posts from CS2 / Dota 2 (see [`gsi`]);
+//! * `POST /gsi`: Game State Integration posts from CS2 / Dota 2 (see [`gsi`]),
+//!   served by the API without its token and accepted only with the GSI
+//!   secret (`<data>/extensions/game-companion/gsi_secret`) as `auth.token`;
 //! * `GET /gsi`: [`GsiStatus`]; `PUT /gsi/install` and `PUT /gsi/uninstall`
 //!   with `{"game": "cs2" | "dota2"}` write or remove Geng-fi's cfg in the game.
 //!
@@ -39,21 +47,29 @@
 //! League of Legends needs nothing installed: while it runs, the companion
 //! reads Riot's official Live Client Data API (see [`live`]) and the music
 //! comes back while you wait to respawn and once the nexus has fallen.
+//!
+//! ## Voice chat
+//! With `voice.enabled`, a polling thread watches the output level of
+//! Discord, TeamSpeak and Mumble and lowers only the music while someone
+//! talks (see [`voice`]); `GET /status` tells who is talking.
 
 pub mod config;
 pub mod gsi;
 pub mod live;
+pub mod voice;
 
 pub use config::{
-    CompanionConfig, FULLSCREEN_LABEL, GameDef, MatchVolumeConfig, OnStart, OnStop, PRESETS, Preset, merge_json,
+    CompanionConfig, FULLSCREEN_LABEL, GameDef, MatchVolumeConfig, OnStart, OnStop, PRESETS, Preset, VoiceConfig,
+    merge_json,
 };
 pub use gsi::{GsiGame, Moment};
 pub use live::LiveProbe;
+pub use voice::{MeterFactory, VoiceStatus};
 
 use gengfi_model::paths::{RuntimeInfo, write_atomic};
 use gengfi_model::{Command, Event, GengfiError, OverlayAction, PlaybackStatus, Result, time};
 use gengfi_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -72,6 +88,13 @@ const MAX_GSI_BYTES: usize = 256 * 1024;
 const GSI_TIMEOUT: Duration = Duration::from_secs(30);
 /// File (in the data directory) listing the GSI cfg files Geng-fi installed.
 pub const GSI_INSTALLED_FILE: &str = "gsi_installed.json";
+/// File (in the data directory) holding the secret games send back with
+/// their posts. Only good for posting game states, unlike the API token.
+pub const GSI_SECRET_FILE: &str = "gsi_secret";
+/// Random bytes in the GSI secret (written as hex).
+const GSI_SECRET_BYTES: usize = 32;
+/// File (in the data directory) holding the volume to put back after a crash.
+pub const RESTORE_FILE: &str = "volume_restore.json";
 
 /// Returns lower-cased executable names of running processes.
 pub type ProcessProbe = Box<dyn Fn() -> Vec<String> + Send>;
@@ -113,6 +136,8 @@ pub struct CompanionStatus<'a> {
     pub detect_fullscreen: bool,
     pub policy: Policy<'a>,
     pub poll_secs: u64,
+    /// Voice-chat ducking: listening, and who is talking.
+    pub voice: VoiceStatus,
 }
 
 /// The start/stop policy (part of [`CompanionStatus`]).
@@ -248,6 +273,18 @@ pub struct GsiStatus<'a> {
     pub matched: Option<&'a MatchState>,
 }
 
+/// What a crash must not lose: the volume game mode or a match would put
+/// back, saved in [`RESTORE_FILE`] while it differs from the user's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingRestore {
+    /// The user's volume, to put back.
+    volume: u8,
+    /// Volumes the companion set meanwhile. The engine saves the volume every
+    /// few seconds, so after a crash it restores one of these; any other value
+    /// was chosen by the user and stays.
+    ours: Vec<u8>,
+}
+
 /// The game companion extension.
 pub struct GameCompanion {
     config: CompanionConfig,
@@ -259,10 +296,24 @@ pub struct GameCompanion {
     gsi_last: Option<GsiLast>,
     /// Installed cfg files were checked against the current API address.
     gsi_refreshed: bool,
+    /// The GSI secret, once read or made.
+    gsi_secret: Option<String>,
     /// Steam folder override (tests).
     steam_root: Option<PathBuf>,
     /// Reads League's Live Client Data API.
     live: LiveProbe,
+    /// What [`RESTORE_FILE`] holds (as last written by this run).
+    saved_restore: Option<PendingRestore>,
+    /// The volume put back at start after a crash: the engine applies it a
+    /// moment later, so it stands for the snapshot's until then.
+    restored: Option<u8>,
+    /// The volume put back at start, so its `VolumeChanged` is not taken for
+    /// the user's.
+    restore_echo: Option<(u8, Instant)>,
+    /// Creates the voice apps' level meter (on the polling thread).
+    meter: MeterFactory,
+    /// Voice-chat polling thread, while `voice.enabled`.
+    voice: Option<voice::VoiceWatch>,
 }
 
 /// Former name of [`GameCompanion`].
@@ -287,6 +338,12 @@ impl GameCompanion {
         self
     }
 
+    /// Replaces the voice apps' level meter (tests).
+    pub fn with_meter(mut self, meter: MeterFactory) -> Self {
+        self.meter = meter;
+        self
+    }
+
     /// Companion with an injected process probe (no full-screen detection).
     pub fn with_probe(probe: ProcessProbe) -> Self {
         Self::with_probes(probe, Box::new(|| false))
@@ -303,8 +360,14 @@ impl GameCompanion {
             matched: None,
             gsi_last: None,
             gsi_refreshed: false,
+            gsi_secret: None,
             steam_root: None,
             live: Box::new(|| None),
+            saved_restore: None,
+            restored: None,
+            restore_echo: None,
+            meter: voice::default_meter(),
+            voice: None,
         }
     }
 
@@ -356,7 +419,10 @@ impl GameCompanion {
     fn game_started(&mut self, ctx: &ExtensionContext, game: String) {
         tracing::info!("game started: {game}");
         let policy = &self.config.on_start;
-        let snap = ctx.snapshot();
+        let mut snap = ctx.snapshot();
+        if let Some(volume) = self.restored {
+            snap.volume = volume;
+        }
         let mut applied = AppliedChanges::default();
         // A match is already running (game detected late, "any fullscreen app"
         // after an alt-tab, a game enabled mid-match): game mode lowers its calm
@@ -389,8 +455,8 @@ impl GameCompanion {
         if policy.show_overlay && ctx.dispatch(Command::Overlay(OverlayAction::Show)).is_ok() {
             applied.overlay_shown = true;
         }
-        if let Some(preset) = &policy.equalizer
-            && ctx.dispatch(Command::SetEqOverride { preset: Some(preset.clone()) }).is_ok()
+        if let Some(preset) = policy.game_equalizer(&snap.settings.equalizer)
+            && ctx.dispatch(Command::SetEqOverride { preset: Some(preset.to_owned()) }).is_ok()
         {
             applied.equalizer = true;
         }
@@ -443,6 +509,71 @@ impl GameCompanion {
         ctx.host().emit(Event::GameState { game: game.to_owned(), running: false });
     }
 
+    /// The volume to put back if the service stopped right now without
+    /// [`Extension::stop`] (a crash or a kill), or `None` when the volume is
+    /// the user's own.
+    fn pending_restore(&self) -> Option<PendingRestore> {
+        let mut volume = None;
+        let mut ours = Vec::new();
+        if let Some(active) = &self.active
+            && let Some((before, set)) = active.applied.volume
+            && !active.applied.volume_overridden
+            && self.config.on_stop.restore_volume
+        {
+            volume = Some(before);
+            ours.push(set);
+        }
+        if let Some(m) = self.matched.as_ref().filter(|m| !m.overridden) {
+            volume.get_or_insert(m.calm_volume);
+            ours.extend([m.calm_volume, self.config.match_volume.action_volume(m.calm_volume)]);
+        }
+        let volume = volume?;
+        ours.retain(|v| *v != volume);
+        ours.sort_unstable();
+        ours.dedup();
+        (!ours.is_empty()).then_some(PendingRestore { volume, ours })
+    }
+
+    /// Keeps [`RESTORE_FILE`] in step with [`Self::pending_restore`]: written
+    /// when game mode or a match changes the volume, deleted once it is back.
+    fn save_restore(&mut self, ctx: &ExtensionContext) {
+        let pending = self.pending_restore();
+        if pending == self.saved_restore {
+            return;
+        }
+        let path = ctx.data_dir().join(RESTORE_FILE);
+        let saved = match &pending {
+            Some(p) => serde_json::to_vec(p).map_err(GengfiError::from).and_then(|json| write_atomic(&path, &json)),
+            None => match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            },
+        };
+        match saved {
+            Ok(()) => self.saved_restore = pending,
+            Err(e) => tracing::warn!("game-companion: can't update {RESTORE_FILE}: {e}"),
+        }
+    }
+
+    /// At start: the previous run ended without restoring the volume (crash,
+    /// kill, power cut). Puts the user's volume back unless it was changed
+    /// since, i.e. unless the volume now is not one the companion had set.
+    fn restore_after_crash(&mut self, ctx: &ExtensionContext) {
+        let path = ctx.data_dir().join(RESTORE_FILE);
+        let Ok(bytes) = std::fs::read(&path) else { return };
+        let _ = std::fs::remove_file(&path);
+        let Ok(pending) = serde_json::from_slice::<PendingRestore>(&bytes) else { return };
+        let now = ctx.snapshot().volume;
+        if now != pending.volume
+            && pending.ours.contains(&now)
+            && ctx.dispatch(Command::SetVolume { volume: pending.volume }).is_ok()
+        {
+            tracing::info!("game-companion: volume back to {} after an unexpected stop", pending.volume);
+            self.restored = Some(pending.volume);
+            self.restore_echo = Some((pending.volume, Instant::now()));
+        }
+    }
+
     /// Current status (for `GET /status`).
     pub fn status(&self) -> CompanionStatus<'_> {
         let now = time::now_ms();
@@ -453,6 +584,26 @@ impl GameCompanion {
             detect_fullscreen: self.config.detect_fullscreen,
             policy: Policy { on_start: &self.config.on_start, on_stop: &self.config.on_stop },
             poll_secs: self.config.poll_secs.max(1),
+            voice: self.voice.as_ref().map(voice::VoiceWatch::status).unwrap_or_default(),
+        }
+    }
+
+    /// Starts, updates or stops the voice-chat polling thread to match the
+    /// settings.
+    fn apply_voice(&mut self, ctx: &ExtensionContext) {
+        let config = &self.config.voice;
+        match (&self.voice, config.enabled) {
+            (Some(watch), true) => watch.set_config(config.clone()),
+            (None, true) => match voice::VoiceWatch::start(ctx.host().clone(), config.clone(), self.meter.clone()) {
+                Ok(watch) => self.voice = Some(watch),
+                Err(e) => tracing::warn!("voice chat: cannot start listening: {e}"),
+            },
+            (Some(_), false) => {
+                if let Some(watch) = self.voice.take() {
+                    watch.stop();
+                }
+            }
+            (None, false) => {}
         }
     }
 
@@ -487,6 +638,13 @@ impl GameCompanion {
         let Ok(payload) = serde_json::from_slice::<serde_json::Value>(body) else {
             return error_response(400, "invalid GSI payload");
         };
+        // No secret yet means no cfg was ever written: nothing to accept.
+        if self.gsi_secret.is_none() {
+            self.gsi_secret = load_gsi_secret(ctx.data_dir());
+        }
+        if !self.gsi_secret.as_deref().is_some_and(|secret| gsi::auth_ok(&payload, secret)) {
+            return error_response(401, "missing or wrong GSI key");
+        }
         if let Some((game, moment)) = gsi::parse(&payload) {
             self.match_news(ctx, game.into(), moment);
         }
@@ -567,11 +725,25 @@ impl GameCompanion {
         self.steam_root.clone().or_else(gsi::steam_root).map(|root| gsi::library_folders(&root)).unwrap_or_default()
     }
 
-    /// URI the games post to (needs the API to be up).
+    /// URI the games post to (needs the API to be up). It carries no token:
+    /// the API serves this one route without it.
     fn gsi_uri(ctx: &ExtensionContext) -> Option<String> {
         let info = RuntimeInfo::read(&ctx.host().paths().runtime_file()).ok()?;
-        (info.pid == std::process::id() && !info.token.is_empty())
-            .then(|| format!("{}/api/v1/ext/{ID}/gsi?token={}", info.base_url.trim_end_matches('/'), info.token))
+        (info.pid == std::process::id()).then(|| format!("{}/api/v1/ext/{ID}/gsi", info.base_url.trim_end_matches('/')))
+    }
+
+    /// The GSI secret, made (once, with the system's secure random generator)
+    /// when missing.
+    fn gsi_secret(&mut self, ctx: &ExtensionContext) -> std::result::Result<String, String> {
+        if let Some(secret) = &self.gsi_secret {
+            return Ok(secret.clone());
+        }
+        let secret = match load_gsi_secret(ctx.data_dir()) {
+            Some(secret) => secret,
+            None => create_gsi_secret(ctx.data_dir())?,
+        };
+        self.gsi_secret = Some(secret.clone());
+        Ok(secret)
     }
 
     /// Body of `GET /gsi`.
@@ -618,7 +790,8 @@ impl GameCompanion {
         }
         let dir = gsi::find_game(game, &libraries)
             .ok_or_else(|| format!("{} isn't installed in your Steam libraries.", game.name()))?;
-        let path = gsi::install(game, &dir, &uri)
+        let secret = self.gsi_secret(ctx)?;
+        let path = gsi::install(game, &dir, &uri, &secret)
             .map_err(|e| format!("Couldn't write the file into {} ({e}).", dir.display()))?;
         tracing::info!("gsi: installed {}", path.display());
         let mut installed = installed_cfgs(ctx.data_dir());
@@ -640,15 +813,34 @@ impl GameCompanion {
         save_installed(ctx.data_dir(), &installed)
     }
 
-    /// Rewrites installed cfg files whose API address or token is outdated
-    /// (e.g. the API had to use another port). Once per run.
+    /// Rewrites installed cfg files whose API address or secret is outdated
+    /// (e.g. the API had to use another port), and files from older versions
+    /// that carried the API token. Once per run, when the API is up; until
+    /// then, the API token is still taken out of old files.
     fn refresh_installed(&mut self, ctx: &ExtensionContext) {
-        let Some(uri) = Self::gsi_uri(ctx) else { return };
-        self.gsi_refreshed = true;
-        for (id, path) in installed_cfgs(ctx.data_dir()) {
+        let installed = installed_cfgs(ctx.data_dir());
+        let uri = Self::gsi_uri(ctx);
+        if uri.is_some() {
+            self.gsi_refreshed = true;
+        }
+        if installed.is_empty() {
+            return;
+        }
+        let secret = self.gsi_secret(ctx).map_err(|e| tracing::warn!("gsi: {e}")).ok();
+        for (id, path) in installed {
             let Some(game) = GsiGame::from_id(&id) else { continue };
-            let text = game.cfg_text(&uri);
-            if std::fs::read_to_string(&path).is_ok_and(|old| old != text) {
+            let Ok(old) = std::fs::read_to_string(&path) else { continue };
+            let uri = match (&uri, gsi::cfg_uri(&old)) {
+                (Some(uri), _) => uri.clone(),
+                // API not up: only drop the query (and the API token in it).
+                (None, Some(old_uri)) => match old_uri.split_once('?') {
+                    Some((uri, _)) => uri.to_owned(),
+                    None => continue,
+                },
+                (None, None) => continue,
+            };
+            let text = game.cfg_text(&uri, secret.as_deref());
+            if old != text {
                 match std::fs::write(&path, text) {
                     Ok(()) => tracing::info!("gsi: updated {}", path.display()),
                     Err(e) => tracing::warn!("gsi: cannot update {}: {e}", path.display()),
@@ -667,10 +859,28 @@ impl GameCompanion {
         let json = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
         gengfi_model::paths::write_atomic(&ctx.data_dir().join(OVERRIDE_FILE), &json)
             .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
+        let (old, new) = (&self.config.on_start, &config.on_start);
+        let equalizer_changed = (&old.equalizer, old.keep_my_equalizer) != (&new.equalizer, new.keep_my_equalizer);
         self.config = config;
         self.overridden = true;
+        self.apply_voice(ctx);
+        if equalizer_changed {
+            self.apply_game_equalizer(ctx);
+        }
         self.poll(ctx);
         Ok(())
+    }
+
+    /// The in-game equalizer setting changed while a game runs: applies it
+    /// now instead of at the next game.
+    fn apply_game_equalizer(&mut self, ctx: &ExtensionContext) {
+        let Some(active) = self.active.as_mut() else { return };
+        let preset = self.config.on_start.game_equalizer(&ctx.snapshot().settings.equalizer).map(str::to_owned);
+        if (preset.is_some() || active.applied.equalizer)
+            && ctx.dispatch(Command::SetEqOverride { preset: preset.clone() }).is_ok()
+        {
+            active.applied.equalizer = preset.is_some();
+        }
     }
 }
 
@@ -713,13 +923,67 @@ impl Extension for GameCompanion {
         config.sanitize();
         self.config = config;
         self.overridden = overridden;
+        self.restore_after_crash(ctx);
+        self.apply_voice(ctx);
         self.poll(ctx);
+        self.restored = None;
+        self.save_restore(ctx);
         Ok(())
     }
 
-    fn on_event(&mut self, _ctx: &ExtensionContext, event: &Event) {
+    fn on_event(&mut self, ctx: &ExtensionContext, event: &Event) {
+        self.handle_event(event);
+        if matches!(event, Event::VolumeChanged { .. }) {
+            self.save_restore(ctx);
+        }
+    }
+
+    fn tick_interval(&self) -> Option<Duration> {
+        Some(Duration::from_secs(self.config.poll_secs.max(1)))
+    }
+
+    fn on_tick(&mut self, ctx: &ExtensionContext) {
+        self.poll(ctx);
+        self.poll_live(ctx);
+        if self.matched.as_ref().is_some_and(|m| m.last_post.elapsed() > GSI_TIMEOUT) {
+            tracing::debug!("gsi: no news from the game, match over");
+            self.end_match(ctx);
+        }
+        if !self.gsi_refreshed {
+            self.refresh_installed(ctx);
+        }
+        self.save_restore(ctx);
+    }
+
+    fn on_http(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
+        let resp = self.route(ctx, req);
+        self.save_restore(ctx);
+        resp
+    }
+
+    fn stop(&mut self, ctx: &ExtensionContext) {
+        if let Some(watch) = self.voice.take() {
+            watch.stop();
+        }
+        // Restore what we changed if the daemon stops mid-game.
+        if let Some(game) = self.active.as_ref().map(|a| a.game.clone()) {
+            self.game_stopped(ctx, &game);
+        }
+        self.end_match(ctx);
+        self.save_restore(ctx);
+    }
+}
+
+impl GameCompanion {
+    fn handle_event(&mut self, event: &Event) {
         match event {
             Event::VolumeChanged { volume, .. } => {
+                if let Some((echo, at)) = self.restore_echo.take()
+                    && echo == *volume
+                    && at.elapsed() < ECHO_WINDOW
+                {
+                    return;
+                }
                 let ours = self.matched.as_ref().is_some_and(|m| m.is_ours(*volume));
                 if ours {
                     return;
@@ -746,23 +1010,7 @@ impl Extension for GameCompanion {
         }
     }
 
-    fn tick_interval(&self) -> Option<Duration> {
-        Some(Duration::from_secs(self.config.poll_secs.max(1)))
-    }
-
-    fn on_tick(&mut self, ctx: &ExtensionContext) {
-        self.poll(ctx);
-        self.poll_live(ctx);
-        if self.matched.as_ref().is_some_and(|m| m.last_post.elapsed() > GSI_TIMEOUT) {
-            tracing::debug!("gsi: no news from the game, match over");
-            self.end_match(ctx);
-        }
-        if !self.gsi_refreshed {
-            self.refresh_installed(ctx);
-        }
-    }
-
-    fn on_http(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
+    fn route(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/status" | "/") => Some(ExtHttpResponse::json(&self.status())),
             ("GET", "/config") => Some(ExtHttpResponse::json(&self.config_view())),
@@ -783,13 +1031,29 @@ impl Extension for GameCompanion {
             _ => None,
         }
     }
+}
 
-    fn stop(&mut self, ctx: &ExtensionContext) {
-        // Restore what we changed if the daemon stops mid-game.
-        if let Some(game) = self.active.as_ref().map(|a| a.game.clone()) {
-            self.game_stopped(ctx, &game);
-        }
+/// The saved GSI secret, if valid.
+fn load_gsi_secret(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join(GSI_SECRET_FILE)).ok()?;
+    let secret = text.trim();
+    (secret.len() == 2 * GSI_SECRET_BYTES && secret.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| secret.to_owned())
+}
+
+/// Makes and saves a new GSI secret.
+fn create_gsi_secret(data_dir: &Path) -> std::result::Result<String, String> {
+    let secret =
+        gengfi_win::random::hex(GSI_SECRET_BYTES).map_err(|e| format!("Couldn't make a key for the game ({e})."))?;
+    let path = data_dir.join(GSI_SECRET_FILE);
+    write_atomic(&path, secret.as_bytes()).map_err(|e| format!("Couldn't save the key for the game ({e})."))?;
+    // The data folder is in the user's profile; on Unix also owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
+    Ok(secret)
 }
 
 /// GSI cfg files Geng-fi installed: game id -> path.
@@ -930,6 +1194,56 @@ mod tests {
     }
 
     #[test]
+    fn users_own_equalizer_stays_on_in_game() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.host.snapshot.lock().settings.equalizer = gengfi_model::Equalizer {
+            enabled: true,
+            preset: "custom".into(),
+            bands_db: [5.0, 3.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 2.0, 4.0],
+            preamp_db: -5.0,
+        };
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }], "no game preset");
+        assert!(!f.ext.active().unwrap().applied.equalizer);
+        f.set_procs(&[]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }], "nothing to give back");
+    }
+
+    #[test]
+    fn game_equalizer_setting_applies_during_the_game() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, eq_on()]);
+        let (_, view) = http(&mut f, "GET", "/config", serde_json::Value::Null);
+        let mut config = view["config"].clone();
+
+        // Saving something else does not bring back a preset the user dismissed.
+        config["on_start"]["show_overlay"] = serde_json::json!(true);
+        assert_eq!(http(&mut f, "PUT", "/config", config.clone()).0, 200);
+        assert!(f.host.take_commands().is_empty());
+
+        // "Keep my equalizer" chosen mid-game: the user's equalizer is back now.
+        config["on_start"]["equalizer"] = serde_json::Value::Null;
+        assert_eq!(http(&mut f, "PUT", "/config", config.clone()).0, 200);
+        assert_eq!(f.host.take_commands(), vec![eq_off()]);
+        assert!(!f.ext.active().unwrap().applied.equalizer);
+
+        // Another preset chosen mid-game is heard now and given back at the end.
+        config["on_start"]["equalizer"] = serde_json::json!("vocal");
+        assert_eq!(http(&mut f, "PUT", "/config", config).0, 200);
+        assert_eq!(f.host.take_commands(), vec![Command::SetEqOverride { preset: Some("vocal".into()) }]);
+        f.set_procs(&[]);
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }, eq_off()]);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
     fn custom_games_and_playback_policy() {
         let mut f = fixture(serde_json::json!({
             "detect_known_games": false,
@@ -1053,6 +1367,59 @@ mod tests {
         assert_eq!(f.game_events(), vec![("Counter-Strike 2".to_string(), false)]);
     }
 
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !f() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn voice_chat_follows_the_setting_and_shows_in_status() {
+        let mut f = fixture(serde_json::Value::Null);
+        let discord = Arc::new(Mutex::new(0.0f32));
+        let level = discord.clone();
+        f.ext = std::mem::take(&mut f.ext).with_meter(Arc::new(move || {
+            let level = level.clone();
+            Box::new(move |wanted: &dyn Fn(&str) -> bool| {
+                let peak = gengfi_win::SessionPeak { pid: 7, exe: "discord.exe".into(), peak: *level.lock().unwrap() };
+                if wanted(&peak.exe) { vec![peak] } else { Vec::new() }
+            })
+        }));
+        f.ext.start(&f.ctx).unwrap();
+        let (_, status) = http(&mut f, "GET", "/status", serde_json::Value::Null);
+        assert_eq!(status["voice"], serde_json::json!({"enabled": false, "talking": false}), "off by default");
+        let (_, view) = http(&mut f, "GET", "/config", serde_json::Value::Null);
+        assert_eq!(view["config"]["voice"]["level_percent"], 35);
+
+        let mut config = view["config"].clone();
+        config["voice"]["enabled"] = true.into();
+        let (code, view) = http(&mut f, "PUT", "/config", config.clone());
+        assert_eq!(code, 200);
+        assert_eq!(view["config"]["voice"]["enabled"], true);
+        f.host.take_commands();
+        *discord.lock().unwrap() = 0.5;
+        wait_for("duck", || f.host.take_commands().contains(&Command::SetDuck { percent: 35 }));
+        let (_, status) = http(&mut f, "GET", "/status", serde_json::Value::Null);
+        assert_eq!(status["voice"], serde_json::json!({"enabled": true, "talking": true, "app": "Discord"}));
+        assert_eq!(f.host.snapshot().volume, 70, "the volume is untouched");
+
+        // Turning it off brings the music back at once.
+        config["voice"]["enabled"] = false.into();
+        http(&mut f, "PUT", "/config", config.clone());
+        assert_eq!(f.host.take_commands(), vec![Command::SetDuck { percent: 100 }]);
+        let (_, status) = http(&mut f, "GET", "/status", serde_json::Value::Null);
+        assert_eq!(status["voice"]["enabled"], false);
+
+        // And so does stopping the extension.
+        config["voice"]["enabled"] = true.into();
+        http(&mut f, "PUT", "/config", config);
+        wait_for("duck again", || f.host.take_commands().contains(&Command::SetDuck { percent: 35 }));
+        f.ext.stop(&f.ctx);
+        assert!(f.host.take_commands().contains(&Command::SetDuck { percent: 100 }));
+    }
+
     #[test]
     fn config_routes_persist_and_override_the_toml_table() {
         let mut f = fixture(serde_json::json!({"on_start": {"duck_percent": 40}, "poll_secs": 7}));
@@ -1108,7 +1475,7 @@ mod tests {
     // ---- Game State Integration --------------------------------------------
 
     fn cs2_post(f: &mut Fixture, round: Option<&str>) -> u16 {
-        let payload = match round {
+        let mut payload = match round {
             Some(phase) => serde_json::json!({
                 "provider": { "appid": 730, "steamid": "1" },
                 "map": { "phase": "live" },
@@ -1117,6 +1484,7 @@ mod tests {
             }),
             None => serde_json::json!({ "provider": { "appid": 730 }, "player": { "activity": "menu" } }),
         };
+        payload["auth"] = serde_json::json!({ "token": f.ext.gsi_secret(&f.ctx).unwrap() });
         let req = ExtHttpRequest {
             method: "POST".into(),
             path: "/gsi".into(),
@@ -1214,30 +1582,24 @@ mod tests {
         assert_eq!(status["match"], serde_json::Value::Null);
     }
 
+    /// Tests that write the runtime file, shared by every mock host of this process.
+    fn runtime_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn gsi_cfg_install_refresh_and_removal() {
+        let _lock = runtime_lock();
         let mut f = fixture(serde_json::Value::Null);
         f.ext.start(&f.ctx).unwrap();
-        // A fake Steam with CS2 only.
-        let steam = f.ctx.data_dir().join("Steam");
-        let cs2_dir = steam.join("steamapps").join("common").join("Counter-Strike Global Offensive");
-        std::fs::create_dir_all(&cs2_dir).unwrap();
-        std::fs::write(steam.join("steamapps").join("appmanifest_730.acf"), "\"AppState\" { \"appid\" \"730\" }")
-            .unwrap();
-        f.ext.steam_root = Some(steam);
+        let cs2_dir = fake_cs2(&mut f);
+        let runtime_file = f.host.paths().runtime_file();
+        let _ = std::fs::remove_file(&runtime_file);
 
         let (status, err) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
         assert_eq!(status, 400, "the API is not up yet: {err}");
-        let runtime = |port: u16| RuntimeInfo {
-            pid: std::process::id(),
-            base_url: format!("http://127.0.0.1:{port}"),
-            port,
-            token: "0123456789abcdef0123456789abcdef".into(),
-            ..Default::default()
-        };
-        let runtime_file = f.host.paths().runtime_file();
-        std::fs::create_dir_all(runtime_file.parent().unwrap()).unwrap();
-        runtime(38411).write(&runtime_file).unwrap();
+        api_up(&f, 38411);
 
         let (status, body) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
         assert_eq!(status, 200, "{body}");
@@ -1246,12 +1608,12 @@ mod tests {
         assert_eq!(body["games"][1]["launch_option"], "-gamestateintegration");
         let cfg = GsiGame::Cs2.cfg_path(&cs2_dir);
         let text = std::fs::read_to_string(&cfg).unwrap();
-        assert!(text.contains("http://127.0.0.1:38411/api/v1/ext/game-companion/gsi?token=0123456789abcdef"), "{text}");
+        assert!(text.contains("\"http://127.0.0.1:38411/api/v1/ext/game-companion/gsi\""), "{text}");
         let (status, _) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "dota2" }));
         assert_eq!(status, 400, "Dota 2 is not installed");
 
         // The API moved to another port: the cfg follows on the next tick.
-        runtime(40000).write(&runtime_file).unwrap();
+        api_up(&f, 40000);
         f.ext.on_tick(&f.ctx);
         assert!(std::fs::read_to_string(&cfg).unwrap().contains(":40000/"));
 
@@ -1263,8 +1625,163 @@ mod tests {
         let _ = std::fs::remove_dir_all(f.ctx.data_dir());
     }
 
+    const API_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    /// A fake Steam library with CS2 only; returns the game folder.
+    fn fake_cs2(f: &mut Fixture) -> PathBuf {
+        let steam = f.ctx.data_dir().join("Steam");
+        let cs2_dir = steam.join("steamapps").join("common").join("Counter-Strike Global Offensive");
+        std::fs::create_dir_all(&cs2_dir).unwrap();
+        std::fs::write(steam.join("steamapps").join("appmanifest_730.acf"), "\"AppState\" { \"appid\" \"730\" }")
+            .unwrap();
+        f.ext.steam_root = Some(steam);
+        cs2_dir
+    }
+
+    /// Writes the runtime file of an API listening on `port`.
+    fn api_up(f: &Fixture, port: u16) -> PathBuf {
+        let runtime_file = f.host.paths().runtime_file();
+        std::fs::create_dir_all(runtime_file.parent().unwrap()).unwrap();
+        let info = RuntimeInfo {
+            pid: std::process::id(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            token: API_TOKEN.into(),
+            ..Default::default()
+        };
+        info.write(&runtime_file).unwrap();
+        runtime_file
+    }
+
+    /// A CS2 post (live round) carrying `auth` and the query `query`.
+    fn raw_cs2_post(f: &mut Fixture, auth: Option<&str>, query: &[(&str, &str)]) -> u16 {
+        let mut payload = serde_json::json!({
+            "provider": { "appid": 730, "steamid": "1" },
+            "map": { "phase": "live" },
+            "round": { "phase": "live" },
+            "player": { "steamid": "1", "state": { "health": 100 } },
+        });
+        if let Some(token) = auth {
+            payload["auth"] = serde_json::json!({ "token": token });
+        }
+        let req = ExtHttpRequest {
+            method: "POST".into(),
+            path: "/gsi".into(),
+            query: query.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            body: serde_json::to_vec(&payload).unwrap(),
+            ..Default::default()
+        };
+        f.ext.on_http(&f.ctx, &req).expect("route").status
+    }
+
+    fn saved_secret(f: &Fixture) -> String {
+        std::fs::read_to_string(f.ctx.data_dir().join(GSI_SECRET_FILE)).expect("GSI secret saved")
+    }
+
+    #[test]
+    fn the_gsi_cfg_holds_its_own_secret_not_the_api_token() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        let cs2_dir = fake_cs2(&mut f);
+        let runtime_file = api_up(&f, 38411);
+        let (status, body) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
+        assert_eq!(status, 200, "{body}");
+        let text = std::fs::read_to_string(GsiGame::Cs2.cfg_path(&cs2_dir)).unwrap();
+        assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
+        assert!(text.contains("\"uri\" \"http://127.0.0.1:38411/api/v1/ext/game-companion/gsi\"\n"), "{text}");
+        let secret = saved_secret(&f);
+        assert_eq!(secret.len(), 64);
+        assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()) && secret != API_TOKEN);
+        assert!(text.contains(&format!(" \"auth\"\n {{\n   \"token\" \"{secret}\"\n }}\n")), "{text}");
+        // Made once: installing again (or in another game) reuses it.
+        let mut again = fixture(serde_json::Value::Null);
+        again.ctx = ExtensionContext::new(again.host.clone(), ID, serde_json::Value::Null, f.ctx.data_dir().into());
+        again.ext.start(&again.ctx).unwrap();
+        fake_cs2(&mut again);
+        http(&mut again, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
+        assert_eq!(saved_secret(&again), secret);
+        let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn gsi_posts_need_the_gsi_secret() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        fake_cs2(&mut f);
+        let runtime_file = api_up(&f, 38412);
+        http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
+        let secret = saved_secret(&f);
+        assert_eq!(raw_cs2_post(&mut f, None, &[]), 401, "no secret");
+        assert_eq!(raw_cs2_post(&mut f, Some(""), &[]), 401, "empty secret");
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret[..63]), &[]), 401, "truncated secret");
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret.to_uppercase()), &[]), 401, "other secret");
+        // The API token is neither needed nor accepted in place of the secret.
+        assert_eq!(raw_cs2_post(&mut f, Some(API_TOKEN), &[("token", API_TOKEN)]), 401, "API token");
+        assert_eq!(raw_cs2_post(&mut f, None, &[("token", API_TOKEN)]), 401, "API token in the uri");
+        assert!(f.host.take_commands().is_empty());
+        assert!(f.ext.gsi_last.is_none(), "rejected posts are ignored");
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret), &[]), 204);
+        assert_eq!(f.host.take_commands(), vec![set_volume(35)]);
+        let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    /// A cfg written by an older version: the API token in the uri.
+    fn old_cfg(port: u16) -> String {
+        format!(
+            "\"Geng-fi\"\n{{\n \"uri\" \"http://127.0.0.1:{port}/api/v1/ext/game-companion/gsi?token={API_TOKEN}\"\n \"timeout\" \"1.0\"\n}}\n"
+        )
+    }
+
+    #[test]
+    fn old_cfg_files_lose_the_api_token_at_the_next_start() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        let cs2_dir = fake_cs2(&mut f);
+        let cfg = GsiGame::Cs2.cfg_path(&cs2_dir);
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        std::fs::write(&cfg, old_cfg(38413)).unwrap();
+        save_installed(f.ctx.data_dir(), &BTreeMap::from([("cs2".to_owned(), cfg.clone())])).unwrap();
+        let runtime_file = api_up(&f, 38413);
+        f.ext.start(&f.ctx).unwrap();
+        f.ext.on_tick(&f.ctx);
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
+        assert!(text.contains(&format!("\"token\" \"{}\"", saved_secret(&f))), "{text}");
+        assert!(text.contains("\"uri\" \"http://127.0.0.1:38413/api/v1/ext/game-companion/gsi\"\n"), "{text}");
+        let secret = saved_secret(&f);
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret), &[]), 204, "the new file works");
+        let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn old_cfg_files_lose_the_api_token_even_with_the_api_off() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        let cs2_dir = fake_cs2(&mut f);
+        let cfg = GsiGame::Cs2.cfg_path(&cs2_dir);
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        std::fs::write(&cfg, old_cfg(38414)).unwrap();
+        save_installed(f.ctx.data_dir(), &BTreeMap::from([("cs2".to_owned(), cfg.clone())])).unwrap();
+        let _ = std::fs::remove_file(f.host.paths().runtime_file());
+        f.ext.start(&f.ctx).unwrap();
+        f.ext.on_tick(&f.ctx);
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
+        assert!(text.contains("\"uri\" \"http://127.0.0.1:38414/api/v1/ext/game-companion/gsi\"\n"), "{text}");
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
     fn league_data(dead: bool, ended: bool) -> serde_json::Value {
-        let events = if ended { serde_json::json!([{ "EventName": "GameEnd", "Result": "Win" }]) } else { serde_json::json!([]) };
+        let events = if ended {
+            serde_json::json!([{ "EventName": "GameEnd", "Result": "Win" }])
+        } else {
+            serde_json::json!([])
+        };
         serde_json::json!({
             "activePlayer": { "riotId": "Me#EUW" },
             "allPlayers": [{ "riotId": "Other#EUW", "isDead": !dead }, { "riotId": "Me#EUW", "isDead": dead }],
@@ -1352,6 +1869,102 @@ mod tests {
         f.set_procs(&["explorer.exe"]);
         f.ext.on_tick(&f.ctx);
         assert!(f.host.take_commands().contains(&set_volume(70)), "the volume from before the game");
+    }
+
+    // ---- Crash safety ---------------------------------------------------------
+
+    /// The service is killed: no `stop()`, and the engine saved the volume
+    /// playing at that moment. A new companion starts on the same data dir.
+    fn crash_and_restart(f: &mut Fixture) {
+        f.host.take_commands();
+        f.ext = GameCompanion::with_probe({
+            let p = f.procs.clone();
+            Box::new(move || p.lock().unwrap().clone())
+        });
+        f.ext.start(&f.ctx).unwrap();
+    }
+
+    #[test]
+    fn a_crash_during_game_mode_does_not_keep_the_lowered_volume() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        assert_eq!(f.host.take_commands()[0], set_volume(49));
+        volume_event(&mut f, 49);
+        // Killed mid-game; the game is closed by the time the service is back.
+        f.set_procs(&[]);
+        crash_and_restart(&mut f);
+        assert_eq!(f.host.take_commands(), vec![set_volume(70)], "the volume from before the game");
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists());
+        // Nothing left to do on the next start.
+        crash_and_restart(&mut f);
+        assert!(f.host.take_commands().is_empty());
+    }
+
+    #[test]
+    fn a_crash_while_the_game_still_runs_lowers_from_the_real_volume() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        volume_event(&mut f, 49);
+        crash_and_restart(&mut f);
+        assert_eq!(f.host.take_commands()[..2], [set_volume(70), set_volume(49)]);
+        assert_eq!(f.ext.active().unwrap().applied.volume, Some((70, 49)), "not 49 -> 34");
+        volume_event(&mut f, 70);
+        volume_event(&mut f, 49);
+        f.set_procs(&[]);
+        f.ext.on_tick(&f.ctx);
+        assert!(f.host.take_commands().contains(&set_volume(70)));
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists(), "restored: nothing pending");
+    }
+
+    #[test]
+    fn a_crash_during_a_live_round_brings_the_calm_volume_back() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        cs2_post(&mut f, Some("live"));
+        assert_eq!(f.host.take_commands(), vec![set_volume(35)]);
+        volume_event(&mut f, 35);
+        crash_and_restart(&mut f);
+        assert_eq!(f.host.take_commands(), vec![set_volume(70)]);
+    }
+
+    #[test]
+    fn a_clean_stop_restores_and_leaves_nothing_pending() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        cs2_post(&mut f, Some("live"));
+        volume_event(&mut f, 35);
+        assert!(f.ctx.data_dir().join(RESTORE_FILE).is_file(), "saved while the music is down");
+        f.host.take_commands();
+        f.ext.stop(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![set_volume(70)], "the match volume comes back too");
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists());
+    }
+
+    #[test]
+    fn after_a_crash_a_volume_the_user_chose_stays() {
+        // The user took over during the game: their volume is kept.
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        f.host.dispatch(Command::SetVolume { volume: 80 }).unwrap();
+        volume_event(&mut f, 80);
+        f.set_procs(&[]);
+        crash_and_restart(&mut f);
+        assert!(f.host.take_commands().is_empty());
+        assert_eq!(f.host.snapshot().volume, 80);
+
+        // The volume changed while the service was down (not one we set).
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        volume_event(&mut f, 49);
+        f.set_procs(&[]);
+        f.host.snapshot.lock().volume = 55;
+        crash_and_restart(&mut f);
+        assert!(f.host.take_commands().is_empty());
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists());
     }
 
     #[test]

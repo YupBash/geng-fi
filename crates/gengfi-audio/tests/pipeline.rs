@@ -189,6 +189,51 @@ fn fast_preload_then_instant_load() {
 }
 
 #[test]
+fn consecutive_gapless_transitions_are_reported_when_heard() {
+    // Three 1.5 s tracks chained without a load in between (gapless, real time):
+    // the second switch used to be reported about one track too late, the
+    // position of the middle track running past its end meanwhile.
+    let servers: Vec<(TestServer, usize)> = (0..3)
+        .map(|i| {
+            let wav = wav_sine(44_100, 2, 1.5, 330.0 + 110.0 * i as f32);
+            let len = wav.len();
+            (TestServer::start(wav, ServerOptions::default()), len)
+        })
+        .collect();
+    let req = |key: u64| {
+        let (server, len) = &servers[key as usize - 1];
+        request(key, server.url(&format!("t{key}.wav")), *len, true)
+    };
+    let mut engine = AudioEngine::new(null_config(false, None)).unwrap();
+    engine.set_effects(gengfi_model::AudioEffects { gapless: true, ..Default::default() });
+    let mut ev = Events::new(&engine);
+    engine.load(req(1)).unwrap();
+    ev.state(1, AudioState::Playing, T);
+    engine.preload(req(2));
+    ev.wait(T, |e| matches!(e, AudioEvent::Preloaded { key: 2 }));
+    ev.wait(T, |e| matches!(e, AudioEvent::Advanced { from_key: 1, to_key: 2 }));
+    let second_started = Instant::now();
+    engine.preload(req(3));
+    ev.wait(T, |e| matches!(e, AudioEvent::Advanced { from_key: 2, to_key: 3 }));
+    let second_played = second_started.elapsed();
+    ev.wait(T, |e| matches!(e, AudioEvent::EndOfTrack { key: 3 }));
+    let third_played = second_started.elapsed() - second_played;
+    ev.drain();
+    let late = |key: u64| {
+        ev.seen
+            .iter()
+            .any(|e| matches!(e, AudioEvent::Position { key: k, position_ms } if *k == key && *position_ms > 1_600))
+    };
+    assert!(!late(2) && !late(3), "a position ran past the end of its track: {:#?}", ev.seen);
+    for played in [second_played, third_played] {
+        assert!(
+            (Duration::from_millis(1_200)..Duration::from_millis(1_900)).contains(&played),
+            "a 1.5 s track was current for {played:?}"
+        );
+    }
+}
+
+#[test]
 fn seek_into_slow_stream_and_load_replaces_track() {
     let wav = wav_sine(44_100, 2, 6.0, 440.0);
     let len = wav.len();

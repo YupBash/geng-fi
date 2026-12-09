@@ -15,12 +15,15 @@ pub mod library;
 pub mod now_playing;
 pub mod playback;
 pub mod player_bar;
+pub mod playlist_edit;
 pub mod queue;
 pub mod scrobble;
 pub mod search;
 pub mod settings;
+pub mod shortcuts_window;
 pub mod sidebar;
 pub mod stats;
+pub mod stats_badges;
 pub mod welcome;
 
 use crate::artwork::ArtworkCache;
@@ -41,6 +44,15 @@ pub enum Intent {
     /// Toggle the like of a track (optimistic update + `Rate` command).
     ToggleLike(Box<Track>),
     Toast(String),
+    /// A toast with an Undo button that sends these commands.
+    UndoToast {
+        text: String,
+        undo: Vec<Command>,
+    },
+    /// Opens Settings scrolled to one of its cards.
+    OpenSettings(settings::Section),
+    /// Opens the "Import a playlist" dialog (on the Playlists page).
+    OpenImport,
     Copy(String),
     OpenUrl(String),
     /// Reload the current page.
@@ -63,6 +75,24 @@ pub enum Intent {
     SetAutoUpdate(bool),
     /// Offline playlists: pin, unpin, play, sync.
     Offline(crate::offline::OfflineAction),
+    /// Opens the keyboard shortcuts window.
+    ShowShortcuts,
+    /// Opens the import form, or the panel of the import in progress.
+    ImportPlaylist,
+    /// Opens a rename, cover or delete dialog for a playlist.
+    EditPlaylist(playlist_edit::EditRequest),
+    /// Hides a playlist from the library (or shows it again), on this PC.
+    HidePlaylist {
+        id: String,
+        hidden: bool,
+    },
+    /// Sets (or clears) the custom cover of a playlist, on this PC.
+    SetPlaylistImage {
+        id: String,
+        path: Option<String>,
+    },
+    /// Sets (or clears) the image behind the pages.
+    SetBackground(Option<String>),
 }
 
 /// Keyboard navigation request for the page's primary track list.
@@ -93,6 +123,8 @@ pub struct Cx<'a> {
     pub update: &'a crate::updater::UpdateState,
     /// Updates were turned back on during this session (a restart applies them).
     pub update_reenabled: bool,
+    /// What the Game companion did to the volume.
+    pub game_mode: &'a crate::game_mode::GameMode,
 }
 
 impl Cx<'_> {

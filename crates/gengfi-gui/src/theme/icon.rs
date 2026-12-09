@@ -44,6 +44,8 @@ pub enum Icon {
     Menu,
     Moon,
     Stats,
+    Game,
+    Keyboard,
 }
 
 impl Icon {
@@ -94,6 +96,8 @@ impl Icon {
             Icon::Menu => "\u{E700}",
             Icon::Moon => "\u{E708}",
             Icon::Stats => "\u{E9D2}",
+            Icon::Game => "\u{E7FC}",
+            Icon::Keyboard => "\u{E765}",
         }
     }
 
@@ -139,6 +143,8 @@ impl Icon {
             Icon::Menu => "☰",
             Icon::Moon => "☾",
             Icon::Stats => "📊",
+            Icon::Game => "🎮",
+            Icon::Keyboard => "⌨",
         }
     }
 }
@@ -149,7 +155,16 @@ mod tests {
 
     #[test]
     fn icons_have_both_glyph_sets() {
-        for icon in [Icon::Play, Icon::HeartFilled, Icon::Queue, Icon::More, Icon::Check, Icon::Menu] {
+        for icon in [
+            Icon::Play,
+            Icon::HeartFilled,
+            Icon::Queue,
+            Icon::More,
+            Icon::Check,
+            Icon::Menu,
+            Icon::Game,
+            Icon::Keyboard,
+        ] {
             assert!(!icon.fluent().is_empty() && !icon.fallback().is_empty());
             assert!(icon.fluent().chars().all(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)), "fluent glyphs are PUA");
         }

@@ -15,7 +15,15 @@ serde = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
-windows = { workspace = true }
+# Core Audio sessions and meters (voice-chat ducking); cpal already enables
+# most of these features for its WASAPI backend.
+windows = { workspace = true, features = [
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
 
 [dev-dependencies]
 serde_json = { workspace = true }

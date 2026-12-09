@@ -407,6 +407,14 @@ impl Recorder {
                 self.finish_current(now);
                 self.begin(item, now);
             }
+            // Repeat one: the same entry plays again, a new listen starts.
+            Event::TrackRestarted { item_id, .. } => {
+                if let Some(cur) = self.current.as_ref().filter(|c| c.item.id == item_id) {
+                    let item = cur.item.clone();
+                    self.finish_current(now);
+                    self.begin(Some(item), now);
+                }
+            }
             Event::StatusChanged { status } => {
                 self.status = status;
                 if let Some(cur) = self.current.as_mut() {
@@ -543,6 +551,27 @@ mod tests {
         assert_eq!(recs[0].utc_offset_min, 60);
         assert_eq!(recs[1].video_id.as_str(), "c");
         assert_eq!(recs[1].played_ms, 32_000);
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn recorder_counts_each_repeat_one_replay() {
+        let store = temp_store("repeat");
+        let mut r = Recorder::new(store.clone(), Arc::new(|| 0));
+        let t0 = Instant::now();
+        r.handle(Event::StatusChanged { status: PlaybackStatus::Playing }, t0);
+        r.handle(Event::TrackChanged { item: Some(item(1, "a", "A")), index: Some(0) }, t0);
+        let restart = || Event::TrackRestarted { item_id: 1, video_id: "a".into() };
+        r.handle(restart(), t0 + Duration::from_secs(60));
+        r.handle(restart(), t0 + Duration::from_secs(120));
+        // A restart of another entry (stale) changes nothing.
+        r.handle(Event::TrackRestarted { item_id: 9, video_id: "z".into() }, t0 + Duration::from_secs(130));
+        r.handle(Event::Shutdown, t0 + Duration::from_secs(150));
+        let mut recs = Vec::new();
+        store.for_each_since(0, |rec| recs.push(rec));
+        let played: Vec<u64> = recs.iter().map(|r| r.played_ms).collect();
+        assert_eq!(played, [60_000, 60_000, 30_000], "one record per replay");
+        assert!(recs.iter().all(|r| r.video_id.as_str() == "a"));
         let _ = std::fs::remove_dir_all(store.dir());
     }
 

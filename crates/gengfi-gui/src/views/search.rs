@@ -324,7 +324,7 @@ impl SearchPage {
             .fill(palette::field())
             .stroke(stroke)
             .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-            .inner_margin(Margin::symmetric(14, 7));
+            .inner_margin(Margin::symmetric(14, 8));
         let inner = frame.show(ui, |ui| {
             ui.set_width(width - 30.0);
             ui.horizontal(|ui| {
@@ -333,6 +333,11 @@ impl SearchPage {
                     .id(id)
                     .hint_text(tr("Search songs, albums, artists, playlists"))
                     .frame(Frame::NONE)
+                    // No inner margin and centred text: the frame does the padding,
+                    // so the text sits in the middle of the pill.
+                    .margin(Margin::ZERO)
+                    .vertical_align(egui::Align::Center)
+                    .min_size(egui::vec2(0.0, 22.0))
                     .font(theme::regular(theme::size::BODY))
                     .char_limit(MAX_QUERY_CHARS)
                     .desired_width(width - 90.0);

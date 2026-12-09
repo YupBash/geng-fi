@@ -1,8 +1,11 @@
 //! Unobtrusive toasts: hairline pills at the bottom right, a few seconds,
-//! click to dismiss.
+//! click to dismiss. Undo toasts stay longer and carry an Undo button.
 
+use crate::i18n::tr;
 use crate::theme::{self, Icon, palette};
+use crate::widgets::buttons;
 use egui::{Align2, Area, CornerRadius, Frame, Id, Margin, Order, Sense, Stroke, vec2};
+use gengfi_model::Command;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -10,6 +13,8 @@ use std::time::{Duration, Instant};
 pub const MAX_TOASTS: usize = 4;
 /// How long a toast stays visible.
 pub const TOAST_TTL: Duration = Duration::from_millis(4500);
+/// How long an undo toast stays visible.
+pub const UNDO_TTL: Duration = Duration::from_secs(8);
 
 /// Severity of a toast.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +28,9 @@ struct Toast {
     text: String,
     kind: ToastKind,
     created: Instant,
+    ttl: Duration,
+    /// Commands sent by the Undo button.
+    undo: Option<Vec<Command>>,
 }
 
 /// Bounded toast queue.
@@ -40,29 +48,46 @@ impl Toasts {
         }
         if let Some(last) = self.items.back_mut()
             && last.text == text
+            && last.undo.is_none()
         {
             last.created = now;
             return;
         }
-        self.items.push_back(Toast { text, kind, created: now });
+        self.add(Toast { text, kind, created: now, ttl: TOAST_TTL, undo: None });
+    }
+
+    /// Adds an info toast with an Undo button that sends `undo`, for [`UNDO_TTL`].
+    pub fn push_undo(&mut self, text: impl Into<String>, undo: Vec<Command>, now: Instant) {
+        self.add(Toast { text: text.into(), kind: ToastKind::Info, created: now, ttl: UNDO_TTL, undo: Some(undo) });
+    }
+
+    fn add(&mut self, toast: Toast) {
+        self.items.push_back(toast);
         while self.items.len() > MAX_TOASTS {
             self.items.pop_front();
         }
     }
 
-    /// Drops expired toasts and returns the delay until the next expiry.
-    pub fn expire(&mut self, now: Instant) -> Option<Duration> {
-        self.items.retain(|t| now.duration_since(t.created) < TOAST_TTL);
-        self.items.iter().map(|t| TOAST_TTL.saturating_sub(now.duration_since(t.created))).min()
+    /// Removes toast `index` and returns its undo commands, if it had any.
+    fn take_undo(&mut self, index: usize) -> Option<Vec<Command>> {
+        self.items.remove(index).and_then(|t| t.undo)
     }
 
-    /// Paints the toasts above the player bar (`bottom_offset` points from the bottom).
-    pub fn show(&mut self, ctx: &egui::Context, bottom_offset: f32) {
+    /// Drops expired toasts and returns the delay until the next expiry.
+    pub fn expire(&mut self, now: Instant) -> Option<Duration> {
+        self.items.retain(|t| now.duration_since(t.created) < t.ttl);
+        self.items.iter().map(|t| t.ttl.saturating_sub(now.duration_since(t.created))).min()
+    }
+
+    /// Paints the toasts above the player bar (`bottom_offset` points from the
+    /// bottom). Returns the commands of a clicked Undo button.
+    pub fn show(&mut self, ctx: &egui::Context, bottom_offset: f32) -> Option<Vec<Command>> {
         let now = Instant::now();
         if let Some(next) = self.expire(now) {
             ctx.request_repaint_after(next);
         }
         let mut dismissed = None;
+        let mut undone = None;
         let mut offset = bottom_offset + 16.0;
         for (i, toast) in self.items.iter().enumerate().rev() {
             let area = Area::new(Id::unique(("toast", i)))
@@ -75,7 +100,8 @@ impl Toasts {
                     ToastKind::Error => palette::danger(),
                 };
                 // A hairline pill; errors get a red glyph, infos stay neutral.
-                Frame::new()
+                let mut undo_clicked = false;
+                let frame = Frame::new()
                     .fill(palette::raised())
                     .stroke(Stroke::new(1.0, palette::hairline_strong()))
                     .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
@@ -90,19 +116,38 @@ impl Toasts {
                                 .font(theme::regular(theme::size::SECONDARY + 0.5))
                                 .color(palette::text());
                             ui.add(egui::Label::new(text).wrap());
+                            if toast.undo.is_some() {
+                                ui.add_space(6.0);
+                                undo_clicked = buttons::text_link(
+                                    ui,
+                                    tr("Undo"),
+                                    theme::strong(theme::size::SECONDARY + 0.5),
+                                    palette::accent(),
+                                )
+                                .clicked();
+                            }
                         });
                     })
-                    .response
-                    .interact(Sense::click())
+                    .response;
+                // An undo toast is dismissed by its button only: a click
+                // sense on the whole pill would take the button's clicks.
+                let clicked = toast.undo.is_none() && frame.interact(Sense::click()).clicked();
+                (clicked, undo_clicked)
             });
-            if response.inner.clicked() {
-                dismissed = Some(i);
+            match response.inner {
+                (_, true) => undone = Some(i),
+                (true, _) => dismissed = Some(i),
+                _ => {}
             }
             offset += response.response.rect.height() + 8.0;
+        }
+        if let Some(i) = undone {
+            return self.take_undo(i);
         }
         if let Some(i) = dismissed {
             self.items.remove(i);
         }
+        None
     }
 }
 
@@ -125,6 +170,23 @@ mod tests {
         let next = toasts.expire(t0 + Duration::from_secs(2)).expect("still visible");
         assert!(next <= TOAST_TTL);
         assert_eq!(toasts.expire(t0 + Duration::from_secs(60)), None);
+        assert!(toasts.items.is_empty());
+    }
+
+    #[test]
+    fn undo_toasts_last_longer_and_give_back_their_commands() {
+        let t0 = Instant::now();
+        let mut toasts = Toasts::default();
+        let undo = vec![Command::ShuffleQueue];
+        toasts.push_undo("Queue cleared", undo.clone(), t0);
+        toasts.push_undo("Queue cleared", undo.clone(), t0);
+        assert_eq!(toasts.items.len(), 2, "undo toasts are never merged");
+        toasts.push(ToastKind::Info, "Queue cleared", t0);
+        assert_eq!(toasts.items.len(), 3, "a plain toast doesn't swallow an undo one");
+        assert!(toasts.expire(t0 + Duration::from_secs(6)).is_some());
+        assert_eq!(toasts.items.len(), 2, "the plain toast is gone, the undo ones stay");
+        assert_eq!(toasts.take_undo(0), Some(undo));
+        assert_eq!(toasts.expire(t0 + UNDO_TTL), None);
         assert!(toasts.items.is_empty());
     }
 }

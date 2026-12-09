@@ -1,0 +1,9 @@
+VERIFICATION
+Verification is intended to assist the Chocolatey moderators and community
+in verifying that this package's contents are trustworthy.
+
+The install script downloads geng-fi.exe and geng-fi-cli.exe from the
+project's GitHub releases (https://github.com/YupBash/geng-fi/releases) and
+checks them against the SHA-256 checksums written in chocolateyinstall.ps1.
+GitHub also shows the SHA-256 digest of every release asset on the release
+page, so anyone can compare the two.

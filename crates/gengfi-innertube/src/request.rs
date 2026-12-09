@@ -271,6 +271,11 @@ pub fn remove_from_playlist(playlist: &PlaylistId, items: &[PlaylistItemRef]) ->
     edit_playlist(playlist, actions)
 }
 
+/// `browse/edit_playlist` renaming the playlist.
+pub fn rename_playlist(playlist: &PlaylistId, title: &str) -> RequestSpec {
+    edit_playlist(playlist, vec![json!({ "action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title })])
+}
+
 fn edit_playlist(playlist: &PlaylistId, actions: Vec<Value>) -> RequestSpec {
     RequestSpec::music("browse/edit_playlist", json!({ "playlistId": bare_playlist_id(playlist), "actions": actions }))
         .authed()
@@ -433,6 +438,12 @@ mod tests {
             remove_from_playlist(&p, &[item]).body,
             json!({"playlistId": "PLx", "actions": [
                 {"action": "ACTION_REMOVE_VIDEO", "setVideoId": "S1", "removedVideoId": "a"}
+            ]})
+        );
+        assert_eq!(
+            rename_playlist(&p, "Night drive").body,
+            json!({"playlistId": "PLx", "actions": [
+                {"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": "Night drive"}
             ]})
         );
         let s = delete_playlist(&p);

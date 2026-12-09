@@ -49,6 +49,8 @@ pub struct MockHost {
     pub downloads: Mutex<Vec<String>>,
     /// Video ids whose download fails.
     pub failing_downloads: Mutex<Vec<String>>,
+    /// Lyrics choices saved through `set_lyrics_choice`, in order.
+    pub lyrics_choices: Mutex<Vec<(VideoId, LyricsChoice)>>,
 }
 
 impl MockHost {
@@ -66,6 +68,7 @@ impl MockHost {
             ext_http_requests: Mutex::new(Vec::new()),
             downloads: Mutex::new(Vec::new()),
             failing_downloads: Mutex::new(Vec::new()),
+            lyrics_choices: Mutex::new(Vec::new()),
         })
     }
 
@@ -113,6 +116,31 @@ impl Host for MockHost {
         }
         std::fs::write(dest, b"data")?;
         Ok(4)
+    }
+    fn lyrics_versions(&self, id: &VideoId) -> Result<LyricsVersions> {
+        let choice =
+            self.lyrics_choices.lock().iter().rev().find(|(v, _)| v == id).map(|(_, c)| *c).unwrap_or_default();
+        let version = |version, synced, auto| LyricsVersion {
+            version,
+            track: "Mock track".into(),
+            artist: "Mock artist".into(),
+            album: None,
+            duration_ms: Some(200_000),
+            synced,
+            instrumental: false,
+            auto,
+        };
+        Ok(LyricsVersions {
+            versions: vec![version(LyricsPick::Lrclib(1), true, true), version(LyricsPick::Ytm, false, false)],
+            choice,
+        })
+    }
+    fn set_lyrics_choice(&self, id: &VideoId, choice: LyricsChoice) -> Result<()> {
+        if choice.offset_ms.abs() > LYRICS_OFFSET_MAX_MS {
+            return Err(GengfiError::invalid("offset_ms out of range"));
+        }
+        self.lyrics_choices.lock().push((id.clone(), choice));
+        Ok(())
     }
     fn dispatch(&self, command: Command) -> Result<()> {
         {
@@ -213,6 +241,10 @@ pub struct MockCatalog {
     pub radio_requests: Mutex<Vec<Option<String>>>,
     /// Tuned radios (`RDAT…` playlists) fail when set.
     pub tuned_radio_fails: Mutex<bool>,
+    /// `radio` panics when set (like a parser bug).
+    pub radio_panics: Mutex<bool>,
+    /// `radio` waits while set.
+    pub radio_held: Mutex<bool>,
 }
 
 impl MockCatalog {
@@ -276,13 +308,19 @@ impl Catalog for MockCatalog {
         let playlist = playlist.map(|p| p.as_str().to_owned());
         let tuned = playlist.as_deref().is_some_and(|p| p.starts_with("RDAT"));
         self.radio_requests.lock().push(playlist);
+        while *self.radio_held.lock() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if *self.radio_panics.lock() {
+            panic!("mock radio panic");
+        }
         if tuned && *self.tuned_radio_fails.lock() {
             return Err(GengfiError::new(ErrorKind::Http, "tuned radio unavailable"));
         }
         Ok(Self::tracks())
     }
     fn lyrics(&self, _id: &VideoId) -> Result<Option<Lyrics>> {
-        Ok(Some(Lyrics { text: "La la la".into(), source: Some("Mock".into()), synced: Vec::new() }))
+        Ok(Some(Lyrics { text: "La la la".into(), source: Some("Mock".into()), synced: Vec::new(), offset_ms: 0 }))
     }
     fn library_playlists(&self, _c: Option<&str>) -> Result<Page<PlaylistSummary>> {
         self.require_auth()?;
@@ -325,6 +363,9 @@ impl Catalog for MockCatalog {
     fn delete_playlist(&self, _p: &PlaylistId) -> Result<()> {
         self.require_auth()
     }
+    fn rename_playlist(&self, _p: &PlaylistId, _title: &str) -> Result<()> {
+        self.require_auth()
+    }
     fn report_playback(&self, _id: &VideoId) -> Result<()> {
         Ok(())
     }
@@ -351,6 +392,7 @@ impl AccountService for MockAccount {
             signed_in: true,
             account: Some(AccountInfo { name: "Test User".into(), ..Default::default() }),
             error: None,
+            expired: false,
         };
         *self.status.lock() = st.clone();
         Ok(st)
