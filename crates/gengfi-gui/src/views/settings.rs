@@ -1126,8 +1126,14 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
 
 /// The "+ Shimeji" card: drop a Shimeji (its folder or shime1.png) or any
 /// image, or click to browse. Shown while open.
+/// Whether the card is open: one id for the button and the card (they sit
+/// in different parts of the page).
+fn companion_import_id() -> egui::Id {
+    egui::Id::unique("companion-import")
+}
+
 fn import_companion(ui: &mut Ui, cx: &mut Cx<'_>) {
-    let id = ui.make_persistent_id("companion-import");
+    let id = companion_import_id();
     let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
     if !open {
         return;
@@ -1465,9 +1471,8 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                     {
                         cx.emit(Intent::SetBuddy(custom));
                     }
-                    if buttons::chip(ui, &format!("+ {}", tr("Shimeji")), false).clicked() {
-                        let id = ui.make_persistent_id("companion-import");
-                        ui.data_mut(|d| d.insert_temp(id, true));
+                    if buttons::pill_button(ui, Some(Icon::Add), tr("Shimeji"), true).clicked() {
+                        ui.data_mut(|d| d.insert_temp(companion_import_id(), true));
                     }
                 });
                 ui.label(
@@ -1633,6 +1638,49 @@ mod tests {
         // The scroll is animated: let it finish.
         let offset = (0..40).map(|_| frame(&ctx, &mut reveal)).last().unwrap_or_default();
         assert!((1900.0..2100.0).contains(&offset), "scrolled to the card, got {offset}");
+    }
+
+    /// The "+ Shimeji" button sits in a row the card isn't in: a click on it
+    /// must still open the card.
+    #[test]
+    fn the_shimeji_button_opens_the_card() {
+        let ctx = egui::Context::default();
+        let mut button = Rect::NOTHING;
+        let mut open = false;
+        let mut run = |events: Vec<egui::Event>, button: &mut Rect, open: &mut bool| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let r = buttons::pill_button(ui, Some(Icon::Add), "Shimeji", true);
+                            *button = r.rect;
+                            if r.clicked() {
+                                ui.data_mut(|d| d.insert_temp(companion_import_id(), true));
+                            }
+                        });
+                        *open = ui.data(|d| d.get_temp(companion_import_id())).unwrap_or(false);
+                    });
+                });
+            });
+            output.textures_delta.clear();
+        };
+        run(vec![], &mut button, &mut open);
+        assert!(!open);
+        let at = button.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(vec![egui::Event::PointerMoved(at), press(true)], &mut button, &mut open);
+        run(vec![press(false)], &mut button, &mut open);
+        assert!(open, "the click opened the card");
     }
 
     #[test]
