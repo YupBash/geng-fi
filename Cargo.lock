@@ -1781,6 +1781,7 @@ dependencies = [
  "android_logger",
  "eframe",
  "egui",
+ "gengfi-audio",
  "gengfi-client",
  "gengfi-daemon",
  "gengfi-model",

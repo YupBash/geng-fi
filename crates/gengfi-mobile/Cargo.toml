@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 gengfi-model = { workspace = true }
 gengfi-client = { workspace = true }
 gengfi-daemon = { workspace = true }
+gengfi-audio = { workspace = true }
 egui = { workspace = true }
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
 serde = { workspace = true }

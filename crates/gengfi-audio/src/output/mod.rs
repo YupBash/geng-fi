@@ -7,7 +7,7 @@ mod cpal_out;
 mod null;
 pub mod render;
 
-pub use cpal_out::CpalOutput;
+pub use cpal_out::{CpalOutput, OutputChoice, OutputSort, choose_output, chosen_output, outputs};
 pub use null::NullOutput;
 pub use render::{RenderShared, Renderer};
 

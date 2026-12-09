@@ -72,10 +72,6 @@ mod imp {
         .unwrap_or((0, 0))
     }
 
-    pub fn keep_screen_on(on: bool) {
-        call_void("keepScreenOn", "(Z)V", &[JValue::Bool(on.into())]);
-    }
-
     pub fn start_login() {
         call_void("startLogin", "()V", &[]);
     }
@@ -118,7 +114,6 @@ mod imp {
         (0, 0)
     }
     pub fn set_activity(_ptr: *mut std::ffi::c_void) {}
-    pub fn keep_screen_on(_on: bool) {}
     pub fn start_login() {}
     pub fn clear_login() {}
     pub fn start_playback(_base: &str, _token: &str) {}

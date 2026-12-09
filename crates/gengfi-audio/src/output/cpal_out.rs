@@ -11,7 +11,72 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use gengfi_model::{GengfiError, Result};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// What an output is, for the picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputSort {
+    /// The device's own speaker.
+    Speaker,
+    /// Wired headphones or headset.
+    Headphones,
+    Bluetooth,
+    Usb,
+    Other,
+}
+
+/// One audio output the system offers right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputChoice {
+    pub id: String,
+    pub name: String,
+    pub sort: OutputSort,
+}
+
+/// The output picked in the app (`None` = the system's choice), and a counter
+/// bumped on each change so the open output moves over.
+static CHOSEN: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+static CHOSEN_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Outputs the system offers right now (speaker, headphones, Bluetooth…),
+/// without duplicates or call-only devices.
+pub fn outputs() -> Vec<OutputChoice> {
+    use cpal::{DeviceType, InterfaceType};
+    let Ok(devices) = cpal::default_host().output_devices() else { return Vec::new() };
+    let mut out: Vec<OutputChoice> = Vec::new();
+    for d in devices {
+        let (Ok(id), Ok(desc)) = (d.id(), d.description()) else { continue };
+        let sort = match (desc.device_type(), desc.interface_type()) {
+            (DeviceType::Earpiece | DeviceType::Microphone | DeviceType::Virtual, _) => continue,
+            (_, InterfaceType::Bluetooth) => OutputSort::Bluetooth,
+            (_, InterfaceType::Usb) => OutputSort::Usb,
+            (DeviceType::Speaker, InterfaceType::BuiltIn) => OutputSort::Speaker,
+            (DeviceType::Headphones | DeviceType::Headset, _) => OutputSort::Headphones,
+            (_, InterfaceType::Hdmi | InterfaceType::Line) => OutputSort::Other,
+            // Internal buses, telephony, tuners…: not places to listen.
+            _ => continue,
+        };
+        let name = desc.name().to_string();
+        // One entry per device: the phone's speakers, and a Bluetooth
+        // device's music and call profiles, would show twice.
+        if out.iter().any(|o| o.sort == sort && (sort == OutputSort::Speaker || o.name == name)) {
+            continue;
+        }
+        out.push(OutputChoice { id: id.to_string(), name, sort });
+    }
+    out
+}
+
+/// Sends the sound to `id` (from [`outputs`]); `None` lets the system choose.
+pub fn choose_output(id: Option<String>) {
+    *CHOSEN.lock() = id;
+    CHOSEN_GEN.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The output picked with [`choose_output`], if any.
+pub fn chosen_output() -> Option<String> {
+    CHOSEN.lock().clone()
+}
 
 /// Flags raised by the cpal error callback.
 #[derive(Debug, Default)]
@@ -32,6 +97,8 @@ pub struct CpalOutput {
     config: Option<(StreamConfig, SampleFormat)>,
     stream: Option<cpal::Stream>,
     flags: Arc<DeviceFlags>,
+    /// [`CHOSEN_GEN`] when the device was last picked.
+    chosen_gen: u64,
 }
 
 impl std::fmt::Debug for CpalOutput {
@@ -56,6 +123,7 @@ impl CpalOutput {
             config: None,
             stream: None,
             flags: Arc::new(DeviceFlags::default()),
+            chosen_gen: CHOSEN_GEN.load(Ordering::Relaxed),
         };
         out.resolve();
         out
@@ -77,6 +145,16 @@ impl CpalOutput {
     }
 
     fn find_wanted(&self) -> Option<cpal::Device> {
+        if let Some(id) = chosen_output() {
+            let found = self.host.output_devices().ok()?.find(|d| d.id().is_ok_and(|i| i.to_string() == id));
+            if found.is_some() {
+                return found;
+            }
+        }
+        self.find_wanted_by_name()
+    }
+
+    fn find_wanted_by_name(&self) -> Option<cpal::Device> {
         let wanted = self.wanted.as_deref()?.to_lowercase();
         let devices = self.host.output_devices().ok()?;
         let found = devices.into_iter().find(|d| device_name(d).is_some_and(|n| n.to_lowercase().contains(&wanted)));
@@ -143,6 +221,11 @@ impl AudioOutput for CpalOutput {
     }
 
     fn poll_event(&mut self) -> Option<OutputEvent> {
+        let chosen = CHOSEN_GEN.load(Ordering::Relaxed);
+        if chosen != self.chosen_gen {
+            self.chosen_gen = chosen;
+            self.flags.reopen.store(true, Ordering::Relaxed);
+        }
         if self.flags.reopen.swap(false, Ordering::Relaxed) {
             let was_open = self.stream.take().is_some();
             let playing = self.shared.is_playing();

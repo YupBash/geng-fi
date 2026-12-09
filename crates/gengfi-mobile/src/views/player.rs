@@ -5,7 +5,7 @@ use crate::app::{DIM, MobileApp, SURFACE, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
-use gengfi_model::{Command, PlaylistId, RepeatMode};
+use gengfi_model::{Command, RepeatMode};
 
 fn time(ms: u64) -> String {
     let s = ms / 1000;
@@ -93,10 +93,10 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     if ui.interact(down, ui.scope_id().with("close"), Sense::click()).clicked() {
         app.back();
     }
-    let car = Rect::from_min_size(pos2(rect.max.x - 56.0, top), vec2(48.0, 48.0));
-    icons::paint(ui.painter(), car.shrink(12.0), Icon::Car, TEXT);
-    if ui.interact(car, ui.scope_id().with("car"), Sense::click()).clicked() {
-        app.go(crate::app::Screen::Car);
+    let output = Rect::from_min_size(pos2(rect.max.x - 56.0, top), vec2(48.0, 48.0));
+    icons::paint(ui.painter(), output.shrink(12.0), Icon::Output, TEXT);
+    if ui.interact(output, ui.scope_id().with("output"), Sense::click()).clicked() {
+        app.outputs = Some(gengfi_audio::output::outputs());
     }
     ui.painter().text(
         pos2(rect.center().x, top + 14.0),
@@ -187,6 +187,101 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     }
 }
 
+/// The output in use: the one picked, else what Android picks for music
+/// (something plugged or paired rather than the speaker).
+fn current_output(outputs: &[gengfi_audio::output::OutputChoice]) -> Option<String> {
+    use gengfi_audio::output::OutputSort;
+    gengfi_audio::output::chosen_output().filter(|id| outputs.iter().any(|o| &o.id == id)).or_else(|| {
+        outputs.iter().find(|o| o.sort != OutputSort::Speaker).or_else(|| outputs.first()).map(|o| o.id.clone())
+    })
+}
+
+/// Bottom sheet listing where the sound can go: this phone, headphones,
+/// Bluetooth (car, headset, speaker)… whatever is connected right now.
+pub fn output_sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
+    use gengfi_audio::output::OutputSort;
+    let Some(outputs) = app.outputs.clone() else { return };
+    let current = current_output(&outputs);
+    let mut close = false;
+    egui::Area::new(egui::Id::unique("output-sheet")).order(egui::Order::Foreground).fixed_pos(screen.min).show(
+        ctx,
+        |ui| {
+            let veil = ui.allocate_rect(screen, Sense::click());
+            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(150));
+            let row_h = 64.0;
+            let h = 86.0 + row_h * outputs.len().max(1) as f32 + 24.0;
+            let sheet = Rect::from_min_max(pos2(screen.min.x, screen.max.y - h), screen.max);
+            ui.painter().rect_filled(sheet, egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, SURFACE);
+            // Taps on the sheet itself don't close it.
+            let _ = ui.interact(sheet, ui.scope_id().with("body"), Sense::click());
+            ui.painter().rect_filled(
+                Rect::from_center_size(pos2(sheet.center().x, sheet.min.y + 12.0), vec2(40.0, 4.0)),
+                2.0,
+                DIM,
+            );
+            ui.painter().text(
+                pos2(sheet.min.x + 24.0, sheet.min.y + 44.0),
+                egui::Align2::LEFT_CENTER,
+                tr("Play on"),
+                FontId::proportional(20.0),
+                TEXT,
+            );
+            if outputs.is_empty() {
+                ui.painter().text(
+                    pos2(sheet.min.x + 24.0, sheet.min.y + 100.0),
+                    egui::Align2::LEFT_CENTER,
+                    tr("No other output connected"),
+                    FontId::proportional(15.0),
+                    DIM,
+                );
+            }
+            for (i, o) in outputs.iter().enumerate() {
+                let r = Rect::from_min_size(
+                    pos2(sheet.min.x, sheet.min.y + 76.0 + i as f32 * row_h),
+                    vec2(sheet.width(), row_h),
+                );
+                let on = current.as_deref() == Some(o.id.as_str());
+                let color = if on { accent() } else { TEXT };
+                let (icon, label) = match o.sort {
+                    OutputSort::Speaker => (Icon::Phone, tr("This phone").to_owned()),
+                    OutputSort::Headphones => (Icon::Headphones, tr("Headphones").to_owned()),
+                    OutputSort::Bluetooth => (Icon::Bluetooth, o.name.clone()),
+                    OutputSort::Usb | OutputSort::Other => (Icon::Output, o.name.clone()),
+                };
+                let hit = ui.interact(r, ui.scope_id().with(("output", i)), Sense::click());
+                if hit.is_pointer_button_down_on() {
+                    ui.painter().rect_filled(r, 0.0, Color32::from_white_alpha(10));
+                }
+                icons::paint(
+                    ui.painter(),
+                    Rect::from_center_size(pos2(r.min.x + 40.0, r.center().y), vec2(28.0, 28.0)),
+                    icon,
+                    color,
+                );
+                text_line(ui, pos2(r.min.x + 72.0, r.center().y - 11.0), &label, 17.0, color, r.width() - 140.0);
+                if on {
+                    icons::paint(
+                        ui.painter(),
+                        Rect::from_center_size(pos2(r.max.x - 36.0, r.center().y), vec2(22.0, 22.0)),
+                        Icon::Check,
+                        color,
+                    );
+                }
+                if hit.clicked() {
+                    gengfi_audio::output::choose_output(Some(o.id.clone()));
+                    close = true;
+                }
+            }
+            if veil.clicked() {
+                close = true;
+            }
+        },
+    );
+    if close || ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
+        app.outputs = None;
+    }
+}
+
 /// A darker, richer version of a cover color, for the background.
 fn deepen(c: Color32) -> Color32 {
     let [r, g, b, _] = c.to_array();
@@ -212,137 +307,6 @@ fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
     }
     ui.painter().add(egui::Shape::mesh(mesh));
 }
-
-/// Car mode: black, huge buttons, big text, swipes to change songs, the
-/// screen stays on.
-pub fn car(ui: &mut Ui, app: &mut MobileApp) {
-    let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
-    let pad = 20.0;
-    // Exit, top left, big.
-    let exit = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(64.0, 64.0));
-    icons::paint(ui.painter(), exit.shrink(18.0), Icon::Close, DIM);
-    if ui.interact(exit, ui.scope_id().with("car-exit"), Sense::click()).clicked() {
-        app.back();
-        return;
-    }
-    ui.painter().text(
-        pos2(rect.center().x, rect.min.y + 40.0),
-        egui::Align2::CENTER_CENTER,
-        tr("Car mode"),
-        FontId::proportional(15.0),
-        DIM,
-    );
-    let controls_h = (rect.height() * 0.30).clamp(150.0, 260.0);
-    let info =
-        Rect::from_min_max(pos2(rect.min.x, rect.min.y + 80.0), pos2(rect.max.x, rect.max.y - controls_h - 70.0));
-    let Some(track) = app.current().cloned() else {
-        // Nothing playing: one big way to start.
-        let start = Rect::from_center_size(info.center(), vec2(rect.width() - pad * 2.0, 120.0));
-        ui.painter().rect_filled(start, 24.0, SURFACE);
-        icons::paint(
-            ui.painter(),
-            Rect::from_center_size(start.center() - vec2(0.0, 18.0), vec2(40.0, 40.0)),
-            Icon::Shuffle,
-            accent(),
-        );
-        ui.painter().text(
-            start.center() + vec2(0.0, 28.0),
-            egui::Align2::CENTER_CENTER,
-            tr("Shuffle my liked songs"),
-            FontId::proportional(22.0),
-            TEXT,
-        );
-        if ui.interact(start, ui.scope_id().with("car-start"), Sense::click()).clicked() {
-            if app.signed_in() {
-                app.command(Command::PlayPlaylist {
-                    playlist_id: PlaylistId::new("LM"),
-                    start_index: 0,
-                    shuffle: true,
-                });
-            } else {
-                app.toast(tr("Sign in to YouTube Music to see your playlists and liked songs."));
-            }
-        }
-        return;
-    };
-    // Swipe the song area: left = next, right = previous.
-    let swipe = ui.interact(info, ui.scope_id().with("car-swipe"), Sense::click_and_drag());
-    if swipe.drag_stopped() {
-        let dx = swipe.drag_delta().x;
-        let total =
-            ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(dx);
-        if total < -80.0 {
-            app.command(Command::Next);
-        } else if total > 80.0 {
-            app.command(Command::Previous);
-        }
-    }
-    let side = (info.height() - 110.0).min(rect.width() * 0.62).max(80.0);
-    let art = Rect::from_min_size(pos2(info.center().x - side / 2.0, info.min.y), vec2(side, side));
-    cover(ui, app, art, &track.thumbnails, 16.0);
-    let tw = rect.width() - pad * 2.0;
-    let title_y = art.max.y + 18.0;
-    centered_line(ui, pos2(rect.center().x, title_y), &track.title, 30.0, TEXT, tw);
-    centered_line(ui, pos2(rect.center().x, title_y + 42.0), &artists(&track), 21.0, DIM, tw);
-    seek_bar(
-        ui,
-        app,
-        Rect::from_min_size(pos2(rect.min.x + pad, rect.max.y - controls_h - 44.0), vec2(tw, 10.0)),
-        accent(),
-        6.0,
-    );
-    // Three huge buttons across the bottom.
-    let controls = Rect::from_min_max(
-        pos2(rect.min.x + 10.0, rect.max.y - controls_h),
-        pos2(rect.max.x - 10.0, rect.max.y - 10.0),
-    );
-    let gap = 10.0;
-    let bw = (controls.width() - gap * 2.0) / 3.0;
-    let items = [
-        (Icon::Previous, Command::Previous),
-        (if app.playing() { Icon::Pause } else { Icon::Play }, Command::TogglePlay),
-        (Icon::Next, Command::Next),
-    ];
-    for (i, (icon, command)) in items.into_iter().enumerate() {
-        let b = Rect::from_min_size(
-            pos2(controls.min.x + (bw + gap) * i as f32, controls.min.y),
-            vec2(bw, controls.height()),
-        );
-        let r = ui.interact(b, ui.scope_id().with(("car", i)), Sense::click());
-        let main = i == 1;
-        let fill = if r.is_pointer_button_down_on() {
-            Color32::from_white_alpha(60)
-        } else if main {
-            accent()
-        } else {
-            Color32::from_rgb(0x1E, 0x1E, 0x24)
-        };
-        ui.painter().rect_filled(b, 26.0, fill);
-        let s = bw.min(b.height()) * 0.42;
-        icons::paint(
-            ui.painter(),
-            Rect::from_center_size(b.center(), vec2(s, s)),
-            icon,
-            if main { Color32::BLACK } else { TEXT },
-        );
-        if r.clicked() {
-            app.command(command);
-        }
-    }
-}
-
-fn centered_line(ui: &Ui, top: egui::Pos2, text: &str, size: f32, color: Color32, width: f32) {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(FontId::proportional(size), color),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    let pos = pos2(top.x - galley.size().x / 2.0, top.y);
-    ui.painter().galley(pos, galley, color);
-}
-
 /// The playing song's cover in the chosen style.
 fn cover(ui: &Ui, app: &mut MobileApp, rect: Rect, thumbs: &[gengfi_model::Thumbnail], rounding: f32) {
     match app.look.cover {

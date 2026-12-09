@@ -12,16 +12,18 @@ pub enum Icon {
     Home,
     Search,
     Library,
-    Car,
     Settings,
     Back,
     Down,
-    Close,
     Shuffle,
     Repeat,
     RepeatOne,
     Check,
     Plus,
+    Output,
+    Phone,
+    Headphones,
+    Bluetooth,
 }
 
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -63,23 +65,6 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             }
             p.line_segment([at(14.0, 4.5), at(19.5, 19.5)], line);
         }
-        Icon::Car => {
-            p.add(Shape::line(
-                vec![
-                    at(3.0, 16.5),
-                    at(3.0, 12.0),
-                    at(6.0, 6.0),
-                    at(18.0, 6.0),
-                    at(21.0, 12.0),
-                    at(21.0, 16.5),
-                    at(3.0, 16.5),
-                ],
-                line,
-            ));
-            p.line_segment([at(3.5, 12.0), at(20.5, 12.0)], line);
-            p.circle_filled(at(7.0, 18.5), 2.2 * u, color);
-            p.circle_filled(at(17.0, 18.5), 2.2 * u, color);
-        }
         Icon::Settings => {
             p.circle_stroke(c, 3.2 * u, line);
             for i in 0..8 {
@@ -95,9 +80,33 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Down => {
             p.add(Shape::line(vec![at(4.5, 8.5), at(12.0, 16.0), at(19.5, 8.5)], line));
         }
-        Icon::Close => {
-            p.line_segment([at(5.5, 5.5), at(18.5, 18.5)], line);
-            p.line_segment([at(18.5, 5.5), at(5.5, 18.5)], line);
+        Icon::Output => {
+            // A speaker next to a phone: where the sound goes.
+            p.rect_stroke(Rect::from_min_max(at(10.0, 3.0), at(21.0, 21.0)), 2.0 * u, line, egui::StrokeKind::Middle);
+            p.circle_stroke(at(15.5, 14.0), 3.2 * u, line);
+            p.circle_filled(at(15.5, 7.5), 1.2 * u, color);
+            p.rect_stroke(Rect::from_min_max(at(3.0, 8.0), at(7.0, 21.0)), 1.5 * u, line, egui::StrokeKind::Middle);
+        }
+        Icon::Phone => {
+            p.rect_stroke(Rect::from_min_max(at(7.0, 2.5), at(17.0, 21.5)), 2.5 * u, line, egui::StrokeKind::Middle);
+            p.line_segment([at(10.5, 18.5), at(13.5, 18.5)], line);
+        }
+        Icon::Headphones => {
+            let arc: Vec<_> = (0..=16)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                    at(12.0 + 8.0 * a.cos(), 13.0 + 8.0 * a.sin())
+                })
+                .collect();
+            p.add(Shape::line(arc, line));
+            p.rect_filled(Rect::from_min_max(at(3.0, 13.0), at(7.5, 20.5)), 1.5 * u, color);
+            p.rect_filled(Rect::from_min_max(at(16.5, 13.0), at(21.0, 20.5)), 1.5 * u, color);
+        }
+        Icon::Bluetooth => {
+            p.add(Shape::line(
+                vec![at(7.0, 7.5), at(17.0, 16.5), at(12.0, 21.0), at(12.0, 3.0), at(17.0, 7.5), at(7.0, 16.5)],
+                line,
+            ));
         }
         Icon::Check => {
             p.add(Shape::line(vec![at(6.0, 12.5), at(10.5, 17.0), at(18.5, 8.0)], Stroke::new(2.6 * u, color)));
