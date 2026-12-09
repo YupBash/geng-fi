@@ -77,6 +77,8 @@ struct Pages {
     importer: ImportDialog,
     /// The rename / cover / delete dialog of a playlist.
     playlist_edit: Option<crate::views::playlist_edit::EditDialog>,
+    /// The visualizer window, while open.
+    visualizer: Option<crate::views::visualizer::Visualizer>,
 }
 
 /// The eframe application.
@@ -161,7 +163,11 @@ impl GengfiApp {
             pages: Pages::default(),
             fonts,
             // `GENGFI_START_PAGE=mini` opens the mini player (README screenshots).
-            intents: if crate::nav::start_mini() { vec![Intent::ToggleMini] } else { Vec::new() },
+            intents: match std::env::var("GENGFI_START_PAGE").unwrap_or_default().trim() {
+                "mini" => vec![Intent::ToggleMini],
+                "visualizer" => vec![Intent::ToggleVisualizer],
+                _ => Vec::new(),
+            },
             window_title: String::new(),
             offline: Default::default(),
             update,
@@ -218,6 +224,11 @@ impl GengfiApp {
             }
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
             Msg::Failure(e) => self.toast(ToastKind::Error, e),
+            Msg::Spectrum(result) => {
+                if let Some(v) = self.pages.visualizer.as_mut() {
+                    v.apply(result);
+                }
+            }
             Msg::PlaylistEdited(result) => match result {
                 Ok(text) => {
                     self.toast(ToastKind::Info, text);
@@ -657,6 +668,10 @@ impl GengfiApp {
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
+                Intent::ToggleVisualizer => {
+                    self.pages.visualizer =
+                        if self.pages.visualizer.is_some() { None } else { Some(Default::default()) };
+                }
                 Intent::WelcomeDone => {
                     self.prefs.welcome_done = true;
                     self.save_prefs();
@@ -971,6 +986,11 @@ impl GengfiApp {
             });
         });
         pages.importer.show(ui.ctx(), &mut cx);
+        if let Some(v) = pages.visualizer.as_mut()
+            && !v.show(ui.ctx(), &mut cx)
+        {
+            pages.visualizer = None;
+        }
         if let Some(dialog) = pages.playlist_edit.as_mut()
             && !dialog.show(ui.ctx(), &mut cx)
         {
@@ -1005,8 +1025,7 @@ fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
 /// `Geng-fi · Music player lightweight` otherwise.
 /// The window title: always the app name and tagline (the track is shown in the player bar).
 pub fn window_title(_track: Option<&gengfi_model::Track>) -> String {
-    use gengfi_model::{DISPLAY_NAME, TAGLINE};
-    format!("{DISPLAY_NAME} · {}", tr(TAGLINE))
+    gengfi_model::DISPLAY_NAME.to_owned()
 }
 
 /// Opens an existing local folder in Explorer. Errors are user-facing sentences.
@@ -1152,8 +1171,8 @@ mod tests {
 
     #[test]
     fn window_titles() {
-        assert_eq!(window_title(None), "Geng-fi · Music player lightweight");
+        assert_eq!(window_title(None), "Geng-fi");
         let t = gengfi_model::Track { title: "Song".into(), ..Default::default() };
-        assert_eq!(window_title(Some(&t)), "Geng-fi · Music player lightweight");
+        assert_eq!(window_title(Some(&t)), "Geng-fi");
     }
 }
