@@ -75,6 +75,7 @@ fn parse_page(name: &str) -> Option<Route> {
         "albums" => Route::LibraryAlbums,
         "artists" => Route::LibraryArtists,
         "history" => Route::History,
+        "queue" => Route::Queue,
         "now-playing" => Route::NowPlaying,
         "settings" => Route::Settings,
         "stats" => Route::Stats,
@@ -163,6 +164,7 @@ mod tests {
         assert_eq!(parse_page("Settings"), Some(Route::Settings));
         assert_eq!(parse_page("now_playing"), Some(Route::NowPlaying));
         assert_eq!(parse_page("liked songs"), Some(Route::LikedSongs));
+        assert_eq!(parse_page("queue"), Some(Route::Queue));
         assert_eq!(parse_page("nope"), None);
     }
 

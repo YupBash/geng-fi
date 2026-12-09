@@ -5,10 +5,10 @@ use crate::i18n::tr;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
-use crate::views::Cx;
+use crate::views::{Cx, Intent};
 use crate::widgets::{art, buttons, common, eq};
 use egui::{Align, CornerRadius, CursorIcon, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use gengfi_model::{Command, QueueSnapshot};
+use gengfi_model::{Command, EnqueuePosition, QueueItem, QueueSnapshot, Track};
 
 const ROW: f32 = 54.0;
 
@@ -17,6 +17,56 @@ const ROW: f32 = 54.0;
 pub struct QueueView {
     pub data: Loadable<QueueSnapshot>,
     requested_version: Option<u64>,
+}
+
+/// `to_index` of the `MoveInQueue` sent when the row at `from` is dropped in
+/// the gap `gap` (0 = above the first row, `len` = below the last one), where
+/// the insertion line is drawn. `None` when the row would not move.
+fn drop_target(from: usize, gap: usize) -> Option<usize> {
+    // The row leaves its place first: gaps below it shift up by one.
+    let to = if gap > from { gap - 1 } else { gap };
+    (to != from).then_some(to)
+}
+
+/// `to_index` that makes the row at `from` play right after the current one
+/// (`current` = index of the current row). `None` when it already does.
+fn play_next_target(from: usize, current: Option<usize>) -> Option<usize> {
+    match current {
+        Some(cur) if from == cur => None,
+        Some(cur) => drop_target(from, cur + 1),
+        None => drop_target(from, 0),
+    }
+}
+
+/// Commands that put back what `ClearQueue { keep_current: true }` removes
+/// from `items` (`current` = index of the current row), in the same order:
+/// everything is added after the current track, which then moves back below
+/// the tracks that came before it. `None` when the clear removes nothing.
+fn undo_clear(items: &[QueueItem], current: Option<usize>) -> Option<Vec<Command>> {
+    let current = current.filter(|&i| i < items.len());
+    let (before, after) = match current {
+        Some(i) => (&items[..i], &items[i + 1..]),
+        None => (items, &items[items.len()..]),
+    };
+    let tracks: Vec<Track> = before.iter().chain(after).map(|i| i.track.clone()).collect();
+    if tracks.is_empty() {
+        return None;
+    }
+    let mut commands = vec![Command::Enqueue { tracks, position: EnqueuePosition::End }];
+    if let Some(i) = current
+        && !before.is_empty()
+    {
+        commands.push(Command::MoveInQueue { item_id: items[i].id, to_index: before.len() });
+    }
+    Some(commands)
+}
+
+/// Index of the current row: the player's current entry, or the listing's.
+fn current_row(queue: &QueueSnapshot, current_id: Option<u64>) -> Option<usize> {
+    match current_id {
+        Some(id) => queue.items.iter().position(|i| i.id == id),
+        None => queue.current_index,
+    }
 }
 
 /// Payload of a queue drag: the dragged item id.
@@ -56,14 +106,21 @@ impl QueueView {
     /// Draws the queue (panel or page). `compact` hides the up/down buttons until hover.
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, compact: bool) {
         let autoplay = cx.player.snapshot.autoplay;
+        // Highlight by entry id: survives reorders before the listing is refreshed.
+        let current_id = cx.player.snapshot.current.as_ref().map(|i| i.id);
         ui.horizontal(|ui| {
             let size = if compact { theme::size::SECTION } else { theme::size::PAGE_TITLE };
             ui.label(egui::RichText::new(tr("Queue")).font(theme::display(size)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let has_items = self.data.ready().is_some_and(|q| !q.items.is_empty());
-                let clear = ui.add_enabled_ui(has_items, |ui| buttons::pill_button(ui, None, tr("Clear"), false)).inner;
-                if clear.on_hover_text(tr("Remove everything except the current track")).clicked() {
+                let undo = self.data.ready().and_then(|q| undo_clear(&q.items, current_row(q, current_id)));
+                let clear = ui
+                    .add_enabled_ui(undo.is_some(), |ui| buttons::pill_button(ui, None, tr("Clear upcoming"), false))
+                    .inner;
+                if clear.on_hover_text(tr("Remove everything except the current track")).clicked()
+                    && let Some(undo) = undo
+                {
                     cx.command(Command::ClearQueue { keep_current: true });
+                    cx.emit(Intent::UndoToast { text: tr("Queue cleared").to_owned(), undo });
                 }
                 if buttons::icon_toggle(
                     ui,
@@ -108,8 +165,7 @@ impl QueueView {
             return;
         }
         let count = queue.items.len();
-        // Highlight by entry id: survives reorders before the listing is refreshed.
-        let current_id = cx.player.snapshot.current.as_ref().map(|i| i.id);
+        let current_index = current_row(queue, current_id);
         ui.label(egui::RichText::new(crate::format::count(count as u64, "track", "tracks")).color(palette::text_dim()));
         ui.add_space(6.0);
         let items = &queue.items;
@@ -143,12 +199,17 @@ impl QueueView {
                         rect.bottom() + 0.5,
                         Stroke::new(1.0, p.hairline),
                     );
+                    // Dropping on the upper half inserts above the row, on the lower half below it.
+                    let pointer_y = ui.ctx().pointer_latest_pos().map_or(rect.center().y, |p| p.y);
+                    let gap = if pointer_y < rect.center().y { index } else { index + 1 };
                     if let Some(drag) = response.dnd_release_payload::<DragItem>() {
-                        if drag.0 != item.id {
-                            cx.command(Command::MoveInQueue { item_id: drag.0, to_index: index });
+                        let from = items.iter().position(|i| i.id == drag.0);
+                        if let Some(to_index) = from.and_then(|from| drop_target(from, gap)) {
+                            cx.command(Command::MoveInQueue { item_id: drag.0, to_index });
                         }
                     } else if dragging && response.contains_pointer() {
-                        ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(2.0, palette::accent()));
+                        let y = if gap == index { rect.top() } else { rect.bottom() + 1.0 };
+                        ui.painter().hline(rect.x_range(), y, Stroke::new(2.0, palette::accent()));
                     }
 
                     // Grip handle (drag source).
@@ -219,6 +280,16 @@ impl QueueView {
                         if ui.button(tr("Play now")).clicked() {
                             cx.command(Command::PlayQueueItem { item_id: item.id });
                         }
+                        let next = play_next_target(index, current_index);
+                        if ui.add_enabled(next.is_some(), egui::Button::new(tr("Play next"))).clicked()
+                            && let Some(to_index) = next
+                        {
+                            cx.command(Command::MoveInQueue { item_id: item.id, to_index });
+                        }
+                        let last = count - 1;
+                        if ui.add_enabled(index < last, egui::Button::new(tr("Move to end"))).clicked() {
+                            cx.command(Command::MoveInQueue { item_id: item.id, to_index: last });
+                        }
                         if ui.button(tr("Remove from queue")).clicked() {
                             cx.command(Command::RemoveFromQueue { item_id: item.id });
                         }
@@ -231,5 +302,75 @@ impl QueueView {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_lands_where_the_line_is() {
+        // Gaps: 0 = above the first row, 5 = below the last of 5 rows.
+        assert_eq!(drop_target(1, 3), Some(2), "moving down: the line is above row 3, so the row ends up at 2");
+        assert_eq!(drop_target(1, 5), Some(4), "below the last row");
+        assert_eq!(drop_target(3, 0), Some(0), "moving up to the top");
+        assert_eq!(drop_target(3, 1), Some(1));
+        assert_eq!(drop_target(2, 2), None, "the gap just above itself");
+        assert_eq!(drop_target(2, 3), None, "the gap just below itself");
+    }
+
+    #[test]
+    fn play_next_moves_right_after_the_current_row() {
+        assert_eq!(play_next_target(5, Some(1)), Some(2), "from below");
+        assert_eq!(play_next_target(0, Some(3)), Some(3), "from above: the current row moves up");
+        assert_eq!(play_next_target(2, Some(1)), None, "already next");
+        assert_eq!(play_next_target(1, Some(1)), None, "the current row itself");
+        assert_eq!(play_next_target(4, None), Some(0), "no current track: to the top");
+        assert_eq!(play_next_target(0, None), None);
+    }
+
+    fn item(id: u64) -> QueueItem {
+        QueueItem { id, track: Track { video_id: format!("v{id}").into(), ..Default::default() }, origin: None }
+    }
+
+    fn videos(command: &Command) -> Vec<String> {
+        match command {
+            Command::Enqueue { tracks, position: EnqueuePosition::End } => {
+                tracks.iter().map(|t| t.video_id.as_str().to_owned()).collect()
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn undo_clear_restores_the_order() {
+        let items: Vec<QueueItem> = (1..=5).map(item).collect();
+        // Current = 3rd row: 1, 2 before it, 4, 5 after it.
+        let undo = undo_clear(&items, Some(2)).expect("something is cleared");
+        assert_eq!(undo.len(), 2);
+        assert_eq!(videos(&undo[0]), ["v1", "v2", "v4", "v5"]);
+        match &undo[1] {
+            Command::MoveInQueue { item_id: 3, to_index: 2 } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        // Current first: no move needed.
+        let undo = undo_clear(&items, Some(0)).unwrap();
+        assert_eq!(undo.len(), 1);
+        assert_eq!(videos(&undo[0]), ["v2", "v3", "v4", "v5"]);
+        // No current track: everything goes back.
+        let undo = undo_clear(&items, None).unwrap();
+        assert_eq!(videos(&undo[0]), ["v1", "v2", "v3", "v4", "v5"]);
+        // Only the current track: nothing to clear.
+        assert!(undo_clear(&items[..1], Some(0)).is_none());
+        assert!(undo_clear(&[], None).is_none());
+    }
+
+    #[test]
+    fn current_row_prefers_the_player() {
+        let queue = QueueSnapshot { items: (1..=3).map(item).collect(), current_index: Some(0), ..Default::default() };
+        assert_eq!(current_row(&queue, Some(3)), Some(2));
+        assert_eq!(current_row(&queue, Some(9)), None);
+        assert_eq!(current_row(&queue, None), Some(0));
     }
 }

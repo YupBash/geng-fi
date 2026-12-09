@@ -193,7 +193,7 @@ fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bo
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let response = if compact { response.on_hover_text(format!("{name}: {sub}")) } else { response };
     if response.clicked() {
-        cx.navigate(Route::Settings);
+        cx.emit(Intent::OpenSettings(crate::views::settings::Section::Account));
     }
 }
 

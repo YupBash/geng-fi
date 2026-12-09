@@ -1,7 +1,8 @@
-//! Settings: appearance (theme, accent, sidebar; applied live), account
-//! (one-click browser sign-in, plus browser headers, cookies.txt and the
-//! OAuth device flow as other methods, logout), daemon connection info and
-//! keyboard shortcuts.
+//! Settings: account first (one-click browser sign-in, plus browser headers,
+//! cookies.txt and the OAuth device flow as other methods, logout), then
+//! playback, equalizer, scrobbling, appearance (applied live), overlay,
+//! updates, daemon connection info and keyboard shortcuts. A row of chips at
+//! the top scrolls to each card.
 
 use crate::i18n::{Lang, tr, trf};
 use crate::net::{Msg, Net};
@@ -10,7 +11,7 @@ use crate::state::Loadable;
 use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
-use egui::{Id, Modal, RichText, Ui, vec2};
+use egui::{Align, Id, Modal, Rect, RichText, Ui, vec2};
 use gengfi_model::service::{
     AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, DeviceCode, OAuthPoll,
 };
@@ -24,6 +25,61 @@ const MAX_HEADERS_CHARS: usize = 128 * 1024;
 const BROWSER_POLL: Duration = Duration::from_millis(1500);
 /// Page opened by "Window didn't open?".
 const MUSIC_URL: &str = "https://music.youtube.com";
+
+/// A card of the Settings page that the chips at the top scroll to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    Account,
+    Playback,
+    Equalizer,
+    Scrobbling,
+    Appearance,
+    Overlay,
+    Updates,
+    Service,
+    Shortcuts,
+}
+
+impl Section {
+    /// Every section, in page order.
+    pub const ALL: [Section; 9] = [
+        Section::Account,
+        Section::Playback,
+        Section::Equalizer,
+        Section::Scrobbling,
+        Section::Appearance,
+        Section::Overlay,
+        Section::Updates,
+        Section::Service,
+        Section::Shortcuts,
+    ];
+
+    /// The title of the card (also the chip's label).
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Account => tr("Account"),
+            Section::Playback => tr("Playback"),
+            Section::Equalizer => tr("Equalizer"),
+            Section::Scrobbling => tr("Scrobbling"),
+            Section::Appearance => tr("Appearance"),
+            Section::Overlay => tr("In-game overlay"),
+            Section::Updates => tr("Updates"),
+            Section::Service => tr("Player service"),
+            Section::Shortcuts => tr("Keyboard shortcuts"),
+        }
+    }
+}
+
+/// Draws a card (or a group of cards) with `add`; when `reveal` asks for
+/// `section`, scrolls so that its top sits at the top of the page.
+fn anchored(ui: &mut Ui, reveal: &mut Option<Section>, section: Section, add: impl FnOnce(&mut Ui)) {
+    let rect = ui.scope(add).response.rect;
+    if *reveal == Some(section) {
+        *reveal = None;
+        let top = Rect::from_min_size(rect.min - vec2(0.0, 12.0), vec2(rect.width(), 1.0));
+        ui.scroll_to_rect(top, Some(Align::TOP));
+    }
+}
 
 /// Connection details of the daemon (filled when connected).
 #[derive(Clone, Debug, Default)]
@@ -85,6 +141,8 @@ pub struct SettingsPage {
     busy: bool,
     /// Playback, equalizer, autoplay and blocklist cards.
     pub playback: crate::views::playback::PlaybackCards,
+    /// Card to scroll to on the next frame.
+    reveal: Option<Section>,
 }
 
 /// Reads a cookies.txt file with a size limit.
@@ -305,24 +363,42 @@ impl SettingsPage {
         common::page_title(ui, tr("Settings"), None);
         about_header(ui);
         ui.add_space(theme::GAP);
-        appearance_card(ui, cx);
+        let mut reveal = self.reveal.take();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for section in Section::ALL {
+                if buttons::chip(ui, section.label(), false).clicked() {
+                    reveal = Some(section);
+                }
+            }
+        });
         ui.add_space(theme::GAP);
-        extensions.overlay_settings_card(ui, cx);
+        let r = &mut reveal;
+        anchored(ui, r, Section::Account, |ui| self.account_card(ui, cx));
         ui.add_space(theme::GAP);
-        updates_card(ui, cx);
+        anchored(ui, r, Section::Playback, |ui| self.playback.show_playback(ui, cx));
         ui.add_space(theme::GAP);
-        self.playback.show(ui, cx);
+        anchored(ui, r, Section::Equalizer, |ui| self.playback.show_equalizer_and_more(ui, cx));
         ui.add_space(theme::GAP);
-        self.account_card(ui, cx);
+        anchored(ui, r, Section::Scrobbling, |ui| self.scrobble.show(ui, cx));
         ui.add_space(theme::GAP);
-        self.scrobble.show(ui, cx);
+        anchored(ui, r, Section::Appearance, |ui| appearance_card(ui, cx));
         ui.add_space(theme::GAP);
-        daemon_card(ui, cx, daemon);
+        anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
         ui.add_space(theme::GAP);
-        shortcuts_card(ui);
+        anchored(ui, r, Section::Updates, |ui| updates_card(ui, cx));
+        ui.add_space(theme::GAP);
+        anchored(ui, r, Section::Service, |ui| daemon_card(ui, cx, daemon));
+        ui.add_space(theme::GAP);
+        anchored(ui, r, Section::Shortcuts, shortcuts_card);
         if self.headers_open {
             self.headers_dialog(ui, cx);
         }
+    }
+
+    /// Scrolls to `section` the next time the page is drawn.
+    pub fn reveal(&mut self, section: Section) {
+        self.reveal = Some(section);
     }
 
     fn account_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -926,6 +1002,56 @@ fn shortcuts_card(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sections_start_with_the_account() {
+        assert_eq!(Section::ALL[0], Section::Account);
+        let labels: std::collections::HashSet<_> = Section::ALL.iter().map(|s| s.label()).collect();
+        assert_eq!(labels.len(), Section::ALL.len(), "one chip per card");
+    }
+
+    /// Runs one frame (0.1 s after the previous one) of a tall scrolling page
+    /// with a card at y = 2000 and returns the scroll offset after it.
+    fn frame(ctx: &egui::Context, reveal: &mut Option<Section>) -> f32 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+            time: Some(ctx.input(|i| i.time) + 0.1),
+            ..Default::default()
+        };
+        let mut offset = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().id_salt("page").show(ui, |ui| {
+                    ui.add_space(2000.0);
+                    anchored(ui, reveal, Section::Scrobbling, |ui| {
+                        ui.add_space(300.0);
+                    });
+                    ui.add_space(2000.0);
+                });
+                offset = out.state.clamped_offset().y;
+            });
+        });
+        output.textures_delta.clear();
+        offset
+    }
+
+    #[test]
+    fn a_revealed_card_scrolls_into_view_once() {
+        let ctx = egui::Context::default();
+        let mut reveal = None;
+        frame(&ctx, &mut reveal);
+        assert_eq!(frame(&ctx, &mut reveal), 0.0, "nothing asked");
+        reveal = Some(Section::Account);
+        frame(&ctx, &mut reveal);
+        assert_eq!(reveal, Some(Section::Account), "another card: still pending");
+        assert_eq!(frame(&ctx, &mut None), 0.0);
+        reveal = Some(Section::Scrobbling);
+        frame(&ctx, &mut reveal);
+        assert_eq!(reveal, None, "done");
+        // The scroll is animated: let it finish.
+        let offset = (0..40).map(|_| frame(&ctx, &mut reveal)).last().unwrap_or_default();
+        assert!((1900.0..2100.0).contains(&offset), "scrolled to the card, got {offset}");
+    }
 
     #[test]
     fn paths_are_cleaned() {

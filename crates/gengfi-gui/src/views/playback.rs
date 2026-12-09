@@ -47,10 +47,15 @@ impl PlaybackCards {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+    /// The Playback card (crossfade, normalization...).
+    pub fn show_playback(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let settings = cx.player.snapshot.settings.clone();
         self.playback_card(ui, cx, &settings);
-        ui.add_space(theme::GAP);
+    }
+
+    /// The Equalizer card, followed by the Autoplay and Blocked cards.
+    pub fn show_equalizer_and_more(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let settings = cx.player.snapshot.settings.clone();
         self.equalizer_card(ui, cx, &settings);
         ui.add_space(theme::GAP);
         autoplay_card(ui, cx, &settings);
