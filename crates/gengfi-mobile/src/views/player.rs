@@ -43,7 +43,12 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
 pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     let rect = ui.max_rect();
     let Some(track) = app.current().cloned() else {
-        app.back();
+        // Nothing to show once the state is known; wait for it before.
+        if app.state.is_some() {
+            app.back();
+        } else {
+            super::loading(ui);
+        }
         return;
     };
     // A swipe down closes the player.
