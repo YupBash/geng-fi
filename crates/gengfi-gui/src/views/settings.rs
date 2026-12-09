@@ -1647,7 +1647,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut button = Rect::NOTHING;
         let mut open = false;
-        let mut run = |events: Vec<egui::Event>, button: &mut Rect, open: &mut bool| {
+        let run = |events: Vec<egui::Event>, button: &mut Rect, open: &mut bool| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
                 events,
