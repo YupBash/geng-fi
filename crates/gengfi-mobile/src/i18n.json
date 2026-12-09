@@ -1,0 +1,306 @@
+{
+ "About": {
+  "fr": "À propos",
+  "es": "Acerca de",
+  "de": "Über",
+  "pt": "Sobre",
+  "it": "Informazioni",
+  "ru": "О приложении"
+ },
+ "Account": {
+  "fr": "Compte",
+  "es": "Cuenta",
+  "de": "Konto",
+  "pt": "Conta",
+  "it": "Account",
+  "ru": "Аккаунт"
+ },
+ "Albums": {
+  "fr": "Albums",
+  "es": "Álbumes",
+  "de": "Alben",
+  "pt": "Álbuns",
+  "it": "Album",
+  "ru": "Альбомы"
+ },
+ "Artist": {
+  "fr": "Artiste",
+  "es": "Artista",
+  "de": "Künstler",
+  "pt": "Artista",
+  "it": "Artista",
+  "ru": "Исполнитель"
+ },
+ "Bass Boosted": {
+  "fr": "Basses boostées",
+  "es": "Graves potenciados",
+  "de": "Bass Boost",
+  "pt": "Graves reforçados",
+  "it": "Bassi potenziati",
+  "ru": "Усиленный бас"
+ },
+ "Cancel": {
+  "fr": "Annuler",
+  "es": "Cancelar",
+  "de": "Abbrechen",
+  "pt": "Cancelar",
+  "it": "Annulla",
+  "ru": "Отмена"
+ },
+ "Car mode": {
+  "fr": "Mode voiture",
+  "es": "Modo coche",
+  "de": "Automodus",
+  "pt": "Modo carro",
+  "it": "Modalità auto",
+  "ru": "Режим авто"
+ },
+ "Car": {
+  "fr": "Voiture",
+  "es": "Coche",
+  "de": "Auto",
+  "pt": "Carro",
+  "it": "Auto",
+  "ru": "Авто"
+ },
+ "Find any song on YouTube Music.": {
+  "fr": "Trouvez n'importe quel titre sur YouTube Music.",
+  "es": "Encuentre cualquier canción en YouTube Music.",
+  "de": "Finden Sie jeden Titel auf YouTube Music.",
+  "pt": "Encontre qualquer música no YouTube Music.",
+  "it": "Trova qualsiasi brano su YouTube Music.",
+  "ru": "Найдите любую песню в YouTube Music."
+ },
+ "Home": {
+  "fr": "Accueil",
+  "es": "Inicio",
+  "de": "Start",
+  "pt": "Início",
+  "it": "Home",
+  "ru": "Главная"
+ },
+ "Library": {
+  "fr": "Bibliothèque",
+  "es": "Biblioteca",
+  "de": "Mediathek",
+  "pt": "Biblioteca",
+  "it": "Libreria",
+  "ru": "Медиатека"
+ },
+ "Like changed": {
+  "fr": "J'aime modifié",
+  "es": "Me gusta cambiado",
+  "de": "Like geändert",
+  "pt": "Curtida alterada",
+  "it": "Mi piace modificato",
+  "ru": "Отметка изменена"
+ },
+ "Liked songs": {
+  "fr": "Titres likés",
+  "es": "Canciones que te gustan",
+  "de": "Lieblingssongs",
+  "pt": "Músicas curtidas",
+  "it": "Brani piaciuti",
+  "ru": "Понравившиеся"
+ },
+ "Nightcore": {
+  "fr": "Nightcore",
+  "es": "Nightcore",
+  "de": "Nightcore",
+  "pt": "Nightcore",
+  "it": "Nightcore",
+  "ru": "Nightcore"
+ },
+ "No playlists yet": {
+  "fr": "Aucune playlist pour l'instant",
+  "es": "Todavía no hay playlists",
+  "de": "Noch keine Playlists",
+  "pt": "Nenhuma playlist ainda",
+  "it": "Ancora nessuna playlist",
+  "ru": "Плейлистов пока нет"
+ },
+ "None": {
+  "fr": "Aucun",
+  "es": "Ninguno",
+  "de": "Keiner",
+  "pt": "Nenhum",
+  "it": "Nessuno",
+  "ru": "Нет"
+ },
+ "Play": {
+  "fr": "Lecture",
+  "es": "Reproducir",
+  "de": "Abspielen",
+  "pt": "Tocar",
+  "it": "Riproduci",
+  "ru": "Слушать"
+ },
+ "Playlists": {
+  "fr": "Playlists",
+  "es": "Playlists",
+  "de": "Playlists",
+  "pt": "Playlists",
+  "it": "Playlist",
+  "ru": "Плейлисты"
+ },
+ "Search": {
+  "fr": "Rechercher",
+  "es": "Buscar",
+  "de": "Suchen",
+  "pt": "Buscar",
+  "it": "Cerca",
+  "ru": "Поиск"
+ },
+ "Settings": {
+  "fr": "Paramètres",
+  "es": "Ajustes",
+  "de": "Einstellungen",
+  "pt": "Configurações",
+  "it": "Impostazioni",
+  "ru": "Настройки"
+ },
+ "Shuffle my liked songs": {
+  "fr": "Mes titres likés en aléatoire",
+  "es": "Mis favoritas en aleatorio",
+  "de": "Lieblingssongs zufällig",
+  "pt": "Minhas curtidas no aleatório",
+  "it": "I miei preferiti in casuale",
+  "ru": "Понравившиеся вперемешку"
+ },
+ "Shuffle": {
+  "fr": "Aléatoire",
+  "es": "Aleatorio",
+  "de": "Zufällig",
+  "pt": "Aleatório",
+  "it": "Casuale",
+  "ru": "Перемешать"
+ },
+ "Sign in to YouTube Music to see your playlists and liked songs.": {
+  "fr": "Connectez-vous à YouTube Music pour voir vos playlists et vos titres likés.",
+  "es": "Inicie sesión en YouTube Music para ver sus playlists y canciones que le gustan.",
+  "de": "Melden Sie sich bei YouTube Music an, um Ihre Playlists und Lieblingssongs zu sehen.",
+  "pt": "Entre no YouTube Music para ver suas playlists e músicas curtidas.",
+  "it": "Accedi a YouTube Music per vedere le tue playlist e i brani piaciuti.",
+  "ru": "Войдите в YouTube Music, чтобы видеть свои плейлисты и понравившиеся песни."
+ },
+ "Sign in": {
+  "fr": "Se connecter",
+  "es": "Iniciar sesión",
+  "de": "Anmelden",
+  "pt": "Entrar",
+  "it": "Accedi",
+  "ru": "Войти"
+ },
+ "Sign out": {
+  "fr": "Se déconnecter",
+  "es": "Cerrar sesión",
+  "de": "Abmelden",
+  "pt": "Sair",
+  "it": "Esci",
+  "ru": "Выйти"
+ },
+ "Sign-in failed": {
+  "fr": "La connexion a échoué",
+  "es": "Error al iniciar sesión",
+  "de": "Anmeldung fehlgeschlagen",
+  "pt": "Falha ao entrar",
+  "it": "Accesso non riuscito",
+  "ru": "Не удалось войти"
+ },
+ "Signed in as": {
+  "fr": "Connecté en tant que",
+  "es": "Sesión iniciada como",
+  "de": "Angemeldet als",
+  "pt": "Conectado como",
+  "it": "Accesso come",
+  "ru": "Вы вошли как"
+ },
+ "Signed in": {
+  "fr": "Connecté",
+  "es": "Sesión iniciada",
+  "de": "Angemeldet",
+  "pt": "Conectado",
+  "it": "Accesso eseguito",
+  "ru": "Вход выполнен"
+ },
+ "Signing in…": {
+  "fr": "Connexion…",
+  "es": "Iniciando sesión…",
+  "de": "Anmeldung…",
+  "pt": "Entrando…",
+  "it": "Accesso…",
+  "ru": "Вход…"
+ },
+ "Slowed + Reverb": {
+  "fr": "Slowed + Reverb",
+  "es": "Slowed + Reverb",
+  "de": "Slowed + Reverb",
+  "pt": "Slowed + Reverb",
+  "it": "Slowed + Reverb",
+  "ru": "Slowed + Reverb"
+ },
+ "Songs, artists, albums…": {
+  "fr": "Titres, artistes, albums…",
+  "es": "Canciones, artistas, álbumes…",
+  "de": "Titel, Künstler, Alben…",
+  "pt": "Músicas, artistas, álbuns…",
+  "it": "Brani, artisti, album…",
+  "ru": "Песни, исполнители, альбомы…"
+ },
+ "Sound effects": {
+  "fr": "Effets sonores",
+  "es": "Efectos de sonido",
+  "de": "Soundeffekte",
+  "pt": "Efeitos sonoros",
+  "it": "Effetti sonori",
+  "ru": "Звуковые эффекты"
+ },
+ "Starting Geng-fi…": {
+  "fr": "Démarrage de Geng-fi…",
+  "es": "Iniciando Geng-fi…",
+  "de": "Geng-fi startet…",
+  "pt": "Iniciando o Geng-fi…",
+  "it": "Avvio di Geng-fi…",
+  "ru": "Запуск Geng-fi…"
+ },
+ "Top result": {
+  "fr": "Meilleur résultat",
+  "es": "Mejor resultado",
+  "de": "Top-Ergebnis",
+  "pt": "Melhor resultado",
+  "it": "Risultato principale",
+  "ru": "Лучший результат"
+ },
+ "Top songs": {
+  "fr": "Titres populaires",
+  "es": "Canciones populares",
+  "de": "Top-Titel",
+  "pt": "Músicas populares",
+  "it": "Brani popolari",
+  "ru": "Популярные песни"
+ },
+ "Try again": {
+  "fr": "Réessayer",
+  "es": "Reintentar",
+  "de": "Erneut versuchen",
+  "pt": "Tentar novamente",
+  "it": "Riprova",
+  "ru": "Повторить"
+ },
+ "Website": {
+  "fr": "Site web",
+  "es": "Sitio web",
+  "de": "Website",
+  "pt": "Site",
+  "it": "Sito web",
+  "ru": "Сайт"
+ },
+ "Your likes on YouTube Music": {
+  "fr": "Vos j'aime sur YouTube Music",
+  "es": "Sus me gusta en YouTube Music",
+  "de": "Ihre Likes auf YouTube Music",
+  "pt": "Suas curtidas no YouTube Music",
+  "it": "I tuoi Mi piace su YouTube Music",
+  "ru": "Ваши отметки в YouTube Music"
+ }
+}
