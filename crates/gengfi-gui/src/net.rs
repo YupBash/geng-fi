@@ -47,6 +47,8 @@ pub enum Msg {
     PlaylistEdited(Result<String>),
     /// Songs of the blindtest's playlist.
     BlindtestTracks(Result<Vec<gengfi_model::Track>>),
+    /// The listening room's status (after a poll, open, join or leave).
+    Room(Result<gengfi_model::api::RoomStatus>),
     /// Spectrum levels for the visualizer.
     Spectrum(Result<Vec<f32>>),
     Home(Result<Vec<Shelf>>),

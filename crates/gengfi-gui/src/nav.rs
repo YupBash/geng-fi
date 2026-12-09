@@ -23,6 +23,8 @@ pub enum Route {
     Artist(ArtistId),
     Settings,
     Stats,
+    Together,
+    Visualizer,
     Extensions,
     Diagnostics,
 }
@@ -45,6 +47,8 @@ impl Route {
             Route::Artist(_) => tr("Artist"),
             Route::Settings => tr("Settings"),
             Route::Stats => tr("Stats"),
+            Route::Together => tr("Listen together"),
+            Route::Visualizer => tr("Visualizer"),
             Route::Extensions => tr("Extensions"),
             Route::Diagnostics => tr("Diagnostics"),
         }
@@ -80,6 +84,8 @@ fn parse_page(name: &str) -> Option<Route> {
         "now-playing" => Route::NowPlaying,
         "settings" => Route::Settings,
         "stats" => Route::Stats,
+        "together" | "listen-together" => Route::Together,
+        "visualizer" => Route::Visualizer,
         "extensions" => Route::Extensions,
         "diagnostics" => Route::Diagnostics,
         _ => return None,

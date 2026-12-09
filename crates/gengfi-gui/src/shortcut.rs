@@ -1,6 +1,6 @@
 //! "Geng-fi" shortcut on the desktop, pointing at the running executable.
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use std::path::Path;
 
 /// The PowerShell script creating the shortcut: Windows' own shortcut
@@ -26,6 +26,7 @@ pub fn create_on_desktop() -> Result<String, String> {
 
 #[cfg(windows)]
 fn run(script: &str) -> Result<(), String> {
+    use crate::i18n::trf;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = std::process::Command::new("powershell.exe")

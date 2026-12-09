@@ -58,6 +58,8 @@ clap = { version = "4.6.10", features = ["derive"] }
 # network
 ureq = { version = "3.5.2", default-features = false, features = ["native-tls", "gzip", "json"] }
 tiny_http = "0.12.0"
+# Opens a port on the home router (UPnP) for listening rooms hosted on this PC.
+igd-next = { version = "0.18.0", features = ["ipv6"] }
 # CDP client for the browser sign-in (plain ws:// to 127.0.0.1 only: no TLS features).
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 

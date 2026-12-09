@@ -264,6 +264,22 @@ pub(crate) fn route(
             host.emit(Event::AuthChanged { status: account().status() });
             ack()
         }
+        ["room"] => need(req, Get).and_then(|_| ok(&host.room_status())),
+        ["room", "host"] => {
+            need(req, Post)?;
+            let body: gengfi_model::api::RoomHostRequest = req.json()?;
+            ok(&host.room_host(&body.name)?)
+        }
+        ["room", "join"] => {
+            need(req, Post)?;
+            let body: gengfi_model::api::RoomJoinRequest = req.json()?;
+            ok(&host.room_join(&body.code, &body.name)?)
+        }
+        ["room", "leave"] => {
+            need(req, Post)?;
+            host.room_leave();
+            ok(&host.room_status())
+        }
         ["spectrum"] => {
             need(req, Get)?;
             // 8..=128 bands, 48 by default.
