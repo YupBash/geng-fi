@@ -43,11 +43,20 @@ pub struct Look {
     pub cover: Cover,
     pub buddy: Buddy,
     pub text_size: u16,
+    /// Economy mode: on, off, or None to let the phone decide.
+    pub economy: Option<bool>,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { accent: ACCENTS[0], black: false, cover: Cover::Square, buddy: Buddy::None, text_size: 100 }
+        Look {
+            accent: ACCENTS[0],
+            black: false,
+            cover: Cover::Square,
+            buddy: Buddy::None,
+            text_size: 100,
+            economy: None,
+        }
     }
 }
 
@@ -75,6 +84,7 @@ impl Look {
     pub fn apply(&self) {
         ACCENT.store(self.accent, Ordering::Relaxed);
         BG.store(if self.black { 0x000000 } else { 0x08080A }, Ordering::Relaxed);
+        crate::perf::set_economy(self.economy.unwrap_or_else(crate::perf::small_phone));
     }
 }
 

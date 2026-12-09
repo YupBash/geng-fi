@@ -24,7 +24,6 @@ pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x22, 0x29);
 pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF7);
 pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xA3, 0xAE);
 
-const STATE_POLL: Duration = Duration::from_millis(700);
 const CONNECT_POLL: Duration = Duration::from_millis(600);
 
 /// Something loaded from the engine. Shared, so drawing it each frame copies nothing.
@@ -145,7 +144,6 @@ pub struct MobileApp {
     home: PathBuf,
     files: PathBuf,
     connect_tried: Option<Instant>,
-    state_asked: Option<Instant>,
     pub state: Option<PlayerSnapshot>,
     state_at: Instant,
     pub auth: Option<AuthStatus>,
@@ -220,7 +218,6 @@ impl MobileApp {
             home,
             files,
             connect_tried: None,
-            state_asked: None,
             state: None,
             state_at: Instant::now(),
             auth: None,
@@ -407,8 +404,6 @@ impl MobileApp {
 
     pub fn command(&mut self, command: Command) {
         self.net.command(command);
-        // See the change at once.
-        self.state_asked = None;
     }
 
     /// Changes one playback setting.
@@ -488,6 +483,7 @@ impl MobileApp {
         if let Ok(client) = Client::discover_in(&AppPaths::portable(self.home.clone())) {
             platform::start_playback(client.base_url(), client.token());
             self.net.client = Some(client);
+            self.net.start_polling();
             self.net.fetch(|c| Msg::Auth(c.auth_status()));
             let screen = self.screen().clone();
             self.entered(&screen);
@@ -508,8 +504,36 @@ impl MobileApp {
         }
     }
 
+    /// Loads the fonts for the scripts in what just came (Japanese titles…).
+    fn fonts_for(&self, ctx: &egui::Context, msg: &Msg) {
+        use crate::perf::fonts_for_value as f;
+        match msg {
+            Msg::State(Ok(s)) => {
+                if let Some(t) = s.current.as_ref().map(|i| &i.track)
+                    && self.current().is_none_or(|c| c.video_id != t.video_id)
+                {
+                    f(ctx, t);
+                }
+            }
+            Msg::Home(Ok(v)) => f(ctx, v),
+            Msg::Search { result: Ok(v), .. } => f(ctx, v),
+            Msg::Playlists(Ok(v)) => f(ctx, &v.items),
+            Msg::Albums(Ok(v)) => f(ctx, &v.items),
+            Msg::Artists(Ok(v)) => f(ctx, &v.items),
+            Msg::History(Ok(v)) => f(ctx, v),
+            Msg::Stats(Ok(v)) => f(ctx, v),
+            Msg::Queue(Ok(v)) => f(ctx, v),
+            Msg::Lyrics { result: Ok(v), .. } => f(ctx, v),
+            Msg::Liked(Ok(v)) | Msg::Playlist(Ok(v)) => f(ctx, v),
+            Msg::Album(Ok(v)) => f(ctx, v),
+            Msg::Artist(Ok(v)) => f(ctx, v),
+            _ => {}
+        }
+    }
+
     fn handle(&mut self, ctx: &egui::Context) {
         for msg in self.net.poll() {
+            self.fonts_for(ctx, &msg);
             match msg {
                 Msg::State(Ok(s)) => {
                     let queue_moved = self.queue_version.is_some_and(|v| v != s.queue_version);
@@ -623,11 +647,14 @@ impl eframe::App for MobileApp {
         self.connect();
         self.handle(&ctx);
         self.check_login();
-        if self.net.client.is_some() && self.state_asked.is_none_or(|t| t.elapsed() >= STATE_POLL) {
-            self.state_asked = Some(Instant::now());
-            self.net.fetch(|c| Msg::State(c.state()));
-        }
-        ctx.request_repaint_after(if self.playing() { Duration::from_millis(250) } else { STATE_POLL });
+        self.net.drawn();
+        // Redrawn only for what moves: the position while playing (often in
+        // the player, where the time shows), else now and then.
+        ctx.request_repaint_after(match (self.playing(), self.screen() == &Screen::Player) {
+            (true, true) => Duration::from_millis(250),
+            (true, false) => Duration::from_millis(1000),
+            (false, _) => Duration::from_secs(5),
+        });
         // Android's back button (seen by the activity, or as a key by egui).
         let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
         if (platform::take_back() || key) && self.last_back.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
@@ -653,6 +680,7 @@ impl eframe::App for MobileApp {
             if at.elapsed() > Duration::from_secs(3) {
                 self.toast = None;
             } else {
+                ctx.request_repaint_after(Duration::from_secs(3).saturating_sub(at.elapsed()));
                 views::toast(&ctx, text, self.current().is_some());
             }
         }

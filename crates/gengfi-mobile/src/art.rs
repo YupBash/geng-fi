@@ -56,14 +56,15 @@ impl Art {
 
     /// Drops the least recently shown covers until under the budget.
     fn evict(&mut self) {
-        if self.bytes <= BUDGET {
+        let budget = if crate::perf::economy() { BUDGET / 2 } else { BUDGET };
+        if self.bytes <= budget {
             return;
         }
         let mut by_age: Vec<(u64, String)> =
             self.textures.iter().filter(|(_, e)| e.bytes > 0).map(|(u, e)| (e.used, u.clone())).collect();
         by_age.sort_unstable();
         for (_, url) in by_age {
-            if self.bytes <= BUDGET * 3 / 4 {
+            if self.bytes <= budget * 3 / 4 {
                 break;
             }
             if let Some(e) = self.textures.remove(&url) {
@@ -112,7 +113,9 @@ impl Art {
         if !ui.is_rect_visible(rect) {
             return;
         }
-        let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()) as u32;
+        // Smaller covers in economy mode: lighter to decode and to keep.
+        let scale = if crate::perf::economy() { 0.6 } else { 1.0 };
+        let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point() * scale) as u32;
         match self.get(net, thumbs, px) {
             Some(t) => {
                 let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -128,7 +131,8 @@ impl Art {
 fn start_workers(net: &Net) -> Arc<Queue> {
     let queue = Arc::new(Queue::default());
     let Some((client, tx, ctx)) = net.parts() else { return queue };
-    for _ in 0..WORKERS {
+    let workers = if crate::perf::economy() { 2 } else { WORKERS };
+    for _ in 0..workers {
         let (queue, client, tx, ctx) = (queue.clone(), client.clone(), tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             loop {

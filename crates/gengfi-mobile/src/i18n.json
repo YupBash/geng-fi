@@ -303,6 +303,14 @@
   "it": "Papera",
   "ru": "Утка"
  },
+ "Economy mode": {
+  "fr": "Mode économie",
+  "es": "Modo ahorro",
+  "de": "Sparmodus",
+  "pt": "Modo economia",
+  "it": "Modalità risparmio",
+  "ru": "Режим экономии"
+ },
  "Electronic": {
   "fr": "Électro",
   "es": "Electrónica",
@@ -551,6 +559,14 @@
   "it": "Nessun silenzio tra i brani di un album",
   "ru": "Без тишины между треками альбома"
  },
+ "No spectrum, no animations, lighter covers": {
+  "fr": "Sans spectre ni animations, pochettes allégées",
+  "es": "Sin espectro ni animaciones, portadas más ligeras",
+  "de": "Kein Spektrum, keine Animationen, leichtere Cover",
+  "pt": "Sem espectro nem animações, capas mais leves",
+  "it": "Niente spettro né animazioni, copertine più leggere",
+  "ru": "Без спектра и анимаций, облегчённые обложки"
+ },
  "None": {
   "fr": "Aucun",
   "es": "Ninguno",
@@ -607,6 +623,22 @@
   "it": "Disattivato",
   "ru": "Выкл."
  },
+ "Off by itself on this phone": {
+  "fr": "Désactivé d'office sur ce téléphone",
+  "es": "Desactivado por defecto en este teléfono",
+  "de": "Auf diesem Telefon automatisch aus",
+  "pt": "Desativado automaticamente neste telefone",
+  "it": "Disattivato di default su questo telefono",
+  "ru": "Выключен автоматически на этом телефоне"
+ },
+ "On by itself on this phone": {
+  "fr": "Activé d'office sur ce téléphone",
+  "es": "Activado por defecto en este teléfono",
+  "de": "Auf diesem Telefon automatisch an",
+  "pt": "Ativado automaticamente neste telefone",
+  "it": "Attivo di default su questo telefono",
+  "ru": "Включён автоматически на этом телефоне"
+ },
  "Panda": {
   "fr": "Panda",
   "es": "Panda",
@@ -630,6 +662,14 @@
   "pt": "Pinguim",
   "it": "Pinguino",
   "ru": "Пингвин"
+ },
+ "Performance": {
+  "fr": "Performances",
+  "es": "Rendimiento",
+  "de": "Leistung",
+  "pt": "Desempenho",
+  "it": "Prestazioni",
+  "ru": "Производительность"
  },
  "Personalization": {
   "fr": "Personnalisation",
