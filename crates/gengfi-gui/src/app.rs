@@ -1091,7 +1091,7 @@ fn veil(img: &mut image::RgbaImage, bg: egui::Color32) {
     }
 }
 
-/// Draws the background image under everything else of the page.
+/// Draws the background image under everything else of the page (call it first).
 fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
     let rect = ui.max_rect();
     let [w, h] = texture.size().map(|v| v as f32);
@@ -1105,8 +1105,9 @@ fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
         egui::pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0),
         egui::pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0),
     );
-    let painter = ui.ctx().layer_painter(egui::LayerId::background()).with_clip_rect(rect);
-    painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+    // Same layer as the page, drawn before anything else of it: always behind
+    // the page (a separate layer can be put in front of it by egui).
+    ui.painter().with_clip_rect(rect).image(texture.id(), rect, uv, egui::Color32::WHITE);
 }
 
 /// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,
