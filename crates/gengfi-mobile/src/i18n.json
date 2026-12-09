@@ -526,5 +526,45 @@
   "pt": "Removida das músicas curtidas",
   "it": "Rimosso dai brani che ti piacciono",
   "ru": "Удалено из понравившихся"
+ },
+ "Play on": {
+  "fr": "Écouter sur",
+  "es": "Escuchar en",
+  "de": "Wiedergabe auf",
+  "pt": "Ouvir em",
+  "it": "Ascolta su",
+  "ru": "Воспроизводить на"
+ },
+ "This phone": {
+  "fr": "Ce téléphone",
+  "es": "Este teléfono",
+  "de": "Dieses Telefon",
+  "pt": "Este telefone",
+  "it": "Questo telefono",
+  "ru": "Этот телефон"
+ },
+ "Headphones": {
+  "fr": "Écouteurs",
+  "es": "Auriculares",
+  "de": "Kopfhörer",
+  "pt": "Fones de ouvido",
+  "it": "Cuffie",
+  "ru": "Наушники"
+ },
+ "No other output connected": {
+  "fr": "Aucune autre sortie connectée",
+  "es": "No hay otra salida conectada",
+  "de": "Keine andere Ausgabe verbunden",
+  "pt": "Nenhuma outra saída conectada",
+  "it": "Nessun'altra uscita collegata",
+  "ru": "Других выходов нет"
+ },
+ "Nothing playing": {
+  "fr": "Rien en lecture",
+  "es": "No se está reproduciendo nada",
+  "de": "Es läuft nichts",
+  "pt": "Nada tocando",
+  "it": "Niente in riproduzione",
+  "ru": "Ничего не играет"
  }
 }

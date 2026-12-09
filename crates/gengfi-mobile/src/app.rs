@@ -60,7 +60,6 @@ pub enum Screen {
     Library,
     Detail(DetailKey),
     Player,
-    Car,
     Settings,
 }
 
@@ -80,6 +79,8 @@ pub struct MobileApp {
     /// What is typed in the search field, and when it last changed.
     pub search_draft: String,
     pub search_typed: Option<Instant>,
+    /// The sound output picker, open with the outputs found.
+    pub outputs: Option<Vec<gengfi_audio::output::OutputChoice>>,
     pub search: Loadable<SearchResults>,
     pub playlists: Loadable<Vec<PlaylistSummary>>,
     pub detail: Loadable<Detail>,
@@ -89,7 +90,6 @@ pub struct MobileApp {
     /// Position being dragged on the seek bar (0..=1).
     pub seek_drag: Option<f32>,
     pub signing_in: bool,
-    screen_on: bool,
     last_back: Option<Instant>,
     insets: (Option<Instant>, f32, f32),
     pub look: crate::look::Look,
@@ -127,7 +127,6 @@ impl MobileApp {
             stack: match std::env::var("GENGFI_MOBILE_SCREEN").as_deref() {
                 // Desktop preview only (screenshots of a given screen).
                 Ok("player") => vec![Screen::Home, Screen::Player],
-                Ok("car") => vec![Screen::Home, Screen::Car],
                 Ok("settings") => vec![Screen::Home, Screen::Settings],
                 _ => vec![Screen::Home],
             },
@@ -135,6 +134,7 @@ impl MobileApp {
             search_query: String::new(),
             search_draft: String::new(),
             search_typed: None,
+            outputs: None,
             search: Loadable::Idle,
             playlists: Loadable::Idle,
             detail: Loadable::Idle,
@@ -143,7 +143,6 @@ impl MobileApp {
             login_checked: None,
             seek_drag: None,
             signing_in: false,
-            screen_on: false,
             last_back: None,
             insets: (None, 0.0, 0.0),
         }
@@ -396,18 +395,14 @@ impl eframe::App for MobileApp {
         let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
         if (platform::take_back() || key) && self.last_back.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
             self.last_back = Some(Instant::now());
-            if self.stack.len() > 1 {
+            if self.outputs.is_some() {
+                self.outputs = None;
+            } else if self.stack.len() > 1 {
                 self.back();
             } else {
                 platform::leave();
             }
         }
-        let car = *self.screen() == Screen::Car;
-        if car != self.screen_on {
-            self.screen_on = car;
-            platform::keep_screen_on(car);
-        }
-
         // Keep clear of the status bar and the navigation bar.
         if self.insets.0.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
             let (top, bottom) = platform::insets();
@@ -422,8 +417,11 @@ impl eframe::App for MobileApp {
                 return;
             }
             match self.screen().clone() {
-                Screen::Car => views::player::car(ui, self),
-                Screen::Player => views::player::full(ui, self),
+                Screen::Player => {
+                    views::player::full(ui, self);
+                    let screen = ui.max_rect();
+                    views::player::output_sheet(&ctx, self, screen);
+                }
                 screen => {
                     let bottom = views::bottom_height(self.current().is_some());
                     let rect = ui.available_rect_before_wrap();

@@ -156,7 +156,7 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
                 Screen::Library => pages::library(ui, app),
                 Screen::Detail(_) => pages::detail(ui, app),
                 Screen::Settings => pages::settings(ui, app),
-                Screen::Player | Screen::Car => {}
+                Screen::Player => {}
             }
             ui.add_space(24.0);
         });
@@ -233,6 +233,10 @@ pub fn row(
 ) -> Response {
     let w = ui.available_width();
     let (rect, r) = ui.allocate_exact_size(vec2(w, 64.0), Sense::click());
+    // Off screen: nothing to lay out (long lists stay fast while scrolling).
+    if !ui.is_rect_visible(rect) {
+        return r;
+    }
     if r.is_pointer_button_down_on() {
         ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
     }
@@ -332,7 +336,7 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
         (Icon::Home, tr("Home"), Screen::Home),
         (Icon::Search, tr("Search"), Screen::Search),
         (Icon::Library, tr("Library"), Screen::Library),
-        (Icon::Car, tr("Car"), Screen::Car),
+        (Icon::Play, tr("Now playing"), Screen::Player),
     ];
     let w = rect.width() / tabs.len() as f32;
     let root = app.stack.first().cloned().unwrap_or(Screen::Home);
@@ -354,7 +358,13 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
             color,
         );
         if ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click()).clicked() {
-            app.go(target);
+            if target != Screen::Player {
+                app.go(target);
+            } else if app.current().is_some() {
+                app.go(Screen::Player);
+            } else {
+                app.toast(tr("Nothing playing"));
+            }
         }
     }
 }

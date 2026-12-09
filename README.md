@@ -68,7 +68,7 @@ Geng-fi updates itself. When a new version is out, it installs it as it starts (
 
 ### Android
 
-Download [`geng-fi.apk`](https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.apk) on your phone (Android 8 or newer, 64-bit) and open it. Android asks to allow installs from your browser the first time; Geng-fi isn't on the Play Store. It has a car mode: black screen, huge buttons, swipe the cover to change songs. Step by step on [the website](https://yupbash.github.io/geng-fi/#android).
+Download [`geng-fi.apk`](https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.apk) on your phone (Android 8 or newer, 64-bit) and open it. Android asks to allow installs from your browser the first time; Geng-fi isn't on the Play Store. From the player, the button at the top right sends the sound to the phone, headphones or a Bluetooth device such as your car. Step by step on [the website](https://yupbash.github.io/geng-fi/#android).
 
 The app speaks English, French, Spanish, German, Portuguese, Italian and Russian. It follows the Windows display language; pick another one in **Settings → Appearance**.
 
