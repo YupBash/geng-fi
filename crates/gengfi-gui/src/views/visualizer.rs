@@ -23,8 +23,36 @@ const DECAY: f32 = 0.86;
 const PEAK_FALL: f32 = 0.012;
 const PARTICLES: usize = 90;
 
+/// How the frequencies are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerStyle {
+    /// Bars all around the cover.
+    #[default]
+    Ring,
+    /// Classic bars along the bottom.
+    Bars,
+    /// A glowing wave across the page.
+    Wave,
+}
+
+/// Where the visualizer's colors come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerColors {
+    /// The color of the song's cover.
+    #[default]
+    Cover,
+    /// The theme's accent.
+    Theme,
+    /// Every color, turning slowly.
+    Rainbow,
+}
+
 #[derive(Debug, Default)]
 pub struct VisualizerPage {
+    /// Shown color, gliding toward the cover's when the song changes.
+    color: Option<Color32>,
     levels: Vec<f32>,
     peaks: Vec<f32>,
     /// Smoothed bass level (0..=1), for the breathing cover.
@@ -62,13 +90,30 @@ impl VisualizerPage {
         ui.allocate_rect(area, egui::Sense::hover());
         let painter = ui.painter_at(area);
         let t = ui.input(|i| i.time) as f32;
-        let accent = palette::accent();
+        let track = cx.player.current_track().cloned();
+        let (style, colors) = (cx.prefs.visualizer_style, cx.prefs.visualizer_colors);
+        let target = match colors {
+            VisualizerColors::Cover => track
+                .as_ref()
+                .and_then(|s| cx.art.accent(&s.thumbnails).flatten())
+                .map(vivid)
+                .unwrap_or_else(palette::accent),
+            VisualizerColors::Theme => palette::accent(),
+            VisualizerColors::Rainbow => color::from_hsl((t * 25.0) % 360.0, 0.8, 0.62),
+        };
+        let accent = match self.color {
+            Some(c) if colors != VisualizerColors::Rainbow => color::lerp(c, target, 0.06),
+            _ => target,
+        };
+        if accent != target {
+            ui.ctx().request_repaint();
+        }
+        self.color = Some(accent);
         let (h, s, l) = color::to_hsl(accent);
         // Two companions of the accent: a warmer and a lighter shade.
         let warm = color::from_hsl((h + 40.0) % 360.0, (s * 1.1).min(1.0), (l + 0.08).min(0.8));
         let light = color::lighten(accent, 0.35);
 
-        let track = cx.player.current_track().cloned();
         // Backdrop: the cover, huge and dark, then a glow in the middle.
         if let Some(song) = &track {
             let side = area.width().max(area.height()) * 1.15;
@@ -91,24 +136,67 @@ impl VisualizerPage {
         particles(&painter, center, size, t, self.bass, light);
         liquid_ring(&painter, center, cover_r + size * 0.20, &self.levels, t, warm.gamma_multiply(0.55));
 
+        let rainbow = colors == VisualizerColors::Rainbow;
+        let hue = |i: f32, count: f32| color::from_hsl((i / count * 360.0 + t * 30.0) % 360.0, 0.8, 0.62);
+        match style {
+            VisualizerStyle::Ring => {}
+            VisualizerStyle::Bars => {
+                let n = self.levels.len().max(1);
+                let strip = Rect::from_min_max(pos2(area.left() + 24.0, area.bottom() - area.height() * 0.32), pos2(area.right() - 24.0, area.bottom() - 8.0));
+                let w = strip.width() / (n * 2) as f32;
+                // Mirrored from the middle: bass in the centre.
+                for (i, level) in self.levels.iter().enumerate() {
+                    let tone = if rainbow { hue(i as f32, n as f32) } else { color::lerp(accent, light, *level * 0.7) };
+                    let h = 3.0 + level * strip.height();
+                    for side in [-1.0f32, 1.0] {
+                        let x = strip.center().x + side * (i as f32 + 0.5) * w;
+                        let bar = Rect::from_center_size(pos2(x, strip.bottom() - h / 2.0), vec2((w - 2.0).max(1.5), h));
+                        painter.rect_filled(bar.expand(2.0), 3.0, tone.gamma_multiply(0.10 + 0.2 * level));
+                        painter.rect_filled(bar, 2.0, tone.gamma_multiply(0.6 + 0.4 * level));
+                    }
+                }
+            }
+            VisualizerStyle::Wave => {
+                let n = 120;
+                let y0 = area.bottom() - area.height() * 0.16;
+                for layer in 0..3 {
+                    let k = layer as f32;
+                    let pts: Vec<Pos2> = (0..=n)
+                        .map(|i| {
+                            let x = i as f32 / n as f32;
+                            // Bass in the middle, highs at both ends.
+                            let level = sample(&self.levels, (x * 2.0 - 1.0).abs());
+                            let y = y0 - level * area.height() * (0.22 - k * 0.05) * (x * 5.0 + t * (1.4 + k * 0.6)).sin().abs().max(0.35);
+                            pos2(area.left() + x * area.width(), y)
+                        })
+                        .collect();
+                    let tone = if rainbow { hue(k * 40.0, 120.0) } else { [accent, warm, light][layer] };
+                    painter.add(Shape::line(pts.clone(), Stroke::new(8.0, tone.gamma_multiply(0.10))));
+                    painter.add(Shape::line(pts, Stroke::new(2.2, tone.gamma_multiply(0.85 - k * 0.2))));
+                }
+            }
+        }
+
         // Bars: mirrored, slowly turning, glowing.
         let spin = t * 0.08;
         let base = ring_r + 8.0;
         let reach = size * 0.24;
         let count = bars(&self.levels).len().max(1) as f32;
-        for (i, (angle, level)) in bars(&self.levels).into_iter().enumerate() {
+        let ring = if style == VisualizerStyle::Ring { bars(&self.levels) } else { Vec::new() };
+        for (i, (angle, level)) in ring.into_iter().enumerate() {
             let a = angle + spin;
             let dir = vec2(a.cos(), a.sin());
             let start = center + dir * base;
             let end = start + dir * (3.0 + level * reach);
             let tone = color::lerp(accent, warm, (i as f32 / count * 2.0 - 1.0).abs());
-            let tone = color::lerp(tone, light, level * 0.6);
+            let tone = if rainbow { hue(i as f32, count) } else { color::lerp(tone, light, level * 0.6) };
             painter.line_segment([start, end], Stroke::new(7.0, tone.gamma_multiply(0.12 + 0.25 * level)));
             painter.line_segment([start, end], Stroke::new(2.6, tone.gamma_multiply(0.55 + 0.45 * level)));
             painter.circle_filled(end, 1.5, tone);
         }
         // Peak caps.
-        for (angle, peak) in bars(&self.peaks) {
+        let caps = if style == VisualizerStyle::Ring { bars(&self.peaks) } else { Vec::new() };
+        for (angle, peak) in caps {
             if peak < 0.03 {
                 continue;
             }
@@ -143,6 +231,8 @@ impl VisualizerPage {
         if done > 0.0 {
             arc(&painter, center, ring_r, -PI / 2.0, -PI / 2.0 + TAU * done, Stroke::new(3.0, light));
         }
+
+        controls(ui, cx, area);
 
         // Title, artist and times.
         let text_y = (center.y + size * 0.5).min(area.bottom() - 80.0);
@@ -182,6 +272,35 @@ impl VisualizerPage {
             }
         }
     }
+}
+
+/// A cover color bright and lively enough to glow on a dark page.
+fn vivid(c: Color32) -> Color32 {
+    let (h, s, l) = color::to_hsl(c);
+    color::from_hsl(h, s.max(0.55), l.clamp(0.55, 0.72))
+}
+
+/// Style and color choices, top right of the page.
+fn controls(ui: &mut Ui, cx: &mut Cx<'_>, area: Rect) {
+    use crate::widgets::buttons::chip;
+    let (style, colors) = (cx.prefs.visualizer_style, cx.prefs.visualizer_colors);
+    let rect = Rect::from_min_max(pos2(area.right() - 520.0, area.top() + 12.0), pos2(area.right() - 16.0, area.top() + 80.0));
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Max)));
+    c.horizontal(|ui| {
+        for (s, label) in [(VisualizerStyle::Ring, tr("Ring")), (VisualizerStyle::Bars, tr("Bars")), (VisualizerStyle::Wave, tr("Wave"))].into_iter().rev() {
+            if chip(ui, label, style == s).clicked() && style != s {
+                cx.emit(crate::views::Intent::SetVisualizer(s, colors));
+            }
+        }
+    });
+    c.add_space(6.0);
+    c.horizontal(|ui| {
+        for (k, label) in [(VisualizerColors::Cover, tr("Cover colors")), (VisualizerColors::Theme, tr("Theme color")), (VisualizerColors::Rainbow, tr("Rainbow"))].into_iter().rev() {
+            if chip(ui, label, colors == k).clicked() && colors != k {
+                cx.emit(crate::views::Intent::SetVisualizer(style, k));
+            }
+        }
+    });
 }
 
 fn progress(cx: &Cx<'_>) -> f32 {
