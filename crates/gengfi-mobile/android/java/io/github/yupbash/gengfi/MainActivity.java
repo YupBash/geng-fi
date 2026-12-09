@@ -22,6 +22,24 @@ import java.util.Locale;
 public class MainActivity extends NativeActivity {
     /** Text typed in the last dialog, taken once by Rust. */
     private static volatile String typed;
+    /** The back button was pressed (handled by Rust: previous screen). */
+    private static volatile boolean back;
+
+    @Override
+    public void onBackPressed() {
+        back = true;
+    }
+
+    public static boolean takeBack() {
+        boolean b = back;
+        back = false;
+        return b;
+    }
+
+    /** At the first screen, Back leaves for the home screen; the music keeps playing. */
+    public void leave() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
 
     @Override
     protected void onCreate(Bundle state) {

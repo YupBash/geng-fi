@@ -35,6 +35,14 @@ pub fn start_engine(home: PathBuf) {
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    // The built-in OpenSSL reads Android's root certificates (hashed PEM files).
+    for dir in ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"] {
+        if std::path::Path::new(dir).is_dir() {
+            // SAFETY: first thing in the process's native code, before any thread starts.
+            unsafe { std::env::set_var("SSL_CERT_DIR", dir) };
+            break;
+        }
+    }
     let files = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let home = files.join("geng-fi");
     start_engine(home.clone());

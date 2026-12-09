@@ -57,6 +57,18 @@ mod imp {
         .flatten()
     }
 
+    pub fn take_back() -> bool {
+        with_activity(|env, a| {
+            let class = env.get_object_class(a)?;
+            env.call_static_method(class, "takeBack", "()Z", &[])?.z()
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn leave() {
+        call_void("leave", "()V", &[]);
+    }
+
     pub fn keep_screen_on(on: bool) {
         call_void("keepScreenOn", "(Z)V", &[JValue::Bool(on.into())]);
     }
@@ -106,6 +118,10 @@ mod imp {
     pub fn take_text() -> Option<String> {
         TYPED.lock().take()
     }
+    pub fn take_back() -> bool {
+        false
+    }
+    pub fn leave() {}
     pub fn keep_screen_on(_on: bool) {}
     pub fn start_login() {}
     pub fn clear_login() {}
