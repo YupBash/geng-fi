@@ -148,6 +148,9 @@ pub fn playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, id: &PlaylistId, title: &str)
     use crate::views::playlist_edit::{EditKind, EditRequest};
     ui.separator();
     let request = |kind| EditRequest { kind, id: id.clone(), title: title.to_owned() };
+    if ui.button(tr("Blindtest with this playlist")).clicked() {
+        cx.emit(crate::views::Intent::StartBlindtest(id.clone(), title.to_owned()));
+    }
     if ui.button(tr("Rename…")).clicked() {
         cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Rename)));
     }

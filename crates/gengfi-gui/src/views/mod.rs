@@ -5,6 +5,7 @@
 //! the app applies after the frame (navigation, commands, toasts...).
 
 pub mod artist;
+pub mod blindtest;
 pub mod collection;
 pub mod connect;
 pub mod diagnostics;
@@ -65,6 +66,8 @@ pub enum Intent {
     ToggleMini,
     /// Opens or closes the visualizer window.
     ToggleVisualizer,
+    /// Starts a blindtest with the songs of a playlist (id, title).
+    StartBlindtest(PlaylistId, String),
     /// Appearance settings (applied live and persisted).
     SetTheme(ThemeKind),
     SetAccent(AccentMode),

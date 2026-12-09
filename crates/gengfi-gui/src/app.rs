@@ -81,6 +81,11 @@ struct Pages {
     visualizer: Option<crate::views::visualizer::Visualizer>,
     /// "What's new", at the first start after an update.
     whats_new: Option<crate::views::whats_new::WhatsNew>,
+    blindtest: Option<crate::views::blindtest::Blindtest>,
+    /// A blindtest asked from a menu, started on the next frame (it needs a `Cx`).
+    blindtest_request: Option<(gengfi_model::PlaylistId, String)>,
+    /// The blindtest's songs, handed over on the next frame.
+    blindtest_tracks: Option<gengfi_model::Result<Vec<gengfi_model::Track>>>,
 }
 
 /// The eframe application.
@@ -175,6 +180,10 @@ impl GengfiApp {
             intents: match std::env::var("GENGFI_START_PAGE").unwrap_or_default().trim() {
                 "mini" => vec![Intent::ToggleMini],
                 "visualizer" => vec![Intent::ToggleVisualizer],
+                page if page.starts_with("blindtest:") => vec![Intent::StartBlindtest(
+                    gengfi_model::PlaylistId::new(&page["blindtest:".len()..]),
+                    tr("Blindtest").to_owned(),
+                )],
                 _ => Vec::new(),
             },
             window_title: String::new(),
@@ -239,6 +248,7 @@ impl GengfiApp {
             }
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
             Msg::Failure(e) => self.toast(ToastKind::Error, e),
+            Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
             Msg::Spectrum(result) => {
                 if let Some(v) = self.pages.visualizer.as_mut() {
                     v.apply(result);
@@ -688,6 +698,7 @@ impl GengfiApp {
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
                 Intent::ToggleMini => self.set_mini(self.mini.is_none()),
+                Intent::StartBlindtest(id, title) => self.pages.blindtest_request = Some((id, title)),
                 Intent::ToggleVisualizer => {
                     self.pages.visualizer =
                         if self.pages.visualizer.is_some() { None } else { Some(Default::default()) };
@@ -1015,6 +1026,19 @@ impl GengfiApp {
             && !dialog.show(ui.ctx(), &mut cx)
         {
             pages.playlist_edit = None;
+        }
+        if let Some((id, title)) = pages.blindtest_request.take() {
+            pages.blindtest = Some(crate::views::blindtest::Blindtest::new(&mut cx, id, title));
+        }
+        if let Some(result) = pages.blindtest_tracks.take()
+            && let Some(b) = pages.blindtest.as_mut()
+        {
+            b.apply(&mut cx, result);
+        }
+        if let Some(b) = pages.blindtest.as_mut()
+            && !b.show(ui.ctx(), &mut cx)
+        {
+            pages.blindtest = None;
         }
         if let Some(w) = pages.whats_new.as_mut()
             && !w.show(ui.ctx(), &mut cx)
