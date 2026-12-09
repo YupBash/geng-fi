@@ -147,6 +147,11 @@ pub enum Msg {
         done: Option<String>,
         result: Result<crate::views::extensions::GsiDoc>,
     },
+    /// Rocket League Stats API state, setup or undo (`done` = toast on success).
+    Rocket {
+        done: Option<String>,
+        result: Result<crate::views::extensions::RocketDoc>,
+    },
     /// Game companion status (the live voice-chat line).
     CompanionStatus(Result<crate::views::extensions::CompanionStatusDoc>),
     /// Discord status extension settings and connection (`saved` = answer to a save).

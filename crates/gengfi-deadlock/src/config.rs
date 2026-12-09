@@ -29,6 +29,9 @@ pub struct CompanionConfig {
     pub match_volume: MatchVolumeConfig,
     /// Lower the music while someone talks in a voice chat.
     pub voice: VoiceConfig,
+    /// Relaxed games ([`Preset::chill`]) keep the music as it is: no volume
+    /// change and no equalizer when they start.
+    pub chill_keeps_music: bool,
 }
 
 /// `[extensions.game-companion.voice]`: lower only the music while someone
@@ -107,11 +110,15 @@ pub struct MatchVolumeConfig {
     /// League of Legends: read Riot's Live Client Data API while the game
     /// runs (nothing to install), music back while dead and after the match.
     pub league: bool,
+    /// Rocket League: read the game's Stats API while it runs (set up once
+    /// from the GUI), music back during goal replays, pauses and after the
+    /// match.
+    pub rocket_league: bool,
 }
 
 impl Default for MatchVolumeConfig {
     fn default() -> Self {
-        Self { enabled: true, duck_percent: 50, league: true }
+        Self { enabled: true, duck_percent: 50, league: true, rocket_league: true }
     }
 }
 
@@ -135,6 +142,7 @@ impl Default for CompanionConfig {
             poll_secs: 3,
             match_volume: MatchVolumeConfig::default(),
             voice: VoiceConfig::default(),
+            chill_keeps_music: true,
         }
     }
 }
@@ -151,6 +159,19 @@ pub struct Preset {
     pub id: &'static str,
     pub name: &'static str,
     pub processes: &'static [&'static str],
+    /// A relaxed game (driving, farming, building...): with
+    /// [`CompanionConfig::chill_keeps_music`], game mode leaves the music alone.
+    pub chill: bool,
+}
+
+/// A preset for a game you play with focus.
+const fn game(id: &'static str, name: &'static str, processes: &'static [&'static str]) -> Preset {
+    Preset { id, name, processes, chill: false }
+}
+
+/// A preset for a relaxed game (see [`Preset::chill`]).
+const fn chill(id: &'static str, name: &'static str, processes: &'static [&'static str]) -> Preset {
+    Preset { id, name, processes, chill: true }
 }
 
 impl Preset {
@@ -166,58 +187,147 @@ impl Preset {
 /// Known games shipped with the companion. Process names only: nothing else
 /// about a game is ever read.
 pub const PRESETS: &[Preset] = &[
-    Preset { id: "deadlock", name: "Deadlock", processes: &["deadlock.exe"] },
-    Preset { id: "cs2", name: "Counter-Strike 2", processes: &["cs2.exe"] },
-    Preset { id: "dota2", name: "Dota 2", processes: &["dota2.exe"] },
-    Preset { id: "valorant", name: "Valorant", processes: &["VALORANT-Win64-Shipping.exe"] },
-    Preset { id: "league", name: "League of Legends", processes: &["League of Legends.exe"] },
-    Preset { id: "fortnite", name: "Fortnite", processes: &["FortniteClient-Win64-Shipping.exe"] },
-    Preset { id: "apex", name: "Apex Legends", processes: &["r5apex.exe", "r5apex_dx12.exe"] },
-    Preset { id: "overwatch", name: "Overwatch 2", processes: &["Overwatch.exe"] },
-    Preset { id: "rocket-league", name: "Rocket League", processes: &["RocketLeague.exe"] },
-    Preset { id: "roblox", name: "Roblox", processes: &["RobloxPlayerBeta.exe"] },
-    Preset { id: "gta5", name: "GTA V", processes: &["GTA5.exe"] },
-    Preset { id: "elden-ring", name: "Elden Ring", processes: &["eldenring.exe"] },
-    Preset { id: "marvel-rivals", name: "Marvel Rivals", processes: &["Marvel-Win64-Shipping.exe"] },
+    game("deadlock", "Deadlock", &["deadlock.exe"]),
+    game("cs2", "Counter-Strike 2", &["cs2.exe"]),
+    game("dota2", "Dota 2", &["dota2.exe"]),
+    game("valorant", "Valorant", &["VALORANT-Win64-Shipping.exe"]),
+    game("league", "League of Legends", &["League of Legends.exe"]),
+    game("fortnite", "Fortnite", &["FortniteClient-Win64-Shipping.exe"]),
+    game("apex", "Apex Legends", &["r5apex.exe", "r5apex_dx12.exe"]),
+    game("overwatch", "Overwatch 2", &["Overwatch.exe"]),
+    game("rocket-league", "Rocket League", &["RocketLeague.exe"]),
+    game("roblox", "Roblox", &["RobloxPlayerBeta.exe"]),
+    game("gta5", "GTA V", &["GTA5.exe", "GTA5_Enhanced.exe"]),
+    game("elden-ring", "Elden Ring", &["eldenring.exe"]),
+    game("marvel-rivals", "Marvel Rivals", &["Marvel-Win64-Shipping.exe"]),
     // Shooters
-    Preset { id: "pubg", name: "PUBG: Battlegrounds", processes: &["TslGame.exe"] },
-    Preset { id: "rainbow-six", name: "Rainbow Six Siege", processes: &["RainbowSix.exe", "RainbowSix_Vulkan.exe"] },
-    Preset { id: "call-of-duty", name: "Call of Duty", processes: &["cod.exe"] },
-    Preset { id: "battlefield-6", name: "Battlefield 6", processes: &["bf6.exe"] },
-    Preset { id: "the-finals", name: "The Finals", processes: &["Discovery.exe"] },
-    Preset { id: "tarkov", name: "Escape from Tarkov", processes: &["EscapeFromTarkov.exe"] },
-    Preset { id: "rust", name: "Rust", processes: &["RustClient.exe"] },
-    Preset { id: "destiny-2", name: "Destiny 2", processes: &["destiny2.exe"] },
-    Preset { id: "helldivers-2", name: "Helldivers 2", processes: &["helldivers2.exe"] },
-    Preset { id: "warframe", name: "Warframe", processes: &["Warframe.x64.exe"] },
-    Preset { id: "tf2", name: "Team Fortress 2", processes: &["tf_win64.exe"] },
-    Preset { id: "halo-infinite", name: "Halo Infinite", processes: &["HaloInfinite.exe"] },
+    game("pubg", "PUBG: Battlegrounds", &["TslGame.exe"]),
+    game("rainbow-six", "Rainbow Six Siege", &["RainbowSix.exe", "RainbowSix_Vulkan.exe"]),
+    game(
+        "call-of-duty",
+        "Call of Duty",
+        &[
+            "cod.exe",
+            "mp24-cod.exe",
+            "sp24-cod.exe",
+            "cod25-cod.exe",
+            "sp25-cod.exe",
+            "cod23-cod.exe",
+            "mp23-cod.exe",
+            "sp23-cod.exe",
+        ],
+    ),
+    game("battlefield-6", "Battlefield 6", &["bf6.exe"]),
+    game("the-finals", "The Finals", &["Discovery.exe"]),
+    game("tarkov", "Escape from Tarkov", &["EscapeFromTarkov.exe"]),
+    game("rust", "Rust", &["RustClient.exe"]),
+    game("destiny-2", "Destiny 2", &["destiny2.exe"]),
+    game("helldivers-2", "Helldivers 2", &["helldivers2.exe"]),
+    game("warframe", "Warframe", &["Warframe.x64.exe"]),
+    game("tf2", "Team Fortress 2", &["tf_win64.exe"]),
+    game("halo-infinite", "Halo Infinite", &["HaloInfinite.exe"]),
     // Other genres
-    Preset { id: "minecraft-bedrock", name: "Minecraft (Bedrock)", processes: &["Minecraft.Windows.exe"] },
-    Preset { id: "wow", name: "World of Warcraft", processes: &["Wow.exe", "WowClassic.exe"] },
-    Preset {
-        id: "path-of-exile",
-        name: "Path of Exile",
-        processes: &["PathOfExile.exe", "PathOfExile_x64.exe", "PathOfExileSteam.exe", "PathOfExile_x64Steam.exe"],
-    },
-    Preset { id: "diablo-4", name: "Diablo IV", processes: &["Diablo IV.exe"] },
-    Preset { id: "hearthstone", name: "Hearthstone", processes: &["Hearthstone.exe"] },
-    Preset { id: "starcraft-2", name: "StarCraft II", processes: &["SC2_x64.exe"] },
-    Preset { id: "osu", name: "osu!", processes: &["osu!.exe"] },
-    Preset { id: "bg3", name: "Baldur's Gate 3", processes: &["bg3.exe", "bg3_dx11.exe"] },
-    Preset { id: "cyberpunk-2077", name: "Cyberpunk 2077", processes: &["Cyberpunk2077.exe"] },
-    Preset { id: "monster-hunter-wilds", name: "Monster Hunter Wilds", processes: &["MonsterHunterWilds.exe"] },
-    Preset { id: "dead-by-daylight", name: "Dead by Daylight", processes: &["DeadByDaylight-Win64-Shipping.exe"] },
-    Preset { id: "sea-of-thieves", name: "Sea of Thieves", processes: &["SoTGame.exe"] },
-    Preset { id: "genshin", name: "Genshin Impact", processes: &["GenshinImpact.exe"] },
-    Preset { id: "star-rail", name: "Honkai: Star Rail", processes: &["StarRail.exe"] },
-    Preset { id: "ea-fc", name: "EA Sports FC", processes: &["FC25.exe", "FC26.exe"] },
+    game("minecraft-bedrock", "Minecraft (Bedrock)", &["Minecraft.Windows.exe"]),
+    game("wow", "World of Warcraft", &["Wow.exe", "WowClassic.exe"]),
+    game(
+        "path-of-exile",
+        "Path of Exile 1 & 2",
+        &[
+            "PathOfExile.exe",
+            "PathOfExile_x64.exe",
+            "PathOfExileSteam.exe",
+            "PathOfExile_x64Steam.exe",
+            "PathOfExileEGS.exe",
+        ],
+    ),
+    game("diablo-4", "Diablo IV", &["Diablo IV.exe"]),
+    game("hearthstone", "Hearthstone", &["Hearthstone.exe"]),
+    game("starcraft-2", "StarCraft II", &["SC2_x64.exe"]),
+    game("osu", "osu!", &["osu!.exe"]),
+    game("bg3", "Baldur's Gate 3", &["bg3.exe", "bg3_dx11.exe"]),
+    game("cyberpunk-2077", "Cyberpunk 2077", &["Cyberpunk2077.exe"]),
+    game("monster-hunter-wilds", "Monster Hunter Wilds", &["MonsterHunterWilds.exe"]),
+    game(
+        "dead-by-daylight",
+        "Dead by Daylight",
+        &["DeadByDaylight-Win64-Shipping.exe", "DeadByDaylight-EGS-Shipping.exe"],
+    ),
+    game("sea-of-thieves", "Sea of Thieves", &["SoTGame.exe"]),
+    game("genshin", "Genshin Impact", &["GenshinImpact.exe"]),
+    game("star-rail", "Honkai: Star Rail", &["StarRail.exe"]),
+    game("ea-fc", "EA Sports FC", &["FC25.exe", "FC26.exe"]),
+    // Added from Discord's list of detectable games; `chill` = relaxed games
+    chill("ets2", "Euro Truck Simulator 2", &["eurotrucks2.exe"]),
+    chill("ats", "American Truck Simulator", &["amtrucks.exe"]),
+    chill("msfs-2020", "Microsoft Flight Simulator (2020)", &["FlightSimulator.exe"]),
+    chill("msfs-2024", "Microsoft Flight Simulator 2024", &["FlightSimulator2024.exe"]),
+    chill("elite-dangerous", "Elite Dangerous", &["EliteDangerous64.exe"]),
+    chill("stardew-valley", "Stardew Valley", &["Stardew Valley.exe"]),
+    chill("factorio", "Factorio", &["factorio.exe"]),
+    chill(
+        "satisfactory",
+        "Satisfactory",
+        &["FactoryGameSteam-Win64-Shipping.exe", "FactoryGameEGS-Win64-Shipping.exe", "FactoryGame-Win64-Shipping.exe"],
+    ),
+    chill("terraria", "Terraria", &["Terraria.exe"]),
+    chill("palworld", "Palworld", &["Palworld-Win64-Shipping.exe", "Palworld-WinGDK-Shipping.exe"]),
+    chill("valheim", "Valheim", &["valheim.exe"]),
+    chill("no-mans-sky", "No Man's Sky", &["NMS.exe"]),
+    chill("rimworld", "RimWorld", &["RimWorldWin64.exe"]),
+    chill("cities-skylines-2", "Cities: Skylines II", &["Cities2.exe"]),
+    chill("civ6", "Sid Meier's Civilization VI", &["CivilizationVI.exe"]),
+    chill("civ7", "Sid Meier's Civilization VII", &["Civ7_Win64_DX12_FinalRelease.exe"]),
+    chill("football-manager", "Football Manager (all editions)", &["fm.exe"]),
+    chill("ffxiv", "Final Fantasy XIV Online", &["ffxiv_dx11.exe"]),
+    chill("guild-wars-2", "Guild Wars 2", &["Gw2-64.exe"]),
+    chill("lost-ark", "Lost Ark", &["LOSTARK.exe"]),
+    chill("black-desert", "Black Desert", &["BlackDesert64.exe"]),
+    chill("osrs", "Old School RuneScape", &["osclient.exe", "RuneLite.exe"]),
+    chill("eso", "The Elder Scrolls Online", &["eso64.exe"]),
+    game("lethal-company", "Lethal Company", &["Lethal Company.exe"]),
+    game("phasmophobia", "Phasmophobia", &["Phasmophobia.exe"]),
+    chill("deep-rock-galactic", "Deep Rock Galactic", &["FSD-Win64-Shipping.exe"]),
+    game("arc-raiders", "ARC Raiders", &["PioneerGame.exe"]),
+    game("delta-force", "Delta Force (2024)", &["DeltaForceClient-Win64-Shipping.exe"]),
+    game("hades-2", "Hades II", &["Hades2.exe"]),
+    game("silksong", "Hollow Knight: Silksong", &["Hollow Knight Silksong.exe"]),
+    game(
+        "clair-obscur",
+        "Clair Obscur: Expedition 33",
+        &["Sandfall-Win64-Shipping.exe", "Sandfall-WinGDK-Shipping.exe"],
+    ),
+    game("split-fiction", "Split Fiction", &["SplitFiction.exe"]),
+    game("repo", "R.E.P.O.", &["REPO.exe"]),
+    game("peak", "PEAK", &["PEAK.exe"]),
+    chill("schedule-1", "Schedule I", &["Schedule I.exe"]),
+    chill("forza-horizon-5", "Forza Horizon 5", &["ForzaHorizon5.exe"]),
+    chill("iracing", "iRacing", &["iRacingSim64DX11.exe"]),
+    chill("le-mans-ultimate", "Le Mans Ultimate", &["Le Mans Ultimate.exe"]),
+    chill("acc", "Assetto Corsa Competizione", &["AC2-Win64-Shipping.exe"]),
+    chill("ac-evo", "Assetto Corsa EVO", &["AssettoCorsaEVO.exe"]),
+    chill("f1-25", "F1 25", &["F1_25.exe"]),
+    chill("farming-sim-25", "Farming Simulator 25", &["FarmingSimulator2025Game.exe"]),
+    chill("sims-4", "The Sims 4", &["TS4_x64.exe"]),
+    chill("enshrouded", "Enshrouded", &["enshrouded.exe"]),
+    chill("manor-lords", "Manor Lords", &["ManorLords-Win64-Shipping.exe"]),
+    chill("planet-coaster-2", "Planet Coaster 2", &["PlanetCoaster2.exe"]),
+    chill("once-human", "Once Human", &["once_human.exe"]),
+    chill("dune-awakening", "Dune: Awakening", &["DuneSandbox-Win64-Shipping.exe"]),
+    chill("sons-of-the-forest", "Sons of the Forest", &["SonsOfTheForest.exe"]),
+    chill("vampire-survivors", "Vampire Survivors", &["VampireSurvivors.exe"]),
+    chill("balatro", "Balatro", &["Balatro.exe"]),
 ];
 
 impl CompanionConfig {
     /// Whether preset `id` is watched.
     pub fn preset_enabled(&self, id: &str) -> bool {
         self.detect_known_games && !self.disabled_presets.iter().any(|d| d.eq_ignore_ascii_case(id))
+    }
+
+    /// Whether `game` (a watched game's name) is a relaxed game whose music
+    /// game mode leaves alone.
+    pub fn leaves_music_alone(&self, game: &str) -> bool {
+        self.chill_keeps_music && PRESETS.iter().any(|p| p.chill && p.name == game && self.preset_enabled(p.id))
     }
 
     /// Every watched game, presets first, then the enabled user games.
@@ -461,6 +571,32 @@ mod tests {
         assert_eq!(ids.len(), PRESETS.len(), "unique preset ids");
         let league = PRESETS.iter().find(|p| p.id == "league").unwrap().to_game();
         assert!(league.matches(&["league of legends.exe".into()]), "names with spaces");
+        let has = |id: &str, exe: &str| PRESETS.iter().any(|p| p.id == id && p.to_game().matches(&[exe.into()]));
+        assert!(has("gta5", "gta5_enhanced.exe"), "GTA V Enhanced");
+        assert!(has("dead-by-daylight", "DeadByDaylight-EGS-Shipping.exe"), "Epic build");
+        assert!(has("path-of-exile", "PathOfExileEGS.exe") && has("call-of-duty", "mp24-cod.exe"));
+        assert!(has("ets2", "eurotrucks2.exe") && has("stardew-valley", "Stardew Valley.exe"));
+    }
+
+    #[test]
+    fn relaxed_games_keep_the_music_by_default() {
+        let chill: Vec<&str> = PRESETS.iter().filter(|p| p.chill).map(|p| p.id).collect();
+        for id in ["ets2", "msfs-2024", "stardew-valley", "factorio", "elite-dangerous"] {
+            assert!(chill.contains(&id), "{id}");
+        }
+        for id in ["cs2", "valorant", "rocket-league", "phasmophobia", "arc-raiders"] {
+            assert!(!chill.contains(&id), "{id}");
+        }
+        let mut c = CompanionConfig::default();
+        assert!(c.chill_keeps_music);
+        assert!(c.leaves_music_alone("Euro Truck Simulator 2"));
+        assert!(!c.leaves_music_alone("Counter-Strike 2") && !c.leaves_music_alone(FULLSCREEN_LABEL));
+        c.disabled_presets = vec!["ets2".into()];
+        assert!(!c.leaves_music_alone("Euro Truck Simulator 2"), "not a watched preset");
+        let old: CompanionConfig = serde_json::from_value(serde_json::json!({"poll_secs": 5})).unwrap();
+        assert!(old.chill_keeps_music, "older configs get the default");
+        let off: CompanionConfig = serde_json::from_value(serde_json::json!({"chill_keeps_music": false})).unwrap();
+        assert!(!off.leaves_music_alone("Euro Truck Simulator 2"));
     }
 
     #[test]
