@@ -182,8 +182,8 @@ Set it up once per game in the GUI: **Extensions → Game companion →
 Match-aware volume → Set up**. Geng-fi finds the game in your Steam libraries
 and writes `gamestate_integration_gengfi.cfg` into its `cfg` folder (CS2:
 `game\csgo\cfg`, Dota 2: `game\dota\cfg\gamestate_integration`). The file tells
-the game to post its state to Geng-fi's local API (`127.0.0.1`, with the API
-token); **Remove** deletes it. Restart the game after setting it up.
+the game to post its state to Geng-fi's local API (`127.0.0.1`) along with a
+GSI-only key; **Remove** deletes it. Restart the game after setting it up.
 
 - **Dota 2** only reads these files when started with `-gamestateintegration`:
   Steam → right-click Dota 2 → Properties → Launch options.
@@ -194,6 +194,11 @@ token); **Remove** deletes it. Restart the game after setting it up.
   level, and the companion still restores your own volume when the game closes.
 - If Geng-fi's API ever moves to another port, the installed files are
   rewritten at the next start.
+- The file never holds the API token. Its key (random, made once, kept in
+  `<data>/extensions/game-companion/gsi_secret`) only lets a program post game
+  states, which is all `POST /api/v1/ext/game-companion/gsi` accepts without
+  the API token. Files written by older versions, which carried the API token,
+  are rewritten at the next start.
 - Settings: `[extensions.game-companion.match_volume]` (`enabled`,
   `duck_percent`, `league`), or the switches and slider in the GUI.
 - HTTP: `GET /api/v1/ext/game-companion/gsi` (games found / set up, last state

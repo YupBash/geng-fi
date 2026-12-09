@@ -25,7 +25,9 @@
 //! * `PUT /config`: a [`CompanionConfig`] JSON body; saved to
 //!   `<data>/extensions/game-companion/config.json`, which overrides the
 //!   `config.toml` table, and applied immediately;
-//! * `POST /gsi`: Game State Integration posts from CS2 / Dota 2 (see [`gsi`]);
+//! * `POST /gsi`: Game State Integration posts from CS2 / Dota 2 (see [`gsi`]),
+//!   served by the API without its token and accepted only with the GSI
+//!   secret (`<data>/extensions/game-companion/gsi_secret`) as `auth.token`;
 //! * `GET /gsi`: [`GsiStatus`]; `PUT /gsi/install` and `PUT /gsi/uninstall`
 //!   with `{"game": "cs2" | "dota2"}` write or remove Geng-fi's cfg in the game.
 //!
@@ -72,6 +74,11 @@ const MAX_GSI_BYTES: usize = 256 * 1024;
 const GSI_TIMEOUT: Duration = Duration::from_secs(30);
 /// File (in the data directory) listing the GSI cfg files Geng-fi installed.
 pub const GSI_INSTALLED_FILE: &str = "gsi_installed.json";
+/// File (in the data directory) holding the secret games send back with
+/// their posts. Only good for posting game states, unlike the API token.
+pub const GSI_SECRET_FILE: &str = "gsi_secret";
+/// Random bytes in the GSI secret (written as hex).
+const GSI_SECRET_BYTES: usize = 32;
 
 /// Returns lower-cased executable names of running processes.
 pub type ProcessProbe = Box<dyn Fn() -> Vec<String> + Send>;
@@ -259,6 +266,8 @@ pub struct GameCompanion {
     gsi_last: Option<GsiLast>,
     /// Installed cfg files were checked against the current API address.
     gsi_refreshed: bool,
+    /// The GSI secret, once read or made.
+    gsi_secret: Option<String>,
     /// Steam folder override (tests).
     steam_root: Option<PathBuf>,
     /// Reads League's Live Client Data API.
@@ -303,6 +312,7 @@ impl GameCompanion {
             matched: None,
             gsi_last: None,
             gsi_refreshed: false,
+            gsi_secret: None,
             steam_root: None,
             live: Box::new(|| None),
         }
@@ -487,6 +497,13 @@ impl GameCompanion {
         let Ok(payload) = serde_json::from_slice::<serde_json::Value>(body) else {
             return error_response(400, "invalid GSI payload");
         };
+        // No secret yet means no cfg was ever written: nothing to accept.
+        if self.gsi_secret.is_none() {
+            self.gsi_secret = load_gsi_secret(ctx.data_dir());
+        }
+        if !self.gsi_secret.as_deref().is_some_and(|secret| gsi::auth_ok(&payload, secret)) {
+            return error_response(401, "missing or wrong GSI key");
+        }
         if let Some((game, moment)) = gsi::parse(&payload) {
             self.match_news(ctx, game.into(), moment);
         }
@@ -567,11 +584,25 @@ impl GameCompanion {
         self.steam_root.clone().or_else(gsi::steam_root).map(|root| gsi::library_folders(&root)).unwrap_or_default()
     }
 
-    /// URI the games post to (needs the API to be up).
+    /// URI the games post to (needs the API to be up). It carries no token:
+    /// the API serves this one route without it.
     fn gsi_uri(ctx: &ExtensionContext) -> Option<String> {
         let info = RuntimeInfo::read(&ctx.host().paths().runtime_file()).ok()?;
-        (info.pid == std::process::id() && !info.token.is_empty())
-            .then(|| format!("{}/api/v1/ext/{ID}/gsi?token={}", info.base_url.trim_end_matches('/'), info.token))
+        (info.pid == std::process::id()).then(|| format!("{}/api/v1/ext/{ID}/gsi", info.base_url.trim_end_matches('/')))
+    }
+
+    /// The GSI secret, made (once, with the system's secure random generator)
+    /// when missing.
+    fn gsi_secret(&mut self, ctx: &ExtensionContext) -> std::result::Result<String, String> {
+        if let Some(secret) = &self.gsi_secret {
+            return Ok(secret.clone());
+        }
+        let secret = match load_gsi_secret(ctx.data_dir()) {
+            Some(secret) => secret,
+            None => create_gsi_secret(ctx.data_dir())?,
+        };
+        self.gsi_secret = Some(secret.clone());
+        Ok(secret)
     }
 
     /// Body of `GET /gsi`.
@@ -618,7 +649,8 @@ impl GameCompanion {
         }
         let dir = gsi::find_game(game, &libraries)
             .ok_or_else(|| format!("{} isn't installed in your Steam libraries.", game.name()))?;
-        let path = gsi::install(game, &dir, &uri)
+        let secret = self.gsi_secret(ctx)?;
+        let path = gsi::install(game, &dir, &uri, &secret)
             .map_err(|e| format!("Couldn't write the file into {} ({e}).", dir.display()))?;
         tracing::info!("gsi: installed {}", path.display());
         let mut installed = installed_cfgs(ctx.data_dir());
@@ -640,15 +672,34 @@ impl GameCompanion {
         save_installed(ctx.data_dir(), &installed)
     }
 
-    /// Rewrites installed cfg files whose API address or token is outdated
-    /// (e.g. the API had to use another port). Once per run.
+    /// Rewrites installed cfg files whose API address or secret is outdated
+    /// (e.g. the API had to use another port), and files from older versions
+    /// that carried the API token. Once per run, when the API is up; until
+    /// then, the API token is still taken out of old files.
     fn refresh_installed(&mut self, ctx: &ExtensionContext) {
-        let Some(uri) = Self::gsi_uri(ctx) else { return };
-        self.gsi_refreshed = true;
-        for (id, path) in installed_cfgs(ctx.data_dir()) {
+        let installed = installed_cfgs(ctx.data_dir());
+        let uri = Self::gsi_uri(ctx);
+        if uri.is_some() {
+            self.gsi_refreshed = true;
+        }
+        if installed.is_empty() {
+            return;
+        }
+        let secret = self.gsi_secret(ctx).map_err(|e| tracing::warn!("gsi: {e}")).ok();
+        for (id, path) in installed {
             let Some(game) = GsiGame::from_id(&id) else { continue };
-            let text = game.cfg_text(&uri);
-            if std::fs::read_to_string(&path).is_ok_and(|old| old != text) {
+            let Ok(old) = std::fs::read_to_string(&path) else { continue };
+            let uri = match (&uri, gsi::cfg_uri(&old)) {
+                (Some(uri), _) => uri.clone(),
+                // API not up: only drop the query (and the API token in it).
+                (None, Some(old_uri)) => match old_uri.split_once('?') {
+                    Some((uri, _)) => uri.to_owned(),
+                    None => continue,
+                },
+                (None, None) => continue,
+            };
+            let text = game.cfg_text(&uri, secret.as_deref());
+            if old != text {
                 match std::fs::write(&path, text) {
                     Ok(()) => tracing::info!("gsi: updated {}", path.display()),
                     Err(e) => tracing::warn!("gsi: cannot update {}: {e}", path.display()),
@@ -790,6 +841,29 @@ impl Extension for GameCompanion {
             self.game_stopped(ctx, &game);
         }
     }
+}
+
+/// The saved GSI secret, if valid.
+fn load_gsi_secret(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join(GSI_SECRET_FILE)).ok()?;
+    let secret = text.trim();
+    (secret.len() == 2 * GSI_SECRET_BYTES && secret.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| secret.to_owned())
+}
+
+/// Makes and saves a new GSI secret.
+fn create_gsi_secret(data_dir: &Path) -> std::result::Result<String, String> {
+    let secret =
+        gengfi_win::random::hex(GSI_SECRET_BYTES).map_err(|e| format!("Couldn't make a key for the game ({e})."))?;
+    let path = data_dir.join(GSI_SECRET_FILE);
+    write_atomic(&path, secret.as_bytes()).map_err(|e| format!("Couldn't save the key for the game ({e})."))?;
+    // The data folder is in the user's profile; on Unix also owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(secret)
 }
 
 /// GSI cfg files Geng-fi installed: game id -> path.
@@ -1108,7 +1182,7 @@ mod tests {
     // ---- Game State Integration --------------------------------------------
 
     fn cs2_post(f: &mut Fixture, round: Option<&str>) -> u16 {
-        let payload = match round {
+        let mut payload = match round {
             Some(phase) => serde_json::json!({
                 "provider": { "appid": 730, "steamid": "1" },
                 "map": { "phase": "live" },
@@ -1117,6 +1191,7 @@ mod tests {
             }),
             None => serde_json::json!({ "provider": { "appid": 730 }, "player": { "activity": "menu" } }),
         };
+        payload["auth"] = serde_json::json!({ "token": f.ext.gsi_secret(&f.ctx).unwrap() });
         let req = ExtHttpRequest {
             method: "POST".into(),
             path: "/gsi".into(),
@@ -1214,30 +1289,24 @@ mod tests {
         assert_eq!(status["match"], serde_json::Value::Null);
     }
 
+    /// Tests that write the runtime file, shared by every mock host of this process.
+    fn runtime_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn gsi_cfg_install_refresh_and_removal() {
+        let _lock = runtime_lock();
         let mut f = fixture(serde_json::Value::Null);
         f.ext.start(&f.ctx).unwrap();
-        // A fake Steam with CS2 only.
-        let steam = f.ctx.data_dir().join("Steam");
-        let cs2_dir = steam.join("steamapps").join("common").join("Counter-Strike Global Offensive");
-        std::fs::create_dir_all(&cs2_dir).unwrap();
-        std::fs::write(steam.join("steamapps").join("appmanifest_730.acf"), "\"AppState\" { \"appid\" \"730\" }")
-            .unwrap();
-        f.ext.steam_root = Some(steam);
+        let cs2_dir = fake_cs2(&mut f);
+        let runtime_file = f.host.paths().runtime_file();
+        let _ = std::fs::remove_file(&runtime_file);
 
         let (status, err) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
         assert_eq!(status, 400, "the API is not up yet: {err}");
-        let runtime = |port: u16| RuntimeInfo {
-            pid: std::process::id(),
-            base_url: format!("http://127.0.0.1:{port}"),
-            port,
-            token: "0123456789abcdef0123456789abcdef".into(),
-            ..Default::default()
-        };
-        let runtime_file = f.host.paths().runtime_file();
-        std::fs::create_dir_all(runtime_file.parent().unwrap()).unwrap();
-        runtime(38411).write(&runtime_file).unwrap();
+        api_up(&f, 38411);
 
         let (status, body) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
         assert_eq!(status, 200, "{body}");
@@ -1246,12 +1315,12 @@ mod tests {
         assert_eq!(body["games"][1]["launch_option"], "-gamestateintegration");
         let cfg = GsiGame::Cs2.cfg_path(&cs2_dir);
         let text = std::fs::read_to_string(&cfg).unwrap();
-        assert!(text.contains("http://127.0.0.1:38411/api/v1/ext/game-companion/gsi?token=0123456789abcdef"), "{text}");
+        assert!(text.contains("\"http://127.0.0.1:38411/api/v1/ext/game-companion/gsi\""), "{text}");
         let (status, _) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "dota2" }));
         assert_eq!(status, 400, "Dota 2 is not installed");
 
         // The API moved to another port: the cfg follows on the next tick.
-        runtime(40000).write(&runtime_file).unwrap();
+        api_up(&f, 40000);
         f.ext.on_tick(&f.ctx);
         assert!(std::fs::read_to_string(&cfg).unwrap().contains(":40000/"));
 
@@ -1260,6 +1329,157 @@ mod tests {
         assert_eq!(body["games"][0]["installed"], false);
         assert!(!cfg.exists());
         let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    const API_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    /// A fake Steam library with CS2 only; returns the game folder.
+    fn fake_cs2(f: &mut Fixture) -> PathBuf {
+        let steam = f.ctx.data_dir().join("Steam");
+        let cs2_dir = steam.join("steamapps").join("common").join("Counter-Strike Global Offensive");
+        std::fs::create_dir_all(&cs2_dir).unwrap();
+        std::fs::write(steam.join("steamapps").join("appmanifest_730.acf"), "\"AppState\" { \"appid\" \"730\" }")
+            .unwrap();
+        f.ext.steam_root = Some(steam);
+        cs2_dir
+    }
+
+    /// Writes the runtime file of an API listening on `port`.
+    fn api_up(f: &Fixture, port: u16) -> PathBuf {
+        let runtime_file = f.host.paths().runtime_file();
+        std::fs::create_dir_all(runtime_file.parent().unwrap()).unwrap();
+        let info = RuntimeInfo {
+            pid: std::process::id(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            token: API_TOKEN.into(),
+            ..Default::default()
+        };
+        info.write(&runtime_file).unwrap();
+        runtime_file
+    }
+
+    /// A CS2 post (live round) carrying `auth` and the query `query`.
+    fn raw_cs2_post(f: &mut Fixture, auth: Option<&str>, query: &[(&str, &str)]) -> u16 {
+        let mut payload = serde_json::json!({
+            "provider": { "appid": 730, "steamid": "1" },
+            "map": { "phase": "live" },
+            "round": { "phase": "live" },
+            "player": { "steamid": "1", "state": { "health": 100 } },
+        });
+        if let Some(token) = auth {
+            payload["auth"] = serde_json::json!({ "token": token });
+        }
+        let req = ExtHttpRequest {
+            method: "POST".into(),
+            path: "/gsi".into(),
+            query: query.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            body: serde_json::to_vec(&payload).unwrap(),
+            ..Default::default()
+        };
+        f.ext.on_http(&f.ctx, &req).expect("route").status
+    }
+
+    fn saved_secret(f: &Fixture) -> String {
+        std::fs::read_to_string(f.ctx.data_dir().join(GSI_SECRET_FILE)).expect("GSI secret saved")
+    }
+
+    #[test]
+    fn the_gsi_cfg_holds_its_own_secret_not_the_api_token() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        let cs2_dir = fake_cs2(&mut f);
+        let runtime_file = api_up(&f, 38411);
+        let (status, body) = http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
+        assert_eq!(status, 200, "{body}");
+        let text = std::fs::read_to_string(GsiGame::Cs2.cfg_path(&cs2_dir)).unwrap();
+        assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
+        assert!(text.contains("\"uri\" \"http://127.0.0.1:38411/api/v1/ext/game-companion/gsi\"\n"), "{text}");
+        let secret = saved_secret(&f);
+        assert_eq!(secret.len(), 64);
+        assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()) && secret != API_TOKEN);
+        assert!(text.contains(&format!(" \"auth\"\n {{\n   \"token\" \"{secret}\"\n }}\n")), "{text}");
+        // Made once: installing again (or in another game) reuses it.
+        let mut again = fixture(serde_json::Value::Null);
+        again.ctx = ExtensionContext::new(again.host.clone(), ID, serde_json::Value::Null, f.ctx.data_dir().into());
+        again.ext.start(&again.ctx).unwrap();
+        fake_cs2(&mut again);
+        http(&mut again, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
+        assert_eq!(saved_secret(&again), secret);
+        let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn gsi_posts_need_the_gsi_secret() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        fake_cs2(&mut f);
+        let runtime_file = api_up(&f, 38412);
+        http(&mut f, "POST", "/gsi/install", serde_json::json!({ "game": "cs2" }));
+        let secret = saved_secret(&f);
+        assert_eq!(raw_cs2_post(&mut f, None, &[]), 401, "no secret");
+        assert_eq!(raw_cs2_post(&mut f, Some(""), &[]), 401, "empty secret");
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret[..63]), &[]), 401, "truncated secret");
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret.to_uppercase()), &[]), 401, "other secret");
+        // The API token is neither needed nor accepted in place of the secret.
+        assert_eq!(raw_cs2_post(&mut f, Some(API_TOKEN), &[("token", API_TOKEN)]), 401, "API token");
+        assert_eq!(raw_cs2_post(&mut f, None, &[("token", API_TOKEN)]), 401, "API token in the uri");
+        assert!(f.host.take_commands().is_empty());
+        assert!(f.ext.gsi_last.is_none(), "rejected posts are ignored");
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret), &[]), 204);
+        assert_eq!(f.host.take_commands(), vec![set_volume(35)]);
+        let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    /// A cfg written by an older version: the API token in the uri.
+    fn old_cfg(port: u16) -> String {
+        format!(
+            "\"Geng-fi\"\n{{\n \"uri\" \"http://127.0.0.1:{port}/api/v1/ext/game-companion/gsi?token={API_TOKEN}\"\n \"timeout\" \"1.0\"\n}}\n"
+        )
+    }
+
+    #[test]
+    fn old_cfg_files_lose_the_api_token_at_the_next_start() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        let cs2_dir = fake_cs2(&mut f);
+        let cfg = GsiGame::Cs2.cfg_path(&cs2_dir);
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        std::fs::write(&cfg, old_cfg(38413)).unwrap();
+        save_installed(f.ctx.data_dir(), &BTreeMap::from([("cs2".to_owned(), cfg.clone())])).unwrap();
+        let runtime_file = api_up(&f, 38413);
+        f.ext.start(&f.ctx).unwrap();
+        f.ext.on_tick(&f.ctx);
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
+        assert!(text.contains(&format!("\"token\" \"{}\"", saved_secret(&f))), "{text}");
+        assert!(text.contains("\"uri\" \"http://127.0.0.1:38413/api/v1/ext/game-companion/gsi\"\n"), "{text}");
+        let secret = saved_secret(&f);
+        assert_eq!(raw_cs2_post(&mut f, Some(&secret), &[]), 204, "the new file works");
+        let _ = std::fs::remove_file(&runtime_file);
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn old_cfg_files_lose_the_api_token_even_with_the_api_off() {
+        let _lock = runtime_lock();
+        let mut f = fixture(serde_json::Value::Null);
+        let cs2_dir = fake_cs2(&mut f);
+        let cfg = GsiGame::Cs2.cfg_path(&cs2_dir);
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        std::fs::write(&cfg, old_cfg(38414)).unwrap();
+        save_installed(f.ctx.data_dir(), &BTreeMap::from([("cs2".to_owned(), cfg.clone())])).unwrap();
+        let _ = std::fs::remove_file(f.host.paths().runtime_file());
+        f.ext.start(&f.ctx).unwrap();
+        f.ext.on_tick(&f.ctx);
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
+        assert!(text.contains("\"uri\" \"http://127.0.0.1:38414/api/v1/ext/game-companion/gsi\"\n"), "{text}");
         let _ = std::fs::remove_dir_all(f.ctx.data_dir());
     }
 

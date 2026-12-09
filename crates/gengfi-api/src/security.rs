@@ -27,6 +27,20 @@ pub fn token_ok(authorization: Option<&str>, query: &[(String, String)], token: 
     query.iter().any(|(k, v)| k == TOKEN_QUERY_PARAM && constant_time_eq(v.as_bytes(), token.as_bytes()))
 }
 
+/// Path segments of the one route that works without the API token: Game
+/// State Integration posts from CS2 and Dota 2. The game cfg file carries a
+/// separate GSI-only secret (sent back in the body as `auth.token`) that the
+/// game companion checks itself, so the full-power token never has to be
+/// written into a game folder.
+pub const GSI_ROUTE: [&str; 5] = ["api", "v1", "ext", "game-companion", "gsi"];
+
+/// `true` for a request that may skip the API token: `POST` on exactly
+/// [`GSI_ROUTE`], without an `Origin` header (games send none; web pages
+/// always do on a cross-origin `POST`).
+pub fn token_exempt(method: &str, segments: &[&str], origin: Option<&str>) -> bool {
+    method == "POST" && segments == GSI_ROUTE && origin.is_none()
+}
+
 /// Accepts only loopback names with the server's port (`127.0.0.1:<port>`,
 /// `localhost:<port>`, `[::1]:<port>`), unless LAN access is enabled.
 pub fn host_ok(host: Option<&str>, port: u16, allow_lan: bool) -> bool {
@@ -59,6 +73,20 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn only_game_state_posts_skip_the_token() {
+        assert!(token_exempt("POST", &GSI_ROUTE, None));
+        assert!(!token_exempt("POST", &GSI_ROUTE, Some("https://evil.example")));
+        assert!(!token_exempt("POST", &GSI_ROUTE, Some("null")));
+        assert!(!token_exempt("GET", &GSI_ROUTE, None));
+        assert!(!token_exempt("PUT", &GSI_ROUTE, None));
+        assert!(!token_exempt("POST", &["api", "v1", "ext", "game-companion", "gsi", "install"], None));
+        assert!(!token_exempt("POST", &["api", "v1", "ext", "game-companion"], None));
+        assert!(!token_exempt("POST", &["api", "v1", "ext", "deadlock", "gsi"], None));
+        assert!(!token_exempt("POST", &["api", "v1", "ext", "now-playing", "gsi"], None));
+        assert!(!token_exempt("POST", &["api", "v1", "command"], None));
     }
 
     #[test]

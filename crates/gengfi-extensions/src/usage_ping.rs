@@ -139,7 +139,9 @@ fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Reads the install id, making and saving a new one when missing or damaged.
+/// Reads the install id, making (with the system's secure random generator)
+/// and saving a new one when missing or damaged. Empty, so nothing is sent,
+/// when the generator fails.
 pub fn load_or_create_id(data_dir: &Path) -> String {
     let path = data_dir.join(INSTALL_ID_FILE);
     if let Ok(text) = std::fs::read_to_string(&path)
@@ -147,8 +149,13 @@ pub fn load_or_create_id(data_dir: &Path) -> String {
     {
         return text.trim().to_owned();
     }
-    let mut rng = fastrand::Rng::new();
-    let id: String = (0..16).map(|_| format!("{:02x}", rng.u8(..))).collect();
+    let id = match gengfi_win::random::hex(16) {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::debug!("usage-ping: no random bytes for the install id: {e}");
+            return String::new();
+        }
+    };
     if let Err(e) = write_atomic(&path, id.as_bytes()) {
         tracing::debug!("usage-ping: cannot save the install id: {e}");
     }
@@ -475,6 +482,21 @@ mod tests {
         let b = load_or_create_id(&dir);
         assert!(valid_id(&b) && b != "garbage");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_ids_do_not_follow_the_process_prng() {
+        // fastrand generators are forked from the thread's generator: ids made
+        // with them repeat as soon as its seed is known.
+        let (one, two) = (temp_dir("seed-1"), temp_dir("seed-2"));
+        fastrand::seed(7);
+        let a = load_or_create_id(&one);
+        fastrand::seed(7);
+        let b = load_or_create_id(&two);
+        assert!(valid_id(&a) && valid_id(&b));
+        assert_ne!(a, b, "the install id must come from the system's secure generator");
+        let _ = std::fs::remove_dir_all(&one);
+        let _ = std::fs::remove_dir_all(&two);
     }
 
     #[test]
