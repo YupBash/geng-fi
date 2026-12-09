@@ -93,7 +93,11 @@ pub enum AuthMethod {
     /// Anonymous (public catalog only).
     #[default]
     None,
-    /// Raw request headers copied from a signed-in browser session (recommended).
+    /// One-click sign-in in a separate browser window: a session of its own,
+    /// used by Geng-fi only (recommended).
+    Browser,
+    /// Raw request headers copied from a signed-in browser session (shared with
+    /// that browser, which renews its cookies).
     BrowserHeaders,
     /// Netscape `cookies.txt` export.
     Cookies,
@@ -111,6 +115,10 @@ pub struct AuthStatus {
     /// Last validation error (expired cookies, revoked token, ...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// YouTube ended the stored session: `account` is the last one known and
+    /// signing in again is needed. Credentials are kept until then.
+    #[serde(default)]
+    pub expired: bool,
 }
 
 /// OAuth device-flow code to show to the user.

@@ -63,10 +63,25 @@ cacheable! {
 }
 
 impl YtMusic {
-    /// Executes `spec` with the current credentials (if any).
+    /// Executes `spec` with the current credentials (if any). A session YouTube
+    /// ended is only sent where signing in is required, so the public catalog
+    /// keeps working; a rejected session is checked again in the background.
     fn call(&self, spec: &RequestSpec) -> Result<Value> {
-        let auth = if spec.requires_auth || self.auth.read().creds.is_some() { self.auth_headers()? } else { None };
-        self.transport.execute(spec, auth.as_ref())
+        let auth = if self.sends_credentials(spec) { self.auth_headers()? } else { None };
+        let result = self.transport.execute(spec, auth.as_ref());
+        if let Err(e) = &result
+            && e.kind == gengfi_model::ErrorKind::Auth
+            && auth.is_some()
+        {
+            self.recheck_session();
+        }
+        result
+    }
+
+    /// `true` when `spec` goes out with the stored credentials.
+    pub(crate) fn sends_credentials(&self, spec: &RequestSpec) -> bool {
+        let st = self.auth.read();
+        spec.requires_auth || (st.creds.is_some() && !st.status.expired)
     }
 
     /// Returns the cached value for `key` or computes, caches and returns it.

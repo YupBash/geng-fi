@@ -67,6 +67,9 @@ pub struct StoredCredentials {
     /// Account validated at login time (shown before the first refresh).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountInfo>,
+    /// YouTube ended this session (see [`gengfi_model::service::AuthStatus::expired`]).
+    #[serde(default)]
+    pub expired: bool,
 }
 
 impl fmt::Debug for StoredCredentials {
@@ -76,6 +79,7 @@ impl fmt::Debug for StoredCredentials {
             .field("browser", &self.browser)
             .field("oauth", &self.oauth)
             .field("account", &self.account.as_ref().map(|a| &a.name))
+            .field("expired", &self.expired)
             .finish()
     }
 }

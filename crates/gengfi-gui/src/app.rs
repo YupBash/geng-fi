@@ -326,7 +326,9 @@ impl GengfiApp {
         match event {
             Event::LikeChanged { video_id, status } => self.likes.set(video_id, status),
             Event::AuthChanged { status } => {
-                self.pages.settings.set_auth(status);
+                if let Some(m) = self.pages.settings.set_auth(status) {
+                    self.toast(ToastKind::Error, m);
+                }
                 // Personalised pages change with the account.
                 self.pages.home = HomePage::default();
                 self.pages.library = LibraryPages::default();
