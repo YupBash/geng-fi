@@ -40,13 +40,15 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
 
+      # gengfi-mobile is the Android app: as a Windows DLL it has more
+      # exports than the format allows, and it is built for Android anyway.
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --exclude gengfi-mobile
 
       # The release profile links differently (fat LTO): make sure it still
       # builds, and keep the exe for a manual try.
       - name: Release build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --workspace --exclude gengfi-mobile
 
       - uses: actions/upload-artifact@v4
         with:
