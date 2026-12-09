@@ -253,6 +253,14 @@ kbd {
 
 /* The download button: Ghost violet with stepped, pixel-art corners like the
    logo. The fill is a pseudo-element so the focus outline is not clipped. */
+/* Windows and Android side by side, stacked on narrow screens. */
+.downloads {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+
 .download {
   position: relative;
   isolation: isolate;

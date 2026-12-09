@@ -31,9 +31,16 @@ mod tests {
     fn every_text_is_translated() {
         let all: std::collections::HashMap<String, std::collections::HashMap<String, String>> =
             serde_json::from_str(include_str!("i18n.json")).unwrap();
-        let src = ["app.rs", "views/mod.rs", "views/pages.rs", "views/player.rs"]
-            .map(|f| std::fs::read_to_string(format!("{}/src/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap())
-            .join("\n");
+        let src = [
+            "app.rs",
+            "look.rs",
+            "views/mod.rs",
+            "views/pages.rs",
+            "views/player.rs",
+            "../../gengfi-gui/src/widgets/buddy.rs",
+        ]
+        .map(|f| std::fs::read_to_string(format!("{}/src/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap())
+        .join("\n");
         let mut missing = Vec::new();
         for part in src.split("tr(\"").skip(1) {
             let key = &part[..part.find("\")").unwrap()];

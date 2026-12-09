@@ -1,7 +1,7 @@
 //! The full-screen player and the car mode.
 
 use super::{artists, icon_button, text_line};
-use crate::app::{ACCENT, DIM, MobileApp, SURFACE, TEXT};
+use crate::app::{DIM, MobileApp, SURFACE, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
@@ -34,6 +34,21 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
     let done = Rect::from_min_size(track.min, vec2(track.width() * f.clamp(0.0, 1.0), thick));
     ui.painter().rect_filled(done, thick / 2.0, color);
     ui.painter().circle_filled(pos2(done.max.x, track.center().y), thick * 1.6, color);
+    if duration > 0 {
+        let walking = app.playing();
+        let time = ui.input(|i| i.time);
+        crate::buddy::paint_scaled(
+            ui.painter(),
+            app.look.buddy,
+            pos2(done.max.x, track.top() - 1.0),
+            walking,
+            time,
+            3.0,
+        );
+        if walking && app.look.buddy != crate::look::Buddy::None {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
     let shown = app.seek_drag.map_or_else(|| app.position_ms(), |f| (f as f64 * duration as f64) as u64);
     let below = rect.max.y + 10.0;
     ui.painter().text(pos2(rect.min.x, below), egui::Align2::LEFT_TOP, time(shown), FontId::proportional(13.0), DIM);
@@ -82,7 +97,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     y += 64.0;
     let side = w.min(rect.height() * 0.42);
     let art = Rect::from_min_size(pos2(rect.center().x - side / 2.0, y), vec2(side, side));
-    app.art.paint(ui, &app.net, art, &track.thumbnails, 14.0);
+    cover(ui, app, art, &track.thumbnails, 14.0);
     y = art.max.y + 28.0;
     let heart = Rect::from_min_size(pos2(rect.max.x - pad - 44.0, y), vec2(44.0, 44.0));
     text_line(ui, pos2(rect.min.x + pad, y), &track.title, 22.0, TEXT, w - 56.0);
@@ -104,14 +119,14 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     ui.painter().circle_filled(play.center(), 38.0, TEXT);
     icons::paint(ui.painter(), play.shrink(22.0), if app.playing() { Icon::Pause } else { Icon::Play }, Color32::BLACK);
     let buttons = [
-        (0.0, Icon::Shuffle, if shuffle { ACCENT } else { DIM }, 28.0, Command::ToggleShuffle),
+        (0.0, Icon::Shuffle, if shuffle { accent() } else { DIM }, 28.0, Command::ToggleShuffle),
         (1.0, Icon::Previous, TEXT, 34.0, Command::Previous),
         (2.0, Icon::Play, TEXT, 0.0, Command::TogglePlay),
         (3.0, Icon::Next, TEXT, 34.0, Command::Next),
         (
             4.0,
             if repeat == RepeatMode::One { Icon::RepeatOne } else { Icon::Repeat },
-            if repeat == RepeatMode::Off { DIM } else { ACCENT },
+            if repeat == RepeatMode::Off { DIM } else { accent() },
             28.0,
             Command::CycleRepeat,
         ),
@@ -158,7 +173,7 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
             ui.painter(),
             Rect::from_center_size(start.center() - vec2(0.0, 18.0), vec2(40.0, 40.0)),
             Icon::Shuffle,
-            ACCENT,
+            accent(),
         );
         ui.painter().text(
             start.center() + vec2(0.0, 28.0),
@@ -194,7 +209,7 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
     }
     let side = (info.height() - 110.0).min(rect.width() * 0.62).max(80.0);
     let art = Rect::from_min_size(pos2(info.center().x - side / 2.0, info.min.y), vec2(side, side));
-    app.art.paint(ui, &app.net, art, &track.thumbnails, 16.0);
+    cover(ui, app, art, &track.thumbnails, 16.0);
     let tw = rect.width() - pad * 2.0;
     let title_y = art.max.y + 18.0;
     centered_line(ui, pos2(rect.center().x, title_y), &track.title, 30.0, TEXT, tw);
@@ -203,7 +218,7 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
         ui,
         app,
         Rect::from_min_size(pos2(rect.min.x + pad, rect.max.y - controls_h - 44.0), vec2(tw, 10.0)),
-        ACCENT,
+        accent(),
         6.0,
     );
     // Three huge buttons across the bottom.
@@ -228,7 +243,7 @@ pub fn car(ui: &mut Ui, app: &mut MobileApp) {
         let fill = if r.is_pointer_button_down_on() {
             Color32::from_white_alpha(60)
         } else if main {
-            ACCENT
+            accent()
         } else {
             Color32::from_rgb(0x1E, 0x1E, 0x24)
         };
@@ -255,4 +270,58 @@ fn centered_line(ui: &Ui, top: egui::Pos2, text: &str, size: f32, color: Color32
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let pos = pos2(top.x - galley.size().x / 2.0, top.y);
     ui.painter().galley(pos, galley, color);
+}
+
+/// The playing song's cover in the chosen style.
+fn cover(ui: &Ui, app: &mut MobileApp, rect: Rect, thumbs: &[gengfi_model::Thumbnail], rounding: f32) {
+    match app.look.cover {
+        crate::look::Cover::Square => app.art.paint(ui, &app.net, rect, thumbs, rounding),
+        crate::look::Cover::Round => app.art.paint(ui, &app.net, rect, thumbs, rect.width() / 2.0),
+        crate::look::Cover::Vinyl => {
+            let id = egui::Id::unique("vinyl-angle");
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            let mut angle: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+            if app.playing() {
+                angle = (angle + dt * 0.9) % std::f32::consts::TAU;
+                ui.ctx().request_repaint();
+            }
+            ui.data_mut(|d| d.insert_temp(id, angle));
+            vinyl(ui, app, rect, thumbs, angle);
+        }
+    }
+}
+
+fn vinyl(ui: &Ui, app: &mut MobileApp, rect: Rect, thumbs: &[gengfi_model::Thumbnail], angle: f32) {
+    use std::f32::consts::TAU;
+    let painter = ui.painter();
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) / 2.0;
+    let disc = Color32::from_rgb(0x12, 0x12, 0x16);
+    painter.circle_filled(c, r, disc);
+    for k in 1..6 {
+        painter.circle_stroke(c, r * (0.62 + k as f32 * 0.065), egui::Stroke::new(0.8, Color32::from_white_alpha(14)));
+    }
+    let label = r * 0.6;
+    let px = (label * 2.0 * ui.ctx().pixels_per_point()) as u32;
+    match app.art.get(&app.net, thumbs, px) {
+        Some(texture) => {
+            let mut mesh = egui::Mesh::with_texture(texture.id());
+            mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: pos2(0.5, 0.5), color: Color32::WHITE });
+            let n = 64;
+            for i in 0..=n {
+                let a = i as f32 / n as f32 * TAU;
+                let p = c + egui::Vec2::angled(a) * label;
+                let uv = pos2(0.5, 0.5) + egui::Vec2::angled(a - angle) * 0.5;
+                mesh.vertices.push(egui::epaint::Vertex { pos: p, uv, color: Color32::WHITE });
+                if i > 0 {
+                    mesh.add_triangle(0, i as u32, i as u32 + 1);
+                }
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        None => {
+            painter.circle_filled(c, label, SURFACE);
+        }
+    }
+    painter.circle_filled(c, (r * 0.05).max(3.0), disc);
 }
