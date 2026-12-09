@@ -62,7 +62,7 @@ pub fn paint_styled(
         CoverStyle::Square => paint(ui, art, rect, thumbnails, theme::radius_art(), seed),
         CoverStyle::Round => paint(ui, art, rect, thumbnails, 255, seed),
         CoverStyle::Vinyl => {
-            let id = egui::Id::new("vinyl-angle");
+            let id = egui::Id::unique("vinyl-angle");
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             let mut angle: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
             if playing {
