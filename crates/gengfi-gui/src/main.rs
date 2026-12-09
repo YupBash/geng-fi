@@ -51,9 +51,41 @@ fn main() -> std::process::ExitCode {
 /// Longest wait for GitHub before the window opens anyway.
 const UPDATE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// One window: a second launch (Start menu, taskbar, shortcut) shows the
+/// running one instead.
+const INSTANCE: &str = "gengfi-gui";
+const SHOW_SIGNAL: &str = "gengfi-gui-show";
+
+fn single_instance() -> Option<Option<gengfi_win::SingleInstance>> {
+    // After an update the old version may still be closing: wait for it.
+    let tries = if std::env::var_os(updater::RELAUNCH_ENV).is_some() { 50 } else { 1 };
+    for i in 0..tries {
+        match gengfi_win::SingleInstance::acquire(INSTANCE) {
+            Ok(Some(guard)) => return Some(Some(guard)),
+            Ok(None) if i + 1 < tries => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Ok(None) => return None,
+            Err(_) => return Some(None),
+        }
+    }
+    None
+}
+
 fn run() -> eframe::Result {
+    let Some(_instance) = single_instance() else {
+        gengfi_win::ShowSignal::send(SHOW_SIGNAL);
+        return Ok(());
+    };
     let prefs_path = prefs::GuiPrefs::default_path();
-    let prefs = prefs_path.as_deref().map(prefs::GuiPrefs::load).unwrap_or_default();
+    let mut prefs = prefs_path.as_deref().map(prefs::GuiPrefs::load).unwrap_or_default();
+    if cfg!(windows) && !prefs.desktop_shortcut_done {
+        prefs.desktop_shortcut_done = true;
+        if let Some(path) = prefs_path.as_deref() {
+            let _ = prefs.save(path);
+        }
+        std::thread::spawn(|| {
+            let _ = shortcut::create_on_desktop();
+        });
+    }
     i18n::apply(prefs.language);
     match startup_update(&prefs) {
         Startup::Update(exe, release) => update_window::run(exe, release, &prefs),
@@ -117,6 +149,19 @@ fn run_window(
     eframe::run_native(
         gengfi_model::DISPLAY_NAME,
         options,
-        Box::new(move |cc| Ok(Box::new(app::GengfiApp::new(cc, prefs, prefs_path, update)))),
+        Box::new(move |cc| {
+            if let Ok(signal) = gengfi_win::ShowSignal::create(SHOW_SIGNAL) {
+                let ctx = cc.egui_ctx.clone();
+                std::thread::spawn(move || {
+                    while signal.wait() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        ctx.request_repaint();
+                    }
+                });
+            }
+            Ok(Box::new(app::GengfiApp::new(cc, prefs, prefs_path, update)))
+        }),
     )
 }

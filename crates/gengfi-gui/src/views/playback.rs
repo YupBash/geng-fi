@@ -469,7 +469,7 @@ fn autoplay_mode_help(mode: AutoplayMode) -> &'static str {
     }
 }
 
-fn sound_label(e: gengfi_model::settings::SoundEffect) -> &'static str {
+pub(crate) fn sound_label(e: gengfi_model::settings::SoundEffect) -> &'static str {
     use gengfi_model::settings::SoundEffect as S;
     match e {
         S::None => tr("None"),

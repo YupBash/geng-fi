@@ -41,6 +41,8 @@ pub struct GuiPrefs {
     pub seen_version: Option<String>,
     /// Own profile picture (else the YouTube Music account's).
     pub profile_photo: Option<String>,
+    /// The desktop shortcut was made once (never again: deleting it sticks).
+    pub desktop_shortcut_done: bool,
 }
 
 impl Default for GuiPrefs {
@@ -60,6 +62,7 @@ impl Default for GuiPrefs {
             background_image: None,
             seen_version: None,
             profile_photo: None,
+            desktop_shortcut_done: false,
         }
     }
 }
@@ -81,6 +84,7 @@ struct Loose {
     background_image: Option<toml::Value>,
     seen_version: Option<toml::Value>,
     profile_photo: Option<toml::Value>,
+    desktop_shortcut_done: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -129,6 +133,7 @@ impl GuiPrefs {
             background_image: field(loose.background_image),
             seen_version: field(loose.seen_version),
             profile_photo: field(loose.profile_photo),
+            desktop_shortcut_done: field(loose.desktop_shortcut_done).unwrap_or(false),
         }
         .sanitized()
     }
@@ -203,6 +208,7 @@ mod tests {
             background_image: Some("/covers/background-1.jpg".to_owned()),
             seen_version: Some("0.2.0".to_owned()),
             profile_photo: Some("/covers/profile-1.png".to_owned()),
+            desktop_shortcut_done: true,
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);
