@@ -75,6 +75,21 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
     if ui.button(tr("Start radio")).clicked() {
         cx.command(Command::StartRadio { video_id: track.video_id.clone() });
     }
+    // Opens on hover, like the desktop's own menus.
+    ui.menu_button(tr("Add to playlist"), |ui| add_to_playlist_menu(ui, cx, track));
+    if let PlayContext::Playlist(playlist) = context
+        && let Some(set_video_id) = &track.set_video_id
+        && ui.button(tr("Remove from this playlist")).clicked()
+    {
+        cx.emit(Intent::RemoveFromPlaylist {
+            playlist: playlist.clone(),
+            item: gengfi_model::service::PlaylistItemRef {
+                video_id: track.video_id.clone(),
+                set_video_id: set_video_id.clone(),
+            },
+        });
+        ui.close();
+    }
     ui.separator();
     let liked = cx.likes.status_of(track) == LikeStatus::Like;
     if ui.button(if liked { tr("Remove from liked songs") } else { tr("Add to liked songs") }).clicked() {
@@ -100,6 +115,59 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
     }
     ui.separator();
     block_menu_items(ui, cx, track);
+}
+
+/// The submenu of "Add to playlist": a new playlist, then the user's playlists (scrolling).
+fn add_to_playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
+    use crate::state::Loadable;
+    if matches!(cx.my_playlists, Loadable::Idle) {
+        cx.emit(Intent::LoadMyPlaylists);
+    }
+    ui.set_min_width(240.0);
+    let id = ui.make_persistent_id("new-playlist-name");
+    let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let field = ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("New playlist")).desired_width(150.0));
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ok = !name.trim().is_empty();
+        if (ui.add_enabled(ok, egui::Button::new(tr("Create"))).clicked() || (enter && ok)) && ok {
+            cx.emit(Intent::NewPlaylistWith { title: name.trim().to_owned(), video_id: track.video_id.clone() });
+            name.clear();
+            ui.close();
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, name));
+    ui.separator();
+    match cx.my_playlists {
+        Loadable::Idle | Loadable::Loading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(tr("Loading…"));
+            });
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        Loadable::Failed(e) => {
+            ui.add(egui::Label::new(RichText::new(e.as_str()).color(palette::text_dim())).wrap());
+        }
+        Loadable::Ready(list) if list.is_empty() => {
+            ui.label(RichText::new(tr("No playlists yet")).color(palette::text_dim()));
+        }
+        Loadable::Ready(list) => {
+            let list = list.clone();
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+                for p in &list {
+                    if ui.button(format::ellipsize(&p.title, 40)).clicked() {
+                        cx.emit(Intent::AddToPlaylist {
+                            playlist: p.id.clone(),
+                            title: p.title.clone(),
+                            video_id: track.video_id.clone(),
+                        });
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
 }
 
 /// "Don't play this track / artist" entries (track menus, queue, player bar).
