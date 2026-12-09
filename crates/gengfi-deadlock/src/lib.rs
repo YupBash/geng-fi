@@ -6,6 +6,11 @@
 //! resume or pause playback. Everything it changed is restored when the game
 //! exits, unless the user changed it meanwhile.
 //!
+//! While game mode or a match has lowered the volume, the user's own volume is
+//! kept in `<data>/extensions/game-companion/volume_restore.json`: if the
+//! service is killed or crashes before restoring it, the next start puts it
+//! back (unless the user picked another volume meanwhile).
+//!
 //! Detection modes (see [`CompanionConfig`]):
 //! * known games: built-in [`PRESETS`] (Deadlock, CS2, Dota 2, Valorant, ...)
 //!   plus user-added executables, matched against the process list;
@@ -55,7 +60,7 @@ pub use live::LiveProbe;
 use gengfi_model::paths::{RuntimeInfo, write_atomic};
 use gengfi_model::{Command, Event, GengfiError, OverlayAction, PlaybackStatus, Result, time};
 use gengfi_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -79,6 +84,8 @@ pub const GSI_INSTALLED_FILE: &str = "gsi_installed.json";
 pub const GSI_SECRET_FILE: &str = "gsi_secret";
 /// Random bytes in the GSI secret (written as hex).
 const GSI_SECRET_BYTES: usize = 32;
+/// File (in the data directory) holding the volume to put back after a crash.
+pub const RESTORE_FILE: &str = "volume_restore.json";
 
 /// Returns lower-cased executable names of running processes.
 pub type ProcessProbe = Box<dyn Fn() -> Vec<String> + Send>;
@@ -255,6 +262,18 @@ pub struct GsiStatus<'a> {
     pub matched: Option<&'a MatchState>,
 }
 
+/// What a crash must not lose: the volume game mode or a match would put
+/// back, saved in [`RESTORE_FILE`] while it differs from the user's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingRestore {
+    /// The user's volume, to put back.
+    volume: u8,
+    /// Volumes the companion set meanwhile. The engine saves the volume every
+    /// few seconds, so after a crash it restores one of these; any other value
+    /// was chosen by the user and stays.
+    ours: Vec<u8>,
+}
+
 /// The game companion extension.
 pub struct GameCompanion {
     config: CompanionConfig,
@@ -272,6 +291,14 @@ pub struct GameCompanion {
     steam_root: Option<PathBuf>,
     /// Reads League's Live Client Data API.
     live: LiveProbe,
+    /// What [`RESTORE_FILE`] holds (as last written by this run).
+    saved_restore: Option<PendingRestore>,
+    /// The volume put back at start after a crash: the engine applies it a
+    /// moment later, so it stands for the snapshot's until then.
+    restored: Option<u8>,
+    /// The volume put back at start, so its `VolumeChanged` is not taken for
+    /// the user's.
+    restore_echo: Option<(u8, Instant)>,
 }
 
 /// Former name of [`GameCompanion`].
@@ -315,6 +342,9 @@ impl GameCompanion {
             gsi_secret: None,
             steam_root: None,
             live: Box::new(|| None),
+            saved_restore: None,
+            restored: None,
+            restore_echo: None,
         }
     }
 
@@ -366,7 +396,10 @@ impl GameCompanion {
     fn game_started(&mut self, ctx: &ExtensionContext, game: String) {
         tracing::info!("game started: {game}");
         let policy = &self.config.on_start;
-        let snap = ctx.snapshot();
+        let mut snap = ctx.snapshot();
+        if let Some(volume) = self.restored {
+            snap.volume = volume;
+        }
         let mut applied = AppliedChanges::default();
         // A match is already running (game detected late, "any fullscreen app"
         // after an alt-tab, a game enabled mid-match): game mode lowers its calm
@@ -451,6 +484,71 @@ impl GameCompanion {
             let _ = ctx.dispatch(Command::Pause);
         }
         ctx.host().emit(Event::GameState { game: game.to_owned(), running: false });
+    }
+
+    /// The volume to put back if the service stopped right now without
+    /// [`Extension::stop`] (a crash or a kill), or `None` when the volume is
+    /// the user's own.
+    fn pending_restore(&self) -> Option<PendingRestore> {
+        let mut volume = None;
+        let mut ours = Vec::new();
+        if let Some(active) = &self.active
+            && let Some((before, set)) = active.applied.volume
+            && !active.applied.volume_overridden
+            && self.config.on_stop.restore_volume
+        {
+            volume = Some(before);
+            ours.push(set);
+        }
+        if let Some(m) = self.matched.as_ref().filter(|m| !m.overridden) {
+            volume.get_or_insert(m.calm_volume);
+            ours.extend([m.calm_volume, self.config.match_volume.action_volume(m.calm_volume)]);
+        }
+        let volume = volume?;
+        ours.retain(|v| *v != volume);
+        ours.sort_unstable();
+        ours.dedup();
+        (!ours.is_empty()).then_some(PendingRestore { volume, ours })
+    }
+
+    /// Keeps [`RESTORE_FILE`] in step with [`Self::pending_restore`]: written
+    /// when game mode or a match changes the volume, deleted once it is back.
+    fn save_restore(&mut self, ctx: &ExtensionContext) {
+        let pending = self.pending_restore();
+        if pending == self.saved_restore {
+            return;
+        }
+        let path = ctx.data_dir().join(RESTORE_FILE);
+        let saved = match &pending {
+            Some(p) => serde_json::to_vec(p).map_err(GengfiError::from).and_then(|json| write_atomic(&path, &json)),
+            None => match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            },
+        };
+        match saved {
+            Ok(()) => self.saved_restore = pending,
+            Err(e) => tracing::warn!("game-companion: can't update {RESTORE_FILE}: {e}"),
+        }
+    }
+
+    /// At start: the previous run ended without restoring the volume (crash,
+    /// kill, power cut). Puts the user's volume back unless it was changed
+    /// since, i.e. unless the volume now is not one the companion had set.
+    fn restore_after_crash(&mut self, ctx: &ExtensionContext) {
+        let path = ctx.data_dir().join(RESTORE_FILE);
+        let Ok(bytes) = std::fs::read(&path) else { return };
+        let _ = std::fs::remove_file(&path);
+        let Ok(pending) = serde_json::from_slice::<PendingRestore>(&bytes) else { return };
+        let now = ctx.snapshot().volume;
+        if now != pending.volume
+            && pending.ours.contains(&now)
+            && ctx.dispatch(Command::SetVolume { volume: pending.volume }).is_ok()
+        {
+            tracing::info!("game-companion: volume back to {} after an unexpected stop", pending.volume);
+            self.restored = Some(pending.volume);
+            self.restore_echo = Some((pending.volume, Instant::now()));
+        }
     }
 
     /// Current status (for `GET /status`).
@@ -764,13 +862,63 @@ impl Extension for GameCompanion {
         config.sanitize();
         self.config = config;
         self.overridden = overridden;
+        self.restore_after_crash(ctx);
         self.poll(ctx);
+        self.restored = None;
+        self.save_restore(ctx);
         Ok(())
     }
 
-    fn on_event(&mut self, _ctx: &ExtensionContext, event: &Event) {
+    fn on_event(&mut self, ctx: &ExtensionContext, event: &Event) {
+        self.handle_event(event);
+        if matches!(event, Event::VolumeChanged { .. }) {
+            self.save_restore(ctx);
+        }
+    }
+
+    fn tick_interval(&self) -> Option<Duration> {
+        Some(Duration::from_secs(self.config.poll_secs.max(1)))
+    }
+
+    fn on_tick(&mut self, ctx: &ExtensionContext) {
+        self.poll(ctx);
+        self.poll_live(ctx);
+        if self.matched.as_ref().is_some_and(|m| m.last_post.elapsed() > GSI_TIMEOUT) {
+            tracing::debug!("gsi: no news from the game, match over");
+            self.end_match(ctx);
+        }
+        if !self.gsi_refreshed {
+            self.refresh_installed(ctx);
+        }
+        self.save_restore(ctx);
+    }
+
+    fn on_http(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
+        let resp = self.route(ctx, req);
+        self.save_restore(ctx);
+        resp
+    }
+
+    fn stop(&mut self, ctx: &ExtensionContext) {
+        // Restore what we changed if the daemon stops mid-game.
+        if let Some(game) = self.active.as_ref().map(|a| a.game.clone()) {
+            self.game_stopped(ctx, &game);
+        }
+        self.end_match(ctx);
+        self.save_restore(ctx);
+    }
+}
+
+impl GameCompanion {
+    fn handle_event(&mut self, event: &Event) {
         match event {
             Event::VolumeChanged { volume, .. } => {
+                if let Some((echo, at)) = self.restore_echo.take()
+                    && echo == *volume
+                    && at.elapsed() < ECHO_WINDOW
+                {
+                    return;
+                }
                 let ours = self.matched.as_ref().is_some_and(|m| m.is_ours(*volume));
                 if ours {
                     return;
@@ -797,23 +945,7 @@ impl Extension for GameCompanion {
         }
     }
 
-    fn tick_interval(&self) -> Option<Duration> {
-        Some(Duration::from_secs(self.config.poll_secs.max(1)))
-    }
-
-    fn on_tick(&mut self, ctx: &ExtensionContext) {
-        self.poll(ctx);
-        self.poll_live(ctx);
-        if self.matched.as_ref().is_some_and(|m| m.last_post.elapsed() > GSI_TIMEOUT) {
-            tracing::debug!("gsi: no news from the game, match over");
-            self.end_match(ctx);
-        }
-        if !self.gsi_refreshed {
-            self.refresh_installed(ctx);
-        }
-    }
-
-    fn on_http(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
+    fn route(&mut self, ctx: &ExtensionContext, req: &ExtHttpRequest) -> Option<ExtHttpResponse> {
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/status" | "/") => Some(ExtHttpResponse::json(&self.status())),
             ("GET", "/config") => Some(ExtHttpResponse::json(&self.config_view())),
@@ -832,13 +964,6 @@ impl Extension for GameCompanion {
                 Err(e) => error_response(400, &e),
             }),
             _ => None,
-        }
-    }
-
-    fn stop(&mut self, ctx: &ExtensionContext) {
-        // Restore what we changed if the daemon stops mid-game.
-        if let Some(game) = self.active.as_ref().map(|a| a.game.clone()) {
-            self.game_stopped(ctx, &game);
         }
     }
 }
@@ -1576,6 +1701,102 @@ mod tests {
         f.set_procs(&["explorer.exe"]);
         f.ext.on_tick(&f.ctx);
         assert!(f.host.take_commands().contains(&set_volume(70)), "the volume from before the game");
+    }
+
+    // ---- Crash safety ---------------------------------------------------------
+
+    /// The service is killed: no `stop()`, and the engine saved the volume
+    /// playing at that moment. A new companion starts on the same data dir.
+    fn crash_and_restart(f: &mut Fixture) {
+        f.host.take_commands();
+        f.ext = GameCompanion::with_probe({
+            let p = f.procs.clone();
+            Box::new(move || p.lock().unwrap().clone())
+        });
+        f.ext.start(&f.ctx).unwrap();
+    }
+
+    #[test]
+    fn a_crash_during_game_mode_does_not_keep_the_lowered_volume() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        assert_eq!(f.host.take_commands()[0], set_volume(49));
+        volume_event(&mut f, 49);
+        // Killed mid-game; the game is closed by the time the service is back.
+        f.set_procs(&[]);
+        crash_and_restart(&mut f);
+        assert_eq!(f.host.take_commands(), vec![set_volume(70)], "the volume from before the game");
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists());
+        // Nothing left to do on the next start.
+        crash_and_restart(&mut f);
+        assert!(f.host.take_commands().is_empty());
+    }
+
+    #[test]
+    fn a_crash_while_the_game_still_runs_lowers_from_the_real_volume() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        volume_event(&mut f, 49);
+        crash_and_restart(&mut f);
+        assert_eq!(f.host.take_commands()[..2], [set_volume(70), set_volume(49)]);
+        assert_eq!(f.ext.active().unwrap().applied.volume, Some((70, 49)), "not 49 -> 34");
+        volume_event(&mut f, 70);
+        volume_event(&mut f, 49);
+        f.set_procs(&[]);
+        f.ext.on_tick(&f.ctx);
+        assert!(f.host.take_commands().contains(&set_volume(70)));
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists(), "restored: nothing pending");
+    }
+
+    #[test]
+    fn a_crash_during_a_live_round_brings_the_calm_volume_back() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        cs2_post(&mut f, Some("live"));
+        assert_eq!(f.host.take_commands(), vec![set_volume(35)]);
+        volume_event(&mut f, 35);
+        crash_and_restart(&mut f);
+        assert_eq!(f.host.take_commands(), vec![set_volume(70)]);
+    }
+
+    #[test]
+    fn a_clean_stop_restores_and_leaves_nothing_pending() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        cs2_post(&mut f, Some("live"));
+        volume_event(&mut f, 35);
+        assert!(f.ctx.data_dir().join(RESTORE_FILE).is_file(), "saved while the music is down");
+        f.host.take_commands();
+        f.ext.stop(&f.ctx);
+        assert_eq!(f.host.take_commands(), vec![set_volume(70)], "the match volume comes back too");
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists());
+    }
+
+    #[test]
+    fn after_a_crash_a_volume_the_user_chose_stays() {
+        // The user took over during the game: their volume is kept.
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        f.host.dispatch(Command::SetVolume { volume: 80 }).unwrap();
+        volume_event(&mut f, 80);
+        f.set_procs(&[]);
+        crash_and_restart(&mut f);
+        assert!(f.host.take_commands().is_empty());
+        assert_eq!(f.host.snapshot().volume, 80);
+
+        // The volume changed while the service was down (not one we set).
+        let mut f = fixture(serde_json::Value::Null);
+        f.set_procs(&["deadlock.exe"]);
+        f.ext.start(&f.ctx).unwrap();
+        volume_event(&mut f, 49);
+        f.set_procs(&[]);
+        f.host.snapshot.lock().volume = 55;
+        crash_and_restart(&mut f);
+        assert!(f.host.take_commands().is_empty());
+        assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists());
     }
 
     #[test]
