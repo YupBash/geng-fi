@@ -792,6 +792,11 @@ impl GengfiApp {
                     }
                 }
                 Intent::ShowShortcuts => self.shortcuts_open = true,
+                Intent::SetBuddy(buddy) => {
+                    self.prefs.buddy = buddy;
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
                 Intent::SetCompactSidebar(compact) => {
                     self.prefs.compact_sidebar = compact;
                     self.ctx.request_repaint();

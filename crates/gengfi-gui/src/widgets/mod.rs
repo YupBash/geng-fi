@@ -1,6 +1,7 @@
 //! Reusable custom widgets.
 
 pub mod art;
+pub mod buddy;
 pub mod buttons;
 pub mod card;
 pub mod common;

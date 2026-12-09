@@ -1287,6 +1287,23 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
             image_row(ui, cx, ImageKind::Profile, prefs.profile_photo.as_deref());
             ui.end_row();
 
+            ui.label(RichText::new(tr("Seek bar companion")).color(palette::text_dim()));
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for b in crate::widgets::buddy::Buddy::ALL {
+                        if buttons::chip(ui, b.label(), prefs.buddy == b).clicked() && prefs.buddy != b {
+                            cx.emit(Intent::SetBuddy(b));
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(tr("It walks along the seek bar while the music plays."))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
+
             ui.label(RichText::new(tr("Desktop shortcut")).color(palette::text_dim()));
             ui.horizontal(|ui| {
                 if buttons::pill_button(ui, None, tr("Create"), false).clicked() {
