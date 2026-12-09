@@ -45,6 +45,8 @@ pub enum Msg {
     Failure(String),
     /// A playlist was renamed or deleted: the confirmation text, or the error.
     PlaylistEdited(Result<String>),
+    /// Spectrum levels for the visualizer.
+    Spectrum(Result<Vec<f32>>),
     Home(Result<Vec<Shelf>>),
     Search {
         query: String,

@@ -195,6 +195,10 @@ impl Host for DaemonHost {
         gengfi_win::open_url(url)
     }
 
+    fn spectrum(&self, bands: usize) -> Vec<f32> {
+        self.audio.as_ref().map_or_else(Vec::new, |a| a.spectrum(bands))
+    }
+
     fn diagnostics(&self) -> Diagnostics {
         let process = gengfi_win::current_process_stats().unwrap_or_else(|e| {
             tracing::debug!("process stats unavailable: {e}");

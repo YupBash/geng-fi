@@ -336,7 +336,7 @@ impl SearchPage {
                     // No inner margin and centred text: the frame does the padding,
                     // so the text sits in the middle of the pill.
                     .margin(Margin::ZERO)
-                    .vertical_align(egui::Align::Center)
+                    .align(egui::Align2::LEFT_CENTER)
                     .min_size(egui::vec2(0.0, 22.0))
                     .font(theme::regular(theme::size::BODY))
                     .char_limit(MAX_QUERY_CHARS)

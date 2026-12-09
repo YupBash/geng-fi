@@ -59,7 +59,7 @@ impl EditDialog {
                 self.text = path.display().to_string();
             }
         }
-        let modal = Modal::new(Id::new(("playlist-edit", self.request.id.as_str()))).show(ctx, |ui| {
+        let modal = Modal::new(Id::unique(("playlist-edit", self.request.id.as_str()))).show(ctx, |ui| {
             ui.set_width(440.0);
             let heading = match self.request.kind {
                 EditKind::Rename => tr("Rename the playlist"),

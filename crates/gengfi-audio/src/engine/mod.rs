@@ -173,6 +173,11 @@ impl AudioEngine {
         Ok(Self { cmd: cmd_tx, events: ev_rx, render, shared, cache, control: Some(control) })
     }
 
+    /// Levels of `bands` frequency bands of what is playing (visualizer).
+    pub fn spectrum(&self, bands: usize) -> Vec<f32> {
+        self.render.spectrum(bands)
+    }
+
     /// Statistics of the persistent audio cache, when enabled.
     pub fn cache_stats(&self) -> Option<CacheStats> {
         self.cache.as_ref().map(|c| c.stats())
