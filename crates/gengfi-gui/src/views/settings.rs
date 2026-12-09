@@ -8,6 +8,7 @@ use crate::i18n::{Lang, tr, trf};
 use crate::net::{Msg, Net};
 use crate::shortcuts;
 use crate::state::Loadable;
+use crate::theme::palette::CustomTheme;
 use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
@@ -982,7 +983,6 @@ fn custom_accent(ui: &mut Ui, cx: &mut Cx<'_>, accent: AccentMode) {
     }
 }
 
-/// The background image: a path field (or a file dropped on it), Apply and Remove.
 /// Which picked image a row sets.
 #[derive(Clone, Copy, PartialEq)]
 enum ImageKind {
@@ -994,71 +994,123 @@ fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
     image_row(ui, cx, ImageKind::Background, current);
 }
 
-/// A path field (or a dropped file) with Apply and Remove.
+/// A picked image file, shared with the thread of the system file dialog.
+type Picked = std::sync::Arc<parking_lot::Mutex<Option<std::path::PathBuf>>>;
+
+/// "Choose an image": a window with a drop zone that also opens the file explorer.
 fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str>) {
     let (salt, stem) = match kind {
-        ImageKind::Background => ("background-path", "background"),
-        ImageKind::Profile => ("profile-path", "profile"),
+        ImageKind::Background => ("background-pick", "background"),
+        ImageKind::Profile => ("profile-pick", "profile"),
     };
     let set = |path: Option<String>| match kind {
         ImageKind::Background => Intent::SetBackground(path),
         ImageKind::Profile => Intent::SetProfilePhoto(path),
     };
     let id = ui.make_persistent_id(salt);
-    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
     let mut error: Option<String> = ui.data(|d| d.get_temp(id.with("error")));
+    let picked: Picked = ui.data_mut(|d| d.get_temp_mut_or_default::<Picked>(id.with("picked")).clone());
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut text)
-                    .hint_text(tr("Drop an image here or paste its path"))
-                    .desired_width(300.0),
-            );
-            if edit.contains_pointer()
-                && let Some(path) = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).next())
-            {
-                text = path.display().to_string();
-            }
-            let apply = buttons::pill_button(ui, None, tr("Apply"), false).clicked()
-                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-            if apply && !text.trim().is_empty() {
-                match crate::views::playlist_edit::store_cover(
-                    std::path::Path::new(text.trim().trim_matches('"')),
-                    stem,
-                ) {
-                    Ok(path) => {
-                        cx.emit(set(Some(path.display().to_string())));
-                        text.clear();
-                        error = None;
-                    }
-                    Err(e) => error = Some(e),
-                }
+            if buttons::pill_button(ui, Some(Icon::Add), tr("Choose an image…"), true).clicked() {
+                open = true;
+                error = None;
             }
             if current.is_some() && buttons::pill_button(ui, None, tr("Remove"), false).clicked() {
                 cx.emit(set(None));
             }
         });
         let file = current.map(|path| std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or(path));
-        let note = match (&error, file, kind) {
-            (Some(e), _, _) => RichText::new(e.as_str()).color(palette::danger()),
-            (None, Some(file), ImageKind::Background) => {
+        let note = match (file, kind) {
+            (Some(file), ImageKind::Background) => {
                 RichText::new(trf("Showing {file} behind the pages.", &[("file", file)])).color(palette::text_faint())
             }
-            (None, None, ImageKind::Background) => {
+            (None, ImageKind::Background) => {
                 RichText::new(tr("An image behind the pages, softened so the text stays readable."))
                     .color(palette::text_faint())
             }
-            (None, Some(file), ImageKind::Profile) => {
+            (Some(file), ImageKind::Profile) => {
                 RichText::new(trf("Your picture: {file}.", &[("file", file)])).color(palette::text_faint())
             }
-            (None, None, ImageKind::Profile) => {
+            (None, ImageKind::Profile) => {
                 RichText::new(tr("Your YouTube Music photo, or an image of your choice.")).color(palette::text_faint())
             }
         };
         ui.label(note.font(theme::regular(theme::size::CAPTION)));
     });
+
+    if open {
+        // A file dropped anywhere on the window, or chosen in the explorer.
+        let dropped = ui
+            .input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| !p.as_os_str().is_empty()));
+        if let Some(path) = dropped.or_else(|| picked.lock().take()) {
+            match crate::views::playlist_edit::store_cover(&path, stem) {
+                Ok(stored) => {
+                    cx.emit(set(Some(stored.display().to_string())));
+                    open = false;
+                    error = None;
+                }
+                Err(e) => error = Some(e),
+            }
+        }
+    }
+    if open {
+        let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let title = match kind {
+            ImageKind::Background => tr("Background image"),
+            ImageKind::Profile => tr("Profile picture"),
+        };
+        let modal = egui::Modal::new(id.with("modal")).show(ui.ctx(), |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)));
+            ui.add_space(12.0);
+            let (rect, zone) = ui.allocate_exact_size(egui::vec2(460.0, 210.0), egui::Sense::click());
+            let lit = hovering || zone.hovered();
+            let accent = palette::accent();
+            let fill = if lit { accent.gamma_multiply(0.14) } else { palette::current().surface };
+            ui.painter().rect_filled(rect, 14.0, fill);
+            dashed_border(ui.painter(), rect.shrink(1.0), if lit { accent } else { palette::text_faint() });
+            common::paint_icon(
+                ui,
+                rect.center() - egui::vec2(0.0, 34.0),
+                Icon::Add,
+                34.0,
+                if lit { accent } else { palette::text_dim() },
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 12.0),
+                egui::Align2::CENTER_CENTER,
+                if hovering { tr("Drop it here") } else { tr("Drag an image here") },
+                theme::regular(theme::size::BODY),
+                palette::text(),
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 40.0),
+                egui::Align2::CENTER_CENTER,
+                tr("or click to browse your files (PNG, JPG, WebP)"),
+                theme::regular(theme::size::CAPTION),
+                palette::text_faint(),
+            );
+            if zone.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                browse(ui.ctx(), &picked);
+            }
+            if let Some(e) = &error {
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(e.as_str()).color(palette::danger())).wrap());
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| buttons::pill_button(ui, None, tr("Cancel"), false).clicked()).inner
+        });
+        if modal.inner || modal.should_close() {
+            open = false;
+            error = None;
+        }
+        // Keep checking for the explorer's answer.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
     ui.data_mut(|d| {
-        d.insert_temp(id, text);
+        d.insert_temp(id, open);
         match error {
             Some(e) => {
                 d.insert_temp(id.with("error"), e);
@@ -1066,6 +1118,54 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
             None => d.remove::<String>(id.with("error")),
         }
     });
+}
+
+/// Opens the system's file explorer to pick an image; the answer lands in `picked`.
+fn browse(ctx: &egui::Context, picked: &Picked) {
+    let dialog = rfd::FileDialog::new()
+        .set_title(tr("Choose an image"))
+        .add_filter(tr("Images"), &["png", "jpg", "jpeg", "webp"]);
+    let slot = picked.clone();
+    let ctx = ctx.clone();
+    let run = move || {
+        if let Some(path) = dialog.pick_file() {
+            *slot.lock() = Some(path);
+        }
+        ctx.request_repaint();
+    };
+    // Windows: off the interface thread, so the window keeps drawing.
+    // (macOS, used for development, wants its dialogs on the main thread.)
+    if cfg!(windows) {
+        std::thread::spawn(run);
+    } else {
+        run();
+    }
+}
+
+/// A rounded dashed outline around `rect`.
+fn dashed_border(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.6, color);
+    let r = rect.shrink(14.0);
+    let edges = [
+        (egui::pos2(r.left(), rect.top()), egui::pos2(r.right(), rect.top())),
+        (egui::pos2(r.left(), rect.bottom()), egui::pos2(r.right(), rect.bottom())),
+        (egui::pos2(rect.left(), r.top()), egui::pos2(rect.left(), r.bottom())),
+        (egui::pos2(rect.right(), r.top()), egui::pos2(rect.right(), r.bottom())),
+    ];
+    for (a, b) in edges {
+        painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 8.0, 6.0));
+    }
+    for (c, start) in
+        [(r.left_top(), 180.0f32), (r.right_top(), 270.0), (r.right_bottom(), 0.0), (r.left_bottom(), 90.0)]
+    {
+        let pts: Vec<egui::Pos2> = (0..=6)
+            .map(|i| {
+                let a = (start + 15.0 * i as f32).to_radians();
+                c + egui::vec2(a.cos(), a.sin()) * 14.0
+            })
+            .collect();
+        painter.add(egui::Shape::line(pts, stroke));
+    }
 }
 
 fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -1094,15 +1194,70 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                         cx.emit(Intent::SetTheme(kind));
                     }
                 }
+                let custom = matches!(prefs.theme, ThemeKind::Custom(_));
+                if buttons::chip(ui, tr("Custom"), custom).clicked() && !custom {
+                    // Start from the colors on screen.
+                    let p = palette::current();
+                    let rgb = |c: egui::Color32| u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
+                    let start = CustomTheme { background: rgb(p.bg), panels: rgb(p.panel), text: rgb(p.text) };
+                    cx.emit(Intent::SetTheme(ThemeKind::Custom(start)));
+                }
                 ui.add_space(6.0);
                 let hint = match prefs.theme {
                     ThemeKind::TrueBlack => tr("Pure black, for OLED screens"),
                     ThemeKind::Dark => tr("Charcoal surfaces, for LCD screens"),
                     ThemeKind::Light => tr("Light surfaces, dark text"),
+                    ThemeKind::Custom(_) => tr("Your own colors"),
                 };
                 ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
             });
             ui.end_row();
+
+            if let ThemeKind::Custom(current) = prefs.theme {
+                ui.label(RichText::new(tr("Your theme")).color(palette::text_dim()));
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, preset) in CustomTheme::presets() {
+                            if buttons::chip(ui, name, current == preset).clicked() && current != preset {
+                                cx.emit(Intent::SetTheme(ThemeKind::Custom(preset)));
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let mut next = current;
+                        let fields: [(&str, &mut u32); 3] = [
+                            (tr("Background"), &mut next.background),
+                            (tr("Panels"), &mut next.panels),
+                            (tr("Text"), &mut next.text),
+                        ];
+                        for (label, value) in fields {
+                            let [_, r, g, b] = value.to_be_bytes();
+                            let mut c = egui::Color32::from_rgb(r, g, b);
+                            if egui::color_picker::color_edit_button_srgba(
+                                ui,
+                                &mut c,
+                                egui::color_picker::Alpha::Opaque,
+                            )
+                            .changed()
+                            {
+                                *value = u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
+                            }
+                            ui.label(RichText::new(label).color(palette::text_dim()));
+                            ui.add_space(12.0);
+                        }
+                        if next != current {
+                            cx.emit(Intent::SetTheme(ThemeKind::Custom(next)));
+                        }
+                    });
+                    ui.label(
+                        RichText::new(tr("Pick an accent below. Text is adjusted if it would be hard to read."))
+                            .font(theme::regular(theme::size::CAPTION))
+                            .color(palette::text_faint()),
+                    );
+                });
+                ui.end_row();
+            }
 
             ui.label(RichText::new(tr("Accent")).color(palette::text_dim()));
             ui.horizontal(|ui| {
