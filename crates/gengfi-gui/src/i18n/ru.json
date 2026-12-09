@@ -611,6 +611,7 @@
  "Space": "Пробел",
  "Space, M, ?, Enter and the arrow keys work when no text field has focus.": "Пробел, M, ?, Enter и стрелки работают вне текстовых полей.",
  "Spotify doesn't know this link (private or deleted?)": "Spotify не знает эту ссылку (приватная или удалена?)",
+ "Spotify is limiting requests from your connection (HTTP 429). Wait a few minutes, then try again.": "Spotify ограничивает запросы с вашего подключения (HTTP 429). Подождите несколько минут и повторите попытку.",
  "Spotify link": "Ссылка Spotify",
  "Spotify's link gives only the first 100 songs. To import them all, open the playlist in Spotify, select all the songs (Ctrl+A), copy them (Ctrl+C) and paste them in a new import.": "Ссылка Spotify даёт только первые 100 треков. Чтобы импортировать все, откройте плейлист в Spotify, выделите все треки (Ctrl+A), скопируйте их (Ctrl+C) и вставьте в новый импорт.",
  "Spotify's link gives only {read} of the {total} songs. To import them all, open the playlist in Spotify, select all the songs (Ctrl+A), copy them (Ctrl+C) and paste them in a new import.": "Ссылка Spotify даёт только {read} из {total} треков. Чтобы импортировать все, откройте плейлист в Spotify, выделите все треки (Ctrl+A), скопируйте их (Ctrl+C) и вставьте в новый импорт.",

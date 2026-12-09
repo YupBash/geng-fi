@@ -611,6 +611,7 @@
  "Space": "Espaço",
  "Space, M, ?, Enter and the arrow keys work when no text field has focus.": "Espaço, M, ?, Enter e as setas funcionam fora dos campos de texto.",
  "Spotify doesn't know this link (private or deleted?)": "O Spotify não conhece este link (privado ou excluído?)",
+ "Spotify is limiting requests from your connection (HTTP 429). Wait a few minutes, then try again.": "O Spotify está limitando as solicitações da sua conexão (HTTP 429). Aguarde alguns minutos e tente novamente.",
  "Spotify link": "Link do Spotify",
  "Spotify's link gives only the first 100 songs. To import them all, open the playlist in Spotify, select all the songs (Ctrl+A), copy them (Ctrl+C) and paste them in a new import.": "O link do Spotify dá só as 100 primeiras músicas. Para importar todas, abra a playlist no Spotify, selecione todas as músicas (Ctrl+A), copie-as (Ctrl+C) e cole-as em uma nova importação.",
  "Spotify's link gives only {read} of the {total} songs. To import them all, open the playlist in Spotify, select all the songs (Ctrl+A), copy them (Ctrl+C) and paste them in a new import.": "O link do Spotify dá só {read} das {total} músicas. Para importar todas, abra a playlist no Spotify, selecione todas as músicas (Ctrl+A), copie-as (Ctrl+C) e cole-as em uma nova importação.",
