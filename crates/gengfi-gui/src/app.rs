@@ -968,15 +968,16 @@ impl GengfiApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(palette::panel()))
             .show(ui, |ui| player_bar::show(ui, &mut cx, &mut self.bar, queue_open));
+        let (sidebar_width, folded) = sidebar::animated_width(ui.ctx(), compact);
         Panel::left("sidebar")
-            .exact_size(sidebar::width(compact))
+            .exact_size(sidebar_width)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(8, 0)))
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter().vline(r.right() + 7.5, r.y_range(), hairline);
-                sidebar::show(ui, &mut cx, &route, account.as_deref(), &photo, compact, auto_compact);
+                sidebar::show(ui, &mut cx, &route, account.as_deref(), &photo, folded, auto_compact);
             });
         // The queue panel slides in and out (dragging it narrow closes it).
         let mut queue_shown = queue_open;
