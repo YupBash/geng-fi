@@ -1650,14 +1650,8 @@ impl ExtensionsPage {
         ) {
             draft.show_cover = !draft.show_cover;
         }
-        if switch_row(
-            ui,
-            draft.show_button,
-            tr("Buttons"),
-            tr(
-                "\"Listen on YouTube Music\" opens the song, \"Also listen on Geng-fi\" opens the Geng-fi download page.",
-            ),
-        ) {
+        if switch_row(ui, draft.show_button, tr("Button"), tr("\"Listen on Geng-fi\" opens the Geng-fi download page."))
+        {
             draft.show_button = !draft.show_button;
         }
         ui.add_space(4.0);

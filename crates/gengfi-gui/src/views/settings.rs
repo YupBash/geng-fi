@@ -361,6 +361,11 @@ impl SettingsPage {
         self.headers_open
     }
 
+    /// Photo of the signed-in account (empty when signed out).
+    pub fn account_photo(&self) -> &[gengfi_model::Thumbnail] {
+        self.auth.ready().filter(|a| a.signed_in).and_then(|a| a.account.as_ref()).map_or(&[], |a| a.photo.as_slice())
+    }
+
     /// Display name of the signed-in account.
     pub fn account_name(&self) -> Option<&str> {
         self.auth.ready().filter(|a| a.signed_in).and_then(|a| a.account.as_ref()).map(|a| a.name.as_str())
@@ -978,8 +983,28 @@ fn custom_accent(ui: &mut Ui, cx: &mut Cx<'_>, accent: AccentMode) {
 }
 
 /// The background image: a path field (or a file dropped on it), Apply and Remove.
+/// Which picked image a row sets.
+#[derive(Clone, Copy, PartialEq)]
+enum ImageKind {
+    Background,
+    Profile,
+}
+
 fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
-    let id = ui.make_persistent_id("background-path");
+    image_row(ui, cx, ImageKind::Background, current);
+}
+
+/// A path field (or a dropped file) with Apply and Remove.
+fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str>) {
+    let (salt, stem) = match kind {
+        ImageKind::Background => ("background-path", "background"),
+        ImageKind::Profile => ("profile-path", "profile"),
+    };
+    let set = |path: Option<String>| match kind {
+        ImageKind::Background => Intent::SetBackground(path),
+        ImageKind::Profile => Intent::SetProfilePhoto(path),
+    };
+    let id = ui.make_persistent_id(salt);
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let mut error: Option<String> = ui.data(|d| d.get_temp(id.with("error")));
     ui.vertical(|ui| {
@@ -999,10 +1024,10 @@ fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
             if apply && !text.trim().is_empty() {
                 match crate::views::playlist_edit::store_cover(
                     std::path::Path::new(text.trim().trim_matches('"')),
-                    "background",
+                    stem,
                 ) {
                     Ok(path) => {
-                        cx.emit(Intent::SetBackground(Some(path.display().to_string())));
+                        cx.emit(set(Some(path.display().to_string())));
                         text.clear();
                         error = None;
                     }
@@ -1010,18 +1035,25 @@ fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
                 }
             }
             if current.is_some() && buttons::pill_button(ui, None, tr("Remove"), false).clicked() {
-                cx.emit(Intent::SetBackground(None));
+                cx.emit(set(None));
             }
         });
-        let note = match (&error, current) {
-            (Some(e), _) => RichText::new(e.as_str()).color(palette::danger()),
-            (None, Some(path)) => RichText::new(trf(
-                "Showing {file} behind the pages.",
-                &[("file", std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or(path))],
-            ))
-            .color(palette::text_faint()),
-            (None, None) => RichText::new(tr("An image behind the pages, softened so the text stays readable."))
-                .color(palette::text_faint()),
+        let file = current.map(|path| std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or(path));
+        let note = match (&error, file, kind) {
+            (Some(e), _, _) => RichText::new(e.as_str()).color(palette::danger()),
+            (None, Some(file), ImageKind::Background) => {
+                RichText::new(trf("Showing {file} behind the pages.", &[("file", file)])).color(palette::text_faint())
+            }
+            (None, None, ImageKind::Background) => {
+                RichText::new(tr("An image behind the pages, softened so the text stays readable."))
+                    .color(palette::text_faint())
+            }
+            (None, Some(file), ImageKind::Profile) => {
+                RichText::new(trf("Your picture: {file}.", &[("file", file)])).color(palette::text_faint())
+            }
+            (None, None, ImageKind::Profile) => {
+                RichText::new(tr("Your YouTube Music photo, or an image of your choice.")).color(palette::text_faint())
+            }
         };
         ui.label(note.font(theme::regular(theme::size::CAPTION)));
     });
@@ -1094,6 +1126,24 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
 
             ui.label(RichText::new(tr("Background")).color(palette::text_dim()));
             background_row(ui, cx, prefs.background_image.as_deref());
+            ui.end_row();
+
+            ui.label(RichText::new(tr("Profile picture")).color(palette::text_dim()));
+            image_row(ui, cx, ImageKind::Profile, prefs.profile_photo.as_deref());
+            ui.end_row();
+
+            ui.label(RichText::new(tr("Desktop shortcut")).color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                if buttons::pill_button(ui, None, tr("Create"), false).clicked() {
+                    cx.emit(Intent::CreateDesktopShortcut);
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(tr("A Geng-fi icon on the Windows desktop."))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
             ui.end_row();
 
             ui.label(RichText::new(tr("Compact sidebar")).color(palette::text_dim()));

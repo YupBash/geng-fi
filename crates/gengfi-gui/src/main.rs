@@ -21,6 +21,7 @@ mod offline;
 #[cfg(all(test, windows))]
 mod pecheck;
 mod prefs;
+mod shortcut;
 mod shortcuts;
 mod state;
 mod sysmem;

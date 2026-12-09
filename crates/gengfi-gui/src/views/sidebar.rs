@@ -14,7 +14,7 @@ pub const WIDTH: f32 = 200.0;
 pub const COMPACT_WIDTH: f32 = 64.0;
 /// Below this window width the sidebar collapses to icons.
 pub const AUTO_COMPACT_BELOW: f32 = 900.0;
-const ITEM_HEIGHT: f32 = 36.0;
+const ITEM_HEIGHT: f32 = 34.0;
 
 /// `true` when the sidebar shows icons only.
 pub fn is_compact(window_width: f32, user_compact: bool) -> bool {
@@ -78,7 +78,15 @@ fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
 
 /// Draws the sidebar. `account` is the signed-in account name, if any;
 /// `auto_compact` is set when the window is too narrow for labels.
-pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>, compact: bool, auto_compact: bool) {
+pub fn show(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    current: &Route,
+    account: Option<&str>,
+    photo: &[gengfi_model::Thumbnail],
+    compact: bool,
+    auto_compact: bool,
+) {
     ui.add_space(18.0);
     // Logo: the ghost mascot (or the custom logo), then the name in Bricolage.
     let header = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover()).0;
@@ -143,7 +151,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
     );
 
     shortcuts_hint(ui, cx, compact, bottom_height);
-    account_chip(ui, cx, account, compact, bottom_height - HINT_HEIGHT);
+    account_chip(ui, cx, account, photo, compact, bottom_height - HINT_HEIGHT);
 }
 
 /// Height of the keyboard shortcuts hint above the account chip.
@@ -184,7 +192,14 @@ fn shortcuts_hint(ui: &mut Ui, cx: &mut Cx<'_>, compact: bool, bottom_height: f3
     }
 }
 
-fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bool, bottom_height: f32) {
+fn account_chip(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    account: Option<&str>,
+    photo: &[gengfi_model::Thumbnail],
+    compact: bool,
+    bottom_height: f32,
+) {
     let max = ui.max_rect();
     let rect = Rect::from_min_size(pos2(max.left(), max.bottom() - bottom_height + 6.0), vec2(max.width(), 44.0));
     ui.painter().hline(max.x_range(), rect.top() - 6.0, Stroke::new(1.0, palette::hairline()));
@@ -192,21 +207,30 @@ fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bo
     let hovered = response.hovered();
     let avatar = if compact { rect.center() } else { pos2(rect.left() + 22.0, rect.center().y) };
     let ring = if hovered { palette::text_dim() } else { palette::hairline_strong() };
+    let has_photo = !photo.is_empty();
+    if has_photo {
+        let r = Rect::from_center_size(avatar, vec2(28.0, 28.0));
+        crate::widgets::art::paint(ui, cx.art, r, photo, 255, account.unwrap_or("profile"));
+    }
     ui.painter().circle_stroke(avatar, 14.0, Stroke::new(1.0, ring));
     let (name, sub) = match account {
         Some(name) => {
-            let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-            ui.painter().text(avatar, Align2::CENTER_CENTER, initial, theme::strong(13.0), palette::text());
+            if !has_photo {
+                let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                ui.painter().text(avatar, Align2::CENTER_CENTER, initial, theme::strong(13.0), palette::text());
+            }
             (name.to_owned(), tr("Signed in"))
         }
         None => {
-            ui.painter().text(
-                avatar,
-                Align2::CENTER_CENTER,
-                Icon::Artist.glyph(),
-                theme::icon_font(13.0),
-                palette::text_dim(),
-            );
+            if !has_photo {
+                ui.painter().text(
+                    avatar,
+                    Align2::CENTER_CENTER,
+                    Icon::Artist.glyph(),
+                    theme::icon_font(13.0),
+                    palette::text_dim(),
+                );
+            }
             (tr("Not signed in").to_owned(), tr("Sign in from Settings"))
         }
     };

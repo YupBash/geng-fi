@@ -39,6 +39,8 @@ pub struct GuiPrefs {
     pub background_image: Option<String>,
     /// Last version that ran ("What's new" after an update).
     pub seen_version: Option<String>,
+    /// Own profile picture (else the YouTube Music account's).
+    pub profile_photo: Option<String>,
 }
 
 impl Default for GuiPrefs {
@@ -57,6 +59,7 @@ impl Default for GuiPrefs {
             playlist_images: std::collections::BTreeMap::new(),
             background_image: None,
             seen_version: None,
+            profile_photo: None,
         }
     }
 }
@@ -77,6 +80,7 @@ struct Loose {
     playlist_images: Option<toml::Value>,
     background_image: Option<toml::Value>,
     seen_version: Option<toml::Value>,
+    profile_photo: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -124,6 +128,7 @@ impl GuiPrefs {
             playlist_images: field(loose.playlist_images).unwrap_or_default(),
             background_image: field(loose.background_image),
             seen_version: field(loose.seen_version),
+            profile_photo: field(loose.profile_photo),
         }
         .sanitized()
     }
@@ -197,6 +202,7 @@ mod tests {
             playlist_images: [("PLx".to_owned(), r"C:\covers\PLx-1.png".to_owned())].into(),
             background_image: Some("/covers/background-1.jpg".to_owned()),
             seen_version: Some("0.2.0".to_owned()),
+            profile_photo: Some("/covers/profile-1.png".to_owned()),
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);

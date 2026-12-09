@@ -33,10 +33,9 @@ fn activity_for_a_playing_track() {
     assert_eq!(a["timestamps"], json!({ "start": 970_000, "end": 1_170_000 }));
     assert_eq!(a["assets"]["large_image"], "https://lh3.googleusercontent.com/cover=w544-h544");
     assert_eq!(a["assets"]["large_text"], "Record");
-    assert_eq!(a["buttons"][0]["url"], "https://music.youtube.com/watch?v=abcdefghijk");
-    assert_eq!(a["buttons"][1]["label"], "Also listen on Geng-fi");
-    assert_eq!(a["buttons"][1]["url"], gengfi_model::WEBSITE_URL, "the download page, not the source code");
-    assert_eq!(a["buttons"].as_array().unwrap().len(), 2, "Discord allows two buttons");
+    assert_eq!(a["buttons"][0]["label"], "Listen on Geng-fi");
+    assert_eq!(a["buttons"][0]["url"], gengfi_model::WEBSITE_URL, "the download page, not the source code");
+    assert_eq!(a["buttons"].as_array().unwrap().len(), 1, "no YouTube Music button");
 }
 
 #[test]
