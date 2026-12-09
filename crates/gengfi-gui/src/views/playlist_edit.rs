@@ -201,7 +201,7 @@ fn covers_dir() -> Option<PathBuf> {
 
 /// Checks `source` and copies it into the covers folder, so the cover stays
 /// when the original file moves. Returns the copy's path.
-fn store_cover(source: &Path, id: &str) -> Result<PathBuf, String> {
+pub fn store_cover(source: &Path, id: &str) -> Result<PathBuf, String> {
     let dir = covers_dir().ok_or_else(|| tr("No settings folder to keep the image in.").to_owned())?;
     copy_cover(source, &dir, id, std::time::SystemTime::now())
 }

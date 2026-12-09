@@ -103,6 +103,8 @@ pub struct GengfiApp {
     palette: Transition,
     /// Last accent taken from artwork (kept while the next track's art loads).
     artwork_accent: egui::Color32,
+    /// The background image's texture, with the path it was loaded from.
+    background: Option<(String, Option<egui::TextureHandle>)>,
     pages: Pages,
     fonts: FontReport,
     intents: Vec<Intent>,
@@ -155,6 +157,7 @@ impl GengfiApp {
             prefs_path,
             palette: Transition::new(initial),
             artwork_accent: palette::GHOST,
+            background: None,
             pages: Pages::default(),
             fonts,
             intents: Vec::new(),
@@ -622,6 +625,14 @@ impl GengfiApp {
                     }
                     self.save_prefs();
                 }
+                Intent::SetBackground(path) => {
+                    if let Some(old) = std::mem::replace(&mut self.prefs.background_image, path)
+                        && Some(&old) != self.prefs.background_image.as_ref()
+                    {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    self.save_prefs();
+                }
                 Intent::SetPlaylistImage { id, path } => {
                     match path {
                         Some(path) => {
@@ -715,6 +726,23 @@ impl GengfiApp {
         } else if let Some(r) = inner.filter(|r| r.width() >= MIN_SIZE.x - 1.0) {
             self.prefs.window_size = Some(r.size().into());
         }
+    }
+
+    /// The background image's texture, loaded when the setting changes.
+    fn background_texture(&mut self) -> Option<egui::TextureHandle> {
+        let wanted = self.prefs.background_image.clone()?;
+        if self.background.as_ref().is_none_or(|(path, _)| *path != wanted) {
+            let texture =
+                std::fs::read(&wanted).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|img| {
+                    // Plenty for a window background, and light on memory.
+                    let img = img.thumbnail(2560, 1600).to_rgba8();
+                    let size = [img.width() as usize, img.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                    self.ctx.load_texture("page-background", color, egui::TextureOptions::LINEAR)
+                });
+            self.background = Some((wanted, texture));
+        }
+        self.background.as_ref().and_then(|(_, t)| t.clone())
     }
 
     fn save_prefs(&self) {
@@ -819,6 +847,7 @@ impl GengfiApp {
         let compact = sidebar::is_compact(window_width, self.prefs.compact_sidebar);
         let mini_on_top = self.prefs.mini_on_top;
         let mut toggle_on_top = false;
+        let background = self.background_texture();
 
         let pages = &mut self.pages;
         let daemon = &self.daemon;
@@ -898,6 +927,9 @@ impl GengfiApp {
             cx.emit(Intent::ToggleQueuePanel);
         }
         CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| {
+            if let Some(texture) = &background {
+                paint_background(ui, texture);
+            }
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
             let margin = Margin { left: theme::PAGE_MARGIN, right: theme::PAGE_MARGIN, top: 4, bottom: 28 };
             if route == Route::Queue {
@@ -942,6 +974,25 @@ impl GengfiApp {
             pages.library.reload(Shelf::Playlists, cx.net);
         }
     }
+}
+
+/// Draws `texture` over the whole page (cropped to fill it), under a veil of
+/// the page color so the text stays readable.
+fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
+    let rect = ui.max_rect();
+    let [w, h] = texture.size().map(|v| v as f32);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    // "Cover": scale to fill, crop the overflow evenly.
+    let scale = (rect.width() / w).max(rect.height() / h);
+    let (u, v) = (rect.width() / (w * scale), rect.height() / (h * scale));
+    let uv = egui::Rect::from_min_max(
+        egui::pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0),
+        egui::pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0),
+    );
+    ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
+    ui.painter().rect_filled(rect, 0.0, palette::bg().gamma_multiply(0.86));
 }
 
 /// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,
