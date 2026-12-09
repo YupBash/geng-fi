@@ -26,6 +26,13 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         index: Option<usize>,
     },
+    /// The current entry ended and starts again from the beginning (repeat
+    /// one, or a one-entry queue on repeat all). `TrackChanged` is not sent
+    /// because the entry is the same: this marks a new play of it.
+    TrackRestarted {
+        item_id: u64,
+        video_id: VideoId,
+    },
     StatusChanged {
         status: PlaybackStatus,
     },
@@ -125,6 +132,7 @@ impl Event {
         match self {
             Event::Snapshot { .. } => "snapshot",
             Event::TrackChanged { .. } => "track_changed",
+            Event::TrackRestarted { .. } => "track_restarted",
             Event::StatusChanged { .. } => "status_changed",
             Event::Position { .. } => "position",
             Event::VolumeChanged { .. } => "volume_changed",
@@ -155,6 +163,7 @@ impl Event {
     pub const NAMES: &'static [&'static str] = &[
         "snapshot",
         "track_changed",
+        "track_restarted",
         "status_changed",
         "position",
         "volume_changed",
@@ -185,6 +194,7 @@ mod tests {
     fn event_names_match_serde_tags() {
         let samples = vec![
             Event::StatusChanged { status: PlaybackStatus::Playing },
+            Event::TrackRestarted { item_id: 7, video_id: VideoId::new("v1") },
             Event::Position { position_ms: 1, duration_ms: None },
             Event::VolumeChanged { volume: 3, muted: false },
             Event::Notice { message: "hi".into() },
