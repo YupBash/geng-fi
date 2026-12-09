@@ -90,7 +90,110 @@ fn run() -> eframe::Result {
     i18n::apply(prefs.language);
     match startup_update(&prefs) {
         Startup::Update(exe, release) => update_window::run(exe, release, &prefs),
-        Startup::Open(state) => run_window(prefs, prefs_path, state),
+        Startup::Open(state) => run_app(prefs, prefs_path, state),
+    }
+}
+
+/// What the app waits for while its window is closed.
+enum Wake {
+    Show,
+    Quit,
+}
+
+/// The open window's context, if any.
+type Window = Arc<std::sync::Mutex<Option<egui::Context>>>;
+
+/// Brings the window up, or asks the main loop to open it again.
+fn show(window: &Window, wake: &std::sync::mpsc::Sender<Wake>) {
+    match window.lock().ok().and_then(|w| w.clone()) {
+        Some(ctx) => {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+        None => {
+            let _ = wake.send(Wake::Show);
+        }
+    }
+}
+
+/// One process: the player service runs on a thread here, and the window
+/// comes and goes. Closing the window keeps the music and the tray icon;
+/// "Quit" in the tray ends everything.
+fn run_app(
+    mut prefs: prefs::GuiPrefs,
+    prefs_path: Option<std::path::PathBuf>,
+    mut update: updater::UpdateState,
+) -> eframe::Result {
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+    let window = Window::default();
+    start_service(&window, &wake_tx);
+    if let Ok(signal) = gengfi_win::ShowSignal::create(SHOW_SIGNAL) {
+        let (window, wake_tx) = (window.clone(), wake_tx.clone());
+        std::thread::spawn(move || {
+            while signal.wait() {
+                show(&window, &wake_tx);
+            }
+        });
+    }
+    loop {
+        run_window(prefs, prefs_path.clone(), update, &window)?;
+        if let Ok(mut w) = window.lock() {
+            *w = None;
+        }
+        // Without a tray icon (other systems) nothing could bring it back.
+        if !cfg!(windows) {
+            break;
+        }
+        match wake_rx.recv() {
+            Ok(Wake::Show) => {}
+            Ok(Wake::Quit) | Err(_) => break,
+        }
+        prefs = prefs_path.as_deref().map(prefs::GuiPrefs::load).unwrap_or_default();
+        update = updater::UpdateState::Idle;
+    }
+    stop_service();
+    Ok(())
+}
+
+/// Stops a player service left by an older version (it ran as a second
+/// process), then runs ours on a thread of this one.
+fn start_service(window: &Window, wake: &std::sync::mpsc::Sender<Wake>) {
+    if let Ok(client) = gengfi_model::paths::AppPaths::discover().and_then(|p| gengfi_client::Client::discover_in(&p)) {
+        let _ = client.command(&gengfi_model::Command::Shutdown);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !gengfi_daemon::service_slot_free() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let failed = wake.clone();
+    let (window, wake) = (window.clone(), wake.clone());
+    let spawned = std::thread::Builder::new().name("gengfi-service".into()).stack_size(8 << 20).spawn(move || {
+        {
+            let (window, wake) = (window.clone(), wake.clone());
+            gengfi_daemon::set_show_window(move || show(&window, &wake));
+        }
+        gengfi_daemon::run_main_from(["geng-fi"]);
+        // Stopped ("Quit" in the tray, or Windows shutting down): close too.
+        if let Some(ctx) = window.lock().ok().and_then(|w| w.clone()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let _ = wake.send(Wake::Quit);
+    });
+    if spawned.is_err() {
+        let _ = failed.send(Wake::Quit);
+    }
+}
+
+/// Asks the service to stop and gives it a moment to save its state.
+fn stop_service() {
+    if let Ok(client) = gengfi_model::paths::AppPaths::discover().and_then(|p| gengfi_client::Client::discover_in(&p)) {
+        let _ = client.command(&gengfi_model::Command::Shutdown);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !gengfi_daemon::service_slot_free() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 }
 
@@ -134,7 +237,9 @@ fn run_window(
     prefs: prefs::GuiPrefs,
     prefs_path: Option<std::path::PathBuf>,
     update: updater::UpdateState,
+    window: &Window,
 ) -> eframe::Result {
+    let window = window.clone();
     let size = prefs.window_size.map_or(app::DEFAULT_SIZE, egui::Vec2::from).max(app::MIN_SIZE);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -151,16 +256,8 @@ fn run_window(
         gengfi_model::DISPLAY_NAME,
         options,
         Box::new(move |cc| {
-            if let Ok(signal) = gengfi_win::ShowSignal::create(SHOW_SIGNAL) {
-                let ctx = cc.egui_ctx.clone();
-                std::thread::spawn(move || {
-                    while signal.wait() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                        ctx.request_repaint();
-                    }
-                });
+            if let Ok(mut w) = window.lock() {
+                *w = Some(cc.egui_ctx.clone());
             }
             Ok(Box::new(app::GengfiApp::new(cc, prefs, prefs_path, update)))
         }),

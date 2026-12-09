@@ -154,11 +154,7 @@ impl Host for DaemonHost {
         tracing::debug!(command = command.name(), "dispatch");
         match command {
             Command::Overlay(action) => self.overlay_command(action),
-            Command::ShowWindow => {
-                let pid = crate::runtime::launch_gui()?;
-                tracing::info!("started the GUI (pid {pid})");
-                Ok(())
-            }
+            Command::ShowWindow => crate::runtime::show_window(),
             Command::Shutdown => {
                 self.shutdown.request(ShutdownReason::Command);
                 Ok(())

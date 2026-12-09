@@ -113,21 +113,25 @@ pub fn definitions() -> (FontDefinitions, FontReport) {
 
 /// Semibold text font.
 pub fn strong(size: f32) -> FontId {
+    let size = snap(size);
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
 /// Regular text font.
 pub fn regular(size: f32) -> FontId {
+    let size = snap(size);
     FontId::proportional(size)
 }
 
 /// Bricolage Grotesque, for page and section titles.
 pub fn display(size: f32) -> FontId {
+    let size = snap(size);
     FontId::new(size, FontFamily::Name(DISPLAY.into()))
 }
 
 /// Icon font.
 pub fn icon_font(size: f32) -> FontId {
+    let size = snap(size);
     FontId::new(size, FontFamily::Name(ICONS.into()))
 }
 
@@ -214,4 +218,16 @@ mod tests {
         assert_eq!(fallback_font_file('🎵'), Some("seguiemj.ttf"));
         assert_eq!(fallback_font_file('a'), None);
     }
+}
+
+/// Rounds a font size to the half point. egui keeps every size it ever drew
+/// in its glyph atlas, which never shrinks: a size that follows an animation
+/// would add new glyphs every frame.
+pub fn snap(size: f32) -> f32 {
+    (size * 2.0).round() / 2.0
+}
+
+/// A coarser [`snap`] for sizes that follow a moving shape (4-point steps).
+pub fn snap_coarse(size: f32) -> f32 {
+    (size / 4.0).round() * 4.0
 }
