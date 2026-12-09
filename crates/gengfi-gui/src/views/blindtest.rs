@@ -180,7 +180,7 @@ impl Blindtest {
                 let answer = &self.tracks[self.rounds[self.round].answer];
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-                    art::paint(ui, cx.art, rect, &answer.thumbnails, theme::RADIUS_ART, &answer.title);
+                    art::paint(ui, cx.art, rect, &answer.thumbnails, theme::radius_art(), &answer.title);
                     ui.vertical(|ui| {
                         let verdict = match (picked, points) {
                             (_, p) if p > 0 => {
@@ -274,7 +274,7 @@ impl Blindtest {
             };
             let button = egui::Button::new(RichText::new(text).color(palette::text()))
                 .fill(Color32::from(fill))
-                .corner_radius(theme::RADIUS_ART)
+                .corner_radius(theme::radius_art())
                 .min_size(vec2(ui.available_width(), 46.0));
             if ui.add_enabled(!showing, button).clicked() {
                 clicked = Some(i);

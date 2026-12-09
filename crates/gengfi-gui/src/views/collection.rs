@@ -48,7 +48,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         let side = 208.0;
-        let radius = if h.round { 104 } else { theme::RADIUS_ART };
+        let radius = if h.round { 104 } else { theme::radius_art() };
         art::square(ui, cx.art, h.thumbnails, side, radius, h.title, Sense::hover());
         ui.add_space(28.0);
         ui.vertical(|ui| {

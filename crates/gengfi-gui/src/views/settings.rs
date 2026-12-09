@@ -427,7 +427,11 @@ impl SettingsPage {
         ui.add_space(theme::GAP);
         anchored(ui, r, Section::Scrobbling, |ui| self.scrobble.show(ui, cx));
         ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Appearance, |ui| appearance_card(ui, cx));
+        anchored(ui, r, Section::Appearance, |ui| {
+            appearance_card(ui, cx);
+            ui.add_space(theme::GAP);
+            look_card(ui, cx);
+        });
         ui.add_space(theme::GAP);
         anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
         ui.add_space(theme::GAP);
@@ -1165,6 +1169,72 @@ fn dashed_border(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32
             })
             .collect();
         painter.add(egui::Shape::line(pts, stroke));
+    }
+}
+
+/// App-wide look: interface size, corners, cover, seek bar, ambient glow.
+fn look_card(ui: &mut Ui, cx: &mut Cx<'_>) {
+    use crate::custom::{Corners, CoverStyle, SCALES, SeekShape};
+    let prefs = cx.prefs.clone();
+    let mut look = prefs.clone();
+    common::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        common::card_title(ui, tr("Personalization"));
+        ui.add_space(10.0);
+        egui::Grid::new("look").num_columns(2).spacing([24.0, 14.0]).show(ui, |ui| {
+            ui.label(RichText::new(tr("Interface size")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for s in SCALES {
+                    if buttons::chip(ui, &format!("{s} %"), prefs.ui_scale == s).clicked() {
+                        look.ui_scale = s;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Corners")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for c in Corners::ALL {
+                    if buttons::chip(ui, c.label(), prefs.corners == c).clicked() {
+                        look.corners = c;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Cover of the playing song")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for c in CoverStyle::ALL {
+                    if buttons::chip(ui, c.label(), prefs.cover_style == c).clicked() {
+                        look.cover_style = c;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Seek bar")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for s in SeekShape::ALL {
+                    if buttons::chip(ui, s.label(), prefs.seek_shape == s).clicked() {
+                        look.seek_shape = s;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Ambient background")).color(palette::text_dim()));
+            ui.vertical(|ui| {
+                let mut on = prefs.ambient;
+                if ui.checkbox(&mut on, tr("Tint the page with the colors of the song's cover")).changed() {
+                    look.ambient = on;
+                }
+                ui.label(
+                    RichText::new(tr("Not shown while a background image is set."))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
+        });
+    });
+    if look != prefs {
+        cx.emit(Intent::SetLook(Box::new(look)));
     }
 }
 
