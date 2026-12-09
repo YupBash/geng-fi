@@ -75,6 +75,8 @@ pub enum Intent {
     Offline(crate::offline::OfflineAction),
     /// Opens the keyboard shortcuts window.
     ShowShortcuts,
+    /// Opens the import form, or the panel of the import in progress.
+    ImportPlaylist,
 }
 
 /// Keyboard navigation request for the page's primary track list.

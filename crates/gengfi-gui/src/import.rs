@@ -1,23 +1,35 @@
 //! Brings playlists from elsewhere: a Spotify link (playlist, album or
-//! track, read from Spotify's public embed page, no account needed), a CSV
-//! export (Exportify and similar) or a pasted list of "Artist - Title" lines.
+//! track, read from Spotify's public embed page, no account needed), the
+//! song links Spotify copies (Ctrl+A, Ctrl+C in a playlist), a CSV export
+//! (Exportify and similar) or a pasted list of "Artist - Title" lines.
 //! Each song is looked up on YouTube Music; the matches become a new
 //! playlist in the user's library, or the queue.
 
 use crate::i18n::{tr, trf};
 use gengfi_client::Client;
 use gengfi_model::service::CreatePlaylist;
-use gengfi_model::{MediaItem, PlaylistId, Privacy, SearchFilter, Track};
+use gengfi_model::{Command, EnqueuePosition, MediaItem, PlaylistId, Privacy, SearchFilter, Track, VideoId};
 use parking_lot::Mutex;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Most songs taken from one import (keeps memory and time bounded).
 pub const MAX_SONGS: usize = 1000;
 /// Most characters accepted in the text box.
 pub const MAX_INPUT: usize = 512 * 1024;
-const SEARCH_WORKERS: usize = 4;
+/// Searches running at once. The service answers the whole app with a few
+/// threads and spaces the requests sent to YouTube: two leave room for the rest.
+const SEARCH_WORKERS: usize = 2;
+/// Waits before searching a song again after an error.
+const RETRY_WAITS: [Duration; 2] =
+    if cfg!(test) { [Duration::ZERO; 2] } else { [Duration::from_secs(2), Duration::from_secs(6)] };
+/// Failed songs in a row after which the import stops (the service or YouTube is down).
+const MAX_ERRORS_IN_A_ROW: usize = 6;
+/// Songs sent per playlist request.
+const ADD_BATCH: usize = 50;
+/// Songs sent per queue command (the service caps the size of a request).
+const QUEUE_BATCH: usize = 100;
 /// Spotify's public page lists this many songs at most.
 pub const SPOTIFY_PAGE_LIMIT: usize = 100;
 
@@ -46,10 +58,21 @@ pub enum SpotifyKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Spotify(SpotifyKind, String),
+    /// Song links copied from Spotify, one per line.
+    SpotifyTracks(Vec<SongLink>),
     Lines(Vec<Wanted>),
 }
 
-/// Reads the text box: a Spotify link, a CSV or a list of songs.
+/// A line of the song links Spotify copies.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SongLink {
+    /// A Spotify song id: its page gives the title and the artist.
+    Track(String),
+    /// A local file of the Spotify library: the link holds the song.
+    Local(Wanted),
+}
+
+/// Reads the text box: a Spotify link, Spotify song links, a CSV or a list of songs.
 pub fn parse_source(input: &str) -> Option<Source> {
     let input = input.trim();
     if input.is_empty() {
@@ -58,8 +81,44 @@ pub fn parse_source(input: &str) -> Option<Source> {
     if let Some(link) = spotify_link(input) {
         return Some(Source::Spotify(link.0, link.1));
     }
+    if let Some(mut links) = song_links(input) {
+        links.truncate(MAX_SONGS);
+        return Some(Source::SpotifyTracks(links));
+    }
     let songs = parse_lines(input);
     (!songs.is_empty()).then_some(Source::Lines(songs))
+}
+
+/// The links of a list copied from Spotify (Ctrl+A, Ctrl+C in a playlist), if every line is one.
+pub fn song_links(input: &str) -> Option<Vec<SongLink>> {
+    let links: Vec<SongLink> = input
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|line| match spotify_link(line) {
+            Some((SpotifyKind::Track, id)) => Some(SongLink::Track(id)),
+            _ => local_file(line).map(SongLink::Local),
+        })
+        .collect::<Option<_>>()?;
+    (!links.is_empty()).then_some(links)
+}
+
+/// `https://open.spotify.com/local/Artist/Album/Title/215` or `spotify:local:Artist:Album:Title:215`.
+fn local_file(link: &str) -> Option<Wanted> {
+    let parts: Vec<&str> = if let Some(rest) = link.strip_prefix("spotify:local:") {
+        rest.split(':').collect()
+    } else {
+        let rest = link.strip_prefix("https://").or_else(|| link.strip_prefix("http://")).unwrap_or(link);
+        rest.strip_prefix("open.spotify.com/local/")?.split(['?', '#']).next()?.split('/').collect()
+    };
+    let [artist, _album, title, seconds] = parts[..] else { return None };
+    let decode = gengfi_model::api::decode_component;
+    let title = decode(title).trim().to_owned();
+    (!title.is_empty()).then(|| Wanted {
+        title,
+        artist: decode(artist).trim().to_owned(),
+        duration_ms: seconds.parse::<u64>().ok().map(|s| s * 1000),
+    })
 }
 
 /// `https://open.spotify.com/intl-fr/playlist/ID?si=…` or `spotify:album:ID`.
@@ -157,21 +216,18 @@ pub fn parse_lines(text: &str) -> Vec<Wanted> {
     out
 }
 
-/// Reads a public Spotify playlist, album or track: (name, songs).
-pub fn fetch_spotify(kind: SpotifyKind, id: &str) -> Result<(String, Vec<Wanted>), String> {
-    let kind_path = match kind {
-        SpotifyKind::Playlist => "playlist",
-        SpotifyKind::Album => "album",
-        SpotifyKind::Track => "track",
-    };
-    let url = format!("https://open.spotify.com/embed/{kind_path}/{id}");
-    let agent = crate::updater::https_agent(
-        Duration::from_secs(10),
-        Duration::from_secs(30),
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-    );
-    let page = agent
-        .get(&url)
+/// What Spotify's embed pages are asked with (they answer browsers).
+const BROWSER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+fn spotify_agent(user_agent: &str) -> ureq::Agent {
+    crate::updater::https_agent(Duration::from_secs(10), Duration::from_secs(30), user_agent)
+}
+
+/// Downloads a public Spotify page (8 MiB at most).
+fn fetch_page(agent: &ureq::Agent, url: &str) -> Result<String, String> {
+    agent
+        .get(url)
         .call()
         .map_err(|e| match e {
             ureq::Error::StatusCode(404) => tr("Spotify doesn't know this link (private or deleted?)").to_owned(),
@@ -181,8 +237,54 @@ pub fn fetch_spotify(kind: SpotifyKind, id: &str) -> Result<(String, Vec<Wanted>
         .with_config()
         .limit(8 * 1024 * 1024)
         .read_to_string()
-        .map_err(|e| trf("couldn't reach Spotify ({error})", &[("error", &e.to_string())]))?;
-    parse_spotify_embed(&page).ok_or_else(|| tr("Spotify's page changed: paste the song list instead").to_owned())
+        .map_err(|e| trf("couldn't reach Spotify ({error})", &[("error", &e.to_string())]))
+}
+
+/// Reads a public Spotify playlist, album or track.
+///
+/// The songs come from the embed page, which lists the first
+/// [`SPOTIFY_PAGE_LIMIT`] songs only. For a playlist, the public page gives
+/// the real number of songs so the ones left out can be reported (Spotify
+/// serves it with its metadata to clients that aren't browsers).
+fn read_spotify(kind: SpotifyKind, id: &str) -> Result<Listing, String> {
+    let kind_path = match kind {
+        SpotifyKind::Playlist => "playlist",
+        SpotifyKind::Album => "album",
+        SpotifyKind::Track => "track",
+    };
+    let embed = fetch_page(&spotify_agent(BROWSER_AGENT), &format!("https://open.spotify.com/embed/{kind_path}/{id}"))?;
+    let page = (kind == SpotifyKind::Playlist)
+        .then(|| {
+            let agent = spotify_agent(&format!("Geng-fi/{}", env!("CARGO_PKG_VERSION")));
+            // Best effort: without it, a list cut at 100 songs is only flagged.
+            fetch_page(&agent, &format!("https://open.spotify.com/playlist/{id}")).ok()
+        })
+        .flatten();
+    spotify_listing(kind, &embed, page.as_deref())
+        .ok_or_else(|| tr("Spotify's page changed: paste the song list instead").to_owned())
+}
+
+/// The songs of a Spotify embed page, with the playlist's size read from its
+/// public page when there is one.
+pub fn spotify_listing(kind: SpotifyKind, embed: &str, page: Option<&str>) -> Option<Listing> {
+    let (name, songs) = parse_spotify_embed(embed)?;
+    let listed_total = page.and_then(parse_song_count).filter(|n| *n > songs.len());
+    Some(Listing {
+        name,
+        songs,
+        listed_total,
+        from_spotify_playlist: kind == SpotifyKind::Playlist,
+        failed: Vec::new(),
+    })
+}
+
+/// The `music:song_count` meta tag of a public playlist page.
+pub fn parse_song_count(page: &str) -> Option<usize> {
+    let at = page.find("\"music:song_count\"")?;
+    let tag_start = page[..at].rfind('<')?;
+    let tag_end = at + page[at..].find('>')?;
+    let content = page[tag_start..tag_end].split("content=\"").nth(1)?.split('"').next()?;
+    content.trim().parse().ok()
 }
 
 /// Reads the `__NEXT_DATA__` JSON of an embed page.
@@ -278,9 +380,10 @@ pub fn best_match<'a>(wanted: &Wanted, candidates: impl IntoIterator<Item = &'a 
 }
 
 /// Where the matched songs go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Target {
     /// A new private playlist in the library (needs to be signed in).
+    #[default]
     Playlist,
     /// Replace the queue and play.
     Queue,
@@ -293,126 +396,532 @@ pub enum Phase {
     Matching,
     Saving,
     Done,
+    /// Stopped by the user (what was already saved stays).
+    Cancelled,
     Failed(String),
+}
+
+impl Phase {
+    pub fn finished(&self) -> bool {
+        matches!(self, Phase::Done | Phase::Cancelled | Phase::Failed(_))
+    }
+}
+
+/// Why a song of the list isn't in the result.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reason {
+    /// No close enough song on YouTube Music.
+    NotFound,
+    /// The same YouTube Music song as an earlier one of the list.
+    Duplicate,
+    /// The search or the save failed.
+    Error(String),
+    /// Never looked up or saved: the import was stopped.
+    Skipped,
+}
+
+/// A song of the list that wasn't imported.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Missed {
+    /// Position in the list.
+    pub index: usize,
+    /// "Artist - Title", as searched.
+    pub song: String,
+    pub reason: Reason,
 }
 
 /// Progress of an import, shared with the UI.
 #[derive(Debug, Default)]
 pub struct Progress {
     pub phase: Phase,
+    pub target: Target,
     pub name: String,
+    /// Songs read from the source (or, while reading song links, links to read).
     pub total: usize,
-    pub done: usize,
-    pub found: usize,
-    /// The songs not found, as searched.
-    pub missing: Vec<String>,
-    pub playlist: Option<PlaylistId>,
-    /// True when Spotify's page may have cut a longer list.
+    /// Song links read so far.
+    pub read: usize,
+    /// Songs in the source when it holds more than could be read.
+    pub listed_total: Option<usize>,
+    /// Spotify's page may have cut a longer list (its real size is unknown).
     pub maybe_truncated: bool,
+    /// Songs looked up so far.
+    pub searched: usize,
+    pub found: usize,
+    /// Songs to save once matched (found, without duplicates).
+    pub to_add: usize,
+    /// Songs saved so far.
+    pub added: usize,
+    /// The songs not imported, in list order once finished.
+    pub missed: Vec<Missed>,
+    pub playlist: Option<PlaylistId>,
+}
+
+impl Progress {
+    /// Songs of the source that could not be read (Spotify's page cut the list).
+    pub fn unread(&self) -> usize {
+        self.listed_total.map_or(0, |n| n.saturating_sub(self.total))
+    }
+
+    /// Songs missed for `reason` (errors of any message count together).
+    pub fn count(&self, reason: &Reason) -> usize {
+        let same = |r: &Reason| std::mem::discriminant(r) == std::mem::discriminant(reason);
+        self.missed.iter().filter(|m| same(&m.reason)).count()
+    }
+
+    /// The songs not imported, one "Artist - Title" per line: the import box reads it back.
+    pub fn missed_text(&self) -> String {
+        self.missed.iter().map(|m| m.song.as_str()).collect::<Vec<_>>().join("\n")
+    }
 }
 
 pub type Shared = Arc<Mutex<Progress>>;
 
+/// A running (or finished) import.
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub progress: Shared,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Job {
+    pub fn new(progress: Progress) -> Self {
+        Self { progress: Arc::new(Mutex::new(progress)), cancel: Arc::default() }
+    }
+
+    /// Asks the import to stop (after the current song).
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn cancelling(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn finished(&self) -> bool {
+        self.progress.lock().phase.finished()
+    }
+}
+
+/// What an import needs from the player service (a trait so tests can stand in for it).
+pub trait Service: Sync {
+    /// Songs found on YouTube Music for `query`.
+    fn search_songs(&self, query: &str) -> Result<Vec<Track>, String>;
+    fn create_playlist(&self, request: &CreatePlaylist) -> Result<PlaylistId, String>;
+    fn add_to_playlist(&self, playlist: &PlaylistId, videos: &[VideoId]) -> Result<(), String>;
+    fn command(&self, command: &Command) -> Result<(), String>;
+}
+
+impl Service for Client {
+    fn search_songs(&self, query: &str) -> Result<Vec<Track>, String> {
+        let results = self.search(query, SearchFilter::Songs, None).map_err(|e| e.message)?;
+        let items = results.top_result.into_iter().chain(results.sections.into_iter().flat_map(|s| s.items));
+        Ok(items
+            .filter_map(|item| match item {
+                MediaItem::Track(t) => Some(t),
+                _ => None,
+            })
+            .collect())
+    }
+
+    fn create_playlist(&self, request: &CreatePlaylist) -> Result<PlaylistId, String> {
+        Client::create_playlist(self, request).map_err(|e| e.message)
+    }
+
+    fn add_to_playlist(&self, playlist: &PlaylistId, videos: &[VideoId]) -> Result<(), String> {
+        Client::add_to_playlist(self, playlist, videos).map_err(|e| e.message)
+    }
+
+    fn command(&self, command: &Command) -> Result<(), String> {
+        Client::command(self, command).map_err(|e| e.message)
+    }
+}
+
+/// The songs read from the source.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub name: String,
+    pub songs: Vec<Wanted>,
+    /// Songs in the source when it holds more than were read.
+    pub listed_total: Option<usize>,
+    /// A Spotify playlist: its public page may have cut a longer list.
+    pub from_spotify_playlist: bool,
+    /// Songs of the list that couldn't be read (their link stands for them), with the error.
+    pub failed: Vec<(usize, String)>,
+}
+
 /// Starts an import on a background thread.
-pub fn start(client: Client, source: Source, target: Target, ctx: egui::Context) -> Shared {
-    let shared: Shared = Arc::default();
-    let worker = shared.clone();
+pub fn start(client: Client, source: Source, target: Target, ctx: egui::Context) -> Job {
+    let job = Job::new(Progress { target, ..Default::default() });
+    let worker = job.clone();
     let spawned = std::thread::Builder::new().name("gengfi-import".into()).spawn(move || {
-        let outcome = run(&client, source, target, &worker, &ctx);
+        let notify = || ctx.request_repaint();
+        let outcome = read(source, &worker, &notify).and_then(|listing| {
+            if worker.cancelling() {
+                worker.progress.lock().phase = Phase::Cancelled;
+                return Ok(());
+            }
+            import(&client, listing, target, &worker.progress, &worker.cancel, &notify)
+        });
         if let Err(e) = outcome {
-            worker.lock().phase = Phase::Failed(e);
+            worker.progress.lock().phase = Phase::Failed(e);
         }
         ctx.request_repaint();
     });
     if let Err(e) = spawned {
-        shared.lock().phase = Phase::Failed(e.to_string());
+        job.progress.lock().phase = Phase::Failed(e.to_string());
     }
-    shared
+    job
 }
 
-fn run(client: &Client, source: Source, target: Target, shared: &Shared, ctx: &egui::Context) -> Result<(), String> {
-    let (name, songs, from_spotify) = match source {
-        Source::Spotify(kind, id) => {
-            let (name, songs) = fetch_spotify(kind, &id)?;
-            (name, songs, kind == SpotifyKind::Playlist)
+fn read(source: Source, job: &Job, notify: &(dyn Fn() + Sync)) -> Result<Listing, String> {
+    match source {
+        Source::Spotify(kind, id) => read_spotify(kind, &id),
+        Source::SpotifyTracks(links) => {
+            let agent = spotify_agent(BROWSER_AGENT);
+            let fetch = |id: &str| fetch_page(&agent, &format!("https://open.spotify.com/embed/track/{id}"));
+            read_links(&links, &fetch, &job.progress, &job.cancel, notify)
         }
-        Source::Lines(songs) => (tr("Imported playlist").to_owned(), songs, false),
-    };
-    let total = songs.len();
-    {
-        let mut p = shared.lock();
-        p.name = name.clone();
-        p.total = total;
-        p.phase = Phase::Matching;
-        p.maybe_truncated = from_spotify && total == SPOTIFY_PAGE_LIMIT;
+        Source::Lines(songs) => Ok(Listing { name: tr("Imported playlist").to_owned(), songs, ..Default::default() }),
     }
-    ctx.request_repaint();
+}
 
-    // A few searches at a time, in order of the list.
+/// Reads song links from their Spotify pages (`fetch` gives the page of an
+/// id), a few at a time. A song that can't be read stays in the list as its
+/// link, in [`Listing::failed`].
+pub fn read_links(
+    links: &[SongLink],
+    fetch: &(dyn Fn(&str) -> Result<String, String> + Sync),
+    shared: &Shared,
+    cancel: &AtomicBool,
+    notify: &(dyn Fn() + Sync),
+) -> Result<Listing, String> {
+    let total = links.len();
+    shared.lock().total = total;
+    notify();
     let next = AtomicUsize::new(0);
-    let found: Mutex<Vec<Option<Track>>> = Mutex::new(vec![None; total]);
-    let not_found: Mutex<Vec<(usize, String)>> = Mutex::default();
+    let errors_in_a_row = AtomicUsize::new(0);
+    let gave_up: Mutex<Option<String>> = Mutex::default();
+    let read: Mutex<Vec<Option<Result<Wanted, String>>>> = Mutex::new(vec![None; total]);
     std::thread::scope(|scope| {
         for _ in 0..SEARCH_WORKERS.min(total.max(1)) {
             scope.spawn(|| {
-                loop {
+                while !cancel.load(Ordering::Relaxed) && gave_up.lock().is_none() {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(song) = songs.get(i) else { break };
-                    let query = song.label();
-                    let hit = client.search(&query, SearchFilter::Songs, None).ok().and_then(|r| {
-                        let tracks =
-                            r.top_result.iter().chain(r.sections.iter().flat_map(|s| s.items.iter())).filter_map(
-                                |item| match item {
-                                    MediaItem::Track(t) => Some(t),
-                                    _ => None,
-                                },
-                            );
-                        best_match(song, tracks).cloned()
-                    });
-                    let hit_found = hit.is_some();
-                    match hit {
-                        Some(t) => found.lock()[i] = Some(t),
-                        None => not_found.lock().push((i, query)),
+                    let song = match links.get(i) {
+                        None => break,
+                        Some(SongLink::Local(song)) => Ok(song.clone()),
+                        Some(SongLink::Track(id)) => {
+                            let Some(page) = retrying(|| fetch(id), cancel) else { break };
+                            page.and_then(|page| {
+                                parse_spotify_embed(&page)
+                                    .and_then(|(_, songs)| songs.into_iter().next())
+                                    .ok_or_else(|| tr("Spotify's page changed: paste the song list instead").to_owned())
+                            })
+                        }
+                    };
+                    match &song {
+                        Ok(_) => errors_in_a_row.store(0, Ordering::Relaxed),
+                        // Spotify is down or blocks us: stop instead of failing every song.
+                        Err(e) if errors_in_a_row.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ERRORS_IN_A_ROW => {
+                            gave_up.lock().get_or_insert_with(|| e.clone());
+                        }
+                        Err(_) => {}
                     }
-                    let mut p = shared.lock();
-                    p.done += 1;
-                    p.found += usize::from(hit_found);
-                    drop(p);
-                    ctx.request_repaint();
+                    read.lock()[i] = Some(song);
+                    shared.lock().read += 1;
+                    notify();
                 }
             });
         }
     });
-    let found = found.into_inner();
-    let mut not_found = not_found.into_inner();
-    not_found.sort_by_key(|(i, _)| *i);
-    shared.lock().missing = not_found.into_iter().map(|(_, q)| q).collect();
-    let tracks: Vec<Track> = found.into_iter().flatten().collect();
+    if let Some(e) = gave_up.into_inner() {
+        return Err(e);
+    }
+    let mut listing = Listing { name: tr("Imported playlist").to_owned(), ..Default::default() };
+    for (i, (link, song)) in links.iter().zip(read.into_inner()).enumerate() {
+        match song {
+            Some(Ok(song)) => listing.songs.push(song),
+            Some(Err(e)) => {
+                let id = if let SongLink::Track(id) = link { id.as_str() } else { "" };
+                let title = format!("https://open.spotify.com/track/{id}");
+                listing.songs.push(Wanted { title, artist: String::new(), duration_ms: None });
+                listing.failed.push((i, e));
+            }
+            // Cancelled: nothing is imported.
+            None => return Ok(Listing::default()),
+        }
+    }
+    Ok(listing)
+}
+
+/// What to search for: "Artist - Title", then the title without its version
+/// ("- Remastered 2011", "(feat. …)", "[Live]") if the first search finds nothing.
+fn queries(song: &Wanted) -> Vec<String> {
+    let first = song.label();
+    let mut title = song.title.as_str();
+    for cut in [" - ", " (", " ["] {
+        if let Some(i) = title.find(cut).filter(|i| *i > 0) {
+            title = &title[..i];
+        }
+    }
+    let second = Wanted { title: title.trim().to_owned(), ..song.clone() }.label();
+    if second == first { vec![first] } else { vec![first, second] }
+}
+
+/// Waits `wait` unless the import is cancelled meanwhile (`false`).
+fn pause(wait: Duration, cancel: &AtomicBool) -> bool {
+    let until = std::time::Instant::now() + wait;
+    while !cancel.load(Ordering::Relaxed) {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+    false
+}
+
+enum Lookup {
+    Found(Track),
+    NotFound,
+    Failed(String),
+    Cancelled,
+}
+
+/// Runs `call` again after an error (throttling, a slow answer…), waiting a
+/// little longer each time. `None` when the import is cancelled meanwhile.
+fn retrying<T>(mut call: impl FnMut() -> Result<T, String>, cancel: &AtomicBool) -> Option<Result<T, String>> {
+    let mut waits = RETRY_WAITS.iter();
+    loop {
+        match call() {
+            Ok(value) => return Some(Ok(value)),
+            Err(e) => match waits.next() {
+                Some(wait) if pause(*wait, cancel) => {}
+                Some(_) => return None,
+                None => return Some(Err(e)),
+            },
+        }
+    }
+}
+
+/// Searches one song, trying again after an error.
+fn look_up(service: &impl Service, song: &Wanted, cancel: &AtomicBool) -> Lookup {
+    for query in queries(song) {
+        let tracks = match retrying(|| service.search_songs(&query), cancel) {
+            Some(Ok(tracks)) => tracks,
+            Some(Err(e)) => return Lookup::Failed(e),
+            None => return Lookup::Cancelled,
+        };
+        if let Some(track) = best_match(song, &tracks) {
+            return Lookup::Found(track.clone());
+        }
+    }
+    Lookup::NotFound
+}
+
+/// Looks the songs up and saves the matches. Every song of the list ends up
+/// saved or in [`Progress::missed`]; the ones the source couldn't give are
+/// counted by [`Progress::unread`].
+pub fn import(
+    service: &impl Service,
+    listing: Listing,
+    target: Target,
+    shared: &Shared,
+    cancel: &AtomicBool,
+    notify: &(dyn Fn() + Sync),
+) -> Result<(), String> {
+    let Listing { name, songs, listed_total, from_spotify_playlist, failed } = listing;
+    let total = songs.len();
+    {
+        let mut p = shared.lock();
+        p.name = name.clone();
+        p.target = target;
+        p.total = total;
+        p.listed_total = listed_total.filter(|n| *n > total);
+        p.maybe_truncated = from_spotify_playlist && p.listed_total.is_none() && total >= SPOTIFY_PAGE_LIMIT;
+        p.phase = Phase::Matching;
+    }
+    notify();
+    let miss = |index: usize, reason: Reason| {
+        let song = songs[index].label();
+        shared.lock().missed.push(Missed { index, song, reason });
+    };
+    // Songs that couldn't be read aren't looked up.
+    let unread: std::collections::HashSet<usize> = failed.iter().map(|(i, _)| *i).collect();
+    for (i, e) in failed {
+        miss(i, Reason::Error(e));
+        shared.lock().searched += 1;
+    }
+
+    // A few searches at a time, in order of the list.
+    let next = AtomicUsize::new(0);
+    let errors_in_a_row = AtomicUsize::new(0);
+    let gave_up: Mutex<Option<String>> = Mutex::default();
+    let found: Mutex<Vec<Option<Track>>> = Mutex::new(vec![None; total]);
+    std::thread::scope(|scope| {
+        for _ in 0..SEARCH_WORKERS.min(total.max(1)) {
+            scope.spawn(|| {
+                while !cancel.load(Ordering::Relaxed) && gave_up.lock().is_none() {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(song) = songs.get(i) else { break };
+                    if unread.contains(&i) {
+                        continue;
+                    }
+                    let lookup = look_up(service, song, cancel);
+                    let hit = matches!(lookup, Lookup::Found(_));
+                    match lookup {
+                        Lookup::Found(track) => {
+                            errors_in_a_row.store(0, Ordering::Relaxed);
+                            found.lock()[i] = Some(track);
+                        }
+                        Lookup::NotFound => {
+                            errors_in_a_row.store(0, Ordering::Relaxed);
+                            miss(i, Reason::NotFound);
+                        }
+                        Lookup::Cancelled => miss(i, Reason::Skipped),
+                        Lookup::Failed(e) => {
+                            // The service is down or YouTube blocks us: stop instead of failing every song.
+                            if errors_in_a_row.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ERRORS_IN_A_ROW {
+                                gave_up.lock().get_or_insert_with(|| e.clone());
+                            }
+                            miss(i, Reason::Error(e));
+                        }
+                    }
+                    let mut p = shared.lock();
+                    p.searched += 1;
+                    p.found += usize::from(hit);
+                    drop(p);
+                    notify();
+                }
+            });
+        }
+    });
+    for i in (next.into_inner().min(total)..total).filter(|i| !unread.contains(i)) {
+        miss(i, Reason::Skipped);
+    }
+    let sort = || shared.lock().missed.sort_by_key(|m| m.index);
+    if cancel.load(Ordering::Relaxed) {
+        sort();
+        shared.lock().phase = Phase::Cancelled;
+        return Ok(());
+    }
+    if let Some(e) = gave_up.into_inner() {
+        sort();
+        return Err(trf("YouTube Music isn't answering ({error})", &[("error", &e)]));
+    }
+
+    // One entry per YouTube Music song: a playlist refuses a batch that repeats one.
+    let mut seen = std::collections::HashSet::new();
+    let mut tracks: Vec<(usize, Track)> = Vec::new();
+    for (i, track) in found.into_inner().into_iter().enumerate() {
+        let Some(track) = track else { continue };
+        if seen.insert(track.video_id.clone()) {
+            tracks.push((i, track));
+        } else {
+            miss(i, Reason::Duplicate);
+        }
+    }
     if tracks.is_empty() {
+        sort();
         return Err(tr("none of the songs were found on YouTube Music").to_owned());
     }
-    shared.lock().phase = Phase::Saving;
-    ctx.request_repaint();
-    match target {
-        Target::Playlist => {
-            let request = CreatePlaylist {
-                title: name,
-                description: tr("Imported with Geng-fi").to_owned(),
-                privacy: Privacy::Private,
-                video_ids: tracks.iter().map(|t| t.video_id.clone()).collect(),
-            };
-            let id = client
-                .create_playlist(&request)
-                .map_err(|e| trf("couldn't create the playlist ({error}). Signed in?", &[("error", &e.to_string())]))?;
-            shared.lock().playlist = Some(id);
-        }
-        Target::Queue => {
-            client
-                .command(&gengfi_model::Command::PlayTracks { tracks, start_index: 0, origin_title: Some(name) })
-                .map_err(|e| e.to_string())?;
-        }
+    {
+        let mut p = shared.lock();
+        p.phase = Phase::Saving;
+        p.to_add = tracks.len();
     }
-    shared.lock().phase = Phase::Done;
+    notify();
+    let saved = match target {
+        Target::Playlist => save_to_playlist(service, &name, &tracks, shared, cancel, notify, &miss),
+        Target::Queue => save_to_queue(service, &name, &tracks, shared, cancel, notify, &miss),
+    };
+    sort();
+    saved?;
+    shared.lock().phase = if cancel.load(Ordering::Relaxed) { Phase::Cancelled } else { Phase::Done };
+    Ok(())
+}
+
+/// Creates the playlist with the first songs, then adds the others in batches.
+/// A batch that fails is added song by song, so only the faulty songs are left out.
+fn save_to_playlist(
+    service: &impl Service,
+    name: &str,
+    tracks: &[(usize, Track)],
+    shared: &Shared,
+    cancel: &AtomicBool,
+    notify: &(dyn Fn() + Sync),
+    miss: &dyn Fn(usize, Reason),
+) -> Result<(), String> {
+    let ids = |batch: &[(usize, Track)]| batch.iter().map(|(_, t)| t.video_id.clone()).collect::<Vec<_>>();
+    let mut batches = tracks.chunks(ADD_BATCH);
+    let first = batches.next().unwrap_or_default();
+    let request = CreatePlaylist {
+        title: name.to_owned(),
+        description: tr("Imported with Geng-fi").to_owned(),
+        privacy: Privacy::Private,
+        video_ids: ids(first),
+    };
+    let id = service
+        .create_playlist(&request)
+        .map_err(|e| trf("couldn't create the playlist ({error}). Signed in?", &[("error", &e)]))?;
+    {
+        let mut p = shared.lock();
+        p.playlist = Some(id.clone());
+        p.added = first.len();
+    }
+    notify();
+    for batch in batches {
+        if cancel.load(Ordering::Relaxed) {
+            batch.iter().for_each(|(i, _)| miss(*i, Reason::Skipped));
+            continue;
+        }
+        let added = match service.add_to_playlist(&id, &ids(batch)) {
+            Ok(()) => batch.len(),
+            Err(_) => {
+                let mut added = 0;
+                for (i, track) in batch {
+                    match service.add_to_playlist(&id, std::slice::from_ref(&track.video_id)) {
+                        Ok(()) => added += 1,
+                        Err(e) => miss(*i, Reason::Error(e)),
+                    }
+                }
+                added
+            }
+        };
+        shared.lock().added += added;
+        notify();
+    }
+    Ok(())
+}
+
+/// Plays the first songs and queues the others in batches (the service caps request sizes).
+fn save_to_queue(
+    service: &impl Service,
+    name: &str,
+    tracks: &[(usize, Track)],
+    shared: &Shared,
+    cancel: &AtomicBool,
+    notify: &(dyn Fn() + Sync),
+    miss: &dyn Fn(usize, Reason),
+) -> Result<(), String> {
+    for (n, batch) in tracks.chunks(QUEUE_BATCH).enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            batch.iter().for_each(|(i, _)| miss(*i, Reason::Skipped));
+            continue;
+        }
+        let list: Vec<Track> = batch.iter().map(|(_, t)| t.clone()).collect();
+        let command = if n == 0 {
+            Command::PlayTracks { tracks: list, start_index: 0, origin_title: Some(name.to_owned()) }
+        } else {
+            Command::Enqueue { tracks: list, position: EnqueuePosition::End }
+        };
+        match service.command(&command) {
+            Ok(()) => shared.lock().added += batch.len(),
+            Err(e) if n == 0 => return Err(e),
+            Err(e) => batch.iter().for_each(|(i, _)| miss(*i, Reason::Error(e.clone()))),
+        }
+        notify();
+    }
     Ok(())
 }
 
@@ -483,6 +992,400 @@ mod tests {
         assert_eq!(songs[1].artist, "A");
         assert_eq!(songs[0].duration_ms, Some(237_117));
         assert!(parse_spotify_embed("<html></html>").is_none());
+    }
+
+    /// A stand-in for the player service: knows `catalog`, fails some searches.
+    #[derive(Default)]
+    struct Fake {
+        catalog: Vec<Track>,
+        /// Query -> how many times it fails before answering (`usize::MAX`: always).
+        failures: Mutex<std::collections::HashMap<String, usize>>,
+        created: Mutex<Vec<CreatePlaylist>>,
+        added: Mutex<Vec<Vec<VideoId>>>,
+        /// Batches containing this video fail.
+        bad_video: Option<VideoId>,
+        commands: Mutex<Vec<Command>>,
+    }
+
+    impl Fake {
+        fn with_songs(titles: impl IntoIterator<Item = String>) -> Self {
+            let catalog = titles
+                .into_iter()
+                .enumerate()
+                .map(|(i, title)| Track {
+                    video_id: VideoId::new(format!("v{i:010}")),
+                    ..track(&title, "Artist", 200_000)
+                })
+                .collect();
+            Self { catalog, ..Default::default() }
+        }
+
+        fn fail(self, query: &str, times: usize) -> Self {
+            self.failures.lock().insert(query.to_owned(), times);
+            self
+        }
+
+        /// Every video id saved to the playlist, in order.
+        fn saved(&self) -> Vec<VideoId> {
+            let created = self.created.lock();
+            let mut ids: Vec<VideoId> = created.iter().flat_map(|c| c.video_ids.clone()).collect();
+            ids.extend(self.added.lock().iter().flatten().cloned());
+            ids
+        }
+    }
+
+    impl Service for Fake {
+        fn search_songs(&self, query: &str) -> Result<Vec<Track>, String> {
+            if let Some(left) = self.failures.lock().get_mut(query)
+                && *left > 0
+            {
+                *left = left.saturating_sub(usize::from(*left != usize::MAX));
+                return Err("HTTP 429: too many requests".into());
+            }
+            Ok(self.catalog.iter().filter(|t| query.ends_with(&format!(" - {}", t.title))).cloned().collect())
+        }
+
+        fn create_playlist(&self, request: &CreatePlaylist) -> Result<PlaylistId, String> {
+            self.created.lock().push(request.clone());
+            Ok(PlaylistId::new("PLnew"))
+        }
+
+        fn add_to_playlist(&self, _playlist: &PlaylistId, videos: &[VideoId]) -> Result<(), String> {
+            if self.bad_video.as_ref().is_some_and(|bad| videos.contains(bad)) {
+                return Err("adding to the playlist failed: STATUS_FAILED".into());
+            }
+            self.added.lock().push(videos.to_vec());
+            Ok(())
+        }
+
+        fn command(&self, command: &Command) -> Result<(), String> {
+            self.commands.lock().push(command.clone());
+            Ok(())
+        }
+    }
+
+    fn fake_embed(name: &str, titles: &[String]) -> String {
+        let list: Vec<serde_json::Value> =
+            titles.iter().map(|t| serde_json::json!({"title": t, "subtitle": "Artist", "duration": 200_000})).collect();
+        let data = serde_json::json!({"props": {"pageProps": {"state": {"data": {"entity": {"name": name, "trackList": list}}}}}});
+        format!(r#"<html><script id="__NEXT_DATA__" type="application/json">{data}</script></html>"#)
+    }
+
+    fn public_page(count: usize) -> String {
+        format!(
+            r#"<html><head><meta property="og:title" content="Big"/><meta name="music:song_count" content="{count}"/></head></html>"#
+        )
+    }
+
+    fn titles(range: std::ops::Range<usize>) -> Vec<String> {
+        range.map(|i| format!("Song {i}")).collect()
+    }
+
+    fn run_import(fake: &Fake, listing: Listing, target: Target) -> Progress {
+        run_cancelled(fake, listing, target, false)
+    }
+
+    fn run_cancelled(fake: &Fake, listing: Listing, target: Target, cancelled: bool) -> Progress {
+        let shared: Shared = Arc::default();
+        let outcome = import(fake, listing, target, &shared, &AtomicBool::new(cancelled), &|| {});
+        let mut p = std::mem::take(&mut *shared.lock());
+        if let Err(e) = outcome {
+            p.phase = Phase::Failed(e);
+        }
+        p
+    }
+
+    /// The reported bug: a 253-song Spotify playlist gave about 90 songs and no
+    /// word about the 153 others (Spotify's public page lists the first 100 only).
+    #[test]
+    fn long_spotify_playlist_is_fully_accounted_for() {
+        let listed = titles(1..101);
+        // YouTube Music doesn't have 10 of them.
+        let fake = Fake::with_songs(listed.iter().filter(|t| !t.ends_with('3')).cloned().collect::<Vec<_>>());
+        let listing =
+            spotify_listing(SpotifyKind::Playlist, &fake_embed("Big", &listed), Some(&public_page(253))).unwrap();
+        assert_eq!(listing.songs.len(), 100);
+        let p = run_import(&fake, listing, Target::Playlist);
+        assert_eq!(p.phase, Phase::Done);
+        assert_eq!(fake.saved().len(), 90);
+        assert_eq!(p.missed.len(), 10);
+        assert_eq!(p.count(&Reason::NotFound), 10);
+        assert_eq!(p.unread(), 153, "the songs Spotify's page left out must be reported");
+        assert_eq!(fake.saved().len() + p.missed.len() + p.unread(), 253);
+    }
+
+    /// A throttled search is tried again instead of counting as "not found".
+    #[test]
+    fn failed_searches_are_retried() {
+        let songs = titles(0..10);
+        let fake = Fake::with_songs(songs.clone()).fail("Artist - Song 3", 2);
+        let listing = Listing {
+            name: "List".into(),
+            songs: songs
+                .iter()
+                .map(|t| Wanted { title: t.clone(), artist: "Artist".into(), duration_ms: None })
+                .collect(),
+            ..Default::default()
+        };
+        let p = run_import(&fake, listing, Target::Playlist);
+        assert_eq!(p.phase, Phase::Done);
+        assert_eq!(fake.saved().len(), 10, "missed: {:?}", p.missed);
+
+        // A song whose search keeps failing is reported with the error.
+        let fake = Fake::with_songs(songs.clone()).fail("Artist - Song 3", usize::MAX);
+        let p = run_import(&fake, listing_of(&songs), Target::Playlist);
+        assert_eq!(fake.saved().len(), 9);
+        assert_eq!(p.missed.len(), 1);
+        assert!(matches!(&p.missed[0].reason, Reason::Error(e) if e.contains("429")), "{:?}", p.missed);
+    }
+
+    fn listing_of(titles: &[String]) -> Listing {
+        Listing {
+            name: "List".into(),
+            songs: titles
+                .iter()
+                .map(|t| Wanted { title: t.clone(), artist: "Artist".into(), duration_ms: None })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_import_stops_when_the_service_keeps_failing() {
+        let songs = titles(0..40);
+        let fake = Fake::with_songs(songs.clone());
+        for t in &songs {
+            fake.failures.lock().insert(format!("Artist - {t}"), usize::MAX);
+        }
+        let p = run_import(&fake, listing_of(&songs), Target::Playlist);
+        assert!(matches!(&p.phase, Phase::Failed(e) if e.contains("429")), "{:?}", p.phase);
+        assert!(fake.created.lock().is_empty());
+        // Far fewer than 40 songs were tried; the others are still reported.
+        assert!(p.searched < 20, "searched {}", p.searched);
+        assert_eq!(p.missed.len(), 40);
+        assert!(p.missed.windows(2).all(|w| w[0].index < w[1].index));
+    }
+
+    /// Long lists are saved in batches YouTube Music accepts, in the list's order.
+    #[test]
+    fn long_lists_are_saved_in_batches() {
+        let songs = titles(0..240);
+        let fake = Fake::with_songs(songs.clone());
+        let p = run_import(&fake, listing_of(&songs), Target::Playlist);
+        assert_eq!(p.phase, Phase::Done);
+        assert_eq!((p.added, p.to_add), (240, 240));
+        assert_eq!(p.playlist, Some(PlaylistId::new("PLnew")));
+        let created = fake.created.lock();
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].video_ids.len(), ADD_BATCH);
+        assert!(fake.added.lock().iter().all(|b| b.len() <= ADD_BATCH));
+        drop(created);
+        let want: Vec<VideoId> = fake.catalog.iter().map(|t| t.video_id.clone()).collect();
+        assert_eq!(fake.saved(), want);
+    }
+
+    /// A batch refused because of one song is saved song by song: only that one is reported.
+    #[test]
+    fn a_refused_batch_loses_only_the_faulty_song() {
+        let songs = titles(0..120);
+        let mut fake = Fake::with_songs(songs.clone());
+        fake.bad_video = Some(fake.catalog[77].video_id.clone());
+        let p = run_import(&fake, listing_of(&songs), Target::Playlist);
+        assert_eq!(p.phase, Phase::Done);
+        assert_eq!(p.added, 119);
+        assert_eq!(fake.saved().len(), 119);
+        assert_eq!(p.missed.len(), 1);
+        assert_eq!(p.missed[0].index, 77);
+        assert!(matches!(p.missed[0].reason, Reason::Error(_)));
+    }
+
+    /// Two songs of the list that are the same YouTube Music song are saved once
+    /// (a playlist refuses a batch with a repeated song) and reported.
+    #[test]
+    fn duplicates_are_saved_once_and_reported() {
+        let fake = Fake::with_songs(titles(0..3));
+        let mut listing = listing_of(&titles(0..3));
+        listing.songs.push(listing.songs[1].clone());
+        let p = run_import(&fake, listing, Target::Playlist);
+        assert_eq!(fake.saved().len(), 3);
+        assert_eq!(p.missed, [Missed { index: 3, song: "Artist - Song 1".into(), reason: Reason::Duplicate }]);
+    }
+
+    #[test]
+    fn cancelling_saves_nothing_and_reports_every_song() {
+        let songs = titles(0..30);
+        let fake = Fake::with_songs(songs.clone());
+        let p = run_cancelled(&fake, listing_of(&songs), Target::Playlist, true);
+        assert_eq!(p.phase, Phase::Cancelled);
+        assert!(fake.created.lock().is_empty());
+        assert_eq!(p.count(&Reason::Skipped), 30);
+        assert_eq!(p.missed_text().lines().next(), Some("Artist - Song 0"));
+    }
+
+    /// The queue gets the first songs at once and the others in batches the service accepts.
+    #[test]
+    fn long_lists_go_to_the_queue_in_batches() {
+        let songs = titles(0..250);
+        let fake = Fake::with_songs(songs.clone());
+        let p = run_import(&fake, listing_of(&songs), Target::Queue);
+        assert_eq!((p.phase, p.added), (Phase::Done, 250));
+        let commands = fake.commands.lock();
+        let sizes: Vec<usize> = commands
+            .iter()
+            .map(|c| match c {
+                Command::PlayTracks { tracks, start_index: 0, origin_title: Some(_) } => tracks.len(),
+                Command::Enqueue { tracks, position: EnqueuePosition::End } => tracks.len(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(sizes, [100, 100, 50]);
+        assert!(matches!(commands[0], Command::PlayTracks { .. }));
+    }
+
+    #[test]
+    fn song_count_of_a_public_page() {
+        assert_eq!(parse_song_count(&public_page(253)), Some(253));
+        assert_eq!(parse_song_count(r#"<meta content="12" name="music:song_count"/>"#), Some(12));
+        assert_eq!(parse_song_count("<html></html>"), None);
+        // A playlist that fits in the embed page has nothing unread.
+        let listed = titles(0..40);
+        let listing = spotify_listing(SpotifyKind::Playlist, &fake_embed("Small", &listed), Some(&public_page(40)));
+        assert_eq!(listing.map(|l| l.listed_total), Some(None));
+    }
+
+    /// Without the public page, a list cut at 100 songs is flagged.
+    #[test]
+    fn a_full_spotify_page_without_a_count_is_flagged() {
+        let listed = titles(0..100);
+        let fake = Fake::with_songs(listed.clone());
+        let listing = spotify_listing(SpotifyKind::Playlist, &fake_embed("Big", &listed), None).unwrap();
+        let p = run_import(&fake, listing, Target::Queue);
+        assert!(p.maybe_truncated);
+        assert_eq!(p.unread(), 0);
+    }
+
+    /// What Spotify copies with Ctrl+A, Ctrl+C in a playlist: one link per song.
+    #[test]
+    fn copied_song_links() {
+        let text = "https://open.spotify.com/track/39lSeqnyjZJejRuaREfyLL?si=1a2b\n\
+                    \n\
+                    https://open.spotify.com/intl-fr/track/4uLU6hMCjMI75M1A2tKUQC\n\
+                    spotify:track:7ouMYWpwJ422jRcDASZB7P\n\
+                    https://open.spotify.com/local/Daft+Punk/Discovery/One+More+Time%21/320";
+        let Some(Source::SpotifyTracks(links)) = parse_source(text) else { panic!("{:?}", parse_source(text)) };
+        assert_eq!(
+            links,
+            [
+                SongLink::Track("39lSeqnyjZJejRuaREfyLL".into()),
+                SongLink::Track("4uLU6hMCjMI75M1A2tKUQC".into()),
+                SongLink::Track("7ouMYWpwJ422jRcDASZB7P".into()),
+                SongLink::Local(Wanted {
+                    title: "One More Time!".into(),
+                    artist: "Daft Punk".into(),
+                    duration_ms: Some(320_000)
+                }),
+            ]
+        );
+        assert_eq!(
+            song_links("spotify:local:Justice::D.A.N.C.E:242"),
+            Some(vec![SongLink::Local(Wanted {
+                title: "D.A.N.C.E".into(),
+                artist: "Justice".into(),
+                duration_ms: Some(242_000)
+            })])
+        );
+        // A line that isn't a song link: the text is a list of songs.
+        let mixed = "https://open.spotify.com/track/39lSeqnyjZJejRuaREfyLL\nDaft Punk - One More Time";
+        assert!(matches!(parse_source(mixed), Some(Source::Lines(_))));
+        assert_eq!(song_links("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy\n"), None);
+    }
+
+    fn track_page(title: &str) -> String {
+        let data = serde_json::json!({"props": {"pageProps": {"state": {"data": {"entity": {
+            "name": title, "title": title, "artists": [{"name": "Artist"}], "duration": 200_000
+        }}}}}});
+        format!(r#"<html><script id="__NEXT_DATA__" type="application/json">{data}</script></html>"#)
+    }
+
+    /// Every pasted link is read in order; one Spotify can't give is reported with its link.
+    #[test]
+    fn copied_links_are_read_and_every_song_is_accounted_for() {
+        let mut links: Vec<SongLink> = (0..12).map(|i| SongLink::Track(format!("id{i:08}"))).collect();
+        links.push(SongLink::Local(Wanted { title: "Song 12".into(), artist: "Artist".into(), duration_ms: None }));
+        let calls = AtomicUsize::new(0);
+        let fetch = |id: &str| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            match id {
+                "id00000005" => Err("couldn't reach Spotify (HTTP 404)".to_owned()),
+                id => Ok(track_page(&format!("Song {}", id[2..].parse::<usize>().unwrap()))),
+            }
+        };
+        let shared: Shared = Arc::default();
+        let listing = read_links(&links, &fetch, &shared, &AtomicBool::new(false), &|| {}).unwrap();
+        assert_eq!(shared.lock().read, 13);
+        assert_eq!(listing.songs.len(), 13);
+        assert_eq!(listing.songs[4].title, "Song 4");
+        assert_eq!(listing.songs[12].title, "Song 12");
+        assert_eq!(listing.failed, [(5, "couldn't reach Spotify (HTTP 404)".to_owned())]);
+        // Tried again before giving up on it.
+        assert_eq!(calls.load(Ordering::Relaxed), 12 + RETRY_WAITS.len());
+
+        let fake = Fake::with_songs(titles(0..13));
+        let p = run_import(&fake, listing, Target::Playlist);
+        assert_eq!(p.phase, Phase::Done);
+        assert_eq!((p.searched, p.added), (13, 12));
+        assert_eq!(fake.saved().len(), 12);
+        assert_eq!(p.missed.len(), 1);
+        assert_eq!(p.missed[0].index, 5);
+        assert_eq!(p.missed[0].song, "https://open.spotify.com/track/id00000005");
+        assert!(matches!(&p.missed[0].reason, Reason::Error(e) if e.contains("404")));
+    }
+
+    #[test]
+    fn reading_links_stops_when_spotify_keeps_failing() {
+        let links: Vec<SongLink> = (0..40).map(|i| SongLink::Track(format!("id{i:08}"))).collect();
+        let fetch = |_: &str| Err::<String, _>("couldn't reach Spotify (timeout)".to_owned());
+        let shared: Shared = Arc::default();
+        let outcome = read_links(&links, &fetch, &shared, &AtomicBool::new(false), &|| {});
+        assert_eq!(outcome, Err("couldn't reach Spotify (timeout)".to_owned()));
+        assert!(shared.lock().read < 20);
+
+        let fetch = |_: &str| Ok(track_page("Song"));
+        let listing = read_links(&links, &fetch, &shared, &AtomicBool::new(true), &|| {}).unwrap();
+        assert!(listing.songs.is_empty(), "cancelled: nothing to import");
+    }
+
+    /// Spotify's real pages: a 150-song playlist gives 100 songs and its size;
+    /// copied song links are read one by one.
+    #[test]
+    #[ignore = "network"]
+    fn live_spotify_pages() {
+        let listing = read_spotify(SpotifyKind::Playlist, "37i9dQZF1DX4UtSsGT1Sbe").expect("All Out 80s");
+        assert_eq!(listing.songs.len(), SPOTIFY_PAGE_LIMIT);
+        assert!(listing.listed_total.is_some_and(|n| n > SPOTIFY_PAGE_LIMIT), "{:?}", listing.listed_total);
+
+        let Some(Source::SpotifyTracks(links)) = parse_source(
+            "https://open.spotify.com/track/39lSeqnyjZJejRuaREfyLL\nhttps://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
+        ) else {
+            panic!("song links")
+        };
+        let job = Job::new(Progress::default());
+        let listing = read(Source::SpotifyTracks(links), &job, &|| {}).expect("song pages");
+        assert!(listing.failed.is_empty(), "{:?}", listing.failed);
+        assert_eq!(listing.songs[0].artist, "Duran Duran");
+        assert_eq!(listing.songs[1].artist, "Rick Astley");
+    }
+
+    #[test]
+    fn search_queries() {
+        let song = |title: &str| Wanted { title: title.into(), artist: "Queen".into(), duration_ms: None };
+        assert_eq!(queries(&song("Bohemian Rhapsody")), ["Queen - Bohemian Rhapsody"]);
+        assert_eq!(
+            queries(&song("Bohemian Rhapsody - Remastered 2011")),
+            ["Queen - Bohemian Rhapsody - Remastered 2011", "Queen - Bohemian Rhapsody"]
+        );
+        assert_eq!(queries(&song("Under Pressure (feat. David Bowie)"))[1], "Queen - Under Pressure");
+        assert_eq!(queries(&song("(Untitled)")), ["Queen - (Untitled)"]);
     }
 
     #[test]
