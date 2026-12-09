@@ -72,9 +72,11 @@ impl<'a> CardData<'a> {
     pub fn from_playlist(p: &'a PlaylistSummary) -> Self {
         let subtitle = match (&p.subtitle, &p.author, p.track_count) {
             (Some(s), _, _) if !s.is_empty() => Cow::Borrowed(s.as_str()),
-            (_, Some(a), Some(n)) => Cow::Owned(format!("{a} • {}", format::count(u64::from(n), "track", "tracks"))),
+            (_, Some(a), Some(n)) => {
+                Cow::Owned(format!("{a} • {}", format::count(u64::from(n), tr("track"), tr("tracks"))))
+            }
             (_, Some(a), None) => Cow::Borrowed(a.as_str()),
-            (_, None, Some(n)) => Cow::Owned(format::count(u64::from(n), "track", "tracks")),
+            (_, None, Some(n)) => Cow::Owned(format::count(u64::from(n), tr("track"), tr("tracks"))),
             _ => Cow::Borrowed(tr("Playlist")),
         };
         Self { thumbnails: &p.thumbnails, title: &p.title, subtitle, target: CardTarget::Playlist(&p.id) }

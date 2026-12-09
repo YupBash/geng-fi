@@ -173,7 +173,10 @@ impl QueueView {
         }
         let count = queue.items.len();
         let current_index = current_row(queue, current_id);
-        ui.label(egui::RichText::new(crate::format::count(count as u64, "track", "tracks")).color(palette::text_dim()));
+        ui.label(
+            egui::RichText::new(crate::format::count(count as u64, tr("track"), tr("tracks")))
+                .color(palette::text_dim()),
+        );
         ui.add_space(6.0);
         let items = &queue.items;
         // `show_rows` adds the item spacing to the row height: keep both in sync.
