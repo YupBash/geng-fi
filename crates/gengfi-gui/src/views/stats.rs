@@ -166,7 +166,15 @@ fn top_tracks(ui: &mut Ui, cx: &mut Cx<'_>, r: &StatsReport) {
                     .iter()
                     .map(|url| gengfi_model::Thumbnail { url: url.clone(), width: 0, height: 0 })
                     .collect();
-                art::square(ui, cx.art, &thumbs, 36.0, 4, &t.title, Sense::hover());
+                let art = art::square(ui, cx.art, &thumbs, 36.0, 4, &t.title, Sense::click());
+                if art.hovered() {
+                    // One click on the cover plays the track.
+                    ui.painter().rect_filled(art.rect, 4.0, egui::Color32::from_black_alpha(170));
+                    common::paint_icon(ui, art.rect.center(), Icon::Play, 13.0, palette::text());
+                }
+                if art.on_hover_text(tr("Play")).clicked() {
+                    cx.command(gengfi_model::Command::PlayVideo { video_id: t.video_id.clone() });
+                }
                 ui.vertical(|ui| {
                     let w = ui.available_width() - 70.0;
                     let g = common::elided(ui, &t.title, theme::regular(theme::size::BODY), palette::text(), w);
@@ -177,7 +185,7 @@ fn top_tracks(ui: &mut Ui, cx: &mut Cx<'_>, r: &StatsReport) {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let plays = if t.plays == 1 {
-                        "1 play".to_owned()
+                        tr("1 play").to_owned()
                     } else {
                         trf("{plays} plays", &[("plays", &t.plays.to_string())])
                     };

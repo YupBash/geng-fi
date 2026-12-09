@@ -16,7 +16,7 @@ use gengfi_model::{Command, LikeStatus, RepeatMode};
 use std::time::{Duration, Instant};
 
 /// Height of the bar in points.
-pub const HEIGHT: f32 = 88.0;
+pub const HEIGHT: f32 = 96.0;
 /// Height of the slur strip at the top of the bar.
 const SLUR_STRIP: f32 = 24.0;
 /// Visible rise of the bar's slur.

@@ -198,23 +198,99 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Play"));
 }
 
-/// A horizontally scrolling row of cards (home shelves, artist sections).
+/// A row of cards scrolled with arrow buttons at its edges (and the wheel or
+/// a touchpad), without a scroll bar: home shelves, artist sections.
 pub fn shelf<'a>(
     ui: &mut Ui,
     cx: &mut Cx<'_>,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     cards: impl Iterator<Item = CardData<'a>>,
 ) {
-    egui::ScrollArea::horizontal().id_salt(("shelf", id_salt)).auto_shrink([false, true]).show(ui, |ui| {
+    const CARD: f32 = 164.0;
+    let anim_id = ui.make_persistent_id(("shelf-scroll", &id_salt));
+    let now = ui.input(|i| i.time);
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(("shelf", id_salt))
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+    let glide: Option<ShelfGlide> = ui.data(|d| d.get_temp(anim_id));
+    if let Some(g) = glide {
+        let (x, done) = g.at(now);
+        area = area.horizontal_scroll_offset(x);
+        if done {
+            ui.data_mut(|d| d.remove::<ShelfGlide>(anim_id));
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+    let out = area.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 20.0;
             for data in cards {
-                card(ui, cx, &data, 164.0);
+                card(ui, cx, &data, CARD);
             }
             ui.add_space(8.0);
         });
         ui.add_space(10.0);
     });
+    let view = out.inner_rect;
+    let offset = out.state.offset().x;
+    let max = (out.content_size.x - view.width()).max(0.0);
+    let hovered = ui.rect_contains_pointer(view);
+    // Centred on the artwork; a page is most of the visible width.
+    let y = view.top() + CARD / 2.0;
+    let page = (view.width() - CARD / 2.0).max(CARD);
+    for (left, icon, label) in [(true, Icon::Back, tr("Scroll left")), (false, Icon::Forward, tr("Scroll right"))] {
+        let can = if left { offset > 1.0 } else { offset < max - 1.0 };
+        if !can {
+            continue;
+        }
+        let x = if left { view.left() + 22.0 } else { view.right() - 22.0 };
+        let rect = Rect::from_center_size(egui::pos2(x, y), vec2(36.0, 36.0));
+        let response = ui.interact(rect, anim_id.with(left), Sense::click());
+        let p = palette::current();
+        let alpha = if response.hovered() {
+            1.0
+        } else if hovered {
+            0.9
+        } else {
+            0.55
+        };
+        let fill = if response.hovered() { p.hover } else { p.raised };
+        ui.painter().circle(
+            rect.center(),
+            18.0,
+            fill.gamma_multiply(alpha).to_opaque(),
+            egui::Stroke::new(1.0, p.hairline_strong.gamma_multiply(alpha)),
+        );
+        common::paint_icon(ui, rect.center(), icon, 13.0, p.text.gamma_multiply(alpha));
+        let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label);
+        buttons::speak(&response, egui::Role::Button, label);
+        if response.clicked() {
+            let to = if left { (offset - page).max(0.0) } else { (offset + page).min(max) };
+            ui.data_mut(|d| d.insert_temp(anim_id, ShelfGlide { from: offset, to, start: now }));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// A shelf sliding to a new offset after an arrow click.
+#[derive(Clone, Copy, Debug)]
+struct ShelfGlide {
+    from: f32,
+    to: f32,
+    start: f64,
+}
+
+impl ShelfGlide {
+    const SECONDS: f64 = 0.28;
+
+    /// The offset at `now`, and whether the slide is over (ease-out cubic).
+    fn at(self, now: f64) -> (f32, bool) {
+        let t = ((now - self.start) / Self::SECONDS).clamp(0.0, 1.0) as f32;
+        let eased = 1.0 - (1.0 - t).powi(3);
+        (self.from + (self.to - self.from) * eased, t >= 1.0)
+    }
 }
 
 /// Number of columns and card width for a grid in `available` points.
@@ -252,6 +328,15 @@ pub fn grid<'a, T>(ui: &mut Ui, cx: &mut Cx<'_>, items: &'a [T], to_card: impl F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shelf_glide_eases_to_its_target() {
+        let g = ShelfGlide { from: 0.0, to: 600.0, start: 10.0 };
+        assert_eq!(g.at(10.0), (0.0, false));
+        let (mid, done) = g.at(10.0 + ShelfGlide::SECONDS / 2.0);
+        assert!(!done && mid > 300.0 && mid < 600.0, "eases out: {mid}");
+        assert_eq!(g.at(11.0), (600.0, true));
+    }
 
     #[test]
     fn grid_columns() {
