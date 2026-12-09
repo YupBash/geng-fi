@@ -16,11 +16,13 @@ use gengfi_model::{Command, LikeStatus, RepeatMode};
 use std::time::{Duration, Instant};
 
 /// Height of the bar in points.
-pub const HEIGHT: f32 = 96.0;
+pub const HEIGHT: f32 = 114.0;
 /// Height of the slur strip at the top of the bar.
 const SLUR_STRIP: f32 = 24.0;
 /// Visible rise of the bar's slur.
 const SLUR_RISE: f32 = 11.0;
+/// Room between the seek bar and the row under it (about half a centimetre).
+const SLUR_GAP: f32 = 18.0;
 /// Room for the times at both ends of the slur.
 const TIME_W: f32 = 52.0;
 const ART: f32 = 56.0;
@@ -72,7 +74,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool
     let strip = Rect::from_min_size(rect.min + vec2(8.0, 2.0), vec2(rect.width() - 16.0, SLUR_STRIP));
     slur_progress(ui, cx, strip, "seek", SLUR_RISE);
 
-    let row = Rect::from_min_max(pos2(rect.left(), strip.bottom()), rect.max);
+    let row = Rect::from_min_max(pos2(rect.left(), strip.bottom() + SLUR_GAP), rect.max);
     let side = (row.width() * 0.32).clamp(220.0, 400.0);
     let left = Rect::from_min_max(row.min, pos2(row.left() + side, row.bottom()));
     let right = Rect::from_min_max(pos2(row.right() - side, row.top()), row.max);
