@@ -5,7 +5,7 @@
 //! a high shelf for the highest, peaking filters in between. Filters run in
 //! `f64` (cheap at audio rates, and stable for 31 Hz at 48 kHz).
 
-use gengfi_model::settings::{EQ_BANDS_HZ, EQ_MAX_DB};
+use gengfi_model::settings::{EQ_BANDS_HZ, EQ_MAX_DB, SoundEffect};
 
 /// Bands whose gain is below this are skipped (no audible effect).
 const MIN_BAND_DB: f32 = 0.05;
@@ -111,6 +111,8 @@ pub struct Equalizer {
     filters: Vec<Biquad>,
     /// Linear gain: preamp minus automatic headroom for boosts.
     gain: f64,
+    /// The sound effect after the bands.
+    sound: SoundFx,
 }
 
 impl Equalizer {
@@ -173,10 +175,23 @@ impl Equalizer {
         for f in &mut self.filters {
             f.z.iter_mut().for_each(|z| *z = [0.0; 2]);
         }
+        self.sound.reset();
+    }
+
+    /// Sets the sound effect (reverb or bass boost; the speed is the resampler's).
+    pub fn set_sound(&mut self, effect: SoundEffect, rate: u32, channels: usize) {
+        if self.sound.effect != effect || self.sound.rate != rate || self.sound.channels != channels {
+            self.sound = SoundFx::new(effect, rate, channels.max(1));
+        }
     }
 
     /// Filters interleaved `samples` in place.
     pub fn process(&mut self, samples: &mut [f32]) {
+        self.bands(samples);
+        self.sound.process(samples);
+    }
+
+    fn bands(&mut self, samples: &mut [f32]) {
         if !self.is_active() {
             return;
         }
@@ -194,6 +209,117 @@ impl Equalizer {
     }
 }
 
+/// Bass boost: a low shelf, with headroom so it doesn't clip.
+const BASS_DB: f64 = 9.0;
+const BASS_HZ: f64 = 110.0;
+/// Freeverb-style tunings (samples at 44.1 kHz).
+const COMBS: [usize; 4] = [1116, 1188, 1277, 1356];
+const ALLPASSES: [usize; 2] = [556, 441];
+/// Right channel delays are a little longer (stereo width).
+const SPREAD: usize = 23;
+const ROOM: f32 = 0.86;
+const DAMP: f32 = 0.3;
+const WET: f32 = 0.32;
+const DRY: f32 = 0.8;
+
+#[derive(Debug, Default)]
+struct Line {
+    buf: Vec<f32>,
+    pos: usize,
+    /// Low-pass memory of a comb.
+    low: f32,
+}
+
+impl Line {
+    fn new(len: usize) -> Self {
+        Self { buf: vec![0.0; len.max(1)], pos: 0, low: 0.0 }
+    }
+
+    #[inline]
+    fn comb(&mut self, x: f32) -> f32 {
+        let y = self.buf[self.pos];
+        self.low = y * (1.0 - DAMP) + self.low * DAMP;
+        self.buf[self.pos] = x + self.low * ROOM;
+        self.pos = (self.pos + 1) % self.buf.len();
+        y
+    }
+
+    #[inline]
+    fn allpass(&mut self, x: f32) -> f32 {
+        let b = self.buf[self.pos];
+        self.buf[self.pos] = x + b * 0.5;
+        self.pos = (self.pos + 1) % self.buf.len();
+        b - x
+    }
+}
+
+/// The sound effect of the decoder thread (reverb or bass boost).
+#[derive(Debug, Default)]
+struct SoundFx {
+    effect: SoundEffect,
+    rate: u32,
+    channels: usize,
+    /// Per channel: combs then allpasses.
+    reverb: Vec<(Vec<Line>, Vec<Line>)>,
+    bass: Option<Biquad>,
+    bass_gain: f64,
+}
+
+impl SoundFx {
+    fn new(effect: SoundEffect, rate: u32, channels: usize) -> Self {
+        let mut fx = Self { effect, rate, channels, ..Default::default() };
+        let scale = |n: usize| (n as f64 * f64::from(rate) / 44_100.0) as usize;
+        match effect {
+            SoundEffect::SlowedReverb => {
+                fx.reverb = (0..channels)
+                    .map(|c| {
+                        let extra = if c % 2 == 1 { SPREAD } else { 0 };
+                        (
+                            COMBS.iter().map(|&n| Line::new(scale(n + extra))).collect(),
+                            ALLPASSES.iter().map(|&n| Line::new(scale(n + extra))).collect(),
+                        )
+                    })
+                    .collect();
+            }
+            SoundEffect::BassBoost => {
+                let c = Coefs::design(Shape::LowShelf, BASS_HZ, BASS_DB, f64::from(rate.max(1)));
+                fx.bass = Some(Biquad { band: 0, c, z: vec![[0.0; 2]; channels] });
+                fx.bass_gain = 10f64.powf(-BASS_DB * 0.6 / 20.0);
+            }
+            SoundEffect::None | SoundEffect::Nightcore => {}
+        }
+        fx
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new(self.effect, self.rate, self.channels.max(1));
+    }
+
+    fn process(&mut self, samples: &mut [f32]) {
+        let ch = self.channels.max(1);
+        if let Some(b) = self.bass.as_mut() {
+            for frame in samples.chunks_exact_mut(ch) {
+                for (c, s) in frame.iter_mut().enumerate() {
+                    *s = b.run(c, f64::from(*s) * self.bass_gain) as f32;
+                }
+            }
+        }
+        if !self.reverb.is_empty() {
+            for frame in samples.chunks_exact_mut(ch) {
+                for (c, s) in frame.iter_mut().enumerate() {
+                    let (combs, passes) = &mut self.reverb[c];
+                    let input = *s * 0.03;
+                    let mut wet: f32 = combs.iter_mut().map(|l| l.comb(input)).sum();
+                    for p in passes.iter_mut() {
+                        wet = p.allpass(wet);
+                    }
+                    *s = *s * DRY + wet * WET * 4.0;
+                }
+            }
+        }
+    }
+}
+
 /// Equal-power crossfade gains `(fade_in, fade_out)` at progress `t` (0..=1).
 pub fn crossfade_gains(t: f32) -> (f32, f32) {
     let t = t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
@@ -203,6 +329,34 @@ pub fn crossfade_gains(t: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_effects_change_the_sound_and_stay_bounded() {
+        let mut eq = Equalizer::new();
+        eq.configure(&gengfi_model::Equalizer::from_preset("flat"), 48_000, 2);
+        eq.set_sound(SoundEffect::SlowedReverb, 48_000, 2);
+        let mut click = vec![0.0f32; 48_000 * 2];
+        click[0] = 1.0;
+        click[1] = 1.0;
+        eq.process(&mut click);
+        let late: f32 = click[20_000..].iter().map(|s| s.abs()).sum();
+        assert!(late > 0.01, "the reverb rings on");
+        assert!(click.iter().all(|s| s.is_finite() && s.abs() < 1.5));
+
+        let mut eq = Equalizer::new();
+        eq.configure(&gengfi_model::Equalizer::from_preset("flat"), 48_000, 1);
+        eq.set_sound(SoundEffect::BassBoost, 48_000, 1);
+        let tone = |hz: f32| {
+            (0..48_000).map(|i| (i as f32 * hz * std::f32::consts::TAU / 48_000.0).sin() * 0.3).collect::<Vec<_>>()
+        };
+        let (mut low, mut high) = (tone(60.0), tone(4_000.0));
+        eq.process(&mut low);
+        eq.reset();
+        eq.process(&mut high);
+        let peak = |v: &[f32]| v[24_000..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak(&low) > peak(&high) * 1.8, "bass louder than treble");
+        assert!(peak(&low) < 1.0, "no clipping");
+    }
     use gengfi_model::Equalizer as Settings;
 
     fn db(x: f64) -> f64 {

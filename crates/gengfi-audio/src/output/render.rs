@@ -46,6 +46,8 @@ pub struct RenderShared {
     prebuffer_frames: AtomicUsize,
     /// Frames consumed since the last flush.
     played_frames: AtomicU64,
+    /// Playback speed in thousandths (sound effects).
+    speed: std::sync::atomic::AtomicU32,
     /// Position of the first frame after the last flush.
     base_ms: AtomicU64,
     underruns: AtomicU64,
@@ -78,6 +80,7 @@ impl RenderShared {
             starved: AtomicBool::new(true),
             prebuffer_frames: AtomicUsize::new(0),
             played_frames: AtomicU64::new(0),
+            speed: std::sync::atomic::AtomicU32::new(1_000),
             base_ms: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             buffered_frames: AtomicUsize::new(0),
@@ -206,7 +209,21 @@ impl RenderShared {
     /// Playback position in ms (frames actually consumed by the output).
     pub fn position_ms(&self) -> u64 {
         let rate = u64::from(self.rate.load(Ordering::Acquire).max(1));
-        self.base_ms.load(Ordering::Relaxed) + self.played_frames.load(Ordering::Relaxed) * 1000 / rate
+        let speed = u64::from(self.speed.load(Ordering::Relaxed));
+        self.base_ms.load(Ordering::Relaxed) + self.played_frames.load(Ordering::Relaxed) * speed / rate
+    }
+
+    /// Playback speed in thousandths.
+    pub fn speed_permille(&self) -> u32 {
+        self.speed.load(Ordering::Relaxed)
+    }
+
+    /// Changes the speed; the position so far is kept.
+    pub fn set_speed(&self, permille: u32) {
+        let position = self.position_ms();
+        self.speed.store(permille.clamp(250, 4_000), Ordering::Relaxed);
+        self.base_ms.store(position, Ordering::Relaxed);
+        self.played_frames.store(0, Ordering::Relaxed);
     }
 
     /// Underruns since the engine started.
