@@ -288,7 +288,7 @@ impl VisualizerPage {
                     center,
                     egui::Align2::CENTER_CENTER,
                     "♪",
-                    theme::display(cover_r * 0.6),
+                    theme::display(theme::fonts::snap_coarse(cover_r * 0.6)),
                     palette::text_faint(),
                 );
             }

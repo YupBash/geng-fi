@@ -101,6 +101,26 @@ pub fn gui_exe() -> Option<PathBuf> {
 
 /// Launches the GUI detached (no console window). The GUI connects to this
 /// daemon through the runtime file.
+/// Set when the service runs inside the app's own process: "show the window"
+/// then calls this instead of starting the app.
+static SHOW_WINDOW: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Makes "show the window" call `show` (the service runs inside the app).
+pub fn set_show_window(show: impl Fn() + Send + Sync + 'static) {
+    let _ = SHOW_WINDOW.set(Box::new(show));
+}
+
+/// Shows the app's window: through [`set_show_window`], else by starting it.
+pub fn show_window() -> Result<()> {
+    if let Some(show) = SHOW_WINDOW.get() {
+        show();
+        return Ok(());
+    }
+    let pid = launch_gui()?;
+    tracing::info!("started the GUI (pid {pid})");
+    Ok(())
+}
+
 pub fn launch_gui() -> Result<u32> {
     let exe =
         gui_exe().ok_or_else(|| GengfiError::not_found(format!("{GUI_EXE} not found next to geng-fi-service")))?;

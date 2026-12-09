@@ -58,6 +58,18 @@ pub fn spawn_daemon(daemon: &DaemonCommand) -> Result<u32> {
     Ok(child.id())
 }
 
+/// Waits up to `timeout` for a daemon that is starting (in this process).
+pub fn wait_daemon(paths: &AppPaths, timeout: Duration) -> Result<Client> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match Client::discover_in(paths) {
+            Ok(client) => return Ok(client),
+            Err(e) if Instant::now() >= deadline => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
 /// Returns a client for the running daemon, starting it if needed and waiting up
 /// to `timeout` for its API to come up.
 pub fn ensure_daemon(paths: &AppPaths, timeout: Duration) -> Result<Client> {

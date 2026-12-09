@@ -24,7 +24,7 @@ pub fn paint(ui: &Ui, art: &mut ArtworkCache, rect: Rect, thumbnails: &[Thumbnai
                 rect.center(),
                 Align2::CENTER_CENTER,
                 Icon::Music.glyph(),
-                theme::icon_font((rect.height() * 0.32).clamp(10.0, 72.0)),
+                theme::icon_font(theme::fonts::snap_coarse((rect.height() * 0.32).clamp(10.0, 72.0))),
                 palette::text().gamma_multiply(0.45),
             );
         }

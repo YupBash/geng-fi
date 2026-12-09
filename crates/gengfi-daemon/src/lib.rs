@@ -68,6 +68,16 @@ struct Args {
 }
 
 /// Runs the daemon with the process arguments.
+pub use runtime::set_show_window;
+
+/// True when no other service is running for this profile.
+pub fn service_slot_free() -> bool {
+    AppPaths::discover()
+        .ok()
+        .and_then(|p| gengfi_win::SingleInstance::acquire(&runtime::instance_name(&p)).ok())
+        .is_some_and(|guard| guard.is_some())
+}
+
 pub fn run_main() -> ExitCode {
     run_main_from(std::env::args_os())
 }

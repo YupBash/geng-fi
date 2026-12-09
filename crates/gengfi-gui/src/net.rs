@@ -248,7 +248,7 @@ impl Net {
         let spawned =
             std::thread::Builder::new().name("gengfi-gui-connect".into()).stack_size(WORKER_STACK).spawn(move || {
                 let msg = match AppPaths::discover()
-                    .and_then(|paths| gengfi_client::launch::ensure_daemon(&paths, DAEMON_START_TIMEOUT))
+                    .and_then(|paths| gengfi_client::launch::wait_daemon(&paths, DAEMON_START_TIMEOUT))
                 {
                     Ok(client) => Msg::Connected(client),
                     Err(e) => Msg::ConnectFailed(e.message),
