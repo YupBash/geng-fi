@@ -667,6 +667,18 @@ impl GengfiApp {
                     }
                     self.save_prefs();
                 }
+                Intent::SetProfilePhoto(path) => {
+                    if let Some(old) = std::mem::replace(&mut self.prefs.profile_photo, path)
+                        && Some(&old) != self.prefs.profile_photo.as_ref()
+                    {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    self.save_prefs();
+                }
+                Intent::CreateDesktopShortcut => match crate::shortcut::create_on_desktop() {
+                    Ok(done) => self.toast(ToastKind::Info, done),
+                    Err(e) => self.toast(ToastKind::Error, e),
+                },
                 Intent::SetBackground(path) => {
                     if let Some(old) = std::mem::replace(&mut self.prefs.background_image, path)
                         && Some(&old) != self.prefs.background_image.as_ref()
@@ -889,6 +901,10 @@ impl GengfiApp {
         let (textures, texture_bytes) = self.art.stats();
         let gui = GuiStats { textures, texture_bytes, fonts: self.fonts.clone() };
         let account = self.pages.settings.account_name().map(str::to_owned);
+        let photo = match &self.prefs.profile_photo {
+            Some(path) => crate::views::playlist_edit::local_thumbnails(path),
+            None => self.pages.settings.account_photo().to_vec(),
+        };
         let link_down = self.link_down_since.is_some_and(|t| t.elapsed() > Duration::from_secs(2));
         let can_back = self.nav.can_go_back();
         let can_forward = self.nav.can_go_forward();
@@ -960,7 +976,7 @@ impl GengfiApp {
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter().vline(r.right() + 7.5, r.y_range(), hairline);
-                sidebar::show(ui, &mut cx, &route, account.as_deref(), compact, auto_compact);
+                sidebar::show(ui, &mut cx, &route, account.as_deref(), &photo, compact, auto_compact);
             });
         // The queue panel slides in and out (dragging it narrow closes it).
         let mut queue_shown = queue_open;
