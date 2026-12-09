@@ -114,6 +114,8 @@ pub struct GengfiApp {
     /// Last accent taken from artwork (kept while the next track's art loads).
     artwork_accent: egui::Color32,
     /// The background image's texture, with the path it was loaded from.
+    /// The user's playlists, for "Add to playlist" (follows the library page).
+    my_playlists: crate::state::Loadable<Vec<gengfi_model::PlaylistSummary>>,
     background: Option<((String, egui::Color32), Option<egui::TextureHandle>)>,
     pages: Pages,
     fonts: FontReport,
@@ -175,6 +177,7 @@ impl GengfiApp {
             palette: Transition::new(initial),
             artwork_accent: palette::GHOST,
             background: None,
+            my_playlists: Default::default(),
             pages: Pages::default(),
             fonts,
             // `GENGFI_START_PAGE=mini` opens the mini player (README screenshots).
@@ -280,7 +283,30 @@ impl GengfiApp {
                 if let Some(e) = self.pages.library.apply(msg) {
                     self.toast(ToastKind::Error, e);
                 }
+                self.sync_my_playlists();
             }
+            Msg::AddedToPlaylist { title, result } => match result {
+                Ok(()) => self.toast(ToastKind::Info, trf("Added to {title}", &[("title", &title)])),
+                Err(e) => self.toast(
+                    ToastKind::Error,
+                    trf("Couldn't add to {title}: {error}", &[("title", &title), ("error", &e.message)]),
+                ),
+            },
+            Msg::RemovedFromPlaylist(result) => match result {
+                Ok(()) => {
+                    self.toast(ToastKind::Info, tr("Removed from the playlist"));
+                    self.pages.playlist.reload(&self.net);
+                }
+                Err(e) => self.toast(ToastKind::Error, e.message),
+            },
+            Msg::PlaylistCreated { title, result } => match result {
+                Ok(_) => {
+                    self.toast(ToastKind::Info, trf("Created {title}", &[("title", &title)]));
+                    self.pages.library.reload(Shelf::Playlists, &self.net);
+                    self.sync_my_playlists();
+                }
+                Err(e) => self.toast(ToastKind::Error, e.message),
+            },
             Msg::Queue(result) => self.pages.queue.apply(result),
             Msg::Resync { mark, result } => {
                 if let Ok(snapshot) = result {
@@ -648,6 +674,29 @@ impl GengfiApp {
                     self.navigate(Route::LibraryPlaylists);
                     self.pages.importer.open();
                 }
+                Intent::LoadMyPlaylists => {
+                    self.pages.library.ensure(Shelf::Playlists, &self.net);
+                    self.sync_my_playlists();
+                }
+                Intent::AddToPlaylist { playlist, title, video_id } => {
+                    self.net.fetch(move |c| Msg::AddedToPlaylist {
+                        result: c.add_to_playlist(&playlist, std::slice::from_ref(&video_id)),
+                        title,
+                    });
+                }
+                Intent::RemoveFromPlaylist { playlist, item } => {
+                    self.net.fetch(move |c| {
+                        Msg::RemovedFromPlaylist(c.remove_from_playlist(&playlist, std::slice::from_ref(&item)))
+                    });
+                }
+                Intent::NewPlaylistWith { title, video_id } => {
+                    let request = gengfi_model::service::CreatePlaylist {
+                        title: title.clone(),
+                        video_ids: vec![video_id],
+                        ..Default::default()
+                    };
+                    self.net.fetch(move |c| Msg::PlaylistCreated { result: c.create_playlist(&request), title });
+                }
                 Intent::Copy(text) => {
                     self.ctx.copy_text(text);
                     self.toast(ToastKind::Info, tr("Copied to the clipboard"));
@@ -794,6 +843,17 @@ impl GengfiApp {
         }
     }
 
+    /// Copies the library's playlists for "Add to playlist".
+    fn sync_my_playlists(&mut self) {
+        use crate::state::Loadable;
+        self.my_playlists = match &self.pages.library.playlists.data {
+            Loadable::Idle => Loadable::Idle,
+            Loadable::Loading => Loadable::Loading,
+            Loadable::Ready(page) => Loadable::Ready(page.items.clone()),
+            Loadable::Failed(e) => Loadable::Failed(e.clone()),
+        };
+    }
+
     /// The background image's texture, loaded when the setting changes.
     fn background_texture(&mut self) -> Option<egui::TextureHandle> {
         let wanted = (self.prefs.background_image.clone()?, palette::bg());
@@ -938,6 +998,7 @@ impl GengfiApp {
             update: &self.update,
             update_reenabled: self.update_reenabled,
             game_mode: &self.game_mode,
+            my_playlists: &self.my_playlists,
         };
 
         if self.mini.is_some() {
@@ -1091,7 +1152,7 @@ fn veil(img: &mut image::RgbaImage, bg: egui::Color32) {
     }
 }
 
-/// Draws the background image under everything else of the page.
+/// Draws the background image under everything else of the page (call it first).
 fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
     let rect = ui.max_rect();
     let [w, h] = texture.size().map(|v| v as f32);
@@ -1105,8 +1166,9 @@ fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
         egui::pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0),
         egui::pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0),
     );
-    let painter = ui.ctx().layer_painter(egui::LayerId::background()).with_clip_rect(rect);
-    painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+    // Same layer as the page, drawn before anything else of it: always behind
+    // the page (a separate layer can be put in front of it by egui).
+    ui.painter().with_clip_rect(rect).image(texture.id(), rect, uv, egui::Color32::WHITE);
 }
 
 /// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,

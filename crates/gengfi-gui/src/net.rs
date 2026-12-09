@@ -47,6 +47,18 @@ pub enum Msg {
     PlaylistEdited(Result<String>),
     /// Songs of the blindtest's playlist.
     BlindtestTracks(Result<Vec<gengfi_model::Track>>),
+    /// A song was added to a playlist (its title, for the message).
+    AddedToPlaylist {
+        title: String,
+        result: Result<()>,
+    },
+    /// A song was removed from a playlist.
+    RemovedFromPlaylist(Result<()>),
+    /// A playlist was created with a song.
+    PlaylistCreated {
+        title: String,
+        result: Result<gengfi_model::PlaylistId>,
+    },
     /// The listening room's status (after a poll, open, join or leave).
     Room(Result<gengfi_model::api::RoomStatus>),
     /// Spectrum levels for the visualizer.

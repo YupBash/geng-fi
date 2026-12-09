@@ -37,16 +37,54 @@ pub enum ThemeKind {
     Dark,
     /// Light surfaces, dark text.
     Light,
+    /// Your own background, panel and text colors.
+    Custom(CustomTheme),
+}
+
+/// The three base colors of a custom theme (`0xRRGGBB`); the other tokens derive from them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomTheme {
+    pub background: u32,
+    pub panels: u32,
+    pub text: u32,
+}
+
+impl CustomTheme {
+    /// Ready-made custom themes: (name, theme).
+    pub fn presets() -> [(&'static str, CustomTheme); 5] {
+        let t = |background, panels, text| CustomTheme { background, panels, text };
+        [
+            (tr("Midnight"), t(0x0B1020, 0x121A30, 0xE6EAF5)),
+            (tr("Forest"), t(0x0E1A14, 0x14241B, 0xE3F0E6)),
+            (tr("Wine"), t(0x1A0E14, 0x26141D, 0xF3E4EA)),
+            (tr("Coffee"), t(0x1C1612, 0x261E18, 0xF0E6DC)),
+            (tr("Paper"), t(0xF5EFE3, 0xFBF7EF, 0x2A241C)),
+        ]
+    }
+
+    pub fn is_light(self) -> bool {
+        color::luminance(rgb_color(self.background)) > 0.4
+    }
 }
 
 impl ThemeKind {
     pub const ALL: [ThemeKind; 3] = [ThemeKind::TrueBlack, ThemeKind::Dark, ThemeKind::Light];
+
+    /// Dark text on light surfaces.
+    pub fn is_light(self) -> bool {
+        match self {
+            ThemeKind::Light => true,
+            ThemeKind::Custom(c) => c.is_light(),
+            ThemeKind::TrueBlack | ThemeKind::Dark => false,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             ThemeKind::TrueBlack => tr("True black"),
             ThemeKind::Dark => tr("Dark"),
             ThemeKind::Light => tr("Light"),
+            ThemeKind::Custom(_) => tr("Custom"),
         }
     }
 }
@@ -220,9 +258,40 @@ impl Palette {
                 success: Color32::from_rgb(0x1E, 0x8E, 0x4E),
                 ..Self::common(kind)
             },
+            ThemeKind::Custom(c) => Self::custom(c),
         };
         p.set_accent(accent);
         p
+    }
+
+    /// Every token derived from the three colors of a custom theme.
+    fn custom(c: CustomTheme) -> Self {
+        let bg = rgb_color(c.background);
+        let panel = rgb_color(c.panels);
+        let light = c.is_light();
+        // Text always readable on both surfaces.
+        let text = color::ensure_contrast(color::ensure_contrast(rgb_color(c.text), bg, 7.0), panel, 7.0);
+        let toward = |base: Color32, t: f32| color::lerp(base, text, t);
+        let shade = if light { Color32::WHITE } else { Color32::BLACK };
+        Self {
+            kind: ThemeKind::Custom(c),
+            bg,
+            panel,
+            raised: toward(panel, 0.06),
+            surface: toward(bg, 0.05),
+            hover: toward(bg, 0.09),
+            active: toward(bg, 0.15),
+            field: color::lerp(bg, shade, 0.35),
+            hairline: text.gamma_multiply(0.10),
+            hairline_strong: text.gamma_multiply(0.26),
+            text,
+            text_dim: color::lerp(text, bg, 0.32),
+            text_faint: color::lerp(text, bg, 0.5),
+            on_accent: if light { Color32::WHITE } else { Color32::BLACK },
+            danger: if light { Color32::from_rgb(0xC8, 0x2E, 0x2E) } else { Color32::from_rgb(0xF0, 0x5D, 0x5D) },
+            success: if light { Color32::from_rgb(0x1E, 0x8E, 0x4E) } else { Color32::from_rgb(0x5F, 0xD3, 0x8A) },
+            ..Self::common(ThemeKind::Custom(c))
+        }
     }
 
     fn common(kind: ThemeKind) -> Self {
@@ -344,6 +413,20 @@ accessors!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_themes_stay_readable() {
+        for (_, c) in CustomTheme::presets() {
+            let p = Palette::new(ThemeKind::Custom(c), BRASS);
+            assert!(color::contrast(p.text, p.bg) >= 6.9, "{c:?}");
+            assert!(color::contrast(p.accent, p.panel) >= ACCENT_MIN_CONTRAST - 0.05, "{c:?}");
+        }
+        // Text the same color as the background is made readable.
+        let same = CustomTheme { background: 0x202020, panels: 0x202020, text: 0x222222 };
+        let p = Palette::new(ThemeKind::Custom(same), GHOST);
+        assert!(color::contrast(p.text, p.bg) >= 6.9);
+        assert!(CustomTheme::presets()[4].1.is_light() && !CustomTheme::presets()[0].1.is_light());
+    }
 
     #[test]
     fn hex_colors() {
