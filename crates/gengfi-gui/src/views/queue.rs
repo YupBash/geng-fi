@@ -108,9 +108,16 @@ impl QueueView {
         let autoplay = cx.player.snapshot.autoplay;
         // Highlight by entry id: survives reorders before the listing is refreshed.
         let current_id = cx.player.snapshot.current.as_ref().map(|i| i.id);
-        ui.horizontal(|ui| {
-            let size = if compact { theme::size::SECTION } else { theme::size::PAGE_TITLE };
+        let size = if compact { theme::size::SECTION } else { theme::size::PAGE_TITLE };
+        if compact {
+            // The side panel is too narrow for the title and the buttons on one line.
             ui.label(egui::RichText::new(tr("Queue")).font(theme::display(size)));
+            ui.add_space(4.0);
+        }
+        ui.horizontal(|ui| {
+            if !compact {
+                ui.label(egui::RichText::new(tr("Queue")).font(theme::display(size)));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let undo = self.data.ready().and_then(|q| undo_clear(&q.items, current_row(q, current_id)));
                 let clear = ui
@@ -230,6 +237,19 @@ impl QueueView {
                         ui.painter().rect_filled(art_rect, CornerRadius::same(4), egui::Color32::from_black_alpha(150));
                         let eq_rect = Rect::from_center_size(art_rect.center(), vec2(12.0, 11.0));
                         eq::show(ui, eq_rect, p.accent, cx.player.is_playing() && cx.visible);
+                    } else if hovered {
+                        // One click on the cover plays the row.
+                        let art_response = ui.interact(art_rect, response.id.with("play"), Sense::click());
+                        let shade = if art_response.hovered() { 190 } else { 140 };
+                        ui.painter().rect_filled(
+                            art_rect,
+                            CornerRadius::same(4),
+                            egui::Color32::from_black_alpha(shade),
+                        );
+                        common::paint_icon(ui, art_rect.center(), Icon::Play, 14.0, p.text);
+                        if art_response.on_hover_text(tr("Play")).clicked() {
+                            cx.command(Command::PlayQueueItem { item_id: item.id });
+                        }
                     }
 
                     let buttons_w = if hovered || !compact { 96.0 } else { 0.0 };
@@ -276,7 +296,7 @@ impl QueueView {
                     if response.double_clicked() || (response.clicked() && compact) {
                         cx.command(Command::PlayQueueItem { item_id: item.id });
                     }
-                    response.on_hover_text_at_pointer(tr("Double-click to play")).context_menu(|ui| {
+                    response.context_menu(|ui| {
                         if ui.button(tr("Play now")).clicked() {
                             cx.command(Command::PlayQueueItem { item_id: item.id });
                         }

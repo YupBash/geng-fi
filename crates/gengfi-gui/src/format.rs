@@ -21,8 +21,9 @@ pub fn bytes(n: u64) -> String {
 }
 
 /// `1 track` / `12 tracks`.
+/// `singular` and `plural` are translation keys.
 pub fn count(n: u64, singular: &str, plural: &str) -> String {
-    if n == 1 { format!("1 {singular}") } else { format!("{n} {plural}") }
+    if n == 1 { format!("1 {}", crate::i18n::tr(singular)) } else { format!("{n} {}", crate::i18n::tr(plural)) }
 }
 
 /// Joins artist names with commas.
