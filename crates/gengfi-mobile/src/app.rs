@@ -344,7 +344,22 @@ impl MobileApp {
         match tab {
             LibTab::Playlists => {
                 self.playlists = Loadable::Loading;
-                self.net.fetch(|c| Msg::Playlists(c.library_playlists(None)));
+                self.net.fetch(|c| {
+                    Msg::Playlists(c.library_playlists(None).map(|mut page| {
+                        // Every playlist, not only the first page.
+                        for _ in 0..20 {
+                            let Some(next) = page.continuation.take() else { break };
+                            match c.library_playlists(Some(&next)) {
+                                Ok(more) if !more.items.is_empty() => {
+                                    page.items.extend(more.items);
+                                    page.continuation = more.continuation;
+                                }
+                                _ => break,
+                            }
+                        }
+                        page
+                    }))
+                });
             }
             LibTab::Albums => {
                 self.albums = Loadable::Loading;
@@ -398,8 +413,12 @@ impl MobileApp {
         self.detail_key = Some(key.clone());
         self.detail = Loadable::Loading;
         match key {
-            DetailKey::Playlist(id) => self.net.fetch(move |c| Msg::Playlist(c.playlist(&id, None))),
-            DetailKey::Liked => self.net.fetch(|c| Msg::Liked(c.liked_songs(None))),
+            DetailKey::Playlist(id) => self.net.fetch(move |c| {
+                Msg::Playlist(whole_playlist(c.playlist(&id, None), |next| c.playlist(&id, Some(next))))
+            }),
+            DetailKey::Liked => {
+                self.net.fetch(|c| Msg::Liked(whole_playlist(c.liked_songs(None), |next| c.liked_songs(Some(next)))))
+            }
             DetailKey::Album(id) => self.net.fetch(move |c| Msg::Album(c.album(&id))),
             DetailKey::Artist(id) => self.net.fetch(move |c| Msg::Artist(c.artist(&id))),
         }
@@ -741,5 +760,61 @@ impl eframe::App for MobileApp {
                 views::toast(&ctx, text, self.current().is_some());
             }
         }
+    }
+}
+
+/// A playlist with all its songs: YouTube Music sends them 100 at a time.
+/// A page that fails keeps what came before (up to 10,000 songs).
+fn whole_playlist(
+    first: gengfi_model::Result<gengfi_model::Playlist>,
+    mut more: impl FnMut(&str) -> gengfi_model::Result<gengfi_model::Playlist>,
+) -> gengfi_model::Result<gengfi_model::Playlist> {
+    let mut playlist = first?;
+    for _ in 0..100 {
+        let Some(next) = playlist.continuation.take() else { break };
+        match more(&next) {
+            Ok(page) if !page.tracks.is_empty() => {
+                playlist.tracks.extend(page.tracks);
+                playlist.continuation = page.continuation;
+            }
+            _ => break,
+        }
+    }
+    Ok(playlist)
+}
+
+#[cfg(test)]
+mod whole_playlist_tests {
+    use super::whole_playlist;
+    use gengfi_model::{Playlist, Track, VideoId};
+
+    fn page(from: usize, n: usize, next: Option<&str>) -> Playlist {
+        Playlist {
+            tracks: (from..from + n)
+                .map(|i| Track { video_id: VideoId::new(format!("v{i}")), ..Default::default() })
+                .collect(),
+            continuation: next.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn all_pages_are_fetched() {
+        let p = whole_playlist(Ok(page(0, 100, Some("a"))), |next| {
+            Ok(match next {
+                "a" => page(100, 100, Some("b")),
+                _ => page(200, 50, None),
+            })
+        })
+        .unwrap();
+        assert_eq!(p.tracks.len(), 250);
+        assert_eq!(p.tracks[249].video_id.as_str(), "v249");
+        assert!(p.continuation.is_none());
+    }
+
+    #[test]
+    fn a_failing_page_keeps_the_rest() {
+        let p = whole_playlist(Ok(page(0, 100, Some("a"))), |_| Err(gengfi_model::GengfiError::network("x"))).unwrap();
+        assert_eq!(p.tracks.len(), 100);
     }
 }
