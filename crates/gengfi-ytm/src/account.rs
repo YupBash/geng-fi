@@ -193,7 +193,7 @@ fn run_browser_login(
         let mut sleep = |d: Duration| browser_login::sleep_cancellable(d, &control.cancel);
         browser_login::run_flow(&mut session, &control, FlowTiming::default(), &Instant::now, &mut sleep, &mut events)
     };
-    // Stops anything still running and deletes the temporary profile.
+    // Stops anything still running and keeps the sign-in profile for next time.
     drop(session);
     if matches!(end, Ok(FlowEnd::SignedIn { .. })) {
         slot.lock().state.message = Some("Signed in, checking the account…".to_owned());
@@ -638,6 +638,8 @@ impl AccountService for YtMusic {
         }
         self.cookies_cleared.store(false, Ordering::SeqCst);
         *self.oauth_pending.lock() = None;
+        // The browser sign-in profile still holds the Google session.
+        browser_login::remove_dir_with_retries(&self.data_dir.join(browser_login::PROFILE_DIR_NAME), 3);
         self.clear_cache();
         Ok(())
     }

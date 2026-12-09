@@ -1,7 +1,10 @@
 //! One-click browser sign-in.
 //!
 //! Google refuses to sign in a browser that exposes a DevTools endpoint, so the
-//! flow runs in two phases on a fresh, temporary profile:
+//! flow runs in two phases on a profile of its own (kept between sign-ins, so
+//! signing in again is usually one click: the window opens already signed in,
+//! reaches YouTube Music and closes by itself; reset when the browser changes
+//! and deleted at sign-out):
 //!
 //! 1. **Sign-in**: an installed Chromium browser (the user's default one when it
 //!    is Chromium-based) is started as a normal window on the Google sign-in
@@ -14,7 +17,7 @@
 //!    with a loopback DevTools endpoint (`--remote-debugging-port=0`, port read
 //!    from `<profile>/DevToolsActivePort`); the YouTube cookies are read with
 //!    `Storage.getCookies` (fallback `Network.getAllCookies`), the browser is
-//!    closed and the temporary profile deleted.
+//!    closed.
 //!
 //! Nothing here ever reads the user's regular browser profile.
 
@@ -33,8 +36,25 @@ use tungstenite::{Message, WebSocket};
 /// First page shown in the browser window.
 pub const LOGIN_URL: &str =
     "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
-/// Temporary profile directory name (under the data directory).
+/// Sign-in profile directory name (under the data directory).
 pub const PROFILE_DIR_NAME: &str = "login-profile";
+/// File in the sign-in profile naming the browser that made it.
+const PROFILE_BROWSER_FILE: &str = "geng-fi-browser.txt";
+
+/// Makes `profile_dir` ready for `browser`: a profile left by the same browser
+/// is kept (it still holds the Google sign-in), any other one is replaced.
+pub fn prepare_profile(profile_dir: &Path, browser: &str) -> std::io::Result<()> {
+    let marker = profile_dir.join(PROFILE_BROWSER_FILE);
+    let same = std::fs::read_to_string(&marker).is_ok_and(|b| b.trim() == browser);
+    if !same {
+        remove_dir_with_retries(profile_dir, 3);
+    }
+    std::fs::create_dir_all(profile_dir)?;
+    if !same {
+        std::fs::write(&marker, browser)?;
+    }
+    Ok(())
+}
 /// Interval between two checks of the sign-in window.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// The whole flow gives up after this long.
@@ -496,7 +516,7 @@ pub struct Harvest {
 pub trait SignInBrowser {
     /// `true` while the launched sign-in process runs.
     fn child_alive(&mut self) -> bool;
-    /// `true` while some process holds the temporary profile.
+    /// `true` while some process holds the sign-in profile.
     fn profile_in_use(&mut self) -> bool;
     /// Asks the sign-in window(s) to close; `false` when none could be found.
     fn request_close(&mut self) -> bool;
@@ -848,8 +868,8 @@ fn reap(mut child: Child, limit: Duration) {
     }
 }
 
-/// A launched sign-in browser and its temporary profile. Dropping it stops
-/// whatever is still running and deletes the profile.
+/// A launched sign-in browser and its sign-in profile. Dropping it stops
+/// whatever is still running; the profile stays for the next sign-in.
 pub struct BrowserSession {
     exe: BrowserExe,
     child: Option<Child>,
@@ -863,14 +883,13 @@ impl fmt::Debug for BrowserSession {
 }
 
 impl BrowserSession {
-    /// Starts the sign-in window of `exe` with a fresh profile in `profile_dir`.
+    /// Starts the sign-in window of `exe` on the sign-in profile in
+    /// `profile_dir` (see [`prepare_profile`]).
     /// Fails with `Unsupported` when the process cannot be started.
     pub fn launch(exe: &BrowserExe, profile_dir: &Path) -> Result<Self> {
-        remove_dir_with_retries(profile_dir, 3);
-        std::fs::create_dir_all(profile_dir)
+        prepare_profile(profile_dir, exe.name)
             .map_err(|e| GengfiError::io(format!("cannot create {}: {e}", profile_dir.display())))?;
         let child = spawn_browser(exe, sign_in_args(profile_dir), false).map_err(|e| {
-            remove_dir_with_retries(profile_dir, 3);
             GengfiError::unsupported(format!(
                 "cannot start {} ({}): {e}. Use one of the manual sign-in methods instead.",
                 exe.name,
@@ -994,7 +1013,6 @@ impl Drop for BrowserSession {
         if let Some(child) = self.child.take() {
             reap(child, Duration::ZERO);
         }
-        remove_dir_with_retries(&self.profile_dir, 15);
     }
 }
 
@@ -1074,6 +1092,25 @@ pub fn remove_dir_with_retries(dir: &Path, attempts: u32) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn the_sign_in_profile_is_kept_for_the_same_browser_only() {
+        let dir = std::env::temp_dir().join(format!("gengfi-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        prepare_profile(&dir, "Microsoft Edge").unwrap();
+        std::fs::write(dir.join("Cookies"), "signed in").unwrap();
+        prepare_profile(&dir, "Microsoft Edge").unwrap();
+        assert!(dir.join("Cookies").exists(), "same browser: the sign-in is kept");
+        prepare_profile(&dir, "Google Chrome").unwrap();
+        assert!(!dir.join("Cookies").exists(), "another browser: a new profile");
+        assert_eq!(std::fs::read_to_string(dir.join(PROFILE_BROWSER_FILE)).unwrap(), "Google Chrome");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
