@@ -792,6 +792,11 @@ impl GengfiApp {
                     }
                 }
                 Intent::ShowShortcuts => self.shortcuts_open = true,
+                Intent::SetVisualizer(style, colors) => {
+                    self.prefs.visualizer_style = style;
+                    self.prefs.visualizer_colors = colors;
+                    self.save_prefs();
+                }
                 Intent::SetBuddy(buddy) => {
                     self.prefs.buddy = buddy;
                     self.ctx.request_repaint();

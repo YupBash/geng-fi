@@ -45,6 +45,8 @@ pub struct GuiPrefs {
     pub desktop_shortcut_done: bool,
     /// The little companion walking on the seek bar.
     pub buddy: crate::widgets::buddy::Buddy,
+    pub visualizer_style: crate::views::visualizer::VisualizerStyle,
+    pub visualizer_colors: crate::views::visualizer::VisualizerColors,
 }
 
 impl Default for GuiPrefs {
@@ -66,6 +68,8 @@ impl Default for GuiPrefs {
             profile_photo: None,
             desktop_shortcut_done: false,
             buddy: Default::default(),
+            visualizer_style: Default::default(),
+            visualizer_colors: Default::default(),
         }
     }
 }
@@ -89,6 +93,8 @@ struct Loose {
     profile_photo: Option<toml::Value>,
     desktop_shortcut_done: Option<toml::Value>,
     buddy: Option<toml::Value>,
+    visualizer_style: Option<toml::Value>,
+    visualizer_colors: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -139,6 +145,8 @@ impl GuiPrefs {
             profile_photo: field(loose.profile_photo),
             desktop_shortcut_done: field(loose.desktop_shortcut_done).unwrap_or(false),
             buddy: field(loose.buddy).unwrap_or_default(),
+            visualizer_style: field(loose.visualizer_style).unwrap_or_default(),
+            visualizer_colors: field(loose.visualizer_colors).unwrap_or_default(),
         }
         .sanitized()
     }
@@ -215,6 +223,8 @@ mod tests {
             profile_photo: Some("/covers/profile-1.png".to_owned()),
             desktop_shortcut_done: true,
             buddy: crate::widgets::buddy::Buddy::Duck,
+            visualizer_style: crate::views::visualizer::VisualizerStyle::Wave,
+            visualizer_colors: crate::views::visualizer::VisualizerColors::Rainbow,
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);
