@@ -144,6 +144,9 @@ impl ApiError {
     pub fn forbidden_host() -> Self {
         Self::new(403, GengfiError::new(ErrorKind::Auth, "Host header not allowed"))
     }
+    pub fn forbidden_origin() -> Self {
+        Self::new(403, GengfiError::new(ErrorKind::Auth, "Origin header not allowed"))
+    }
     pub fn payload_too_large(limit: usize) -> Self {
         Self::new(413, GengfiError::invalid(format!("request body larger than {limit} bytes")))
     }

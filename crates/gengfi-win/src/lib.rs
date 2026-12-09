@@ -6,6 +6,7 @@
 //!   window owned by our own process (layered window + GDI/DIB painting),
 //! * [`process`] — running process names (game detection) and memory stats,
 //! * [`dpapi`] — per-user secret encryption,
+//! * [`random`] — secure random bytes for secrets (API token, game keys),
 //! * [`misc`] — single-instance mutex, user locale, console attach.
 //!
 //! Everything that touches Win32 is behind `cfg(windows)`; other platforms get
@@ -22,6 +23,7 @@ pub mod media_controls;
 pub mod misc;
 pub mod overlay;
 pub mod process;
+pub mod random;
 mod sync;
 pub mod tray;
 mod util;

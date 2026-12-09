@@ -11,7 +11,8 @@ pub const TOKEN_FILE: &str = "api_token";
 const TOKEN_BYTES: usize = 32;
 
 /// Reads `<data>/api_token`, generating and persisting a new one when missing
-/// or malformed.
+/// or malformed. A valid token is kept as it is, whoever made it: OBS overlay
+/// and `/remote` URLs embed it.
 pub fn load_or_create_token(paths: &AppPaths) -> Result<String> {
     let path = paths.data_dir.join(TOKEN_FILE);
     if let Ok(existing) = std::fs::read_to_string(&path) {
@@ -21,16 +22,16 @@ pub fn load_or_create_token(paths: &AppPaths) -> Result<String> {
         }
         tracing::warn!("invalid API token file {}; generating a new token", path.display());
     }
-    let token = generate_token();
+    let token = generate_token()?;
     write_atomic(&path, token.as_bytes())?;
     restrict_permissions(&path);
     Ok(token)
 }
 
-/// `TOKEN_BYTES` random bytes as lowercase hex.
-pub fn generate_token() -> String {
-    let mut rng = fastrand::Rng::new();
-    (0..TOKEN_BYTES).map(|_| format!("{:02x}", rng.u8(..))).collect()
+/// `TOKEN_BYTES` bytes from the system's secure random generator, as lowercase hex.
+pub fn generate_token() -> Result<String> {
+    gengfi_win::random::hex(TOKEN_BYTES)
+        .map_err(|e| GengfiError::io(format!("no secure random bytes for the API token: {e}")))
 }
 
 fn is_valid_token(token: &str) -> bool {
@@ -132,7 +133,31 @@ mod tests {
         std::fs::write(paths.data_dir.join(TOKEN_FILE), "short").unwrap();
         let t2 = load_or_create_token(&paths).unwrap();
         assert_ne!(t2, t1);
-        assert_ne!(generate_token(), generate_token());
+        assert_ne!(generate_token().unwrap(), generate_token().unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tokens_do_not_follow_the_process_prng() {
+        // fastrand generators are forked from the thread's generator: tokens
+        // made with them repeat as soon as its seed is known.
+        fastrand::seed(7);
+        let a = generate_token().unwrap();
+        fastrand::seed(7);
+        let b = generate_token().unwrap();
+        assert_ne!(a, b, "the API token must come from the system's secure generator");
+    }
+
+    #[test]
+    fn an_existing_token_is_kept() {
+        // Made by an older version: OBS and /remote URLs already embed it.
+        let root = std::env::temp_dir().join(format!("geng-fi-service-old-token-{}", std::process::id()));
+        let paths = AppPaths::portable(root.clone());
+        paths.ensure().unwrap();
+        let old = "96cbd837aea4b9c2e9b8a137edb54217a5488910cc7c50e58f5881e53daeecfa";
+        std::fs::write(paths.data_dir.join(TOKEN_FILE), format!("{old}\n")).unwrap();
+        assert_eq!(load_or_create_token(&paths).unwrap(), old);
+        assert_eq!(std::fs::read_to_string(paths.data_dir.join(TOKEN_FILE)).unwrap(), format!("{old}\n"));
         let _ = std::fs::remove_dir_all(root);
     }
 

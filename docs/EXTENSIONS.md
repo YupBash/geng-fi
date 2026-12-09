@@ -383,7 +383,8 @@ fn clamps_loud_volume() {
 
 ### Extension HTTP routes
 
-Every request to `/api/v1/ext/<id>/<rest>` (any method, token required) is
+Every request to `/api/v1/ext/<id>/<rest>` (any method, token required; the
+one exception is the game posts below) is
 forwarded to that extension's `on_http` with `path = "/<rest>"`, the decoded
 query, headers and body. Return `None` for 404. Built-in routes:
 
@@ -391,7 +392,7 @@ query, headers and body. Return `None` for 404. Built-in routes:
 |---|---|
 | `GET /api/v1/ext/game-companion/status` | running game, since when, policy |
 | `GET` / `PUT /api/v1/ext/game-companion/config` | companion settings + known games (saved settings override `config.toml`) |
-| `POST /api/v1/ext/game-companion/gsi` | Game State Integration posts from CS2 / Dota 2 |
+| `POST /api/v1/ext/game-companion/gsi` | Game State Integration posts from CS2 / Dota 2 (no API token: the body's `auth.token` must match the GSI key) |
 | `GET /api/v1/ext/game-companion/gsi` | games found / set up, last game state received |
 | `PUT /api/v1/ext/game-companion/gsi/install` / `.../uninstall` | write or remove the GSI cfg (`{"game": "cs2"}`) |
 | `GET /api/v1/ext/now-playing/status` | output folder, file paths, templates |

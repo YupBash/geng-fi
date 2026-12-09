@@ -1301,6 +1301,7 @@ dependencies = [
  "fastrand",
  "gengfi-model",
  "gengfi-plugin",
+ "gengfi-win",
  "image",
  "parking_lot 0.13.0",
  "rhai",

@@ -375,3 +375,45 @@ fn busy_port_falls_back_to_a_random_one() {
     let cfg = ApiConfig { port: 0, ..Default::default() };
     assert!(ApiServer::start(cfg, MockHost::new() as Arc<dyn Host>, "short".into()).is_err());
 }
+
+#[test]
+fn game_state_posts_need_no_api_token() {
+    let host = MockHost::new();
+    let config = ApiConfig { port: 0, max_body_kib: 1, ..Default::default() };
+    let server = ApiServer::start(config, host.clone() as Arc<dyn Host>, TOKEN.into()).unwrap();
+    let port = server.port();
+    *host.ext_http_response.lock() = Some(ExtHttpResponse::no_content());
+    let gsi = "/api/v1/ext/game-companion/gsi";
+    let body = br#"{"provider":{"appid":730},"auth":{"token":"gsi-secret"}}"#;
+    // The game posts without the API token; the companion checks auth.token.
+    let (status, head, _) = raw(port, "POST", gsi, &local(port), "Content-Type: application/json\r\n", body);
+    assert_eq!(status, 204, "{head}");
+    let (id, req) = host.ext_http_requests.lock()[0].clone();
+    assert_eq!((id.as_str(), req.method.as_str(), req.path.as_str()), ("game-companion", "POST", "/gsi"));
+    assert_eq!(req.body, body);
+    // The other checks still apply to that route.
+    let (status, _, _) = raw(port, "POST", gsi, &format!("evil.example:{port}"), "", body);
+    assert_eq!(status, 403, "Host check");
+    let origin = "Origin: https://evil.example\r\n";
+    let (status, _, _) = raw(port, "POST", gsi, &local(port), origin, body);
+    assert_eq!(status, 403, "web pages can't post game states");
+    let (status, _, _) = raw(port, "POST", gsi, &local(port), "", &[b' '; 4096]);
+    assert_eq!(status, 413, "body limit");
+    // Only that exact route and method go without the API token.
+    for (method, path) in [
+        ("GET", gsi),
+        ("PUT", gsi),
+        ("POST", "/api/v1/ext/game-companion/gsi/install"),
+        ("POST", "/api/v1/ext/game-companion/config"),
+        ("POST", "/api/v1/ext/deadlock/gsi"),
+        ("POST", "/api/v1/ext/now-playing/gsi"),
+        ("POST", "/api/v1/ext/now-playing/status"),
+        ("POST", "/api/v1/command"),
+    ] {
+        let (status, _, _) = raw(port, method, path, &local(port), "", br#"{"type":"next"}"#);
+        assert_eq!(status, 401, "{method} {path}");
+    }
+    assert_eq!(host.ext_http_requests.lock().len(), 1);
+    assert!(host.commands.lock().is_empty());
+    server.shutdown();
+}

@@ -6,7 +6,11 @@
 //! touches its process, so it is safe with VAC and the Trusted Mode.
 //!
 //! Geng-fi's cfg points the game at the local API
-//! (`/api/v1/ext/game-companion/gsi`). [`parse`] turns each post into a
+//! (`/api/v1/ext/game-companion/gsi`) and holds a GSI-only secret, never the
+//! API token: the game sends it back in every post as `auth.token`, and
+//! [`auth_ok`] checks it. That route is the only one the API serves without
+//! its token, so a copy of the cfg (game folders are often readable by every
+//! account of the PC) only lets someone post game states. [`parse`] turns each post into a
 //! [`Moment`]: `action` (a live round and you are alive; a Dota 2 game in
 //! progress and your hero is alive), `calm` (buy time, dead, round over,
 //! warmup, pause, draft) or `idle` (not in a match).
@@ -81,8 +85,9 @@ impl GsiGame {
         p.join(CFG_FILE)
     }
 
-    /// The cfg file content: post to `uri`, with only what [`parse`] reads.
-    pub fn cfg_text(self, uri: &str) -> String {
+    /// The cfg file content: post to `uri` with `secret` as `auth.token`,
+    /// with only what [`parse`] reads.
+    pub fn cfg_text(self, uri: &str, secret: Option<&str>) -> String {
         let data = match self {
             GsiGame::Cs2 => &["provider", "map", "round", "player_id", "player_state"][..],
             GsiGame::Dota2 => &["provider", "map", "player", "hero"][..],
@@ -90,6 +95,9 @@ impl GsiGame {
         let mut out = String::from("\"Geng-fi\"\n{\n");
         out.push_str(&format!(" \"uri\" \"{uri}\"\n"));
         out.push_str(" \"timeout\" \"1.0\"\n \"buffer\" \"0.1\"\n \"throttle\" \"0.5\"\n \"heartbeat\" \"10.0\"\n");
+        if let Some(secret) = secret {
+            out.push_str(&format!(" \"auth\"\n {{\n   \"token\" \"{secret}\"\n }}\n"));
+        }
         out.push_str(" \"data\"\n {\n");
         for d in data {
             out.push_str(&format!("   \"{d}\" \"1\"\n"));
@@ -109,6 +117,23 @@ pub enum Moment {
     Calm,
     /// Not in a match (main menu).
     Idle,
+}
+
+/// `true` when the post carries `secret` as `auth.token` (compared in
+/// constant time). An empty secret matches nothing.
+pub fn auth_ok(payload: &Value, secret: &str) -> bool {
+    let sent = payload["auth"]["token"].as_str().unwrap_or_default();
+    !secret.is_empty() && constant_time_eq(sent.as_bytes(), secret.as_bytes())
+}
+
+/// Compares two secrets in time independent of where they differ.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The `uri` of a cfg file's text.
+pub fn cfg_uri(text: &str) -> Option<String> {
+    vdf_values(text, "uri").into_iter().next()
 }
 
 /// The game and moment of a GSI post, `None` for other games.
@@ -223,12 +248,12 @@ pub fn find_game(game: GsiGame, libraries: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// Writes the cfg for `game` installed in `game_dir`; returns its path.
-pub fn install(game: GsiGame, game_dir: &Path, uri: &str) -> std::io::Result<PathBuf> {
+pub fn install(game: GsiGame, game_dir: &Path, uri: &str, secret: &str) -> std::io::Result<PathBuf> {
     let path = game.cfg_path(game_dir);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, game.cfg_text(uri))?;
+    std::fs::write(&path, game.cfg_text(uri, Some(secret)))?;
     Ok(path)
 }
 
@@ -279,12 +304,16 @@ mod tests {
 
     #[test]
     fn cfg_files() {
-        let text = GsiGame::Cs2.cfg_text("http://127.0.0.1:1234/api/v1/ext/game-companion/gsi?token=abc");
+        let uri = "http://127.0.0.1:1234/api/v1/ext/game-companion/gsi";
+        let text = GsiGame::Cs2.cfg_text(uri, Some("s3cret"));
         assert!(text.starts_with("\"Geng-fi\"\n{\n \"uri\" \"http://127.0.0.1:1234/"));
         assert!(text.contains("\"round\" \"1\"") && text.contains("\"player_state\" \"1\""));
-        assert!(GsiGame::Dota2.cfg_text("u").contains("\"hero\" \"1\""));
+        assert!(GsiGame::Dota2.cfg_text("u", None).contains("\"hero\" \"1\""));
+        assert!(!GsiGame::Dota2.cfg_text("u", None).contains("auth"));
         // The file parses back as KeyValues.
         assert_eq!(vdf_values(&text, "heartbeat"), ["10.0"]);
+        assert_eq!(vdf_values(&text, "token"), ["s3cret"]);
+        assert_eq!(cfg_uri(&text).as_deref(), Some(uri));
         let dir = Path::new("steamapps").join("common").join("dota 2 beta");
         let expected: PathBuf = ["game", "dota", "cfg", "gamestate_integration", CFG_FILE].iter().collect();
         assert!(GsiGame::Dota2.cfg_path(&dir).ends_with(expected));
@@ -317,9 +346,22 @@ mod tests {
         let cs2 = find_game(GsiGame::Cs2, &libs).expect("found in the second library");
         assert!(cs2.ends_with("CS2 Folder"));
         assert_eq!(find_game(GsiGame::Dota2, &libs), None);
-        let written = install(GsiGame::Cs2, &cs2, "http://x").unwrap();
-        assert!(std::fs::read_to_string(&written).unwrap().contains("\"uri\" \"http://x\""));
+        let written = install(GsiGame::Cs2, &cs2, "http://x", "k").unwrap();
+        let text = std::fs::read_to_string(&written).unwrap();
+        assert!(text.contains("\"uri\" \"http://x\"") && text.contains("\"token\" \"k\""));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn posts_carry_the_secret() {
+        let post = |token: Value| json!({ "provider": { "appid": 730 }, "auth": { "token": token } });
+        assert!(auth_ok(&post(json!("s3cret")), "s3cret"));
+        assert!(!auth_ok(&post(json!("s3cre")), "s3cret"));
+        assert!(!auth_ok(&post(json!("s3creT")), "s3cret"));
+        assert!(!auth_ok(&post(json!("s3crets")), "s3cret"));
+        assert!(!auth_ok(&post(json!(1)), "s3cret"));
+        assert!(!auth_ok(&json!({ "provider": { "appid": 730 } }), "s3cret"));
+        assert!(!auth_ok(&post(json!("")), ""), "no secret, no post");
     }
 
     /// This PC's Steam (read-only): where CS2 / Dota 2 would get the cfg.
