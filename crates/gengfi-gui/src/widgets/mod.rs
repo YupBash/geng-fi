@@ -5,6 +5,7 @@ pub mod buddy;
 pub mod buttons;
 pub mod card;
 pub mod common;
+pub mod custom_buddy;
 pub mod eq;
 pub mod logo;
 pub mod slider;

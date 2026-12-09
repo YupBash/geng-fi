@@ -69,7 +69,11 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
         // Over the page above the bar, under menus.
         let layer =
             ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with(("buddy", id_salt))));
-        crate::widgets::buddy::paint(&layer, buddy, foot, playing, time);
+        if buddy == crate::widgets::buddy::Buddy::Custom {
+            crate::widgets::custom_buddy::paint(&layer, foot, playing, time);
+        } else {
+            crate::widgets::buddy::paint(&layer, buddy, foot, playing, time);
+        }
         if playing {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }

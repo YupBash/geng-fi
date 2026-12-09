@@ -646,5 +646,13 @@
   "pt": "Não foi possível verificar a atualização",
   "it": "Impossibile verificare l'aggiornamento",
   "ru": "Не удалось проверить обновление"
+ },
+ "Imported": {
+  "fr": "Importé",
+  "es": "Importado",
+  "de": "Importiert",
+  "pt": "Importado",
+  "it": "Importato",
+  "ru": "Импорт"
  }
 }
