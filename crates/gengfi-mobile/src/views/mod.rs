@@ -18,6 +18,9 @@ pub const MINI_GAP: f32 = 6.0;
 pub const PAD: f32 = 16.0;
 
 pub fn style(ctx: &egui::Context) {
+    // Economy mode: no anti-aliasing fringe around shapes (about half the
+    // triangles to draw; on a phone's dense screen it hardly shows).
+    ctx.tessellation_options_mut(|o| o.feathering = !crate::perf::economy());
     ctx.set_visuals(egui::Visuals::dark());
     ctx.global_style_mut(|s| {
         use egui::TextStyle::*;
@@ -38,33 +41,6 @@ pub fn style(ctx: &egui::Context) {
         s.visuals.widgets.hovered.corner_radius = 22.0.into();
         s.visuals.widgets.active.corner_radius = 22.0.into();
     });
-    add_system_fonts(ctx);
-}
-
-/// Android's fonts for scripts egui's own don't cover (Japanese, Korean, Arabic...).
-fn add_system_fonts(ctx: &egui::Context) {
-    let candidates = [
-        "/system/fonts/NotoSansCJK-Regular.ttc",
-        "/system/fonts/NotoSansArabic-Regular.ttf",
-        "/system/fonts/NotoSansDevanagari-Regular.ttf",
-        "/system/fonts/NotoSansThai-Regular.ttf",
-        "/system/fonts/NotoSansHebrew-Regular.ttf",
-    ];
-    let mut fonts = egui::FontDefinitions::default();
-    let mut added = false;
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-            fonts.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                fonts.families.entry(family).or_default().push(name.clone());
-            }
-            added = true;
-        }
-    }
-    if added {
-        ctx.set_fonts(fonts);
-    }
 }
 
 pub fn starting(ui: &mut Ui) {
@@ -126,7 +102,12 @@ pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
     let rect = ui.max_rect();
     let screen = app.screen().clone();
     let (at, how) = app.moved;
-    let t = eased(at, if matches!(how, Move::Up | Move::Down) { 0.32 } else { 0.24 });
+    // No transitions in economy mode: each one redraws the screen many times.
+    let t = if crate::perf::economy() {
+        1.0
+    } else {
+        eased(at, if matches!(how, Move::Up | Move::Down) { 0.32 } else { 0.24 })
+    };
     if t < 1.0 {
         ui.ctx().request_repaint();
     }
@@ -457,7 +438,8 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, screen: &Screen) {
     let root = app.stack.first().cloned().unwrap_or(Screen::Home);
     let index = tabs.iter().position(|t| t.2 == root).unwrap_or(0) as f32;
     // The highlight glides from one tab to the next.
-    let x = ui.ctx().animate_value_with_time(egui::Id::unique("tab-highlight"), index, 0.22);
+    let glide = if crate::perf::economy() { 0.0 } else { 0.22 };
+    let x = ui.ctx().animate_value_with_time(egui::Id::unique("tab-highlight"), index, glide);
     let lit = Rect::from_center_size(pos2(nav.min.x + w * (x + 0.5), nav.min.y + 21.0), vec2(56.0, 30.0));
     ui.painter().rect_filled(lit, 15.0, accent().gamma_multiply(0.22));
     for (i, (icon, label, target)) in tabs.into_iter().enumerate() {

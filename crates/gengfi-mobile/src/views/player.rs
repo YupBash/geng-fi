@@ -36,7 +36,7 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
     ui.painter().rect_filled(done, thick / 2.0, color);
     ui.painter().circle_filled(pos2(done.max.x, track.center().y), thick * 1.6, color);
     if duration > 0 {
-        let walking = app.playing();
+        let walking = app.playing() && !crate::perf::economy();
         let time = ui.input(|i| i.time);
         crate::buddy::paint_scaled(
             ui.painter(),
@@ -150,9 +150,11 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
         } else if cr.drag_stopped() && cr.drag_delta().y > 80.0 {
             app.back();
         }
-        // The spectrum, under the cover.
-        let bars = Rect::from_min_size(pos2(left, art.max.y + 14.0), vec2(w, bars_h));
-        spectrum(ui, app, bars, tint);
+        // The spectrum, under the cover (not in economy mode).
+        if !crate::perf::economy() {
+            let bars = Rect::from_min_size(pos2(left, art.max.y + 14.0), vec2(w, bars_h));
+            spectrum(ui, app, bars, tint);
+        }
     }
 
     // Title, artist and the like button.
@@ -263,7 +265,8 @@ fn spectrum(ui: &mut Ui, app: &mut MobileApp, rect: Rect, tint: Color32) {
         ui.painter().rect_filled(bar, step * 0.3, color.gamma_multiply(0.45 + 0.55 * v));
     }
     if playing {
-        ui.ctx().request_repaint();
+        // 30 images a second are plenty for bars.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 
@@ -562,9 +565,9 @@ fn cover(ui: &Ui, app: &mut MobileApp, rect: Rect, thumbs: &[gengfi_model::Thumb
             let id = egui::Id::unique("vinyl-angle");
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             let mut angle: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
-            if app.playing() {
+            if app.playing() && !crate::perf::economy() {
                 angle = (angle + dt * 0.9) % std::f32::consts::TAU;
-                ui.ctx().request_repaint();
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
             ui.data_mut(|d| d.insert_temp(id, angle));
             vinyl(ui, app, rect, thumbs, angle);

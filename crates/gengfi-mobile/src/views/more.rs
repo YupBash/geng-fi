@@ -22,6 +22,26 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         card(ui, |ui| sleep_timer(ui, app));
     }
     personalization(ui, app);
+    section(ui, tr("Performance"));
+    ui.add_space(4.0);
+    card(ui, |ui| {
+        let on = crate::perf::economy();
+        let detail = if app.look.economy.is_none() {
+            if crate::perf::small_phone() {
+                tr("On by itself on this phone")
+            } else {
+                tr("Off by itself on this phone")
+            }
+        } else {
+            tr("No spectrum, no animations, lighter covers")
+        };
+        if toggle_row(ui, tr("Economy mode"), detail, on) {
+            let mut look = app.look.clone();
+            look.economy = Some(!on);
+            let ctx = ui.ctx().clone();
+            app.set_look(&ctx, look);
+        }
+    });
     section(ui, tr("About"));
     ui.add_space(4.0);
     card(ui, |ui| {
