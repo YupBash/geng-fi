@@ -363,6 +363,9 @@ impl Catalog for MockCatalog {
     fn delete_playlist(&self, _p: &PlaylistId) -> Result<()> {
         self.require_auth()
     }
+    fn rename_playlist(&self, _p: &PlaylistId, _title: &str) -> Result<()> {
+        self.require_auth()
+    }
     fn report_playback(&self, _id: &VideoId) -> Result<()> {
         Ok(())
     }

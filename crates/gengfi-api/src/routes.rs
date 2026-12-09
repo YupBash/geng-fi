@@ -3,8 +3,8 @@
 use crate::http::{ApiError, ApiRequest, Method, Reply};
 use gengfi_model::api::{
     Ack, CreatedPlaylist, LoginCookiesRequest, LoginHeadersRequest, OAuthStartRequest, OpenUrlRequest,
-    PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest, TOKEN_QUERY_PARAM, VolumeRequest,
-    is_allowed_open_url,
+    PlaylistAddRequest, PlaylistRemoveRequest, PlaylistRenameRequest, RateRequest, SeekRequest, TOKEN_QUERY_PARAM,
+    VolumeRequest, is_allowed_open_url,
 };
 use gengfi_model::service::{BrowserLoginPhase, BrowserLoginState, CreatePlaylist, OAuthPoll};
 use gengfi_model::{AlbumId, ArtistId, Command, Event, OverlayAction, PlaylistId, SearchFilter, VideoId};
@@ -138,6 +138,12 @@ pub(crate) fn route(
             need(req, Post)?;
             let body: PlaylistAddRequest = req.json()?;
             catalog().add_to_playlist(&PlaylistId::new(*id), &body.video_ids)?;
+            ack()
+        }
+        ["playlist", id, "rename"] => {
+            need(req, Post)?;
+            let body: PlaylistRenameRequest = req.json()?;
+            catalog().rename_playlist(&PlaylistId::new(*id), &body.title)?;
             ack()
         }
         ["playlist", id, "remove"] => {

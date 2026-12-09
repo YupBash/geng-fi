@@ -15,6 +15,7 @@ pub mod library;
 pub mod now_playing;
 pub mod playback;
 pub mod player_bar;
+pub mod playlist_edit;
 pub mod queue;
 pub mod scrobble;
 pub mod search;
@@ -77,6 +78,18 @@ pub enum Intent {
     ShowShortcuts,
     /// Opens the import form, or the panel of the import in progress.
     ImportPlaylist,
+    /// Opens a rename, cover or delete dialog for a playlist.
+    EditPlaylist(playlist_edit::EditRequest),
+    /// Hides a playlist from the library (or shows it again), on this PC.
+    HidePlaylist {
+        id: String,
+        hidden: bool,
+    },
+    /// Sets (or clears) the custom cover of a playlist, on this PC.
+    SetPlaylistImage {
+        id: String,
+        path: Option<String>,
+    },
 }
 
 /// Keyboard navigation request for the page's primary track list.

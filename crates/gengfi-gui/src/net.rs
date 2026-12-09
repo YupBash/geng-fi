@@ -43,6 +43,8 @@ pub enum Msg {
     Event(ClientEvent),
     /// A background request failed; shown as a toast.
     Failure(String),
+    /// A playlist was renamed or deleted: the confirmation text, or the error.
+    PlaylistEdited(Result<String>),
     Home(Result<Vec<Shelf>>),
     Search {
         query: String,

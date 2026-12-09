@@ -171,6 +171,11 @@ pub struct CreatedPlaylist {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistRenameRequest {
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistAddRequest {
     pub video_ids: Vec<VideoId>,
 }
