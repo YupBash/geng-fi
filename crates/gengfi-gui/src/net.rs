@@ -85,6 +85,11 @@ pub enum Msg {
     },
     History(Result<Vec<HistorySection>>),
     Queue(Result<QueueSnapshot>),
+    /// Snapshot asked for to catch up with missed events.
+    Resync {
+        mark: crate::state::ResyncMark,
+        result: Result<gengfi_model::PlayerSnapshot>,
+    },
     Lyrics {
         video_id: VideoId,
         result: Result<Option<Lyrics>>,

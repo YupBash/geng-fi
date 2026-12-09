@@ -67,6 +67,8 @@ pub(super) struct Control {
     decoder: Option<JoinHandle<()>>,
     cur: Option<Current>,
     advance: Option<PendingAdvance>,
+    /// The output crossed a boundary before its `Advancing` arrived.
+    crossed_early: bool,
     idle_since: Option<Instant>,
     last_position: Instant,
 }
@@ -125,6 +127,7 @@ impl Control {
             decoder: Some(decoder),
             cur: None,
             advance: None,
+            crossed_early: false,
             idle_since: None,
             last_position: Instant::now(),
         })
@@ -235,6 +238,7 @@ impl Control {
                 let autoplay = req.autoplay;
                 // Silence the previous source right away.
                 self.advance = None;
+                self.crossed_early = false;
                 self.render.flush(req.start_ms);
                 self.cur = Some(Current {
                     key,
@@ -294,6 +298,7 @@ impl Control {
             }
             CtlCmd::Stop => {
                 self.advance = None;
+                self.crossed_early = false;
                 if let Some(c) = self.cur.take() {
                     self.to_decoder(DecCmd::Stop);
                     self.render.flush(0);
@@ -400,8 +405,18 @@ impl Control {
         }
         let current = self.cur.as_ref().map(|c| c.key);
         match ev {
-            DecEvent::Advancing { from, to } if current == Some(from) => {
+            DecEvent::Advancing { from, to } if current == Some(from) || next == Some(from) => {
+                if next == Some(from) {
+                    // A short source: the decoder moved its boundary on before
+                    // the output's crossing into `from` was seen, so that
+                    // crossing will never be reported. Switch now.
+                    let _ = self.render.take_advanced();
+                    self.finish_advance();
+                }
                 self.advance = Some(PendingAdvance { from, to, loaded: None });
+                if std::mem::take(&mut self.crossed_early) {
+                    self.finish_advance();
+                }
             }
             DecEvent::Seeked { key, position_ms } if current == Some(key) => {
                 if let Some(c) = self.cur.as_mut() {
@@ -430,7 +445,11 @@ impl Control {
 
     fn tick(&mut self) {
         if self.render.take_advanced() {
-            self.finish_advance();
+            if self.advance.is_some() {
+                self.finish_advance();
+            } else {
+                self.crossed_early = true;
+            }
         }
         while let Some(ev) = self.output.poll_event() {
             match ev {
@@ -517,5 +536,79 @@ fn decoder_event_key(ev: &DecEvent) -> Option<u64> {
         | DecEvent::Failed { key, .. }
         | DecEvent::Preloaded { key } => Some(*key),
         DecEvent::Advancing { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::OutputKind;
+
+    /// A control state machine driven by hand (its decoder thread stays idle),
+    /// playing source 1.
+    fn control() -> (Control, Arc<RenderShared>, Receiver<AudioEvent>) {
+        let config = AudioConfig { output: OutputKind::Null, ..Default::default() };
+        let ctx = LoaderContext::new(&config);
+        let render = Arc::new(RenderShared::new());
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
+        let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
+        let shared = Arc::new(EngineShared::default());
+        let mut ctl = Control::start(config, ctx, render.clone(), shared, cmd_rx, ev_tx).unwrap();
+        ctl.cur = Some(Current {
+            key: 1,
+            state: AudioState::Playing,
+            want_play: true,
+            loaded: true,
+            decoder_ended: false,
+            duration_ms: Some(10_000),
+            seek_target: None,
+            start_ms: 0,
+        });
+        (ctl, render, ev_rx)
+    }
+
+    /// The output reaches the pending boundary (a rebuilt ring completes it).
+    fn cross(render: &RenderShared) {
+        drop(render.install_ring(48_000, 2, 400));
+    }
+
+    fn advanced(events: &Receiver<AudioEvent>) -> Vec<(u64, u64)> {
+        events
+            .try_iter()
+            .filter_map(|e| match e {
+                AudioEvent::Advanced { from_key, to_key } => Some((from_key, to_key)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_switch_announced_before_the_previous_crossing_is_seen_is_kept() {
+        let (mut ctl, render, events) = control();
+        render.set_boundary(48_000);
+        ctl.decoder_event(DecEvent::Advancing { from: 1, to: 2 });
+        cross(&render);
+        // 2 is short: the decoder already moves on to 3 before the next tick.
+        render.set_boundary(4_800);
+        ctl.decoder_event(DecEvent::Advancing { from: 2, to: 3 });
+        ctl.tick();
+        cross(&render);
+        ctl.tick();
+        assert_eq!(advanced(&events), [(1, 2), (2, 3)]);
+        assert_eq!(ctl.cur.as_ref().map(|c| c.key), Some(3));
+        ctl.shutdown();
+    }
+
+    #[test]
+    fn a_crossing_before_the_switch_is_announced_is_kept() {
+        let (mut ctl, render, events) = control();
+        // Almost nothing queued: the output gets to 2 before the control hears of it.
+        render.set_boundary(10);
+        cross(&render);
+        ctl.tick();
+        ctl.decoder_event(DecEvent::Advancing { from: 1, to: 2 });
+        ctl.tick();
+        assert_eq!(advanced(&events), [(1, 2)]);
+        ctl.shutdown();
     }
 }
