@@ -42,6 +42,24 @@ use gengfi_model::{AlbumId, Command, EnqueuePosition, MediaItem, PlaylistId, Tra
 #[derive(Clone, Debug)]
 pub enum Intent {
     Navigate(Route),
+    /// Load the user's playlists (for "Add to playlist").
+    LoadMyPlaylists,
+    /// Add a song to one of the user's playlists.
+    AddToPlaylist {
+        playlist: gengfi_model::PlaylistId,
+        title: String,
+        video_id: gengfi_model::VideoId,
+    },
+    /// Remove a song from the playlist it is listed in.
+    RemoveFromPlaylist {
+        playlist: gengfi_model::PlaylistId,
+        item: gengfi_model::service::PlaylistItemRef,
+    },
+    /// Create a playlist holding this song.
+    NewPlaylistWith {
+        title: String,
+        video_id: gengfi_model::VideoId,
+    },
     Back,
     Forward,
     Command(Command),
@@ -137,6 +155,8 @@ pub struct Cx<'a> {
     pub update_reenabled: bool,
     /// What the Game companion did to the volume.
     pub game_mode: &'a crate::game_mode::GameMode,
+    /// The user's playlists, for "Add to playlist".
+    pub my_playlists: &'a crate::state::Loadable<Vec<gengfi_model::PlaylistSummary>>,
 }
 
 impl Cx<'_> {
