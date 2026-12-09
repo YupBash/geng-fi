@@ -16,6 +16,16 @@ pub struct StatsPage {
     data: Loadable<StatsReport>,
 }
 
+/// The range's name in the interface language.
+fn range_label(range: StatsRange) -> &'static str {
+    match range {
+        StatsRange::Week => tr("Last 7 days"),
+        StatsRange::Month => tr("Last 30 days"),
+        StatsRange::Year => tr("Last 12 months"),
+        StatsRange::All => tr("All time"),
+    }
+}
+
 /// "3 h 05 min" / "42 min".
 pub fn duration_words(ms: u64) -> String {
     let mins = ms / 60_000;
@@ -47,7 +57,7 @@ impl StatsPage {
         common::page_title(ui, tr("Stats"), Some(tr("Recorded on this PC only")));
         ui.horizontal(|ui| {
             for r in StatsRange::ALL {
-                if buttons::chip(ui, r.label(), self.range == r).clicked() && self.range != r {
+                if buttons::chip(ui, range_label(r), self.range == r).clicked() && self.range != r {
                     self.range = r;
                     self.load(cx.net);
                 }
@@ -78,7 +88,9 @@ impl StatsPage {
             );
             return;
         }
-        summary(ui, &report);
+        crate::views::stats_badges::tiles(ui, &report);
+        ui.add_space(theme::GAP * 1.5);
+        crate::views::stats_badges::show(ui, &report);
         ui.add_space(theme::GAP * 1.5);
         ui.columns(2, |cols| {
             top_artists(&mut cols[0], &report);
@@ -91,27 +103,6 @@ impl StatsPage {
             games(ui, &report);
         }
     }
-}
-
-fn summary(ui: &mut Ui, r: &StatsReport) {
-    ui.label(
-        RichText::new(duration_words(r.total_played_ms))
-            .font(theme::display(theme::size::PAGE_TITLE))
-            .color(palette::text()),
-    );
-    let artists = if r.distinct_artists == 1 { "artist" } else { "artists" };
-    ui.label(
-        RichText::new(trf(
-            "{plays} plays of {distinct_tracks} tracks by {distinct_artists} {artists}",
-            &[
-                ("plays", &r.plays.to_string()),
-                ("distinct_tracks", &r.distinct_tracks.to_string()),
-                ("distinct_artists", &r.distinct_artists.to_string()),
-                ("artists", artists),
-            ],
-        ))
-        .color(palette::text_dim()),
-    );
 }
 
 /// A row with a proportional hairline bar under the text.
