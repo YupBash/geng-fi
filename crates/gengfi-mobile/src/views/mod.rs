@@ -406,13 +406,29 @@ pub fn artists(track: &Track) -> String {
 
 /// A list of songs: a tap plays from there.
 pub fn tracks(ui: &mut Ui, app: &mut MobileApp, tracks: &[Track], play: impl Fn(usize) -> Command) {
+    const ROW: f32 = 64.0;
     let current = app.current().map(|t| t.video_id.clone());
-    for (i, t) in tracks.iter().enumerate() {
+    // Only the rows on screen are drawn; the rest is empty space (a liked
+    // list can hold thousands of songs).
+    let gap = ui.spacing().item_spacing.y;
+    let step = ROW + gap;
+    let top = ui.cursor().top();
+    let clip = ui.clip_rect();
+    let first = (((clip.top() - top) / step).floor().max(0.0) as usize).min(tracks.len());
+    let last = ((((clip.bottom() - top) / step).ceil().max(0.0) as usize) + 1).min(tracks.len());
+    let skip = |ui: &mut Ui, n: usize| {
+        if n > 0 {
+            ui.allocate_space(vec2(ui.available_width(), n as f32 * step - gap));
+        }
+    };
+    skip(ui, first);
+    for (i, t) in tracks.iter().enumerate().take(last).skip(first) {
         let here = current.as_ref() == Some(&t.video_id);
         if row(ui, app, &t.thumbnails, &t.title, &artists(t), false, here).clicked() {
             app.command(play(i));
         }
     }
+    skip(ui, tracks.len() - last.max(first));
 }
 
 /// What tapping a home or search item does.

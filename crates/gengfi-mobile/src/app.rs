@@ -775,7 +775,7 @@ fn whole_playlist(
         match more(&next) {
             Ok(page) if !page.tracks.is_empty() => {
                 playlist.tracks.extend(page.tracks);
-                playlist.continuation = page.continuation;
+                playlist.continuation = page.continuation.filter(|n| *n != next);
             }
             _ => break,
         }
