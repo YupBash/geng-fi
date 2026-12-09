@@ -58,6 +58,7 @@ pub trait Catalog: Send + Sync {
     fn add_to_playlist(&self, playlist: &PlaylistId, videos: &[VideoId]) -> Result<()>;
     fn remove_from_playlist(&self, playlist: &PlaylistId, items: &[PlaylistItemRef]) -> Result<()>;
     fn delete_playlist(&self, playlist: &PlaylistId) -> Result<()>;
+    fn rename_playlist(&self, playlist: &PlaylistId, title: &str) -> Result<()>;
 
     /// Reports a playback to the account's history (best effort, may be a no-op
     /// when signed out or when the feature is disabled in the config).
@@ -93,7 +94,11 @@ pub enum AuthMethod {
     /// Anonymous (public catalog only).
     #[default]
     None,
-    /// Raw request headers copied from a signed-in browser session (recommended).
+    /// One-click sign-in in a separate browser window: a session of its own,
+    /// used by Geng-fi only (recommended).
+    Browser,
+    /// Raw request headers copied from a signed-in browser session (shared with
+    /// that browser, which renews its cookies).
     BrowserHeaders,
     /// Netscape `cookies.txt` export.
     Cookies,
@@ -111,6 +116,10 @@ pub struct AuthStatus {
     /// Last validation error (expired cookies, revoked token, ...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// YouTube ended the stored session: `account` is the last one known and
+    /// signing in again is needed. Credentials are kept until then.
+    #[serde(default)]
+    pub expired: bool,
 }
 
 /// OAuth device-flow code to show to the user.
@@ -329,6 +338,12 @@ pub trait AudioBackend: Send {
     fn seek(&mut self, position_ms: u64);
     /// Linear gain 0.0..=1.0 (the engine applies the perceptual curve).
     fn set_volume(&mut self, gain: f32);
+    /// Voice-chat ducking: a linear factor 0.0..=1.0 applied on top of the
+    /// volume, with its own smoothing (quick down, slow back up). 1.0 = no
+    /// ducking. Backends without it ignore it.
+    fn set_duck(&mut self, factor: f32) {
+        let _ = factor;
+    }
     fn status(&self) -> AudioStatus;
     /// Receiver of audio events. Called once by the engine.
     fn events(&self) -> crossbeam_channel::Receiver<AudioEvent>;

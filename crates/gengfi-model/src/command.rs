@@ -63,6 +63,14 @@ pub enum Command {
         muted: bool,
     },
     ToggleMute,
+    /// Temporary music level while someone talks in a voice chat, in percent
+    /// of the user's volume on the same perceptual scale (100 = normal, 30 =
+    /// as if the volume slider were at 30 % of its position). Applied with a
+    /// smooth fade; the volume itself and the saved session are unchanged.
+    /// Not persisted: back to 100 at restart.
+    SetDuck {
+        percent: u8,
+    },
     SetShuffle {
         enabled: bool,
     },
@@ -202,6 +210,7 @@ impl Command {
             Command::ChangeVolume { .. } => "change_volume",
             Command::SetMuted { .. } => "set_muted",
             Command::ToggleMute => "toggle_mute",
+            Command::SetDuck { .. } => "set_duck",
             Command::SetShuffle { .. } => "set_shuffle",
             Command::ToggleShuffle => "toggle_shuffle",
             Command::SetRepeat { .. } => "set_repeat",
@@ -306,6 +315,9 @@ mod tests {
         assert_eq!(parsed, Command::Next);
         let ov: Command = serde_json::from_str(r#"{"type":"overlay","action":"toggle"}"#).unwrap();
         assert_eq!(ov, Command::Overlay(OverlayAction::Toggle));
+        let duck: Command = serde_json::from_str(r#"{"type":"set_duck","percent":30}"#).unwrap();
+        assert_eq!(duck, Command::SetDuck { percent: 30 });
+        assert_eq!(duck.name(), "set_duck");
         let pp: Command = serde_json::from_str(r#"{"type":"play_playlist","playlist_id":"PL1"}"#).unwrap();
         assert_eq!(pp, Command::PlayPlaylist { playlist_id: "PL1".into(), start_index: 0, shuffle: false });
     }

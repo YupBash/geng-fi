@@ -176,7 +176,7 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
             buttons.push(json!({ "label": "Listen on YouTube Music", "url": info.url }));
         }
         // Discord shows at most two buttons (to the people looking at your profile).
-        buttons.push(json!({ "label": "Also listen on Geng-fi", "url": gengfi_model::project_url() }));
+        buttons.push(json!({ "label": "Also listen on Geng-fi", "url": gengfi_model::WEBSITE_URL }));
         a["buttons"] = Value::Array(buttons);
     }
     Some(a)

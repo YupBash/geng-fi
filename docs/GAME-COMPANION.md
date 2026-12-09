@@ -100,6 +100,12 @@ applies the **on start** policy:
 | `duck_percent` | `30` | lower the current volume by this percentage (70 → 49) |
 | `show_overlay` | `false` | show the in-game mini player |
 | `resume_playback` | `false` | start playing if paused with a track loaded |
+| `equalizer` | `"competitive"` | equalizer preset while the game runs (`"competitive"`, `"low_volume"`, `"vocal"`...); unset keeps your equalizer |
+| `keep_my_equalizer` | `true` | if your own equalizer is on, it stays on: the preset only replaces an equalizer that is off |
+
+Changing your equalizer during a game always wins: the game preset is dropped
+until the next game. The Equalizer card says when a game preset is playing and
+has a **Use my equalizer in game** button.
 
 When the game exits, it applies the **on stop** policy:
 
@@ -182,8 +188,8 @@ Set it up once per game in the GUI: **Extensions → Game companion →
 Match-aware volume → Set up**. Geng-fi finds the game in your Steam libraries
 and writes `gamestate_integration_gengfi.cfg` into its `cfg` folder (CS2:
 `game\csgo\cfg`, Dota 2: `game\dota\cfg\gamestate_integration`). The file tells
-the game to post its state to Geng-fi's local API (`127.0.0.1`, with the API
-token); **Remove** deletes it. Restart the game after setting it up.
+the game to post its state to Geng-fi's local API (`127.0.0.1`) along with a
+GSI-only key; **Remove** deletes it. Restart the game after setting it up.
 
 - **Dota 2** only reads these files when started with `-gamestateintegration`:
   Steam → right-click Dota 2 → Properties → Launch options.
@@ -194,6 +200,11 @@ token); **Remove** deletes it. Restart the game after setting it up.
   level, and the companion still restores your own volume when the game closes.
 - If Geng-fi's API ever moves to another port, the installed files are
   rewritten at the next start.
+- The file never holds the API token. Its key (random, made once, kept in
+  `<data>/extensions/game-companion/gsi_secret`) only lets a program post game
+  states, which is all `POST /api/v1/ext/game-companion/gsi` accepts without
+  the API token. Files written by older versions, which carried the API token,
+  are rewritten at the next start.
 - Settings: `[extensions.game-companion.match_volume]` (`enabled`,
   `duck_percent`, `league`), or the switches and slider in the GUI.
 - HTTP: `GET /api/v1/ext/game-companion/gsi` (games found / set up, last state
@@ -224,6 +235,44 @@ League works as soon as the match starts.
   leaves your PC and carries nothing secret.
 - Turn it off with `league = false` under
   `[extensions.game-companion.match_volume]`, or the League switch in the GUI.
+
+## Voice chat: lower only the music while friends talk
+
+Discord's own "attenuation" lowers every other app while someone talks, the
+game included, so you lose footsteps exactly when your team calls them out.
+With **Extensions → Game companion → Voice chat** on, Geng-fi lowers only the
+music while someone talks in Discord, TeamSpeak or Mumble, then brings it back
+once they are quiet.
+
+- The music goes down after about 80 ms of voice (short clicks and
+  notification sounds are ignored) and comes back after 700 ms of silence, so
+  it doesn't pump between words. Both changes are smooth fades.
+- `level_percent` (35 % by default) is the music level while someone talks, on
+  the same scale as the volume slider. Your volume itself never changes: the
+  slider, the saved session and the game mode volume stay yours.
+- `sensitivity` (0 to 100, 50 by default) sets how quiet a voice can be and
+  still count: raise it if quiet friends don't lower the music, lower it if
+  other sounds from the voice app (a shared stream, a soundboard) do.
+- `apps` lists the executables listened to: `Discord.exe`, `DiscordPTB.exe`,
+  `DiscordCanary.exe`, `ts3client_win64.exe`, `TeamSpeak.exe` and `mumble.exe`
+  by default. Add a client like `Vesktop.exe` in the config file.
+- How it works: every 50 ms Geng-fi reads the output level of those apps'
+  audio sessions through the public Windows Core Audio API, the same meter the
+  Windows volume mixer shows. Nothing is recorded or captured, no process is
+  opened, and the game is never touched. Listening only runs while the switch
+  is on.
+- The GUI shows who is talking ("Someone is talking in Discord").
+  `GET /api/v1/ext/game-companion/status` has the same in `voice`
+  (`enabled`, `talking`, `app`).
+- Off by default. It works with or without a game running.
+
+```toml
+[extensions.game-companion.voice]
+enabled = true
+level_percent = 35   # music level while someone talks, in % of the volume
+sensitivity = 50     # 0..100, higher reacts to quieter voices
+apps = ["Discord.exe", "ts3client_win64.exe", "mumble.exe", "Vesktop.exe"]
+```
 
 ## Hotkeys
 

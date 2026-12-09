@@ -25,5 +25,8 @@ pub fn paint(ui: &Ui, rect: Rect) {
     let square = Rect::from_center_size(rect.center(), egui::vec2(side, side));
     let pixels = ((side * ui.ctx().pixels_per_point()).round() as u32).clamp(8, MAX_SIZE);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    ui.painter().image(texture(ui, pixels).id(), square, uv, Color32::WHITE);
+    // White line art: drawn in the text color on the Light theme.
+    let p = crate::theme::palette::current();
+    let tint = if p.kind == crate::theme::ThemeKind::Light { p.text } else { Color32::WHITE };
+    ui.painter().image(texture(ui, pixels).id(), square, uv, tint);
 }

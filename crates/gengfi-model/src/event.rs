@@ -26,6 +26,13 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         index: Option<usize>,
     },
+    /// The current entry ended and starts again from the beginning (repeat
+    /// one, or a one-entry queue on repeat all). `TrackChanged` is not sent
+    /// because the entry is the same: this marks a new play of it.
+    TrackRestarted {
+        item_id: u64,
+        video_id: VideoId,
+    },
     StatusChanged {
         status: PlaybackStatus,
     },
@@ -98,9 +105,13 @@ pub enum Event {
         artists: usize,
         tracks: usize,
     },
-    /// Playback settings changed (also visible in the snapshot).
+    /// Playback settings or the temporary equalizer changed (also visible in
+    /// the snapshot).
     SettingsChanged {
         settings: PlaybackSettings,
+        /// Temporary equalizer preset in effect (see `PlayerSnapshot::eq_override`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eq_override: Option<String>,
     },
     /// A non-music segment of the current video was skipped.
     SegmentSkipped {
@@ -125,6 +136,7 @@ impl Event {
         match self {
             Event::Snapshot { .. } => "snapshot",
             Event::TrackChanged { .. } => "track_changed",
+            Event::TrackRestarted { .. } => "track_restarted",
             Event::StatusChanged { .. } => "status_changed",
             Event::Position { .. } => "position",
             Event::VolumeChanged { .. } => "volume_changed",
@@ -155,6 +167,7 @@ impl Event {
     pub const NAMES: &'static [&'static str] = &[
         "snapshot",
         "track_changed",
+        "track_restarted",
         "status_changed",
         "position",
         "volume_changed",
@@ -185,6 +198,7 @@ mod tests {
     fn event_names_match_serde_tags() {
         let samples = vec![
             Event::StatusChanged { status: PlaybackStatus::Playing },
+            Event::TrackRestarted { item_id: 7, video_id: VideoId::new("v1") },
             Event::Position { position_ms: 1, duration_ms: None },
             Event::VolumeChanged { volume: 3, muted: false },
             Event::Notice { message: "hi".into() },
@@ -198,5 +212,18 @@ mod tests {
             let back: Event = serde_json::from_value(v).unwrap();
             assert_eq!(back, e);
         }
+    }
+
+    #[test]
+    fn settings_changed_carries_the_temporary_equalizer() {
+        let e =
+            Event::SettingsChanged { settings: PlaybackSettings::default(), eq_override: Some("competitive".into()) };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["eq_override"], "competitive");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), e);
+        // Older senders did not have the field: no override.
+        let old: Event =
+            serde_json::from_value(serde_json::json!({"type": "settings_changed", "settings": {}})).unwrap();
+        assert_eq!(old, Event::SettingsChanged { settings: PlaybackSettings::default(), eq_override: None });
     }
 }

@@ -1,6 +1,7 @@
 //! Now Playing: big artwork, track details, stream info and (synced) lyrics.
 
 use crate::format;
+use crate::i18n::Lang;
 use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::net::{Msg, Net};
@@ -9,11 +10,17 @@ use crate::theme::{self, Icon, palette};
 use crate::views::Cx;
 use crate::widgets::{art, buttons, common};
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
-use gengfi_model::{LyricLine, Lyrics, VideoId};
+use gengfi_model::{
+    LYRICS_OFFSET_MAX_MS, LyricLine, Lyrics, LyricsChoice, LyricsPick, LyricsVersion, LyricsVersions, VideoId,
+};
 
 /// Lyrics text size and line height (points).
 const LYRICS_SIZE: f32 = 17.0;
 const LYRICS_LINE: f32 = 27.0;
+/// One step of the timing control (ms).
+const OFFSET_STEP_MS: i32 = 500;
+/// Height of the versions list in the "Wrong lyrics?" menu before it scrolls.
+const VERSIONS_MAX_HEIGHT: f32 = 360.0;
 
 /// Now Playing page state (lyrics of the current track).
 #[derive(Debug, Default)]
@@ -21,6 +28,56 @@ pub struct NowPlayingPage {
     lyrics_for: Option<VideoId>,
     lyrics: Loadable<Option<Lyrics>>,
     last_line: Option<usize>,
+    /// The versions of the song ("Wrong lyrics?"), fetched when the menu opens.
+    versions: Loadable<LyricsVersions>,
+    /// The user's choice for the song, once known.
+    choice: Option<LyricsChoice>,
+    /// A choice is being saved.
+    saving: bool,
+}
+
+/// `choice` with its timing moved by `delta_ms`, within the allowed range.
+pub fn shifted(choice: LyricsChoice, delta_ms: i32) -> LyricsChoice {
+    let offset_ms = (choice.offset_ms + delta_ms).clamp(-LYRICS_OFFSET_MAX_MS, LYRICS_OFFSET_MAX_MS);
+    LyricsChoice { offset_ms, ..choice }
+}
+
+/// A timing offset in seconds with its sign ("+1.5", "-0.5", "0"), with the
+/// decimal separator of `lang`.
+pub fn offset_text(offset_ms: i32, lang: Lang) -> String {
+    let text = match offset_ms {
+        0 => "0".to_owned(),
+        ms if ms % 1000 == 0 => format!("{:+}", ms / 1000),
+        ms => format!("{:+.1}", f64::from(ms) / 1000.0),
+    };
+    if lang == Lang::En { text } else { text.replace('.', ",") }
+}
+
+/// The two lines of a version in the menu: its name and what it offers.
+fn version_lines(v: &LyricsVersion) -> (String, String) {
+    let kind = if v.instrumental {
+        tr("Instrumental")
+    } else if v.synced {
+        tr("Synced")
+    } else {
+        tr("Text only")
+    };
+    let mut meta = Vec::new();
+    match v.version {
+        LyricsPick::Ytm => meta.push("YouTube Music".to_owned()),
+        _ => {
+            meta.push("LRCLIB".to_owned());
+            if let Some(album) = v.album.as_deref().filter(|a| !a.is_empty()) {
+                meta.push(album.to_owned());
+            }
+        }
+    }
+    if v.duration_ms.is_some() {
+        meta.push(format::duration(v.duration_ms));
+    }
+    meta.push(kind.to_owned());
+    let name = if v.artist.is_empty() { v.track.clone() } else { format!("{} – {}", v.track, v.artist) };
+    (name, meta.join(" · "))
 }
 
 /// Index of the synced line active at `position_ms`.
@@ -43,6 +100,9 @@ impl NowPlayingPage {
         self.lyrics_for = Some(video.clone());
         self.lyrics = Loadable::Loading;
         self.last_line = None;
+        self.versions = Loadable::Idle;
+        self.choice = None;
+        self.saving = false;
         let id = video.clone();
         net.fetch(move |c| {
             let result = c.lyrics(&id);
@@ -54,6 +114,77 @@ impl NowPlayingPage {
         if self.lyrics_for.as_ref() == Some(video_id) {
             self.lyrics = Loadable::from_result(result);
         }
+    }
+
+    pub fn apply_versions(&mut self, video_id: &VideoId, result: gengfi_model::Result<LyricsVersions>) {
+        if self.lyrics_for.as_ref() != Some(video_id) {
+            return;
+        }
+        if let Ok(list) = &result
+            && !self.saving
+        {
+            self.choice = Some(list.choice);
+        }
+        self.versions = Loadable::from_result(result);
+    }
+
+    /// The answer to a saved choice; returns the error to show, if any.
+    pub fn apply_choice(
+        &mut self,
+        video_id: &VideoId,
+        result: gengfi_model::Result<(LyricsChoice, Option<Lyrics>)>,
+    ) -> Option<String> {
+        if self.lyrics_for.as_ref() != Some(video_id) {
+            return None;
+        }
+        self.saving = false;
+        match result {
+            Ok((choice, lyrics)) => {
+                self.choice = Some(choice);
+                if let Some(list) = self.versions.ready_mut() {
+                    list.choice = choice;
+                }
+                self.lyrics = Loadable::Ready(lyrics);
+                self.last_line = None;
+                None
+            }
+            Err(e) => Some(trf("Couldn't change the lyrics: {e}", &[("e", &e.message)])),
+        }
+    }
+
+    fn load_versions(&mut self, net: &Net) {
+        let Some(id) = self.lyrics_for.clone() else { return };
+        if matches!(self.versions, Loadable::Loading) || self.versions.ready().is_some() {
+            return;
+        }
+        self.versions = Loadable::Loading;
+        net.fetch(move |c| {
+            let result = c.lyrics_versions(&id);
+            Msg::LyricsVersions { video_id: id, result }
+        });
+    }
+
+    /// Saves `change` applied to the song's choice (asked first when not known
+    /// yet), then reloads the lyrics.
+    fn change_choice(&mut self, net: &Net, change: impl FnOnce(LyricsChoice) -> LyricsChoice + Send + 'static) {
+        let Some(id) = self.lyrics_for.clone() else { return };
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        let known = self.choice;
+        net.fetch(move |c| {
+            let result = (|| {
+                let base = match known {
+                    Some(choice) => choice,
+                    None => c.lyrics_versions(&id)?.choice,
+                };
+                let choice = change(base);
+                c.set_lyrics_choice(&id, choice)?;
+                Ok((choice, c.lyrics(&id)?))
+            })();
+            Msg::LyricsChoice { video_id: id, result }
+        });
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -155,9 +286,118 @@ impl NowPlayingPage {
             ui.add_space(if wide { 48.0 } else { 20.0 });
             ui.vertical(|ui| {
                 common::section_title(ui, tr("Lyrics"));
+                self.controls_ui(ui, cx);
                 self.lyrics_ui(ui, cx);
             });
         });
+    }
+
+    /// "Wrong lyrics?" menu and the timing control (synced lyrics only).
+    fn controls_ui(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        if matches!(self.lyrics, Loadable::Idle | Loadable::Loading) {
+            return;
+        }
+        let shown = match &self.lyrics {
+            Loadable::Ready(Some(l)) => Some(l),
+            _ => None,
+        };
+        let synced = shown.is_some_and(|l| !l.synced.is_empty());
+        // The saved choice once known, otherwise the shift the lyrics carry.
+        let offset = self.choice.map(|c| c.offset_ms).or(shown.map(|l| l.offset_ms)).unwrap_or(0);
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!self.saving, |ui| {
+                let font = theme::regular(theme::size::SECONDARY);
+                let wrong = buttons::text_link(ui, tr("Wrong lyrics?"), font, palette::text_dim());
+                if wrong.clicked() {
+                    self.load_versions(cx.net);
+                }
+                egui::Popup::menu(&wrong).show(|ui| {
+                    ui.set_min_width(300.0);
+                    ui.set_max_width(420.0);
+                    self.versions_menu(ui, cx);
+                });
+                if synced {
+                    ui.add_space(16.0);
+                    let lang = crate::i18n::current();
+                    let step = |ms| trf("{n} s", &[("n", &offset_text(ms, lang))]);
+                    let earlier = buttons::chip(ui, &step(-OFFSET_STEP_MS), false)
+                        .on_hover_text(tr("Show the lyrics earlier"))
+                        .clicked();
+                    ui.label(
+                        RichText::new(step(offset))
+                            .font(theme::regular(theme::size::SECONDARY))
+                            .color(if offset == 0 { palette::text_faint() } else { palette::text() }),
+                    );
+                    let later = buttons::chip(ui, &step(OFFSET_STEP_MS), false)
+                        .on_hover_text(tr("Show the lyrics later"))
+                        .clicked();
+                    let delta = match (earlier, later) {
+                        (true, false) => -OFFSET_STEP_MS,
+                        (false, true) => OFFSET_STEP_MS,
+                        _ => 0,
+                    };
+                    if delta != 0 {
+                        self.change_choice(cx.net, move |c| shifted(c, delta));
+                    }
+                }
+            });
+        });
+        ui.add_space(10.0);
+    }
+
+    fn versions_menu(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        ui.label(RichText::new(tr("Pick the lyrics for this song")).color(palette::text_dim()));
+        ui.add_space(4.0);
+        let list = match &self.versions {
+            Loadable::Idle | Loadable::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tr("Looking for versions…"));
+                });
+                return;
+            }
+            Loadable::Failed(e) => {
+                ui.label(RichText::new(e.to_string()).color(palette::danger()));
+                return;
+            }
+            Loadable::Ready(list) => list,
+        };
+        let current = list.choice.version;
+        let mut picked = None;
+        if ui.selectable_label(current == LyricsPick::Auto, tr("Automatic")).clicked() {
+            picked = Some(LyricsPick::Auto);
+        }
+        // Up to 31 versions: the list scrolls instead of leaving the window.
+        egui::ScrollArea::vertical().max_height(VERSIONS_MAX_HEIGHT).show(ui, |ui| {
+            for v in &list.versions {
+                let (name, meta) = version_lines(v);
+                let mut job = egui::text::LayoutJob::default();
+                let style = ui.style();
+                RichText::new(name).color(palette::text()).append_to(
+                    &mut job,
+                    style,
+                    egui::FontSelection::Default,
+                    Align::Min,
+                );
+                RichText::new(format!("\n{meta}"))
+                    .font(theme::regular(theme::size::CAPTION))
+                    .color(palette::text_faint())
+                    .append_to(&mut job, style, egui::FontSelection::Default, Align::Min);
+                if ui.selectable_label(current == v.version, job).clicked() {
+                    picked = Some(v.version);
+                }
+            }
+        });
+        if list.versions.is_empty() {
+            ui.label(RichText::new(tr("No other versions found.")).color(palette::text_faint()));
+        }
+        if ui.selectable_label(current == LyricsPick::Off, tr("No lyrics")).clicked() {
+            picked = Some(LyricsPick::Off);
+        }
+        // Another version has its own timing: the offset starts again from zero.
+        if let Some(version) = picked.filter(|p| *p != current) {
+            self.change_choice(cx.net, move |_| LyricsChoice { version, offset_ms: 0 });
+        }
     }
 
     fn lyrics_ui(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -230,5 +470,40 @@ mod tests {
         let late: Vec<LyricLine> = vec![LyricLine { start_ms: 2000, text: String::new() }];
         assert_eq!(active_line(&late, 1000), None);
         assert_eq!(active_line(&[], 1000), None);
+    }
+
+    #[test]
+    fn timing_steps_stay_in_range() {
+        let c = LyricsChoice { version: LyricsPick::Ytm, offset_ms: 0 };
+        assert_eq!(shifted(c, 500), LyricsChoice { version: LyricsPick::Ytm, offset_ms: 500 });
+        assert_eq!(shifted(shifted(c, -500), -500).offset_ms, -1_000);
+        let edge = LyricsChoice { offset_ms: LYRICS_OFFSET_MAX_MS, ..c };
+        assert_eq!(shifted(edge, 500).offset_ms, LYRICS_OFFSET_MAX_MS);
+        assert_eq!(shifted(LyricsChoice { offset_ms: -LYRICS_OFFSET_MAX_MS, ..c }, -500).offset_ms, -5_000);
+    }
+
+    #[test]
+    fn offset_texts() {
+        assert_eq!(offset_text(0, Lang::En), "0");
+        assert_eq!(offset_text(500, Lang::En), "+0.5");
+        assert_eq!(offset_text(-1_500, Lang::En), "-1.5");
+        assert_eq!(offset_text(2_000, Lang::En), "+2");
+        assert_eq!(offset_text(-500, Lang::Fr), "-0,5");
+    }
+
+    #[test]
+    fn version_menu_lines() {
+        let v = LyricsVersion {
+            version: LyricsPick::Lrclib(3),
+            track: "Song".into(),
+            artist: "Band".into(),
+            album: Some("Album".into()),
+            duration_ms: Some(200_000),
+            synced: true,
+            ..Default::default()
+        };
+        assert_eq!(version_lines(&v), ("Song – Band".into(), "LRCLIB · Album · 3:20 · Synced".into()));
+        let yt = LyricsVersion { version: LyricsPick::Ytm, track: "Song".into(), ..Default::default() };
+        assert_eq!(version_lines(&yt), ("Song".into(), "YouTube Music · Text only".into()));
     }
 }

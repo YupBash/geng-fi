@@ -18,8 +18,8 @@ pub mod sse;
 
 use gengfi_model::api::{
     API_PREFIX, Ack, ApiErrorBody, CreatedPlaylist, Health, LoginCookiesRequest, LoginHeadersRequest,
-    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, RateRequest, SeekRequest,
-    TOKEN_QUERY_PARAM, VolumeRequest, encode_component,
+    OAuthStartRequest, OpenUrlRequest, PlaylistAddRequest, PlaylistRemoveRequest, PlaylistRenameRequest, RateRequest,
+    SeekRequest, TOKEN_QUERY_PARAM, VolumeRequest, encode_component,
 };
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
 use gengfi_model::paths::{AppPaths, RuntimeInfo};
@@ -359,6 +359,18 @@ impl Client {
         self.get(&format!("/lyrics/{}", encode_component(id.as_str())))
     }
 
+    /// The lyrics versions of a song (LRCLIB records, YouTube Music's) and the
+    /// user's choice.
+    pub fn lyrics_versions(&self, id: &VideoId) -> Result<LyricsVersions> {
+        self.get(&format!("/lyrics/{}/versions", encode_component(id.as_str())))
+    }
+
+    /// Saves the lyrics version and timing offset used for a song.
+    pub fn set_lyrics_choice(&self, id: &VideoId, choice: LyricsChoice) -> Result<()> {
+        let ack: Ack = self.put(&format!("/lyrics/{}/choice", encode_component(id.as_str())), &choice)?;
+        self.ack(ack)
+    }
+
     // ---- library ---------------------------------------------------------------
 
     pub fn library_playlists(&self, continuation: Option<&str>) -> Result<Page<PlaylistSummary>> {
@@ -403,6 +415,14 @@ impl Client {
         let ack: Ack = self.post(
             &format!("/playlist/{}/remove", encode_component(playlist.as_str())),
             &PlaylistRemoveRequest { items: items.to_vec() },
+        )?;
+        self.ack(ack)
+    }
+
+    pub fn rename_playlist(&self, playlist: &PlaylistId, title: &str) -> Result<()> {
+        let ack: Ack = self.post(
+            &format!("/playlist/{}/rename", encode_component(playlist.as_str())),
+            &PlaylistRenameRequest { title: title.to_owned() },
         )?;
         self.ack(ack)
     }

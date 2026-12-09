@@ -9,6 +9,8 @@ license.workspace = true
 [dependencies]
 gengfi-model = { workspace = true }
 gengfi-plugin = { workspace = true }
+# Secure random bytes for the usage-ping install id.
+gengfi-win = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
@@ -17,7 +19,10 @@ crossbeam-channel = { workspace = true }
 rhai = { workspace = true }
 image = { workspace = true }
 ureq = { workspace = true }
-fastrand = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+# The install id tests check that it no longer follows fastrand's thread generator.
+fastrand = { workspace = true }

@@ -185,13 +185,16 @@ pub fn queue(q: &QueueSnapshot) -> String {
 pub fn auth(s: &AuthStatus) -> String {
     let method = match s.method {
         AuthMethod::None => "none",
+        AuthMethod::Browser => "browser window",
         AuthMethod::BrowserHeaders => "browser headers",
         AuthMethod::Cookies => "cookies.txt",
         AuthMethod::OAuth => "OAuth",
     };
+    let name = s.account.as_ref().map(|a| a.name.as_str()).unwrap_or("unknown account");
     let mut out = if s.signed_in {
-        let name = s.account.as_ref().map(|a| a.name.as_str()).unwrap_or("unknown account");
         format!("Signed in as {name} ({method})")
+    } else if s.expired {
+        format!("Session ended for {name} ({method}): sign in again with `geng-fi-cli auth login`")
     } else {
         format!("Not signed in (method: {method})")
     };
@@ -401,6 +404,17 @@ mod tests {
             available: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn auth_lines() {
+        let account = Some(gengfi_model::AccountInfo { name: "Ada".into(), ..Default::default() });
+        let st = AuthStatus { method: AuthMethod::Browser, signed_in: true, account, ..Default::default() };
+        assert_eq!(auth(&st), "Signed in as Ada (browser window)");
+        let ended = AuthStatus { signed_in: false, expired: true, error: Some("rejected".into()), ..st.clone() };
+        assert!(auth(&ended).starts_with("Session ended for Ada (browser window): sign in again"), "{}", auth(&ended));
+        assert!(auth(&ended).ends_with("\nerror: rejected"));
+        assert_eq!(auth(&AuthStatus::default()), "Not signed in (method: none)");
     }
 
     #[test]

@@ -241,9 +241,9 @@ pub fn playlist_body(
     };
     let mut meta = Vec::new();
     if let Some(n) = playlist.track_count {
-        meta.push(format::count(u64::from(n), "track", "tracks"));
+        meta.push(format::count(u64::from(n), tr("track"), tr("tracks")));
     } else if !playlist.tracks.is_empty() {
-        meta.push(format::count(playlist.tracks.len() as u64, "track", "tracks"));
+        meta.push(format::count(playlist.tracks.len() as u64, tr("track"), tr("tracks")));
     }
     if let Some(d) = playlist.duration_text.as_deref().filter(|d| !d.is_empty()) {
         meta.push(d.to_owned());
@@ -361,7 +361,7 @@ impl AlbumPage {
             meta.push(y.to_owned());
         }
         let count = album.track_count.map(u64::from).unwrap_or(album.tracks.len() as u64);
-        meta.push(format::count(count, "track", "tracks"));
+        meta.push(format::count(count, tr("track"), tr("tracks")));
         if let Some(d) = album.duration_text.as_deref().filter(|d| !d.is_empty()) {
             meta.push(d.to_owned());
         }

@@ -35,15 +35,18 @@ pub enum ThemeKind {
     TrueBlack,
     /// Charcoal surfaces for LCD screens.
     Dark,
+    /// Light surfaces, dark text.
+    Light,
 }
 
 impl ThemeKind {
-    pub const ALL: [ThemeKind; 2] = [ThemeKind::TrueBlack, ThemeKind::Dark];
+    pub const ALL: [ThemeKind; 3] = [ThemeKind::TrueBlack, ThemeKind::Dark, ThemeKind::Light];
 
     pub fn label(self) -> &'static str {
         match self {
             ThemeKind::TrueBlack => tr("True black"),
             ThemeKind::Dark => tr("Dark"),
+            ThemeKind::Light => tr("Light"),
         }
     }
 }
@@ -61,6 +64,8 @@ pub enum AccentMode {
     Ice,
     Rose,
     Mint,
+    /// Any color, as `0xRRGGBB`.
+    Custom(u32),
 }
 
 impl AccentMode {
@@ -76,6 +81,7 @@ impl AccentMode {
             AccentMode::Ice => tr("Ice"),
             AccentMode::Rose => tr("Rose"),
             AccentMode::Mint => tr("Mint"),
+            AccentMode::Custom(_) => tr("Custom"),
         }
     }
 
@@ -88,6 +94,7 @@ impl AccentMode {
             AccentMode::Ice => Some(ICE),
             AccentMode::Rose => Some(ROSE),
             AccentMode::Mint => Some(MINT),
+            AccentMode::Custom(rgb) => Some(rgb_color(rgb)),
         }
     }
 }
@@ -131,6 +138,34 @@ const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
 const TEXT_DIM: Color32 = Color32::from_rgb(0x8A, 0x8A, 0x8A);
 const TEXT_FAINT: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x5A);
 
+/// `0xRRGGBB` as a color.
+pub fn rgb_color(rgb: u32) -> Color32 {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// Parses `#RRGGBB`, `RRGGBB` or `#RGB` (spaces ignored).
+pub fn parse_hex(text: &str) -> Option<u32> {
+    let hex = text.trim().trim_start_matches('#');
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        6 => u32::from_str_radix(hex, 16).ok(),
+        3 => {
+            let v = u32::from_str_radix(hex, 16).ok()?;
+            let (r, g, b) = ((v >> 8) & 0xF, (v >> 4) & 0xF, v & 0xF);
+            Some((r * 17) << 16 | (g * 17) << 8 | b * 17)
+        }
+        _ => None,
+    }
+}
+
+/// `#RRGGBB` of a color.
+pub fn to_hex(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
 /// `rgba(255, 255, 255, alpha)` as a premultiplied color.
 const fn white(alpha: u8) -> Color32 {
     Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha)
@@ -164,6 +199,25 @@ impl Palette {
                 field: Color32::from_rgb(0x0F, 0x0F, 0x11),
                 hairline: white(20),
                 hairline_strong: white(46),
+                ..Self::common(kind)
+            },
+            ThemeKind::Light => Self {
+                kind,
+                bg: Color32::from_rgb(0xF4, 0xF4, 0xF6),
+                panel: Color32::WHITE,
+                raised: Color32::WHITE,
+                surface: Color32::from_rgb(0xEC, 0xEC, 0xF0),
+                hover: Color32::from_rgb(0xE6, 0xE6, 0xEB),
+                active: Color32::from_rgb(0xDC, 0xDC, 0xE3),
+                field: Color32::WHITE,
+                hairline: Color32::from_black_alpha(26),
+                hairline_strong: Color32::from_black_alpha(70),
+                text: Color32::from_rgb(0x15, 0x15, 0x18),
+                text_dim: Color32::from_rgb(0x5C, 0x5C, 0x66),
+                text_faint: Color32::from_rgb(0x8C, 0x8C, 0x96),
+                on_accent: Color32::WHITE,
+                danger: Color32::from_rgb(0xC8, 0x2E, 0x2E),
+                success: Color32::from_rgb(0x1E, 0x8E, 0x4E),
                 ..Self::common(kind)
             },
         };
@@ -292,6 +346,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hex_colors() {
+        assert_eq!(parse_hex("#FFFFFF"), Some(0xFF_FF_FF));
+        assert_eq!(parse_hex(" a78bfa "), Some(0xA7_8B_FA));
+        assert_eq!(parse_hex("#f80"), Some(0xFF_88_00));
+        assert_eq!(parse_hex("#12345"), None);
+        assert_eq!(parse_hex("#GGGGGG"), None);
+        assert_eq!(to_hex(rgb_color(0xA7_8B_FA)), "#A78BFA");
+        assert_eq!(AccentMode::Custom(0x10_20_30).fixed(), Some(Color32::from_rgb(0x10, 0x20, 0x30)));
+    }
+
+    #[test]
+    fn light_theme_reads_dark_on_light() {
+        let p = Palette::new(ThemeKind::Light, Color32::from_rgb(0xFF, 0xFF, 0x00));
+        assert!(p.bg.r() > 200 && p.text.r() < 40);
+        // A yellow accent is darkened until it reads on white.
+        assert!(color::contrast(p.accent, p.panel) >= ACCENT_MIN_CONTRAST - 0.05);
+    }
+
+    #[test]
     fn true_black_is_black() {
         let p = Palette::new(ThemeKind::TrueBlack, BRASS);
         assert_eq!(p.bg, Color32::BLACK);
@@ -314,7 +387,7 @@ mod tests {
 
     #[test]
     fn shared_text_scale() {
-        for kind in ThemeKind::ALL {
+        for kind in [ThemeKind::TrueBlack, ThemeKind::Dark] {
             let p = Palette::new(kind, BRASS);
             assert_eq!(p.text, Color32::from_rgb(0xF2, 0xF2, 0xF2));
             assert_eq!(p.text_dim, Color32::from_rgb(0x8A, 0x8A, 0x8A));
@@ -326,11 +399,14 @@ mod tests {
     fn swatches_are_readable_unchanged() {
         for mode in AccentMode::SWATCHES {
             let c = mode.fixed().expect("swatch");
-            for kind in ThemeKind::ALL {
+            for kind in [ThemeKind::TrueBlack, ThemeKind::Dark] {
                 let p = Palette::new(kind, c);
                 assert_eq!(p.accent, c, "{mode:?} needs no clamping on {kind:?}");
                 assert!(color::contrast(p.accent, p.bg) >= ACCENT_MIN_CONTRAST);
             }
+            // The light theme darkens them until they read on white.
+            let p = Palette::new(ThemeKind::Light, c);
+            assert!(color::contrast(p.accent, p.panel) >= ACCENT_MIN_CONTRAST - 0.05, "{mode:?} on Light");
         }
         assert!(AccentMode::FromArtwork.fixed().is_none());
     }

@@ -6,8 +6,22 @@
 use crate::i18n::tr;
 use crate::theme::{self, Icon, palette};
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Pos2, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, Pos2, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, pos2, vec2,
 };
+
+/// Gives a custom-painted widget its role and name for screen readers
+/// (Narrator, NVDA): without it an icon button is read as its glyph.
+pub fn speak(response: &Response, role: Role, label: &str) {
+    let enabled = response.enabled();
+    response.widget_info(|| WidgetInfo::labeled(role, enabled, label));
+}
+
+/// Like [`speak`] for an on/off control (read as "on" or "off").
+pub fn speak_toggle(response: &Response, role: Role, on: bool, label: &str) {
+    let enabled = response.enabled();
+    response.widget_info(|| WidgetInfo::selected(role, enabled, on, label));
+}
 
 /// Round, frameless icon button.
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, tooltip: &str) -> Response {
@@ -42,6 +56,7 @@ pub fn icon_toggle(ui: &mut Ui, icon: Icon, size: f32, active: bool, tooltip: &s
             ui.painter().circle_filled(rect.center_bottom() - vec2(0.0, 1.5), 1.6, palette::accent());
         }
     }
+    speak(&response, Role::Button, tooltip);
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
 }
@@ -84,11 +99,9 @@ pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
             ui.painter().add(Shape::convex_polygon(quad.to_vec(), palette::on_accent(), Stroke::NONE));
         }
     }
-    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if playing {
-        tr("Pause (Space)")
-    } else {
-        tr("Play (Space)")
-    })
+    let tip = if playing { tr("Pause (Space)") } else { tr("Play (Space)") };
+    speak(&response, Role::Button, tip);
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip)
 }
 
 /// Pill-shaped button with an optional leading icon. `primary` uses the accent fill.
@@ -148,6 +161,7 @@ fn pill_button_sized(
         }
         ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
     }
+    speak(&response, Role::Button, label);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -172,12 +186,14 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
         ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     }
+    speak_toggle(&response, Role::Button, selected, label);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// On/off switch (pill track, accent when on). Returns a response that is
-/// `clicked()` when toggled; the caller flips the value.
-pub fn switch(ui: &mut Ui, on: bool) -> Response {
+/// `clicked()` when toggled; the caller flips the value. `label` (the text
+/// next to it) is what screen readers read.
+pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
     let t = ui.ctx().animate_bool_with_time(response.id, on, 0.14);
     if ui.is_rect_visible(rect) {
@@ -194,6 +210,7 @@ pub fn switch(ui: &mut Ui, on: bool) -> Response {
         let knob = crate::color::lerp(p.text_dim, p.on_accent, t);
         ui.painter().circle_filled(pos2(x, rect.center().y), r, knob);
     }
+    speak_toggle(&response, Role::Switch, on, label);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -209,6 +226,7 @@ pub fn swatch(ui: &mut Ui, color: Color32, selected: bool, tooltip: &str) -> Res
             ui.painter().circle_stroke(c, 14.0, Stroke::new(1.0, palette::hairline_strong()));
         }
     }
+    speak_toggle(&response, Role::RadioButton, selected, tooltip);
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tooltip)
 }
 
@@ -224,6 +242,7 @@ pub fn text_link(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) ->
             ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, color));
         }
     }
+    speak(&response, Role::Link, text);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -247,5 +266,28 @@ mod tests {
         // Halfway is between both.
         let mid = play_pause_quads(c, 20.0, 0.5);
         assert!(mid[1][1].x < play[1][1].x && mid[1][1].x > pause[1][1].x - 1e-3);
+    }
+
+    /// Screen readers get the role and the name of the painted widgets.
+    #[test]
+    fn icon_buttons_are_named_for_screen_readers() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut nodes = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                icon_button(ui, Icon::Volume, 14.0, "Mute (M)");
+                switch(ui, true, "Shuffle");
+                crate::widgets::slider::thin_slider(ui, "volume", 0.4, 100.0, "Volume");
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                nodes.extend(update.nodes.into_iter().map(|(_, node)| node));
+            }
+        }
+        let find = |label: &str| nodes.iter().rev().find(|n| n.label() == Some(label)).map(|n| n.role());
+        assert_eq!(find("Mute (M)"), Some(Role::Button));
+        assert_eq!(find("Shuffle"), Some(Role::Switch));
+        assert_eq!(find("Volume"), Some(Role::Slider));
     }
 }

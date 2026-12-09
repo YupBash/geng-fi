@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chocolatey package: `choco pack` here, then `choco push geng-fi.<version>.nupkg --source https://push.chocolatey.org/`. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>geng-fi</id>
+    <version>0.1.6</version>
+    <packageSourceUrl>https://github.com/YupBash/geng-fi/tree/main/packaging/chocolatey</packageSourceUrl>
+    <owners>YupBash</owners>
+    <title>Geng-fi</title>
+    <authors>YupBash</authors>
+    <projectUrl>https://github.com/YupBash/geng-fi</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/YupBash/geng-fi/main/assets/logo-mark.png</iconUrl>
+    <licenseUrl>https://github.com/YupBash/geng-fi/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/YupBash/geng-fi</projectSourceUrl>
+    <docsUrl>https://github.com/YupBash/geng-fi#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/YupBash/geng-fi/issues</bugTrackerUrl>
+    <tags>music music-player youtube-music lyrics gaming foss portable</tags>
+    <summary>Light YouTube Music player for Windows, with no ads, synced lyrics and a game mode.</summary>
+    <description><![CDATA[Geng-fi plays YouTube Music in a small native Windows app (about 25 MB of RAM, no browser inside).
+
+* No ads, even without Premium
+* Synced lyrics, equalizer, radio, offline playlists, Spotify playlist import
+* Last.fm and ListenBrainz scrobbling, Discord status
+* A game mode that lowers the music while you play, with match-aware volume in CS2, Dota 2 and League of Legends
+
+Installed with Chocolatey, Geng-fi leaves updates to Chocolatey: run `choco upgrade geng-fi`.]]></description>
+    <releaseNotes>https://github.com/YupBash/geng-fi/releases/tag/v0.1.6</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

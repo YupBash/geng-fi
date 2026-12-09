@@ -1,7 +1,16 @@
 //! Client-side mirrors of daemon state, updated from events.
 
 use crate::lru::Lru;
-use gengfi_model::{Event, LikeStatus, PlaybackStatus, PlayerSnapshot, Track, VideoId};
+use gengfi_model::{Command, Event, LikeStatus, PlaybackStatus, PlayerSnapshot, Track, VideoId};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// Playing this long past the end of the displayed track means its change was
+/// missed: the GUI asks the service where it is.
+const STALE_AFTER_END_MS: u64 = 3_000;
+/// Minimum delay between two catch-up requests.
+const RESYNC_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Data fetched from the daemon for one page or panel.
 #[derive(Clone, Debug, Default)]
@@ -48,9 +57,63 @@ impl<T> Loadable<T> {
 #[derive(Clone, Debug, Default)]
 pub struct PlayerState {
     pub snapshot: PlayerSnapshot,
+    /// Events applied so far.
+    applied: u64,
+    /// Events the listener had to drop (the UI was far behind).
+    dropped: Arc<AtomicU64>,
+    /// `dropped` as covered by the last snapshot.
+    dropped_seen: u64,
+    /// When the last catch-up snapshot was requested.
+    resync_at: Option<Instant>,
+}
+
+/// What the GUI knew when it requested a catch-up snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResyncMark {
+    applied: u64,
+    dropped: u64,
 }
 
 impl PlayerState {
+    /// Counter the event listener bumps for each event it drops.
+    pub fn dropped_events(&self) -> Arc<AtomicU64> {
+        self.dropped.clone()
+    }
+
+    /// `true` while playing well past the end of the displayed track.
+    fn looks_stale(&self, now_ms: u64) -> bool {
+        let s = &self.snapshot;
+        let position = s.position_ms + now_ms.saturating_sub(s.captured_at_ms);
+        s.status == PlaybackStatus::Playing && s.duration_ms.is_some_and(|d| position > d + STALE_AFTER_END_MS)
+    }
+
+    /// Asks for a snapshot (at most every few seconds) when events were
+    /// dropped or the displayed track looks stale; give the mark back to
+    /// [`PlayerState::resync`] with the answer.
+    pub fn resync_due(&mut self, now_ms: u64, now: Instant) -> Option<ResyncMark> {
+        let dropped = self.dropped.load(Ordering::Acquire);
+        if dropped == self.dropped_seen && !self.looks_stale(now_ms) {
+            return None;
+        }
+        if self.resync_at.is_some_and(|at| now.saturating_duration_since(at) < RESYNC_INTERVAL) {
+            return None;
+        }
+        self.resync_at = Some(now);
+        Some(ResyncMark { applied: self.applied, dropped })
+    }
+
+    /// Adopts a snapshot requested at `mark`: the service's current track wins
+    /// over the displayed one. Ignored when an event was applied or dropped
+    /// meanwhile (it may be newer than the snapshot; the next check asks again).
+    pub fn resync(&mut self, snapshot: PlayerSnapshot, mark: ResyncMark) -> bool {
+        if mark.applied != self.applied || mark.dropped != self.dropped.load(Ordering::Acquire) {
+            return false;
+        }
+        self.dropped_seen = mark.dropped;
+        self.apply(&Event::Snapshot { snapshot: Box::new(snapshot) }, 0);
+        true
+    }
+
     /// Re-anchors the interpolated position at `now_ms` (before changing the status).
     fn anchor(&mut self, now_ms: u64) {
         self.snapshot.position_ms = self.snapshot.position_at(now_ms);
@@ -59,6 +122,7 @@ impl PlayerState {
 
     /// Applies one daemon event. Returns `true` when the queue listing is stale.
     pub fn apply(&mut self, event: &Event, now_ms: u64) -> bool {
+        self.applied += 1;
         let s = &mut self.snapshot;
         match event {
             Event::Snapshot { snapshot } => {
@@ -119,11 +183,32 @@ impl PlayerState {
                 self.snapshot.error = Some(error.message.clone());
             }
             Event::SleepTimerChanged { timer } => self.snapshot.sleep_timer = *timer,
-            Event::SettingsChanged { settings } => self.snapshot.settings = settings.clone(),
+            Event::SettingsChanged { settings, eq_override } => {
+                self.snapshot.settings = settings.clone();
+                self.snapshot.eq_override = eq_override.clone();
+            }
             Event::BlocklistChanged { artists, tracks } => self.snapshot.blocked_count = artists + tracks,
             _ => {}
         }
         false
+    }
+
+    /// Optimistic update for a command just sent, so sliders do not jump back
+    /// while the event is in flight.
+    pub fn optimistic(&mut self, command: &Command) {
+        let s = &mut self.snapshot;
+        match command {
+            Command::Seek { position_ms } => {
+                s.position_ms = *position_ms;
+                s.captured_at_ms = gengfi_model::time::now_ms();
+            }
+            Command::SetVolume { volume } => s.volume = (*volume).min(100),
+            Command::SetMuted { muted } => s.muted = *muted,
+            // Quick equalizer edits build on each other, not on the last event.
+            Command::SetPlaybackSettings { settings } => s.settings = settings.clone(),
+            Command::SetEqOverride { preset } => s.eq_override = preset.clone(),
+            _ => {}
+        }
     }
 
     /// Position extrapolated to `now_ms`.
@@ -214,6 +299,37 @@ mod tests {
     }
 
     #[test]
+    fn game_equalizer_is_followed_live() {
+        let mut p = PlayerState::default();
+        p.apply(&Event::Snapshot { snapshot: Box::default() }, 0);
+        let settings = gengfi_model::PlaybackSettings::default();
+        // A game starts after the window connected: the Equalizer card must know.
+        p.apply(&Event::SettingsChanged { settings: settings.clone(), eq_override: Some("competitive".into()) }, 0);
+        assert_eq!(p.snapshot.eq_override.as_deref(), Some("competitive"));
+        p.apply(&Event::SettingsChanged { settings, eq_override: None }, 0);
+        assert_eq!(p.snapshot.eq_override, None);
+    }
+
+    #[test]
+    fn quick_equalizer_edits_build_on_each_other() {
+        let mut p = PlayerState::default();
+        p.apply(&Event::Snapshot { snapshot: Box::default() }, 0);
+        // A band is released, then the next one is moved before the event is back.
+        let mut first = p.snapshot.settings.clone();
+        first.equalizer.preset = "custom".into();
+        first.equalizer.enabled = true;
+        first.equalizer.bands_db[0] = 4.0;
+        p.optimistic(&Command::SetPlaybackSettings { settings: first });
+        let mut second = p.snapshot.settings.clone();
+        second.equalizer.bands_db[9] = -3.0;
+        assert_eq!(second.equalizer.bands_db[0], 4.0, "the first edit is not lost");
+        // "Use my equalizer in game" hides the notice at once.
+        p.snapshot.eq_override = Some("competitive".into());
+        p.optimistic(&Command::SetEqOverride { preset: None });
+        assert_eq!(p.snapshot.eq_override, None);
+    }
+
+    #[test]
     fn queue_staleness_and_likes() {
         let mut p = PlayerState::default();
         assert!(!p.apply(&Event::QueueChanged { version: 0, len: 0, current_index: None }, 0));
@@ -224,6 +340,77 @@ mod tests {
         assert_eq!(p.current_track().and_then(|t| t.like_status), Some(LikeStatus::Like));
         p.apply(&Event::LikeChanged { video_id: "zzz".into(), status: LikeStatus::Dislike }, 0);
         assert_eq!(p.current_track().and_then(|t| t.like_status), Some(LikeStatus::Like));
+    }
+
+    fn playing(item: QueueItem, captured_at_ms: u64) -> Event {
+        let duration_ms = item.track.duration_ms;
+        let snapshot = PlayerSnapshot {
+            status: PlaybackStatus::Playing,
+            current: Some(item),
+            duration_ms,
+            captured_at_ms,
+            ..Default::default()
+        };
+        Event::Snapshot { snapshot: Box::new(snapshot) }
+    }
+
+    fn other_item() -> QueueItem {
+        QueueItem { id: 8, ..item("def") }
+    }
+
+    #[test]
+    fn a_missed_track_change_is_caught_up() {
+        let t0 = Instant::now();
+        let mut p = PlayerState::default();
+        p.apply(&playing(item("abc"), 0), 0);
+        assert_eq!(p.resync_due(150_000, t0), None, "not stale while the track plays");
+        // The `TrackChanged` of the next track never arrived: the displayed one
+        // plays on past its end (200 s).
+        let mark = p.resync_due(204_000, t0).expect("stale: ask the service");
+        assert_eq!(p.resync_due(205_000, t0 + Duration::from_secs(1)), None, "asked recently");
+        let Event::Snapshot { snapshot } = playing(other_item(), 203_900) else { unreachable!() };
+        assert!(p.resync(*snapshot, mark));
+        assert_eq!(p.current_video().map(VideoId::as_str), Some("def"));
+        assert_eq!(p.position(205_000), 1_100);
+        assert_eq!(p.resync_due(205_000, t0 + Duration::from_secs(10)), None, "in sync again");
+        // Still stale after an answer (the service has not moved on either):
+        // asked again, at a slow pace.
+        p.apply(&Event::Position { position_ms: 199_000, duration_ms: None }, 300_000);
+        assert!(p.resync_due(305_000, t0 + Duration::from_secs(10)).is_some());
+        assert_eq!(p.resync_due(306_000, t0 + Duration::from_secs(12)), None);
+    }
+
+    #[test]
+    fn a_snapshot_older_than_the_events_is_ignored() {
+        let t0 = Instant::now();
+        let mut p = PlayerState::default();
+        p.apply(&playing(item("abc"), 0), 0);
+        let mark = p.resync_due(204_000, t0).unwrap();
+        // The change arrived while the snapshot was in flight: it may be newer.
+        p.apply(&Event::TrackChanged { item: Some(other_item()), index: Some(1) }, 204_000);
+        let Event::Snapshot { snapshot } = playing(item("abc"), 203_000) else { unreachable!() };
+        assert!(!p.resync(*snapshot, mark));
+        assert_eq!(p.current_video().map(VideoId::as_str), Some("def"));
+    }
+
+    #[test]
+    fn dropped_events_are_caught_up() {
+        let t0 = Instant::now();
+        let mut p = PlayerState::default();
+        p.apply(&playing(item("abc"), 0), 0);
+        let dropped = p.dropped_events();
+        assert_eq!(p.resync_due(1_000, t0), None);
+        dropped.fetch_add(3, Ordering::Relaxed);
+        let mark = p.resync_due(1_000, t0).expect("events lost: ask the service");
+        // One more is lost while the snapshot is in flight: it may be newer.
+        dropped.fetch_add(1, Ordering::Relaxed);
+        let Event::Snapshot { snapshot } = playing(other_item(), 1_000) else { unreachable!() };
+        assert!(!p.resync(*snapshot.clone(), mark));
+        assert_eq!(p.current_video().map(VideoId::as_str), Some("abc"));
+        let mark = p.resync_due(7_000, t0 + Duration::from_secs(6)).expect("asked again");
+        assert!(p.resync(*snapshot, mark));
+        assert_eq!(p.current_video().map(VideoId::as_str), Some("def"));
+        assert_eq!(p.resync_due(8_000, t0 + Duration::from_secs(20)), None, "in sync again");
     }
 
     #[test]

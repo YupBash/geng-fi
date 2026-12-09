@@ -21,6 +21,7 @@ pub fn bytes(n: u64) -> String {
 }
 
 /// `1 track` / `12 tracks`.
+/// `singular` and `plural` are already translated (`tr("track")`).
 pub fn count(n: u64, singular: &str, plural: &str) -> String {
     if n == 1 { format!("1 {singular}") } else { format!("{n} {plural}") }
 }

@@ -62,6 +62,11 @@ pub struct NavHistory {
 /// First page shown: `GENGFI_START_PAGE` (`settings`, `extensions`,
 /// `now-playing`, `stats`...) opens another page than Home. Used to take the
 /// README screenshots (scripts/screenshots.ps1).
+pub fn start_mini() -> bool {
+    std::env::var("GENGFI_START_PAGE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("mini"))
+}
+
+/// See [`start_mini`] for `GENGFI_START_PAGE=mini`.
 pub fn start_page() -> Route {
     std::env::var("GENGFI_START_PAGE").ok().and_then(|v| parse_page(&v)).unwrap_or(Route::Home)
 }
@@ -75,6 +80,7 @@ fn parse_page(name: &str) -> Option<Route> {
         "albums" => Route::LibraryAlbums,
         "artists" => Route::LibraryArtists,
         "history" => Route::History,
+        "queue" => Route::Queue,
         "now-playing" => Route::NowPlaying,
         "settings" => Route::Settings,
         "stats" => Route::Stats,
@@ -163,6 +169,7 @@ mod tests {
         assert_eq!(parse_page("Settings"), Some(Route::Settings));
         assert_eq!(parse_page("now_playing"), Some(Route::NowPlaying));
         assert_eq!(parse_page("liked songs"), Some(Route::LikedSongs));
+        assert_eq!(parse_page("queue"), Some(Route::Queue));
         assert_eq!(parse_page("nope"), None);
     }
 

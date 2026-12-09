@@ -1,0 +1,57 @@
+# Builds and tests Geng-fi on Windows with the same toolchain as the
+# releases (x86_64-pc-windows-gnu, no C compiler), on every push to main and
+# every pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    name: Windows (windows-gnu)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (windows-gnu, like the releases)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      # The release profile links differently (fat LTO): make sure it still
+      # builds, and keep the exe for a manual try.
+      - name: Release build
+        run: cargo build --release --locked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: geng-fi-${{ github.sha }}
+          path: |
+            target/release/geng-fi.exe
+            target/release/geng-fi-cli.exe
+          retention-days: 7

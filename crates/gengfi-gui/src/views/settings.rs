@@ -1,7 +1,8 @@
-//! Settings: appearance (theme, accent, sidebar; applied live), account
-//! (one-click browser sign-in, plus browser headers, cookies.txt and the
-//! OAuth device flow as other methods, logout), daemon connection info and
-//! keyboard shortcuts.
+//! Settings: account first (one-click browser sign-in, plus browser headers,
+//! cookies.txt and the OAuth device flow as other methods, logout), then
+//! playback, equalizer, scrobbling, appearance (applied live), overlay,
+//! updates, daemon connection info and keyboard shortcuts. A row of chips at
+//! the top scrolls to each card.
 
 use crate::i18n::{Lang, tr, trf};
 use crate::net::{Msg, Net};
@@ -10,7 +11,7 @@ use crate::state::Loadable;
 use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
-use egui::{Id, Modal, RichText, Ui, vec2};
+use egui::{Align, Id, Modal, Rect, RichText, Ui, vec2};
 use gengfi_model::service::{
     AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, DeviceCode, OAuthPoll,
 };
@@ -24,6 +25,61 @@ const MAX_HEADERS_CHARS: usize = 128 * 1024;
 const BROWSER_POLL: Duration = Duration::from_millis(1500);
 /// Page opened by "Window didn't open?".
 const MUSIC_URL: &str = "https://music.youtube.com";
+
+/// A card of the Settings page that the chips at the top scroll to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    Account,
+    Playback,
+    Equalizer,
+    Scrobbling,
+    Appearance,
+    Overlay,
+    Updates,
+    Service,
+    Shortcuts,
+}
+
+impl Section {
+    /// Every section, in page order.
+    pub const ALL: [Section; 9] = [
+        Section::Account,
+        Section::Playback,
+        Section::Equalizer,
+        Section::Scrobbling,
+        Section::Appearance,
+        Section::Overlay,
+        Section::Updates,
+        Section::Service,
+        Section::Shortcuts,
+    ];
+
+    /// The title of the card (also the chip's label).
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Account => tr("Account"),
+            Section::Playback => tr("Playback"),
+            Section::Equalizer => tr("Equalizer"),
+            Section::Scrobbling => tr("Scrobbling"),
+            Section::Appearance => tr("Appearance"),
+            Section::Overlay => tr("In-game overlay"),
+            Section::Updates => tr("Updates"),
+            Section::Service => tr("Player service"),
+            Section::Shortcuts => tr("Keyboard shortcuts"),
+        }
+    }
+}
+
+/// Draws a card (or a group of cards) with `add`; when `reveal` asks for
+/// `section`, scrolls so that its top sits at the top of the page.
+fn anchored(ui: &mut Ui, reveal: &mut Option<Section>, section: Section, add: impl FnOnce(&mut Ui)) {
+    let rect = ui.scope(add).response.rect;
+    if *reveal == Some(section) {
+        *reveal = None;
+        let top = Rect::from_min_size(rect.min - vec2(0.0, 12.0), vec2(rect.width(), 1.0));
+        ui.scroll_to_rect(top, Some(Align::TOP));
+    }
+}
 
 /// Connection details of the daemon (filled when connected).
 #[derive(Clone, Debug, Default)]
@@ -83,8 +139,12 @@ pub struct SettingsPage {
     oauth: OAuthFlow,
     browser: BrowserFlow,
     busy: bool,
+    /// The user was told that YouTube ended the session (once per ended session).
+    ended_told: bool,
     /// Playback, equalizer, autoplay and blocklist cards.
     pub playback: crate::views::playback::PlaybackCards,
+    /// Card to scroll to on the next frame.
+    reveal: Option<Section>,
 }
 
 /// Reads a cookies.txt file with a size limit.
@@ -107,6 +167,40 @@ pub fn read_cookies_file(path: &std::path::Path) -> gengfi_model::Result<String>
 pub fn clean_path(input: &str) -> PathBuf {
     PathBuf::from(input.trim().trim_matches('"').trim())
 }
+
+/// Name of a sign-in method.
+fn method_label(method: AuthMethod) -> &'static str {
+    match method {
+        AuthMethod::None => "anonymous",
+        AuthMethod::Browser => tr("browser window"),
+        AuthMethod::BrowserHeaders => tr("browser headers"),
+        AuthMethod::Cookies => "cookies.txt",
+        AuthMethod::OAuth => "OAuth",
+    }
+}
+
+/// Why YouTube ended a session signed in with `method`, and what to do.
+fn ended_explanation(method: AuthMethod) -> &'static str {
+    match method {
+        AuthMethod::BrowserHeaders | AuthMethod::Cookies => tr(
+            "YouTube ended the session copied from your browser. This happens when that browser renews its cookies or signs out. Sign in again below: Geng-fi then gets a session of its own.",
+        ),
+        AuthMethod::OAuth => tr("Google no longer accepts this sign-in. Sign in again."),
+        AuthMethod::Browser | AuthMethod::None => tr(
+            "YouTube ended this session (signed out of Google everywhere, password changed or session too old). Sign in again below.",
+        ),
+    }
+}
+
+/// First step of the manual sign-in: a private window, whose session the
+/// browser does not renew (and so end) once it is closed.
+const PRIVATE_WINDOW_STEP: &str = crate::n_!(
+    "Open a private window (Ctrl+Shift+N, in Firefox Ctrl+Shift+P), go to music.youtube.com and sign in. Your browser can fill in your saved password."
+);
+/// Shown under the manual steps.
+const PRIVATE_WINDOW_NOTE: &str = crate::n_!(
+    "Then close the private window without signing out: that session stays with Geng-fi. Headers copied from your everyday window stop working once that browser renews its cookies."
+);
 
 impl SettingsPage {
     /// Fetches the account status (on page entry / auth events).
@@ -137,7 +231,7 @@ impl SettingsPage {
                 let toast = match st.state {
                     BrowserLoginPhase::Done if was_active => {
                         if let Some(status) = st.status.clone() {
-                            self.auth = Loadable::Ready(status);
+                            self.set_auth(status);
                         }
                         self.browser.fallback = false;
                         Some(Ok(st.message.clone().unwrap_or_else(|| "Signed in".into())))
@@ -181,18 +275,17 @@ impl SettingsPage {
         }
     }
 
-    /// Applies an account status response (login, logout, refresh).
+    /// Applies an account status response (login, logout, refresh). Returns an
+    /// error toast.
     pub fn apply_auth(&mut self, result: gengfi_model::Result<AuthStatus>) -> Option<String> {
         self.busy = false;
         match result {
             Ok(status) => {
-                let signed_in = status.signed_in;
-                self.auth = Loadable::Ready(status);
-                if signed_in {
+                if status.signed_in {
                     self.headers_open = false;
                     self.headers_text.clear();
                 }
-                None
+                self.set_auth(status)
             }
             Err(e) => {
                 if self.auth.ready().is_none() {
@@ -203,9 +296,13 @@ impl SettingsPage {
         }
     }
 
-    /// The `AuthChanged` event carries the new status.
-    pub fn set_auth(&mut self, status: AuthStatus) {
+    /// The `AuthChanged` event carries the new status. Returns an error toast
+    /// the first time the status says that YouTube ended the session.
+    pub fn set_auth(&mut self, status: AuthStatus) -> Option<String> {
+        let told = std::mem::replace(&mut self.ended_told, status.expired);
+        let tell = status.expired && !told;
         self.auth = Loadable::Ready(status);
+        tell.then(|| tr("YouTube ended your session. Sign in again in Settings.").to_owned())
     }
 
     /// Applies the OAuth start response.
@@ -236,7 +333,7 @@ impl SettingsPage {
                 self.oauth.device = None;
                 self.oauth.next_poll = None;
                 self.oauth.client_secret.clear();
-                self.auth = Loadable::Ready(status);
+                self.set_auth(status);
                 Some(tr("Signed in with Google").into())
             }
             Ok(OAuthPoll::Expired) => {
@@ -305,24 +402,42 @@ impl SettingsPage {
         common::page_title(ui, tr("Settings"), None);
         about_header(ui);
         ui.add_space(theme::GAP);
-        appearance_card(ui, cx);
+        let mut reveal = self.reveal.take();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for section in Section::ALL {
+                if buttons::chip(ui, section.label(), false).clicked() {
+                    reveal = Some(section);
+                }
+            }
+        });
         ui.add_space(theme::GAP);
-        extensions.overlay_settings_card(ui, cx);
+        let r = &mut reveal;
+        anchored(ui, r, Section::Account, |ui| self.account_card(ui, cx));
         ui.add_space(theme::GAP);
-        updates_card(ui, cx);
+        anchored(ui, r, Section::Playback, |ui| self.playback.show_playback(ui, cx));
         ui.add_space(theme::GAP);
-        self.playback.show(ui, cx);
+        anchored(ui, r, Section::Equalizer, |ui| self.playback.show_equalizer_and_more(ui, cx));
         ui.add_space(theme::GAP);
-        self.account_card(ui, cx);
+        anchored(ui, r, Section::Scrobbling, |ui| self.scrobble.show(ui, cx));
         ui.add_space(theme::GAP);
-        self.scrobble.show(ui, cx);
+        anchored(ui, r, Section::Appearance, |ui| appearance_card(ui, cx));
         ui.add_space(theme::GAP);
-        daemon_card(ui, cx, daemon);
+        anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
         ui.add_space(theme::GAP);
-        shortcuts_card(ui);
+        anchored(ui, r, Section::Updates, |ui| updates_card(ui, cx));
+        ui.add_space(theme::GAP);
+        anchored(ui, r, Section::Service, |ui| daemon_card(ui, cx, daemon));
+        ui.add_space(theme::GAP);
+        anchored(ui, r, Section::Shortcuts, |ui| shortcuts_card(ui, cx));
         if self.headers_open {
             self.headers_dialog(ui, cx);
         }
+    }
+
+    /// Scrolls to `section` the next time the page is drawn.
+    pub fn reveal(&mut self, section: Section) {
+        self.reveal = Some(section);
     }
 
     fn account_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -333,13 +448,28 @@ impl SettingsPage {
             let auth = self.auth.clone();
             match &auth {
                 Loadable::Ready(status) => {
-                    let method = match status.method {
-                        AuthMethod::None => "anonymous",
-                        AuthMethod::BrowserHeaders => tr("browser headers"),
-                        AuthMethod::Cookies => "cookies.txt",
-                        AuthMethod::OAuth => "OAuth",
-                    };
-                    if status.signed_in {
+                    let method = method_label(status.method);
+                    if status.expired && !status.signed_in {
+                        let name = status.account.as_ref().map_or(tr("your account"), |a| a.name.as_str());
+                        let headline = ui.add(
+                            egui::Label::new(
+                                RichText::new(trf("The YouTube Music session of {name} ended.", &[("name", name)]))
+                                    .font(theme::strong(theme::size::BODY))
+                                    .color(palette::danger()),
+                            )
+                            .wrap(),
+                        );
+                        // The technical reason, in English, for bug reports.
+                        if let Some(err) = &status.error {
+                            headline.on_hover_text(err);
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(ended_explanation(status.method)).color(palette::text_dim()),
+                            )
+                            .wrap(),
+                        );
+                    } else if status.signed_in {
                         let name = status.account.as_ref().map_or(tr("your account"), |a| a.name.as_str());
                         let handle = status.account.as_ref().and_then(|a| a.handle.as_deref()).unwrap_or("");
                         ui.label(
@@ -353,24 +483,24 @@ impl SettingsPage {
                                 .color(palette::text_dim()),
                         );
                     }
-                    if let Some(err) = &status.error {
+                    if let Some(err) = status.error.as_ref().filter(|_| !status.expired) {
                         ui.label(RichText::new(err).color(palette::danger()));
                     }
                     let signed_in = status.signed_in;
+                    // An ended session is kept until a new sign-in: it can be checked again or removed.
+                    let stored = signed_in || status.expired;
                     ui.add_space(10.0);
                     if !signed_in || self.browser.waiting() {
                         self.browser_sign_in(ui, cx);
                     }
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(!self.busy, |ui| {
-                            if signed_in && buttons::pill_button(ui, Some(Icon::Refresh), tr("Check"), false).clicked()
-                            {
+                            let check = if signed_in { tr("Check") } else { tr("Check again") };
+                            if stored && buttons::pill_button(ui, Some(Icon::Refresh), check, false).clicked() {
                                 self.busy = true;
                                 cx.net.fetch(|c| Msg::Auth(c.auth_refresh()));
                             }
-                            if status.signed_in
-                                && buttons::pill_button(ui, Some(Icon::Close), tr("Log out"), false).clicked()
-                            {
+                            if stored && buttons::pill_button(ui, Some(Icon::Close), tr("Log out"), false).clicked() {
                                 self.busy = true;
                                 cx.net.fetch(|c| Msg::Auth(c.logout().and_then(|()| c.auth_status())));
                             }
@@ -583,8 +713,14 @@ impl SettingsPage {
             }
         } else {
             let starting = self.browser.starting;
+            // The daemon names the browser a start opens (the default one when it can).
+            let browser = self.browser.state.as_ref().and_then(|s| s.browser.clone());
+            let label = match &browser {
+                Some(b) => trf("Sign in with {browser}", &[("browser", b)]),
+                None => tr("Sign in with browser").to_owned(),
+            };
             ui.add_enabled_ui(!starting && !self.busy, |ui| {
-                if buttons::big_button(ui, Some(Icon::Music), tr("Sign in with browser")).clicked() {
+                if buttons::big_button(ui, Some(Icon::Music), &label).clicked() {
                     self.browser.starting = true;
                     cx.net.fetch(|c| Msg::BrowserLogin(c.browser_login_start()));
                 }
@@ -592,13 +728,21 @@ impl SettingsPage {
             if starting {
                 ui.add(egui::Spinner::new().color(palette::text_dim()));
             }
-            ui.label(
-                RichText::new(
-                    tr("Opens a separate browser window (fresh profile) on the Google sign-in page; Geng-fi reads the session once you close it."),
-                )
-                    .font(theme::regular(theme::size::CAPTION))
-                    .color(palette::text_faint()),
-            );
+            let name = browser.as_deref().unwrap_or(tr("a browser"));
+            for text in [
+                trf(
+                    "Opens {browser} in a separate window on the Google sign-in page. Once YouTube Music shows up, Geng-fi closes it and you are signed in.",
+                    &[("browser", name)],
+                ),
+                tr("Why sign in again? Geng-fi never reads the session or the passwords of your usual browser: a session of its own is not cut off when that browser renews its cookies.").to_owned(),
+            ] {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                    )
+                    .wrap(),
+                );
+            }
             if let Some(st) = &self.browser.state {
                 let color = match st.state {
                     BrowserLoginPhase::Failed => Some(palette::danger()),
@@ -615,7 +759,7 @@ impl SettingsPage {
             common::card_frame().show(ui, |ui| {
                 ui.label(RichText::new(tr("Sign in manually")).font(theme::strong(14.0)));
                 let steps = [
-                    "Sign in at https://music.youtube.com in your browser.",
+                    tr(PRIVATE_WINDOW_STEP),
                     tr("Press F12, open the Network tab and type \"browse\" in the filter box, then click Home."),
                     tr("Right-click a \"browse\" request, choose Copy, then Copy request headers (Firefox: Raw), and paste them here."),
                 ];
@@ -625,6 +769,12 @@ impl SettingsPage {
                         ui.add(egui::Label::new(*step).wrap());
                     });
                 }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr(PRIVATE_WINDOW_NOTE)).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(6.0);
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if buttons::pill_button(ui, Some(Icon::Copy), tr("Paste browser headers"), true).clicked() {
@@ -643,7 +793,7 @@ impl SettingsPage {
             ui.label(RichText::new(tr("Sign in with browser headers")).font(theme::display(theme::size::SECTION + 2.0)));
             ui.add_space(6.0);
             let steps = [
-                tr("Open music.youtube.com in Chrome, Edge or Firefox and sign in."),
+                tr(PRIVATE_WINDOW_STEP),
                 tr("Press F12 to open the developer tools and select the Network tab."),
                 tr("Type \"browse\" in the filter box, then click Home or Library on the page."),
                 tr("Select a \"browse\" request (POST, status 200)."),
@@ -656,6 +806,12 @@ impl SettingsPage {
                     ui.add(egui::Label::new(*step).wrap());
                 });
             }
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr(PRIVATE_WINDOW_NOTE)).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                )
+                .wrap(),
+            );
             ui.add_space(8.0);
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                 ui.add(
@@ -731,7 +887,7 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
         common::card_title(ui, tr("Updates"));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if buttons::switch(ui, on).clicked() {
+            if buttons::switch(ui, on, tr("Automatic updates")).clicked() {
                 cx.emit(Intent::SetAutoUpdate(!on));
             }
             ui.add_space(6.0);
@@ -782,6 +938,93 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
 }
 
 /// Theme, accent and sidebar preferences (applied live, persisted in gui.toml).
+/// A color picker and a `#RRGGBB` field for any accent color.
+fn custom_accent(ui: &mut Ui, cx: &mut Cx<'_>, accent: AccentMode) {
+    let current = match accent {
+        AccentMode::Custom(rgb) => Some(palette::rgb_color(rgb)),
+        _ => None,
+    };
+    let mut color = current.unwrap_or_else(palette::accent);
+    let picked = egui::color_picker::color_edit_button_srgba(ui, &mut color, egui::color_picker::Alpha::Opaque);
+    if picked.on_hover_text(tr("Pick any color")).changed() {
+        cx.emit(Intent::SetAccent(AccentMode::Custom(u32::from_be_bytes([0, color.r(), color.g(), color.b()]))));
+    }
+    // The field keeps what is typed until it parses; it shows the color otherwise.
+    let id = ui.make_persistent_id("accent-hex");
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| palette::to_hex(color));
+    let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(78.0).char_limit(7).hint_text("#FFFFFF"));
+    if edit.changed()
+        && let Some(rgb) = palette::parse_hex(&text)
+        && text.trim().trim_start_matches('#').len() == 6
+    {
+        cx.emit(Intent::SetAccent(AccentMode::Custom(rgb)));
+    }
+    if edit.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+}
+
+/// The background image: a path field (or a file dropped on it), Apply and Remove.
+fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
+    let id = ui.make_persistent_id("background-path");
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let mut error: Option<String> = ui.data(|d| d.get_temp(id.with("error")));
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text(tr("Drop an image here or paste its path"))
+                    .desired_width(300.0),
+            );
+            if edit.contains_pointer()
+                && let Some(path) = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).next())
+            {
+                text = path.display().to_string();
+            }
+            let apply = buttons::pill_button(ui, None, tr("Apply"), false).clicked()
+                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            if apply && !text.trim().is_empty() {
+                match crate::views::playlist_edit::store_cover(
+                    std::path::Path::new(text.trim().trim_matches('"')),
+                    "background",
+                ) {
+                    Ok(path) => {
+                        cx.emit(Intent::SetBackground(Some(path.display().to_string())));
+                        text.clear();
+                        error = None;
+                    }
+                    Err(e) => error = Some(e),
+                }
+            }
+            if current.is_some() && buttons::pill_button(ui, None, tr("Remove"), false).clicked() {
+                cx.emit(Intent::SetBackground(None));
+            }
+        });
+        let note = match (&error, current) {
+            (Some(e), _) => RichText::new(e.as_str()).color(palette::danger()),
+            (None, Some(path)) => RichText::new(trf(
+                "Showing {file} behind the pages.",
+                &[("file", std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or(path))],
+            ))
+            .color(palette::text_faint()),
+            (None, None) => RichText::new(tr("An image behind the pages, softened so the text stays readable."))
+                .color(palette::text_faint()),
+        };
+        ui.label(note.font(theme::regular(theme::size::CAPTION)));
+    });
+    ui.data_mut(|d| {
+        d.insert_temp(id, text);
+        match error {
+            Some(e) => {
+                d.insert_temp(id.with("error"), e);
+            }
+            None => d.remove::<String>(id.with("error")),
+        }
+    });
+}
+
 fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     let prefs = cx.prefs.clone();
     common::card_frame().show(ui, |ui| {
@@ -812,6 +1055,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 let hint = match prefs.theme {
                     ThemeKind::TrueBlack => tr("Pure black, for OLED screens"),
                     ThemeKind::Dark => tr("Charcoal surfaces, for LCD screens"),
+                    ThemeKind::Light => tr("Light surfaces, dark text"),
                 };
                 ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
             });
@@ -832,12 +1076,18 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                         cx.emit(Intent::SetAccent(mode));
                     }
                 }
+                ui.add_space(8.0);
+                custom_accent(ui, cx, prefs.accent);
             });
+            ui.end_row();
+
+            ui.label(RichText::new(tr("Background")).color(palette::text_dim()));
+            background_row(ui, cx, prefs.background_image.as_deref());
             ui.end_row();
 
             ui.label(RichText::new(tr("Compact sidebar")).color(palette::text_dim()));
             ui.horizontal(|ui| {
-                if buttons::switch(ui, prefs.compact_sidebar).clicked() {
+                if buttons::switch(ui, prefs.compact_sidebar, tr("Compact sidebar")).clicked() {
                     cx.emit(Intent::SetCompactSidebar(!prefs.compact_sidebar));
                 }
                 ui.add_space(6.0);
@@ -906,26 +1156,76 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
     });
 }
 
-fn shortcuts_card(ui: &mut Ui) {
+fn shortcuts_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         common::card_title(ui, tr("Keyboard shortcuts"));
-        ui.add_space(8.0);
-        egui::Grid::new("shortcuts").num_columns(2).spacing(vec2(28.0, 8.0)).show(ui, |ui| {
-            for (keys, what) in shortcuts::HELP {
-                ui.label(
-                    RichText::new(tr(keys)).font(egui::TextStyle::Monospace.resolve(ui.style())).color(palette::text()),
-                );
-                ui.label(RichText::new(tr(what)).color(palette::text_dim()));
-                ui.end_row();
-            }
-        });
+        ui.add_space(4.0);
+        let keys = shortcuts::keys_for(shortcuts::Action::ShowShortcuts);
+        ui.label(
+            RichText::new(trf("Press {keys} anywhere in the window to see them all.", &[("keys", &keys)]))
+                .color(palette::text_dim()),
+        );
+        ui.add_space(10.0);
+        if buttons::pill_button(ui, Some(Icon::Keyboard), tr("Show the keyboard shortcuts"), false).clicked() {
+            cx.emit(Intent::ShowShortcuts);
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sections_start_with_the_account() {
+        assert_eq!(Section::ALL[0], Section::Account);
+        let labels: std::collections::HashSet<_> = Section::ALL.iter().map(|s| s.label()).collect();
+        assert_eq!(labels.len(), Section::ALL.len(), "one chip per card");
+    }
+
+    /// Runs one frame (0.1 s after the previous one) of a tall scrolling page
+    /// with a card at y = 2000 and returns the scroll offset after it.
+    fn frame(ctx: &egui::Context, reveal: &mut Option<Section>) -> f32 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))),
+            time: Some(ctx.input(|i| i.time) + 0.1),
+            ..Default::default()
+        };
+        let mut offset = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().id_salt("page").show(ui, |ui| {
+                    ui.add_space(2000.0);
+                    anchored(ui, reveal, Section::Scrobbling, |ui| {
+                        ui.add_space(300.0);
+                    });
+                    ui.add_space(2000.0);
+                });
+                offset = out.state.clamped_offset().y;
+            });
+        });
+        output.textures_delta.clear();
+        offset
+    }
+
+    #[test]
+    fn a_revealed_card_scrolls_into_view_once() {
+        let ctx = egui::Context::default();
+        let mut reveal = None;
+        frame(&ctx, &mut reveal);
+        assert_eq!(frame(&ctx, &mut reveal), 0.0, "nothing asked");
+        reveal = Some(Section::Account);
+        frame(&ctx, &mut reveal);
+        assert_eq!(reveal, Some(Section::Account), "another card: still pending");
+        assert_eq!(frame(&ctx, &mut None), 0.0);
+        reveal = Some(Section::Scrobbling);
+        frame(&ctx, &mut reveal);
+        assert_eq!(reveal, None, "done");
+        // The scroll is animated: let it finish.
+        let offset = (0..40).map(|_| frame(&ctx, &mut reveal)).last().unwrap_or_default();
+        assert!((1900.0..2100.0).contains(&offset), "scrolled to the card, got {offset}");
+    }
 
     #[test]
     fn paths_are_cleaned() {
@@ -995,6 +1295,43 @@ mod tests {
         };
         assert_eq!(page.apply_browser_login(Ok(failed)), Some(Err("policy".into())));
         assert!(page.browser.fallback);
+    }
+
+    #[test]
+    fn an_ended_session_is_told_once() {
+        let mut page = SettingsPage::default();
+        let account = Some(gengfi_model::AccountInfo { name: "Ada".into(), ..Default::default() });
+        let signed_in =
+            AuthStatus { method: AuthMethod::BrowserHeaders, signed_in: true, account, ..Default::default() };
+        let ended = AuthStatus { signed_in: false, expired: true, error: Some("HTTP 401".into()), ..signed_in.clone() };
+        assert!(page.apply_auth(Ok(signed_in.clone())).is_none());
+        // The event of the automatic check, then the status fetched on page entry.
+        assert!(page.set_auth(ended.clone()).is_some_and(|m| m.contains("Sign in again")));
+        assert!(page.apply_auth(Ok(ended.clone())).is_none(), "told once");
+        assert!(page.set_auth(ended.clone()).is_none());
+        assert_eq!(page.account_name(), None);
+        // Known at start (GUI opened after the session ended): told too.
+        let mut fresh = SettingsPage::default();
+        assert!(fresh.apply_auth(Ok(ended.clone())).is_some());
+        // Signed in again, then ended again: told again.
+        let done =
+            BrowserLoginState { state: BrowserLoginPhase::Done, status: Some(signed_in.clone()), ..Default::default() };
+        fresh.browser.starting = true;
+        fresh.apply_browser_login(Ok(done));
+        assert_eq!(fresh.account_name(), Some("Ada"));
+        assert!(fresh.set_auth(ended).is_some());
+        // A plain signed-out status is not a session that ended.
+        assert!(SettingsPage::default().apply_auth(Ok(AuthStatus::default())).is_none());
+    }
+
+    #[test]
+    fn ended_sessions_are_explained_by_method() {
+        let copied = ended_explanation(AuthMethod::BrowserHeaders);
+        assert!(copied.contains("renews its cookies"), "{copied}");
+        assert_eq!(ended_explanation(AuthMethod::Cookies), copied);
+        assert!(ended_explanation(AuthMethod::Browser).contains("signed out of Google"));
+        assert!(ended_explanation(AuthMethod::OAuth).contains("no longer accepts"));
+        assert_eq!(method_label(AuthMethod::Browser), "browser window");
     }
 
     #[test]

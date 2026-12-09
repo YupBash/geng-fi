@@ -34,9 +34,14 @@ const MAX_MATCH_DUCK: u8 = 90;
 const DISCORD_RECHECK_WHILE_WAITING: std::time::Duration = std::time::Duration::from_secs(5);
 /// Largest duck percentage offered by the slider.
 const MAX_DUCK: u8 = 90;
+/// Refresh of the "someone is talking" line while voice-chat ducking is on.
+const VOICE_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
+/// Duck percentage set by "Lower the music when a game starts" (the
+/// companion's own default).
+const DEFAULT_DUCK: u8 = 30;
 
 /// `on_start` of the companion settings (unknown fields are kept as is).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnStartCfg {
     pub volume: Option<u8>,
@@ -44,8 +49,23 @@ pub struct OnStartCfg {
     pub show_overlay: bool,
     /// Equalizer preset while a game runs (`None` = the user's own).
     pub equalizer: Option<String>,
+    /// The preset only replaces the user's equalizer when theirs is off.
+    pub keep_my_equalizer: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for OnStartCfg {
+    fn default() -> Self {
+        Self {
+            volume: None,
+            duck_percent: None,
+            show_overlay: false,
+            equalizer: None,
+            keep_my_equalizer: true,
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 /// A user-added game.
@@ -71,8 +91,56 @@ pub struct CompanionCfg {
     pub detect_fullscreen: bool,
     pub on_start: OnStartCfg,
     pub match_volume: MatchVolumeCfg,
+    pub voice: VoiceCfg,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `voice` of the companion settings: lower only the music while someone
+/// talks in Discord, TeamSpeak or Mumble.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceCfg {
+    pub enabled: bool,
+    /// Music level while someone talks, in percent of the volume.
+    pub level_percent: u8,
+    /// 0..=100: higher reacts to quieter voices.
+    pub sensitivity: u8,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for VoiceCfg {
+    fn default() -> Self {
+        Self { enabled: false, level_percent: 35, sensitivity: 50, extra: serde_json::Map::new() }
+    }
+}
+
+/// `voice` of `GET /ext/game-companion/status`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct VoiceStatusDoc {
+    pub enabled: bool,
+    pub talking: bool,
+    /// Who is talking ("Discord", "TeamSpeak", "Mumble"...).
+    pub app: Option<String>,
+}
+
+/// `GET /ext/game-companion/status` (only the part shown here).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct CompanionStatusDoc {
+    pub voice: VoiceStatusDoc,
+}
+
+/// The live voice-chat line.
+pub fn voice_status_text(status: &VoiceStatusDoc) -> String {
+    match (status.talking, &status.app) {
+        (true, Some(app)) => trf("Someone is talking in {app}: music lowered.", &[("app", app)]),
+        (true, None) => tr("Someone is talking: music lowered.").to_owned(),
+        (false, _) if status.enabled => tr("Listening. Nobody is talking right now.").to_owned(),
+        (false, _) => tr("Not listening.").to_owned(),
+    }
 }
 
 /// `match_volume` of the companion settings (CS2 / Dota 2 game state,
@@ -187,6 +255,20 @@ impl CompanionCfg {
         // The slider replaces an absolute `volume` set in config.toml.
         self.on_start.volume = None;
     }
+
+    /// The music changes when a game starts (lowered, or set to a fixed volume).
+    pub fn lowers_music(&self) -> bool {
+        self.on_start.volume.is_some() || self.duck() > 0
+    }
+
+    /// Turns the lowering on (by the companion's default amount) or off.
+    /// Does nothing when it is already as asked.
+    pub fn set_lowers_music(&mut self, on: bool) {
+        if on == self.lowers_music() {
+            return;
+        }
+        self.set_duck(if on { DEFAULT_DUCK } else { 0 });
+    }
 }
 
 /// A built-in known game.
@@ -206,6 +288,14 @@ pub struct CompanionDoc {
     pub presets: Vec<PresetInfo>,
     pub running: Option<String>,
     pub overridden: bool,
+}
+
+/// "Use my equalizer in game" (Equalizer card): saves "Keep my equalizer"
+/// as the companion's in-game equalizer, keeping every other setting.
+pub fn keep_my_equalizer_in_game(client: &gengfi_client::Client) -> gengfi_model::Result<CompanionDoc> {
+    let mut doc: CompanionDoc = client.ext_get(COMPANION_ID, "/config")?;
+    doc.config.on_start.equalizer = None;
+    client.ext_put(COMPANION_ID, "/config", &doc.config)
 }
 
 /// `GET /ext/now-playing/status`.
@@ -301,6 +391,10 @@ struct CompanionUi {
     /// An install / removal is in flight.
     gsi_busy: bool,
     gsi_recheck_at: Option<std::time::Instant>,
+    /// Live voice-chat state (polled while the setting is on).
+    voice: Option<VoiceStatusDoc>,
+    voice_loading: bool,
+    voice_recheck_at: Option<std::time::Instant>,
 }
 
 /// Now-playing section state.
@@ -370,7 +464,7 @@ fn subheading(ui: &mut Ui, text: &str) {
 fn switch_row(ui: &mut Ui, on: bool, label: &str, caption: &str) -> bool {
     let mut toggled = false;
     ui.horizontal(|ui| {
-        toggled = buttons::switch(ui, on).clicked();
+        toggled = buttons::switch(ui, on, label).clicked();
         ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.label(RichText::new(label).color(palette::text()));
@@ -442,6 +536,14 @@ impl ExtensionsPage {
                 None
             }
         }
+    }
+
+    /// Result of a companion status load (the live voice-chat line).
+    pub fn apply_companion_status(&mut self, result: gengfi_model::Result<CompanionStatusDoc>) {
+        let c = &mut self.companion;
+        c.voice_loading = false;
+        c.voice = result.ok().map(|doc| doc.voice);
+        c.voice_recheck_at = Some(std::time::Instant::now() + VOICE_RECHECK);
     }
 
     /// Result of a match-aware volume status load, install or removal
@@ -580,6 +682,62 @@ impl ExtensionsPage {
         });
     }
 
+    /// The game step of the first-start screen: the two main switches of the
+    /// Game companion, saved as soon as they are flipped.
+    pub fn welcome_games(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let c = &mut self.companion;
+        if matches!(c.doc, Loadable::Idle) {
+            c.doc = Loadable::Loading;
+            cx.net.fetch(|c| Msg::Companion { saved: false, result: c.ext_get(COMPANION_ID, "/config") });
+        }
+        match &c.doc {
+            Loadable::Ready(doc) => {
+                let mut cfg = doc.config.clone();
+                let lowers = cfg.lowers_music();
+                let mut changed = false;
+                if switch_row(
+                    ui,
+                    lowers,
+                    tr("Lower the music when a game starts"),
+                    tr("It goes back up when the game closes."),
+                ) && !c.saving
+                {
+                    cfg.set_lowers_music(!lowers);
+                    if let Some(draft) = c.draft.as_mut() {
+                        draft.set_lowers_music(!lowers);
+                    }
+                    changed = true;
+                }
+                ui.add_space(8.0);
+                let matched = cfg.match_volume.enabled;
+                if switch_row(
+                    ui,
+                    matched,
+                    tr("Match-aware volume (CS2, Dota 2, League of Legends)"),
+                    tr("Quieter during the action, back up between rounds."),
+                ) && !c.saving
+                {
+                    cfg.match_volume.enabled = !matched;
+                    if let Some(draft) = c.draft.as_mut() {
+                        draft.match_volume.enabled = !matched;
+                    }
+                    changed = true;
+                }
+                if changed {
+                    c.saving = true;
+                    cx.net.fetch(move |client| Msg::Companion {
+                        saved: true,
+                        result: client.ext_put(COMPANION_ID, "/config", &cfg),
+                    });
+                }
+            }
+            Loadable::Failed(_) => {
+                caption_wrapped(ui, tr("The Game companion is off. You can turn it on later in Extensions."));
+            }
+            Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Loading…")),
+        }
+    }
+
     fn ensure_details(&mut self, net: &Net, list: &[ExtensionStatus]) {
         let running = |id: &str| list.iter().any(|e| e.id == id && e.state == ExtensionState::Running);
         if running(COMPANION_ID) && matches!(self.companion.doc, Loadable::Idle) {
@@ -594,6 +752,13 @@ impl ExtensionsPage {
             }
             c.gsi_recheck_at = None;
             net.fetch(|c| Msg::Gsi { done: None, result: c.ext_get(COMPANION_ID, "/gsi") });
+        }
+        let voice_on = c.doc.ready().is_some_and(|d| d.config.voice.enabled);
+        let voice_due = c.voice_recheck_at.is_none_or(|t| std::time::Instant::now() >= t);
+        if running(COMPANION_ID) && voice_on && voice_due && !c.voice_loading {
+            c.voice_loading = true;
+            c.voice_recheck_at = None;
+            net.fetch(|c| Msg::CompanionStatus(c.ext_get(COMPANION_ID, "/status")));
         }
         if running(NOW_PLAYING_ID) && matches!(self.now_playing.doc, Loadable::Idle) {
             self.now_playing.doc = Loadable::Loading;
@@ -850,7 +1015,7 @@ impl ExtensionsPage {
         ui.label(RichText::new(tr("Equalizer")).color(palette::text()));
         ui.horizontal_wrapped(|ui| {
             let current = draft.on_start.equalizer.clone();
-            if buttons::chip(ui, tr("Keep mine"), current.is_none()).clicked() {
+            if buttons::chip(ui, tr("Keep my equalizer"), current.is_none()).clicked() {
                 draft.on_start.equalizer = None;
             }
             for id in ["competitive", "low_volume", "vocal"] {
@@ -860,6 +1025,17 @@ impl ExtensionsPage {
                 }
             }
         });
+        if draft.on_start.equalizer.is_some() {
+            ui.add_space(4.0);
+            if switch_row(
+                ui,
+                draft.on_start.keep_my_equalizer,
+                tr("Only when my equalizer is off"),
+                tr("If you turned your own equalizer on, it stays on in game."),
+            ) {
+                draft.on_start.keep_my_equalizer = !draft.on_start.keep_my_equalizer;
+            }
+        }
         caption_wrapped(
             ui,
             tr(
@@ -965,6 +1141,48 @@ impl ExtensionsPage {
                 "\"Set up\" puts a small text file in the game's cfg folder: Valve's official Game State Integration, which tools like SteelSeries GG also use. Nothing touches the game itself, so it's VAC-safe.",
             ),
         );
+
+        subheading(ui, tr("Voice chat"));
+        if switch_row(
+            ui,
+            draft.voice.enabled,
+            tr("Lower the music while friends talk"),
+            tr(
+                "In Discord, TeamSpeak or Mumble. Only the music goes down, unlike Discord's attenuation, which lowers the game too. Nothing is recorded: Geng-fi only reads their output level, like the Windows volume mixer.",
+            ),
+        ) {
+            draft.voice.enabled = !draft.voice.enabled;
+        }
+        ui.add_enabled_ui(draft.voice.enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Music level while someone talks")).color(palette::text()));
+                let mut level = draft.voice.level_percent.min(100);
+                if ui.add(egui::Slider::new(&mut level, 0..=100).suffix(" %")).changed() {
+                    draft.voice.level_percent = level;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Sensitivity")).color(palette::text()));
+                let mut sensitivity = draft.voice.sensitivity.min(100);
+                if ui.add(egui::Slider::new(&mut sensitivity, 0..=100).suffix(" %")).changed() {
+                    draft.voice.sensitivity = sensitivity;
+                }
+            });
+            caption_wrapped(ui, tr("Raise it if quiet voices don't lower the music, lower it if other sounds do."));
+        });
+        if doc.config.voice.enabled {
+            ui.add_space(4.0);
+            let (text, color) = match &c.voice {
+                Some(status) => {
+                    (voice_status_text(status), if status.talking { palette::accent() } else { palette::text_dim() })
+                }
+                None => (tr("Checking…").to_owned(), palette::text_faint()),
+            };
+            ui.label(RichText::new(text).color(color));
+            if let Some(at) = c.voice_recheck_at {
+                ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
+            }
+        }
 
         ui.add_space(14.0);
         let dirty = c.draft.as_ref() != Some(&doc.config);
@@ -1521,6 +1739,28 @@ mod tests {
     }
 
     #[test]
+    fn lowering_the_music_on_game_start() {
+        let mut cfg = CompanionCfg::default();
+        assert!(!cfg.lowers_music());
+        cfg.set_lowers_music(true);
+        assert_eq!(cfg.on_start.duck_percent, Some(DEFAULT_DUCK));
+        assert!(cfg.lowers_music());
+        // An amount chosen in Extensions is kept when turned on again.
+        cfg.set_duck(60);
+        cfg.set_lowers_music(true);
+        assert_eq!(cfg.duck(), 60);
+        cfg.set_lowers_music(false);
+        assert_eq!(cfg.on_start.duck_percent, Some(0));
+        assert!(!cfg.lowers_music());
+        // A fixed volume from the config file counts as lowering; off removes it.
+        cfg.on_start.volume = Some(20);
+        assert!(cfg.lowers_music());
+        cfg.set_lowers_music(false);
+        assert_eq!(cfg.on_start.volume, None);
+        assert!(!cfg.lowers_music());
+    }
+
+    #[test]
     fn companion_config_round_trips_unknown_fields() {
         let json = serde_json::json!({
             "detect_known_games": true,
@@ -1538,6 +1778,20 @@ mod tests {
         assert_eq!(back["on_stop"], json["on_stop"]);
         assert_eq!(back["poll_secs"], 3);
         assert_eq!(back["on_start"]["resume_playback"], true);
+    }
+
+    #[test]
+    fn game_equalizer_settings_round_trip() {
+        // As served by the companion: the preset plus "keep my equalizer".
+        let json = serde_json::json!({"on_start": {"equalizer": "competitive", "keep_my_equalizer": true}});
+        let mut cfg: CompanionCfg = serde_json::from_value(json).unwrap();
+        assert!(cfg.on_start.keep_my_equalizer);
+        cfg.on_start.keep_my_equalizer = false;
+        cfg.on_start.equalizer = None;
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(back["on_start"]["keep_my_equalizer"], false);
+        assert_eq!(back["on_start"]["equalizer"], serde_json::Value::Null, "null = keep my equalizer");
+        assert!(OnStartCfg::default().keep_my_equalizer, "same default as the companion");
     }
 
     #[test]
@@ -1595,6 +1849,36 @@ mod tests {
             Some("Last news from Counter-Strike 2: in action, music lowered (4 s ago).")
         );
         assert_eq!(gsi_last_text(&GsiDoc::default()), None);
+    }
+
+    #[test]
+    fn voice_chat_settings_and_status() {
+        // Older configs without voice get the extension's defaults (off, 35 %).
+        let cfg: CompanionCfg = serde_json::from_value(serde_json::json!({ "detect_known_games": true })).unwrap();
+        assert_eq!(cfg.voice, VoiceCfg::default());
+        assert!(!cfg.voice.enabled);
+        assert_eq!(cfg.voice.level_percent, 35);
+        // The app list edited in the config file is kept on save.
+        let cfg: CompanionCfg = serde_json::from_value(serde_json::json!({
+            "voice": { "enabled": true, "level_percent": 20, "sensitivity": 70, "apps": ["Discord.exe", "Vesktop.exe"] }
+        }))
+        .unwrap();
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(
+            back["voice"],
+            serde_json::json!({ "enabled": true, "level_percent": 20, "sensitivity": 70, "apps": ["Discord.exe", "Vesktop.exe"] })
+        );
+
+        // What the companion serves on GET /status.
+        let doc: CompanionStatusDoc = serde_json::from_value(serde_json::json!({
+            "running": null, "games": [], "detect_fullscreen": false, "poll_secs": 3,
+            "voice": { "enabled": true, "talking": true, "app": "Discord" }
+        }))
+        .unwrap();
+        assert_eq!(voice_status_text(&doc.voice), "Someone is talking in Discord: music lowered.");
+        let quiet = VoiceStatusDoc { enabled: true, ..VoiceStatusDoc::default() };
+        assert_eq!(voice_status_text(&quiet), "Listening. Nobody is talking right now.");
+        assert_eq!(voice_status_text(&VoiceStatusDoc::default()), "Not listening.");
     }
 
     #[test]

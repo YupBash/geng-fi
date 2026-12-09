@@ -18,6 +18,7 @@ use gengfi_model::{ErrorKind, GengfiError, Result};
 use ratelimit::TokenBucket;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// Desktop browser User-Agent used for music.youtube.com / www.youtube.com.
@@ -59,13 +60,40 @@ pub struct BuiltRequest {
     pub body: Value,
 }
 
+/// Most `Set-Cookie` headers read from one answer.
+const MAX_SET_COOKIES: usize = 64;
+
 /// Raw HTTP answer.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HttpResponse {
     /// Status code.
     pub status: u16,
     /// Decoded (gunzipped) body.
     pub body: Vec<u8>,
+    /// `Set-Cookie` header values.
+    pub set_cookies: Vec<String>,
+}
+
+impl std::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("body", &format_args!("<{} bytes>", self.body.len()))
+            .field("set_cookies", &self.set_cookies.len())
+            .finish()
+    }
+}
+
+/// Receives the `Set-Cookie` values of answers to requests sent with a
+/// `Cookie` header: `(request host, Cookie header sent, Set-Cookie values)`.
+pub type CookieObserver = Box<dyn Fn(&str, &str, &[String]) + Send + Sync>;
+
+/// Host part of an `http(s)://host[:port]/...` URL, lowercased.
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// Builds the URL, headers and body (with `context`) of an InnerTube call at the
@@ -188,6 +216,7 @@ pub struct InnerTubeClient {
     state_path: Option<PathBuf>,
     gl_override: Option<String>,
     stats: Mutex<NetworkStats>,
+    cookie_observer: OnceLock<CookieObserver>,
 }
 
 impl std::fmt::Debug for InnerTubeClient {
@@ -239,7 +268,29 @@ impl InnerTubeClient {
             state_path,
             gl_override,
             stats: Mutex::new(NetworkStats::default()),
+            cookie_observer: OnceLock::new(),
         })
+    }
+
+    /// Installs the observer of the cookies YouTube sets on authenticated
+    /// requests (once; `false` when one is already installed).
+    pub fn observe_cookies(&self, observer: CookieObserver) -> bool {
+        self.cookie_observer.set(observer).is_ok()
+    }
+
+    /// Hands the `Set-Cookie` values of an answer to the observer when the
+    /// request carried cookies.
+    fn report_cookies(&self, url: &str, headers: &[(String, String)], set_cookies: &[String]) {
+        if set_cookies.is_empty() {
+            return;
+        }
+        let Some(observer) = self.cookie_observer.get() else { return };
+        let Some(sent) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("cookie")).map(|(_, v)| v.as_str()) else {
+            return;
+        };
+        if let Some(host) = url_host(url) {
+            observer(&host, sent, set_cookies);
+        }
     }
 
     /// Snapshot of the network counters.
@@ -431,6 +482,9 @@ impl InnerTubeClient {
                 _ => None,
             };
             self.record(&outcome);
+            if let Ok((resp, _)) = &outcome {
+                self.report_cookies(url, headers, &resp.set_cookies);
+            }
             match retry_after {
                 Some(ra) if attempt < MAX_RETRIES => {
                     let wait = ra.unwrap_or_else(|| backoff(attempt));
@@ -475,8 +529,16 @@ impl InnerTubeClient {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|s| Duration::from_secs(s.min(10)));
+        let set_cookies = resp
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .take(MAX_SET_COOKIES)
+            .map(str::to_owned)
+            .collect();
         let body = resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| transport_error(&e))?;
-        Ok((HttpResponse { status, body }, retry_after))
+        Ok((HttpResponse { status, body, set_cookies }, retry_after))
     }
 
     fn record(&self, outcome: &std::result::Result<(HttpResponse, Option<Duration>), Failure>) {
@@ -586,6 +648,90 @@ mod tests {
         let err = client.execute(&gengfi_innertube::request::history(), None).unwrap_err();
         assert_eq!(err.kind, ErrorKind::Auth);
         assert_eq!(client.network_stats().requests, 0);
+    }
+
+    #[test]
+    fn hosts_of_urls() {
+        assert_eq!(url_host("https://music.youtube.com/youtubei/v1/browse?x=1").as_deref(), Some("music.youtube.com"));
+        assert_eq!(url_host("https://WWW.YouTube.com:443?x").as_deref(), Some("www.youtube.com"));
+        assert_eq!(url_host("https://u:p@s.youtube.com/api").as_deref(), Some("s.youtube.com"));
+        assert_eq!(url_host("not a url"), None);
+        assert_eq!(url_host("https:///path"), None);
+    }
+
+    /// Every `Set-Cookie` header of a real answer reaches the observer, even
+    /// on an error status (YouTube clears cookies on its 401 answers).
+    #[test]
+    fn all_set_cookie_headers_of_an_answer_are_reported() {
+        use std::io::{BufRead, BufReader, Read as _, Write as _};
+        use std::sync::Arc;
+        // A recorded `youtubei/v1/browse` answer (values shortened).
+        const BODY: &str = r#"{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}"#;
+        let recorded = format!(
+            "HTTP/1.1 401 Unauthorized\r\n\
+             Content-Type: application/json; charset=UTF-8\r\n\
+             Set-Cookie: __Secure-1PSIDTS=sidts-NEW1; expires=Thu, 09-Dec-2027 09:00:00 GMT; path=/; domain=.youtube.com; Secure; HttpOnly; priority=high\r\n\
+             Set-Cookie: __Secure-3PSIDTS=sidts-NEW3; expires=Thu, 09-Dec-2027 09:00:00 GMT; path=/; domain=.youtube.com; Secure; HttpOnly; priority=high; SameSite=none\r\n\
+             Set-Cookie: LOGIN_INFO=; Domain=.youtube.com; Expires=Thu, 01-Jan-1970 00:00:10 GMT; Path=/; Secure; HttpOnly\r\n\
+             Content-Length: {}\r\n\
+             Connection: close\r\n\r\n{BODY}",
+            BODY.len()
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            reader.get_mut().write_all(recorded.as_bytes()).unwrap();
+        });
+        let client = InnerTubeClient::new(&YtmConfig::default(), None).unwrap();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let sink = seen.clone();
+        client.observe_cookies(Box::new(move |host, sent, lines| {
+            assert_eq!((host, sent), ("127.0.0.1", "SAPISID=a"));
+            sink.lock().extend(lines.iter().cloned());
+        }));
+        let headers = [("Cookie".to_owned(), "SAPISID=a".to_owned())];
+        let url = format!("http://127.0.0.1:{port}/youtubei/v1/browse");
+        let resp = client.send(Method::Post, &url, &headers, Some(b"{}"), 1024).unwrap();
+        server.join().unwrap();
+        assert_eq!(resp.status, 401);
+        assert_eq!(resp.set_cookies.len(), 3);
+        let seen = seen.lock();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert!(seen[0].starts_with("__Secure-1PSIDTS=sidts-NEW1;") && seen[2].starts_with("LOGIN_INFO=;"));
+    }
+
+    #[test]
+    fn set_cookies_reach_the_observer_only_for_requests_with_cookies() {
+        use std::sync::Arc;
+        let client = InnerTubeClient::new(&YtmConfig::default(), None).unwrap();
+        let seen: Arc<Mutex<Vec<(String, String, usize)>>> = Arc::default();
+        let sink = seen.clone();
+        assert!(client.observe_cookies(Box::new(move |host, sent, lines| {
+            sink.lock().push((host.to_owned(), sent.to_owned(), lines.len()));
+        })));
+        assert!(!client.observe_cookies(Box::new(|_, _, _| {})), "installed once");
+        let set = vec!["SIDCC=new; Domain=.youtube.com".to_owned()];
+        let url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+        let anonymous = [("User-Agent".to_owned(), "x".to_owned())];
+        client.report_cookies(url, &anonymous, &set);
+        let signed = [("Cookie".to_owned(), "SAPISID=a".to_owned())];
+        client.report_cookies(url, &signed, &[]);
+        client.report_cookies(url, &signed, &set);
+        assert_eq!(*seen.lock(), vec![("music.youtube.com".to_owned(), "SAPISID=a".to_owned(), 1)]);
     }
 
     #[test]

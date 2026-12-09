@@ -11,6 +11,7 @@ mod artwork;
 mod color;
 mod debounce;
 mod format;
+mod game_mode;
 mod i18n;
 mod import;
 mod lru;

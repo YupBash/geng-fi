@@ -16,11 +16,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 struct Shared {
     done: AtomicU64,
     total: AtomicU64,
+    /// Set once a version was started (`Ok`), or nothing could be.
     result: Mutex<Option<Result<(), String>>>,
 }
 
 struct UpdateApp {
-    exe: PathBuf,
     version: String,
     shared: Arc<Shared>,
     /// Set when the new process could not be started.
@@ -48,12 +48,12 @@ pub fn run(exe: PathBuf, release: Release, prefs: &GuiPrefs) -> eframe::Result {
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx, &palette);
             let worker = shared.clone();
-            let target = exe.clone();
+            let target = exe;
             let ctx = cc.egui_ctx.clone();
             std::thread::Builder::new()
                 .name("gengfi-update".into())
                 .spawn(move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let installed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         updater::download_and_install(&target, &release, |done, total| {
                             worker.done.store(done, Ordering::Relaxed);
                             if total > 0 {
@@ -63,11 +63,18 @@ pub fn run(exe: PathBuf, release: Release, prefs: &GuiPrefs) -> eframe::Result {
                         })
                     }))
                     .unwrap_or_else(|_| Err("the updater stopped unexpectedly".to_owned()));
-                    *worker.result.lock() = Some(result);
+                    // Success: start the new version (or the previous one
+                    // again if it fails to start). Failure: open this one
+                    // again, which tells Settings what went wrong.
+                    let started = match installed {
+                        Ok(()) => updater::launch_new_version(&target, &release.version),
+                        Err(e) => updater::relaunch(&target, &format!("!{e}")),
+                    };
+                    *worker.result.lock() = Some(started);
                     ctx.request_repaint();
                 })
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
-            Ok(Box::new(UpdateApp { exe, version, shared, error: None }))
+            Ok(Box::new(UpdateApp { version, shared, error: None }))
         }),
     )
 }
@@ -76,15 +83,9 @@ impl eframe::App for UpdateApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.error.is_none()
-            && let Some(result) = self.shared.result.lock().take()
+            && let Some(started) = self.shared.result.lock().take()
         {
-            // Success: open the new version. Failure: open this one again,
-            // which tells Settings what went wrong.
-            let note = match result {
-                Ok(()) => self.version.clone(),
-                Err(e) => format!("!{e}"),
-            };
-            match updater::relaunch(&self.exe, &note) {
+            match started {
                 Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Err(e) => self.error = Some(e),
             }

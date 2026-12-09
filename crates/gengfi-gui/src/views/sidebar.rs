@@ -44,6 +44,7 @@ fn item(ui: &mut Ui, cx: &mut Cx<'_>, icon: Icon, label: &str, route: Route, cur
             common::paint_elided(ui, pos2(x, rect.center().y), label, font, fg, rect.right() - x - 6.0);
         }
     }
+    buttons::speak_toggle(&response, egui::Role::Tab, selected, label);
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let response = if compact { response.on_hover_text(label) } else { response };
     if response.clicked() {
@@ -116,7 +117,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
         ui.add_space(6.0);
     }
 
-    let bottom_height = 60.0;
+    let bottom_height = 60.0 + HINT_HEIGHT;
     let scroll_height = (ui.available_height() - bottom_height).max(60.0);
     egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]).show(
         ui,
@@ -141,7 +142,46 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, account: Option<&str>
         },
     );
 
-    account_chip(ui, cx, account, compact, bottom_height);
+    shortcuts_hint(ui, cx, compact, bottom_height);
+    account_chip(ui, cx, account, compact, bottom_height - HINT_HEIGHT);
+}
+
+/// Height of the keyboard shortcuts hint above the account chip.
+const HINT_HEIGHT: f32 = 30.0;
+
+/// "Keyboard shortcuts  ?" above the account chip: opens the shortcuts window.
+fn shortcuts_hint(ui: &mut Ui, cx: &mut Cx<'_>, compact: bool, bottom_height: f32) {
+    let max = ui.max_rect();
+    let rect = Rect::from_min_size(pos2(max.left(), max.bottom() - bottom_height), vec2(max.width(), HINT_HEIGHT));
+    let response = ui.interact(rect, ui.scope_id().with("shortcuts-hint"), Sense::click());
+    let label = tr("Keyboard shortcuts");
+    let keys = crate::shortcuts::keys_for(crate::shortcuts::Action::ShowShortcuts);
+    let hovered = response.hovered();
+    let fg = if hovered { palette::text() } else { palette::text_faint() };
+    let icon_center = if compact { rect.center() } else { pos2(rect.left() + 22.0, rect.center().y) };
+    ui.painter().text(icon_center, Align2::CENTER_CENTER, Icon::Keyboard.glyph(), theme::icon_font(14.0), fg);
+    if !compact {
+        let font = theme::regular(theme::size::CAPTION + 0.5);
+        let key = ui.painter().layout_no_wrap("?".to_owned(), font.clone(), fg);
+        let cap = Rect::from_center_size(
+            pos2(rect.right() - 8.0 - (key.size().x + 10.0) / 2.0, rect.center().y),
+            vec2(key.size().x + 10.0, 18.0),
+        );
+        ui.painter().rect_stroke(
+            cap,
+            egui::CornerRadius::same(4),
+            Stroke::new(1.0, palette::hairline_strong()),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(cap.center() - key.size() / 2.0, key, fg);
+        let x = rect.left() + 44.0;
+        common::paint_elided(ui, pos2(x, rect.center().y), label, font, fg, cap.left() - x - 6.0);
+    }
+    buttons::speak(&response, egui::Role::Button, label);
+    let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(format!("{label} ({keys})"));
+    if response.clicked() {
+        cx.emit(Intent::ShowShortcuts);
+    }
 }
 
 fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bool, bottom_height: f32) {
@@ -190,10 +230,11 @@ fn account_chip(ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>, compact: bo
             text_w,
         );
     }
+    buttons::speak(&response, egui::Role::Button, &format!("{name}: {sub}"));
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let response = if compact { response.on_hover_text(format!("{name}: {sub}")) } else { response };
     if response.clicked() {
-        cx.navigate(Route::Settings);
+        cx.emit(Intent::OpenSettings(crate::views::settings::Section::Account));
     }
 }
 

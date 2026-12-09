@@ -1,6 +1,6 @@
 //! Library pages: playlists, liked songs, albums, artists and history.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::Icon;
@@ -83,7 +83,33 @@ pub struct LibraryPages {
     liked_selected: Option<usize>,
     pub history: Loadable<Vec<HistorySection>>,
     history_selected: Option<usize>,
-    pub importer: super::import::ImportDialog,
+    /// Hidden playlists are listed too.
+    show_hidden: bool,
+}
+
+/// The playlists to draw, each with its custom cover if any.
+struct PlaylistsView<'a> {
+    items: Vec<(&'a PlaylistSummary, Option<Vec<gengfi_model::Thumbnail>>)>,
+    /// How many are hidden (listed or not).
+    hidden: usize,
+}
+
+fn playlists_view<'a>(
+    all: &'a [PlaylistSummary],
+    prefs: &crate::prefs::GuiPrefs,
+    show_hidden: bool,
+) -> PlaylistsView<'a> {
+    let is_hidden = |p: &PlaylistSummary| prefs.hidden_playlists.iter().any(|h| h == p.id.as_str());
+    let hidden = all.iter().filter(|p| is_hidden(p)).count();
+    let items = all
+        .iter()
+        .filter(|p| show_hidden || !is_hidden(p))
+        .map(|p| {
+            let cover = prefs.playlist_images.get(p.id.as_str());
+            (p, cover.map(|c| crate::views::playlist_edit::local_thumbnails(c)))
+        })
+        .collect();
+    PlaylistsView { items, hidden }
 }
 
 impl LibraryPages {
@@ -184,16 +210,46 @@ impl LibraryPages {
             Shelf::Playlists => {
                 common::page_title(ui, tr("Playlists"), Some(tr("Your saved and created playlists")));
                 if buttons::pill_button(ui, Some(Icon::Add), tr("Import from Spotify or a list"), false).clicked() {
-                    self.importer.open = true;
+                    cx.emit(Intent::ImportPlaylist);
                 }
                 ui.add_space(10.0);
-                self.importer.show(ui, cx);
-                if self.importer.created && !self.importer.open {
-                    self.importer.created = false;
-                    self.playlists = PagedList::default();
-                    self.ensure(Shelf::Playlists, cx.net);
-                }
-                if grid_page(ui, cx, &self.playlists, Icon::Playlist, tr("No playlists yet"), CardData::from_playlist) {
+                let more = match &self.playlists.data {
+                    Loadable::Ready(page) if !page.items.is_empty() => {
+                        let view = playlists_view(&page.items, cx.prefs, self.show_hidden);
+                        if view.hidden > 0 {
+                            let label = if self.show_hidden {
+                                tr("Hide hidden playlists").to_owned()
+                            } else {
+                                trf("Show hidden playlists ({n})", &[("n", &view.hidden.to_string())])
+                            };
+                            if buttons::text_link(
+                                ui,
+                                &label,
+                                crate::theme::regular(crate::theme::size::CAPTION),
+                                crate::theme::palette::text_dim(),
+                            )
+                            .clicked()
+                            {
+                                self.show_hidden = !self.show_hidden;
+                            }
+                            ui.add_space(6.0);
+                        }
+                        card::grid(ui, cx, &view.items, |(p, thumbs)| CardData {
+                            thumbnails: thumbs.as_deref().unwrap_or(&p.thumbnails),
+                            ..CardData::from_playlist(p)
+                        });
+                        self.playlists.can_load_more() && common::load_more(ui, self.playlists.loading_more)
+                    }
+                    _ => grid_page(
+                        ui,
+                        cx,
+                        &self.playlists,
+                        Icon::Playlist,
+                        tr("No playlists yet"),
+                        CardData::from_playlist,
+                    ),
+                };
+                if more {
                     self.load_more(shelf, cx.net);
                 }
             }
@@ -304,6 +360,30 @@ fn grid_page<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_playlists_and_custom_covers() {
+        let pl = |id: &str| PlaylistSummary {
+            id: id.into(),
+            title: id.into(),
+            author: None,
+            subtitle: None,
+            track_count: None,
+            thumbnails: Vec::new(),
+        };
+        let all = [pl("PLa"), pl("PLb"), pl("PLc")];
+        let prefs = crate::prefs::GuiPrefs {
+            hidden_playlists: vec!["PLb".into()],
+            playlist_images: [("PLc".to_owned(), "/covers/c.png".to_owned())].into(),
+            ..Default::default()
+        };
+        let view = playlists_view(&all, &prefs, false);
+        assert_eq!(view.hidden, 1);
+        let ids: Vec<_> = view.items.iter().map(|(p, _)| p.id.as_str()).collect();
+        assert_eq!(ids, ["PLa", "PLc"]);
+        assert_eq!(view.items[1].1.as_ref().unwrap()[0].url, "local:/covers/c.png");
+        assert_eq!(playlists_view(&all, &prefs, true).items.len(), 3);
+    }
 
     #[test]
     fn paged_lists_append_and_stop() {

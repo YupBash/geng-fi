@@ -184,8 +184,15 @@ fn register_extensions(host: &ExtensionHost, cfg: &ExtensionsConfig) {
 }
 
 /// Re-validates stored credentials in the background (network), then
-/// broadcasts the result.
+/// broadcasts the result. Later automatic checks (YouTube rejected a request)
+/// broadcast theirs too.
 fn refresh_account(ytm: &Arc<YtMusic>, host: &Arc<DaemonHost>) {
+    let weak = Arc::downgrade(host);
+    ytm.on_auth_change(Box::new(move |status| {
+        if let Some(h) = weak.upgrade() {
+            h.emit(Event::AuthChanged { status });
+        }
+    }));
     if ytm.status().method == AuthMethod::None {
         return;
     }

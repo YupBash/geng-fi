@@ -20,6 +20,7 @@ use crate::views::connect::{self, Phase};
 use crate::views::diagnostics::{DiagnosticsPage, GuiStats};
 use crate::views::extensions::ExtensionsPage;
 use crate::views::home::HomePage;
+use crate::views::import::ImportDialog;
 use crate::views::library::{LibraryPages, Shelf};
 use crate::views::now_playing::NowPlayingPage;
 use crate::views::player_bar::{self, BarState, MiniAction};
@@ -40,7 +41,7 @@ use std::time::{Duration, Instant};
 /// Repaint period while audio plays (progress bar / lyrics).
 const PLAYING_REPAINT: Duration = Duration::from_millis(250);
 /// Size of the window in mini mode.
-const MINI_SIZE: egui::Vec2 = egui::vec2(420.0, 136.0);
+const MINI_SIZE: egui::Vec2 = egui::vec2(400.0, 150.0);
 /// Minimum size of the full window (the sidebar collapses below 900 points).
 pub const MIN_SIZE: egui::Vec2 = egui::vec2(720.0, 540.0);
 /// Default size of the full window.
@@ -71,6 +72,11 @@ struct Pages {
     extensions: ExtensionsPage,
     diagnostics: DiagnosticsPage,
     stats: StatsPage,
+    welcome: crate::views::welcome::WelcomePage,
+    /// The playlist import: its form and, while it runs, its progress panel over every page.
+    importer: ImportDialog,
+    /// The rename / cover / delete dialog of a playlist.
+    playlist_edit: Option<crate::views::playlist_edit::EditDialog>,
 }
 
 /// The eframe application.
@@ -97,6 +103,8 @@ pub struct GengfiApp {
     palette: Transition,
     /// Last accent taken from artwork (kept while the next track's art loads).
     artwork_accent: egui::Color32,
+    /// The background image's texture, with the path it was loaded from.
+    background: Option<(String, Option<egui::TextureHandle>)>,
     pages: Pages,
     fonts: FontReport,
     intents: Vec<Intent>,
@@ -106,6 +114,9 @@ pub struct GengfiApp {
     update_reenabled: bool,
     /// Playback was running when the outdated service was restarted: play again.
     resume_after_restart: bool,
+    game_mode: crate::game_mode::GameMode,
+    /// The keyboard shortcuts window is open.
+    shortcuts_open: bool,
 }
 
 impl GengfiApp {
@@ -146,14 +157,18 @@ impl GengfiApp {
             prefs_path,
             palette: Transition::new(initial),
             artwork_accent: palette::GHOST,
+            background: None,
             pages: Pages::default(),
             fonts,
-            intents: Vec::new(),
+            // `GENGFI_START_PAGE=mini` opens the mini player (README screenshots).
+            intents: if crate::nav::start_mini() { vec![Intent::ToggleMini] } else { Vec::new() },
             window_title: String::new(),
             offline: Default::default(),
             update,
             update_reenabled: false,
             resume_after_restart: false,
+            game_mode: Default::default(),
+            shortcuts_open: false,
         }
     }
 
@@ -172,11 +187,14 @@ impl GengfiApp {
                 self.net.set_client(Some(client.clone()));
                 let tx = self.net.sender();
                 let ctx = self.ctx.clone();
+                let dropped = self.player.dropped_events();
                 self.listener = Some(gengfi_client::spawn_event_listener(client, move |event| {
-                    // Never block the listener: drop events if the UI is far behind.
-                    if tx.try_send(Msg::Event(event)).is_ok() {
-                        ctx.request_repaint();
+                    // Never block the listener: drop events if the UI is far
+                    // behind (it catches up with a snapshot).
+                    if tx.try_send(Msg::Event(event)).is_err() {
+                        dropped.fetch_add(1, std::sync::atomic::Ordering::Release);
                     }
+                    ctx.request_repaint();
                 }));
                 self.conn = Conn::Online;
                 self.offline.reset();
@@ -185,6 +203,7 @@ impl GengfiApp {
                     Err(_) => Msg::DaemonVersion(String::new()),
                 });
                 self.link_down_since = None;
+                self.game_mode.on_connected(Instant::now());
                 if std::mem::take(&mut self.resume_after_restart) {
                     self.net.command(gengfi_model::Command::Play);
                 }
@@ -199,6 +218,13 @@ impl GengfiApp {
             }
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
             Msg::Failure(e) => self.toast(ToastKind::Error, e),
+            Msg::PlaylistEdited(result) => match result {
+                Ok(text) => {
+                    self.toast(ToastKind::Info, text);
+                    self.pages.library.reload(Shelf::Playlists, &self.net);
+                }
+                Err(e) => self.toast(ToastKind::Error, e.to_string()),
+            },
             Msg::Home(result) => self.pages.home.shelves = crate::state::Loadable::from_result(result),
             Msg::Search { query, filter, append, result } => {
                 if let Some(e) = self.pages.search.apply_results(query, filter, append, result) {
@@ -223,7 +249,18 @@ impl GengfiApp {
                 }
             }
             Msg::Queue(result) => self.pages.queue.apply(result),
+            Msg::Resync { mark, result } => {
+                if let Ok(snapshot) = result {
+                    self.player.resync(snapshot, mark);
+                }
+            }
             Msg::Lyrics { video_id, result } => self.pages.now_playing.apply(&video_id, result),
+            Msg::LyricsVersions { video_id, result } => self.pages.now_playing.apply_versions(&video_id, result),
+            Msg::LyricsChoice { video_id, result } => {
+                if let Some(e) = self.pages.now_playing.apply_choice(&video_id, result) {
+                    self.toast(ToastKind::Error, e);
+                }
+            }
             Msg::Auth(result) => {
                 if let Some(e) = self.pages.settings.apply_auth(result) {
                     self.toast(ToastKind::Error, e);
@@ -259,6 +296,11 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::GameStatus(result) => {
+                if let Some(text) = self.game_mode.apply(result, Instant::now()) {
+                    self.toast(ToastKind::Info, text);
+                }
+            }
             Msg::NowPlaying { saved, result } => match self.pages.extensions.apply_now_playing(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
@@ -276,6 +318,7 @@ impl GengfiApp {
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
                 None => {}
             },
+            Msg::CompanionStatus(result) => self.pages.extensions.apply_companion_status(result),
             Msg::Discord { saved, result } => match self.pages.extensions.apply_discord(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
@@ -296,7 +339,9 @@ impl GengfiApp {
         match event {
             Event::LikeChanged { video_id, status } => self.likes.set(video_id, status),
             Event::AuthChanged { status } => {
-                self.pages.settings.set_auth(status);
+                if let Some(m) = self.pages.settings.set_auth(status) {
+                    self.toast(ToastKind::Error, m);
+                }
                 // Personalised pages change with the account.
                 self.pages.home = HomePage::default();
                 self.pages.library = LibraryPages::default();
@@ -310,6 +355,12 @@ impl GengfiApp {
                 self.toast(ToastKind::Info, trf("Skipped {secs} s of non-music", &[("secs", &secs.to_string())]));
             }
             Event::BlocklistChanged { .. } => self.pages.settings.playback.invalidate_blocklist(),
+            Event::GameState { game, running } => {
+                if let Some(text) = self.game_mode.on_game_state(&game, running, Instant::now()) {
+                    self.toast(ToastKind::Info, text);
+                }
+            }
+            Event::VolumeChanged { .. } => self.game_mode.on_volume_changed(Instant::now()),
             Event::Shutdown => self.go_offline(tr("The Geng-fi service stopped. Click Retry to start it again.")),
             _ => {}
         }
@@ -457,17 +508,7 @@ impl GengfiApp {
     // ---- actions & intents --------------------------------------------------------
 
     fn command(&mut self, command: Command) {
-        // Optimistic updates so sliders do not jump back while the event is in flight.
-        let s = &mut self.player.snapshot;
-        match &command {
-            Command::Seek { position_ms } => {
-                s.position_ms = *position_ms;
-                s.captured_at_ms = gengfi_model::time::now_ms();
-            }
-            Command::SetVolume { volume } => s.volume = (*volume).min(100),
-            Command::SetMuted { muted } => s.muted = *muted,
-            _ => {}
-        }
+        self.player.optimistic(&command);
         self.net.command(command);
     }
 
@@ -481,13 +522,19 @@ impl GengfiApp {
     /// While a modal dialog is open only Esc is honoured.
     fn apply_actions(&mut self, actions: Vec<Action>) -> Option<ListKey> {
         let mut list_key = None;
-        let dialog = self.pages.settings.dialog_open();
+        let dialog = self.pages.settings.dialog_open() || self.shortcuts_open;
         for action in actions {
-            if dialog && action != Action::Escape {
+            if dialog && !matches!(action, Action::Escape | Action::ShowShortcuts) {
                 continue;
             }
             match action {
                 Action::TogglePlay => self.command(Command::TogglePlay),
+                Action::ToggleMute => self.command(Command::SetMuted { muted: !self.player.snapshot.muted }),
+                Action::VolumeUpFine => self.command(Command::ChangeVolume { delta: 1 }),
+                Action::VolumeDownFine => self.command(Command::ChangeVolume { delta: -1 }),
+                Action::ToggleShuffle => self.command(Command::ToggleShuffle),
+                Action::CycleRepeat => self.command(Command::CycleRepeat),
+                Action::ShowShortcuts => self.shortcuts_open = !self.shortcuts_open,
                 Action::Previous => self.command(Command::Previous),
                 Action::Next => self.command(Command::Next),
                 Action::SeekBackward => self.command(Command::SeekBy { delta_ms: -SEEK_STEP_MS }),
@@ -505,6 +552,7 @@ impl GengfiApp {
                     }
                     self.pages.search.request_focus();
                 }
+                Action::Escape if self.shortcuts_open => self.shortcuts_open = false,
                 Action::Escape => {
                     if !self.pages.settings.escape() {
                         let ctx = self.ctx.clone();
@@ -545,6 +593,21 @@ impl GengfiApp {
                     self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
                 }
                 Intent::Toast(text) => self.toast(ToastKind::Info, text),
+                Intent::UndoToast { text, undo } => self.toasts.push_undo(text, undo, Instant::now()),
+                Intent::OpenSettings(section) => {
+                    if self.mini.is_some() {
+                        self.set_mini(false);
+                    }
+                    self.navigate(Route::Settings);
+                    self.pages.settings.reveal(section);
+                }
+                Intent::OpenImport => {
+                    if self.mini.is_some() {
+                        self.set_mini(false);
+                    }
+                    self.navigate(Route::LibraryPlaylists);
+                    self.pages.importer.open();
+                }
                 Intent::Copy(text) => {
                     self.ctx.copy_text(text);
                     self.toast(ToastKind::Info, tr("Copied to the clipboard"));
@@ -552,6 +615,38 @@ impl GengfiApp {
                 Intent::OpenUrl(url) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Intent::Reload => self.reload_current(),
                 Intent::Offline(action) => self.offline.send(&self.net, action),
+                Intent::ImportPlaylist => self.pages.importer.open(),
+                Intent::EditPlaylist(request) => {
+                    self.pages.playlist_edit = Some(crate::views::playlist_edit::EditDialog::new(request));
+                }
+                Intent::HidePlaylist { id, hidden } => {
+                    self.prefs.hidden_playlists.retain(|h| *h != id);
+                    if hidden {
+                        self.prefs.hidden_playlists.push(id);
+                    }
+                    self.save_prefs();
+                }
+                Intent::SetBackground(path) => {
+                    if let Some(old) = std::mem::replace(&mut self.prefs.background_image, path)
+                        && Some(&old) != self.prefs.background_image.as_ref()
+                    {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    self.save_prefs();
+                }
+                Intent::SetPlaylistImage { id, path } => {
+                    match path {
+                        Some(path) => {
+                            self.prefs.playlist_images.insert(id, path);
+                        }
+                        None => {
+                            if let Some(old) = self.prefs.playlist_images.remove(&id) {
+                                let _ = std::fs::remove_file(old);
+                            }
+                        }
+                    }
+                    self.save_prefs();
+                }
                 Intent::SetAutoUpdate(on) => {
                     if on && !self.prefs.auto_update {
                         self.update_reenabled = true;
@@ -587,6 +682,7 @@ impl GengfiApp {
                         self.toast(ToastKind::Error, e);
                     }
                 }
+                Intent::ShowShortcuts => self.shortcuts_open = true,
                 Intent::SetCompactSidebar(compact) => {
                     self.prefs.compact_sidebar = compact;
                     self.ctx.request_repaint();
@@ -604,8 +700,11 @@ impl GengfiApp {
             let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())).unwrap_or(DEFAULT_SIZE);
             self.mini = Some(size);
             self.prefs.window_size = Some(size.into());
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(egui::vec2(320.0, 110.0)));
+            // A small floating player: fixed size, no title bar (dragged by its background).
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MINI_SIZE));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(MINI_SIZE));
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(false));
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
             if let Some([x, y]) = self.prefs.mini_position {
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
             }
@@ -615,6 +714,8 @@ impl GengfiApp {
             self.save_prefs();
         } else if !on && let Some(size) = self.mini.take() {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.max(MIN_SIZE)));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MIN_SIZE));
             self.save_prefs();
@@ -631,6 +732,23 @@ impl GengfiApp {
         } else if let Some(r) = inner.filter(|r| r.width() >= MIN_SIZE.x - 1.0) {
             self.prefs.window_size = Some(r.size().into());
         }
+    }
+
+    /// The background image's texture, loaded when the setting changes.
+    fn background_texture(&mut self) -> Option<egui::TextureHandle> {
+        let wanted = self.prefs.background_image.clone()?;
+        if self.background.as_ref().is_none_or(|(path, _)| *path != wanted) {
+            let texture =
+                std::fs::read(&wanted).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|img| {
+                    // Plenty for a window background, and light on memory.
+                    let img = img.thumbnail(2560, 1600).to_rgba8();
+                    let size = [img.width() as usize, img.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                    self.ctx.load_texture("page-background", color, egui::TextureOptions::LINEAR)
+                });
+            self.background = Some((wanted, texture));
+        }
+        self.background.as_ref().and_then(|(_, t)| t.clone())
     }
 
     fn save_prefs(&self) {
@@ -681,6 +799,20 @@ impl GengfiApp {
         }
     }
 
+    /// Fetches the Game companion status when it is due.
+    fn poll_game_mode(&mut self) {
+        if !matches!(self.conn, Conn::Online) {
+            return;
+        }
+        let now = Instant::now();
+        if self.game_mode.poll(now) {
+            self.net.fetch(|c| Msg::GameStatus(c.ext_get(crate::views::extensions::COMPANION_ID, "/status")));
+        }
+        if let Some(due) = self.game_mode.next_due() {
+            self.ctx.request_repaint_after(due.saturating_duration_since(now));
+        }
+    }
+
     fn schedule_repaint(&self) {
         let visible = !self.ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if visible && self.player.snapshot.status == PlaybackStatus::Playing {
@@ -721,6 +853,7 @@ impl GengfiApp {
         let compact = sidebar::is_compact(window_width, self.prefs.compact_sidebar);
         let mini_on_top = self.prefs.mini_on_top;
         let mut toggle_on_top = false;
+        let background = self.background_texture();
 
         let pages = &mut self.pages;
         let daemon = &self.daemon;
@@ -737,12 +870,13 @@ impl GengfiApp {
             offline: &self.offline,
             update: &self.update,
             update_reenabled: self.update_reenabled,
+            game_mode: &self.game_mode,
         };
 
         if self.mini.is_some() {
             CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(
                 ui,
-                |ui| match player_bar::show_mini(ui, &mut cx, mini_on_top) {
+                |ui| match player_bar::show_mini(ui, &mut cx, &mut self.bar, mini_on_top) {
                     MiniAction::Exit => cx.emit(Intent::ToggleMini),
                     MiniAction::ToggleOnTop => toggle_on_top = true,
                     MiniAction::None => {}
@@ -760,7 +894,7 @@ impl GengfiApp {
         if !self.prefs.welcome_done {
             CentralPanel::default()
                 .frame(Frame::new().fill(palette::bg()))
-                .show(ui, |ui| crate::views::welcome::show(ui, &mut cx));
+                .show(ui, |ui| crate::views::welcome::show(ui, &mut cx, &mut pages.welcome, &mut pages.extensions));
             return;
         }
 
@@ -799,6 +933,9 @@ impl GengfiApp {
             cx.emit(Intent::ToggleQueuePanel);
         }
         CentralPanel::default().frame(Frame::new().fill(palette::bg())).show(ui, |ui| {
+            if let Some(texture) = &background {
+                paint_background(ui, texture);
+            }
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
             let margin = Margin { left: theme::PAGE_MARGIN, right: theme::PAGE_MARGIN, top: 4, bottom: 28 };
             if route == Route::Queue {
@@ -833,7 +970,35 @@ impl GengfiApp {
                 });
             });
         });
+        pages.importer.show(ui.ctx(), &mut cx);
+        if let Some(dialog) = pages.playlist_edit.as_mut()
+            && !dialog.show(ui.ctx(), &mut cx)
+        {
+            pages.playlist_edit = None;
+        }
+        if pages.importer.take_created() {
+            pages.library.reload(Shelf::Playlists, cx.net);
+        }
     }
+}
+
+/// Draws `texture` over the whole page (cropped to fill it), under a veil of
+/// the page color so the text stays readable.
+fn paint_background(ui: &Ui, texture: &egui::TextureHandle) {
+    let rect = ui.max_rect();
+    let [w, h] = texture.size().map(|v| v as f32);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    // "Cover": scale to fill, crop the overflow evenly.
+    let scale = (rect.width() / w).max(rect.height() / h);
+    let (u, v) = (rect.width() / (w * scale), rect.height() / (h * scale));
+    let uv = egui::Rect::from_min_max(
+        egui::pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0),
+        egui::pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0),
+    );
+    ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
+    ui.painter().rect_filled(rect, 0.0, palette::bg().gamma_multiply(0.86));
 }
 
 /// Window title: `<title> — <artist> · Geng-fi` while a track is loaded,
@@ -921,7 +1086,13 @@ impl eframe::App for GengfiApp {
                 None => break,
             }
         }
+        if matches!(self.conn, Conn::Online)
+            && let Some(mark) = self.player.resync_due(gengfi_model::time::now_ms(), Instant::now())
+        {
+            self.net.fetch(move |c| Msg::Resync { mark, result: c.state() });
+        }
         self.art.drain();
+        self.poll_game_mode();
         self.update_title();
         self.update_palette();
         self.track_geometry();
@@ -944,16 +1115,24 @@ impl eframe::App for GengfiApp {
                 if retry {
                     self.reconnect();
                 }
-                self.toasts.show(&ctx, 0.0);
+                // Nothing to undo while the service is unreachable.
+                let _ = self.toasts.show(&ctx, 0.0);
                 return;
             }
         }
         let actions = shortcuts::collect(&ctx);
         let list_key = self.apply_actions(actions);
         self.draw(ui, list_key);
+        if self.shortcuts_open && !crate::views::shortcuts_window::show(&ctx) {
+            self.shortcuts_open = false;
+        }
         self.apply_intents();
         let bottom = if self.mini.is_some() { 0.0 } else { player_bar::HEIGHT };
-        self.toasts.show(&ctx, bottom);
+        if let Some(undo) = self.toasts.show(&ctx, bottom) {
+            for command in undo {
+                self.command(command);
+            }
+        }
         self.schedule_repaint();
     }
 
