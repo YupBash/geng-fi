@@ -3,7 +3,7 @@
 pub mod pages;
 pub mod player;
 
-use crate::app::{ACCENT, BG, DIM, MobileApp, SURFACE, Screen, TEXT};
+use crate::app::{DIM, MobileApp, SURFACE, Screen, TEXT, accent, bg};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, Response, RichText, Sense, Ui, pos2, vec2};
@@ -25,10 +25,10 @@ pub fn style(ctx: &egui::Context) {
         s.spacing.button_padding = vec2(16.0, 10.0);
         s.spacing.interact_size.y = 44.0;
         s.spacing.scroll.floating = true;
-        s.visuals.panel_fill = BG;
+        s.visuals.panel_fill = bg();
         s.visuals.window_fill = SURFACE;
         s.visuals.override_text_color = Some(TEXT);
-        s.visuals.selection.bg_fill = ACCENT;
+        s.visuals.selection.bg_fill = accent();
         s.visuals.widgets.inactive.weak_bg_fill = SURFACE;
         s.visuals.widgets.inactive.corner_radius = 22.0.into();
         s.visuals.widgets.hovered.corner_radius = 22.0.into();
@@ -230,7 +230,7 @@ pub fn row(
     app.art.paint(ui, &app.net, art, thumbs, if round { 26.0 } else { 6.0 });
     let x = art.max.x + 12.0;
     let width = rect.max.x - x - PAD;
-    let color = if current { ACCENT } else { TEXT };
+    let color = if current { accent() } else { TEXT };
     text_line(ui, pos2(x, rect.min.y + 12.0), title, 16.0, color, width);
     text_line(ui, pos2(x, rect.min.y + 35.0), subtitle, 14.0, DIM, width);
     r
@@ -302,7 +302,7 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
         if let Some(d) = app.state.as_ref().and_then(|s| s.duration_ms).filter(|d| *d > 0) {
             let f = app.position_ms() as f32 / d as f32;
             let line = Rect::from_min_size(mini.min, vec2(mini.width() * f.clamp(0.0, 1.0), 2.0));
-            ui.painter().rect_filled(line, 0.0, ACCENT);
+            ui.painter().rect_filled(line, 0.0, accent());
         }
         let play = Rect::from_center_size(pos2(mini.max.x - 92.0, mini.center().y), vec2(48.0, 48.0));
         let next = Rect::from_center_size(pos2(mini.max.x - 36.0, mini.center().y), vec2(48.0, 48.0));
@@ -329,7 +329,7 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     for (i, (icon, label, target)) in tabs.into_iter().enumerate() {
         let cell = Rect::from_min_size(pos2(rect.min.x + w * i as f32, y), vec2(w, NAV_HEIGHT));
         let selected = target == root && !matches!(screen, Screen::Settings);
-        let color = if selected { ACCENT } else { DIM };
+        let color = if selected { accent() } else { DIM };
         icons::paint(
             ui.painter(),
             Rect::from_center_size(cell.center() - vec2(0.0, 10.0), vec2(26.0, 26.0)),

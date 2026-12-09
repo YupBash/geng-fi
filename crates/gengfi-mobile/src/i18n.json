@@ -302,5 +302,205 @@
   "pt": "Suas curtidas no YouTube Music",
   "it": "I tuoi Mi piace su YouTube Music",
   "ru": "Ваши отметки в YouTube Music"
+ },
+ "Personalization": {
+  "fr": "Personnalisation",
+  "es": "Personalización",
+  "de": "Personalisierung",
+  "pt": "Personalização",
+  "it": "Personalizzazione",
+  "ru": "Персонализация"
+ },
+ "Accent color": {
+  "fr": "Couleur d'accent",
+  "es": "Color de acento",
+  "de": "Akzentfarbe",
+  "pt": "Cor de destaque",
+  "it": "Colore principale",
+  "ru": "Цвет акцента"
+ },
+ "Background": {
+  "fr": "Fond",
+  "es": "Fondo",
+  "de": "Hintergrund",
+  "pt": "Fundo",
+  "it": "Sfondo",
+  "ru": "Фон"
+ },
+ "Dark": {
+  "fr": "Sombre",
+  "es": "Oscuro",
+  "de": "Dunkel",
+  "pt": "Escuro",
+  "it": "Scuro",
+  "ru": "Тёмный"
+ },
+ "Black": {
+  "fr": "Noir",
+  "es": "Negro",
+  "de": "Schwarz",
+  "pt": "Preto",
+  "it": "Nero",
+  "ru": "Чёрный"
+ },
+ "Cover of the playing song": {
+  "fr": "Pochette du titre en cours",
+  "es": "Portada de la canción en curso",
+  "de": "Cover des laufenden Titels",
+  "pt": "Capa da música atual",
+  "it": "Copertina del brano in riproduzione",
+  "ru": "Обложка текущей песни"
+ },
+ "Seek bar companion": {
+  "fr": "Compagnon de la barre",
+  "es": "Compañero de la barra",
+  "de": "Begleiter der Zeitleiste",
+  "pt": "Companheiro da barra",
+  "it": "Compagno della barra",
+  "ru": "Спутник на полосе"
+ },
+ "Text size": {
+  "fr": "Taille du texte",
+  "es": "Tamaño del texto",
+  "de": "Textgröße",
+  "pt": "Tamanho do texto",
+  "it": "Dimensione del testo",
+  "ru": "Размер текста"
+ },
+ "Square": {
+  "fr": "Carré",
+  "es": "Cuadrado",
+  "de": "Eckig",
+  "pt": "Quadrado",
+  "it": "Quadrato",
+  "ru": "Квадрат"
+ },
+ "Round": {
+  "fr": "Rond",
+  "es": "Redondo",
+  "de": "Rund",
+  "pt": "Redondo",
+  "it": "Rotondo",
+  "ru": "Круглые"
+ },
+ "Vinyl": {
+  "fr": "Vinyle",
+  "es": "Vinilo",
+  "de": "Vinyl",
+  "pt": "Vinil",
+  "it": "Vinile",
+  "ru": "Винил"
+ },
+ "Cat": {
+  "fr": "Chat",
+  "es": "Gato",
+  "de": "Katze",
+  "pt": "Gato",
+  "it": "Gatto",
+  "ru": "Кот"
+ },
+ "Duck": {
+  "fr": "Canard",
+  "es": "Pato",
+  "de": "Ente",
+  "pt": "Pato",
+  "it": "Papera",
+  "ru": "Утка"
+ },
+ "Slime": {
+  "fr": "Slime",
+  "es": "Slime",
+  "de": "Schleim",
+  "pt": "Slime",
+  "it": "Slime",
+  "ru": "Слайм"
+ },
+ "Ghost": {
+  "fr": "Fantôme",
+  "es": "Fantasma",
+  "de": "Geist",
+  "pt": "Fantasma",
+  "it": "Fantasma",
+  "ru": "Призрак"
+ },
+ "Robot": {
+  "fr": "Robot",
+  "es": "Robot",
+  "de": "Roboter",
+  "pt": "Robô",
+  "it": "Robot",
+  "ru": "Робот"
+ },
+ "Penguin": {
+  "fr": "Pingouin",
+  "es": "Pingüino",
+  "de": "Pinguin",
+  "pt": "Pinguim",
+  "it": "Pinguino",
+  "ru": "Пингвин"
+ },
+ "Frog": {
+  "fr": "Grenouille",
+  "es": "Rana",
+  "de": "Frosch",
+  "pt": "Sapo",
+  "it": "Rana",
+  "ru": "Лягушка"
+ },
+ "Bunny": {
+  "fr": "Lapin",
+  "es": "Conejo",
+  "de": "Hase",
+  "pt": "Coelho",
+  "it": "Coniglio",
+  "ru": "Кролик"
+ },
+ "Fox": {
+  "fr": "Renard",
+  "es": "Zorro",
+  "de": "Fuchs",
+  "pt": "Raposa",
+  "it": "Volpe",
+  "ru": "Лиса"
+ },
+ "Panda": {
+  "fr": "Panda",
+  "es": "Panda",
+  "de": "Panda",
+  "pt": "Panda",
+  "it": "Panda",
+  "ru": "Панда"
+ },
+ "Octopus": {
+  "fr": "Pieuvre",
+  "es": "Pulpo",
+  "de": "Krake",
+  "pt": "Polvo",
+  "it": "Polpo",
+  "ru": "Осьминог"
+ },
+ "Snail": {
+  "fr": "Escargot",
+  "es": "Caracol",
+  "de": "Schnecke",
+  "pt": "Caracol",
+  "it": "Lumaca",
+  "ru": "Улитка"
+ },
+ "Dino": {
+  "fr": "Dino",
+  "es": "Dino",
+  "de": "Dino",
+  "pt": "Dino",
+  "it": "Dino",
+  "ru": "Дино"
+ },
+ "Bee": {
+  "fr": "Abeille",
+  "es": "Abeja",
+  "de": "Biene",
+  "pt": "Abelha",
+  "it": "Ape",
+  "ru": "Пчела"
  }
 }

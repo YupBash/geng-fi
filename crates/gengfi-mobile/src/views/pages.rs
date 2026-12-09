@@ -1,7 +1,7 @@
 //! Home, search, library, a playlist / album / artist, settings.
 
 use super::{PAD, dim, header, loading, open_item, row, section};
-use crate::app::{ACCENT, DIM, DetailKey, Loadable, MobileApp, SURFACE, Screen};
+use crate::app::{DIM, DetailKey, Loadable, MobileApp, SURFACE, Screen, accent};
 use crate::i18n::tr;
 use crate::platform;
 use egui::{FontId, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -294,10 +294,77 @@ pub fn settings(ui: &mut Ui, app: &mut MobileApp) {
             }
         }
     });
+    personalization(ui, app);
     section(ui, tr("About"));
     dim(ui, &format!("Geng-fi {}", env!("CARGO_PKG_VERSION")));
     if big_button(ui, tr("Website")).clicked() {
         platform::open_url("https://github.com/YupBash/geng-fi");
+    }
+}
+
+/// Accent color, background, cover style, companion, text size.
+fn personalization(ui: &mut Ui, app: &mut MobileApp) {
+    use crate::look::{ACCENTS, Buddy, Cover, SIZES, rgb};
+    section(ui, tr("Personalization"));
+    let mut look = app.look.clone();
+    let label = |ui: &mut Ui, text: &str| {
+        ui.add_space(6.0);
+        ui.label(RichText::new(text).color(DIM));
+        ui.add_space(4.0);
+    };
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        ui.vertical(|ui| {
+            label(ui, tr("Accent color"));
+            ui.horizontal_wrapped(|ui| {
+                for c in ACCENTS {
+                    let (rect, r) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
+                    ui.painter().circle_filled(rect.center(), 18.0, rgb(c));
+                    if look.accent == c {
+                        ui.painter().circle_stroke(rect.center(), 21.0, egui::Stroke::new(2.5, crate::app::TEXT));
+                    }
+                    if r.clicked() {
+                        look.accent = c;
+                    }
+                }
+            });
+            label(ui, tr("Background"));
+            ui.horizontal_wrapped(|ui| {
+                for (black, text) in [(false, tr("Dark")), (true, tr("Black"))] {
+                    if pill(ui, text, look.black == black).clicked() {
+                        look.black = black;
+                    }
+                }
+            });
+            label(ui, tr("Cover of the playing song"));
+            ui.horizontal_wrapped(|ui| {
+                for c in Cover::ALL {
+                    if pill(ui, c.label(), look.cover == c).clicked() {
+                        look.cover = c;
+                    }
+                }
+            });
+            label(ui, tr("Seek bar companion"));
+            ui.horizontal_wrapped(|ui| {
+                for b in Buddy::ALL {
+                    if pill(ui, b.label(), look.buddy == b).clicked() {
+                        look.buddy = b;
+                    }
+                }
+            });
+            label(ui, tr("Text size"));
+            ui.horizontal_wrapped(|ui| {
+                for s in SIZES {
+                    if pill(ui, &format!("{s} %"), look.text_size == s).clicked() {
+                        look.text_size = s;
+                    }
+                }
+            });
+        });
+    });
+    if look != app.look {
+        let ctx = ui.ctx().clone();
+        app.set_look(&ctx, look);
     }
 }
 
@@ -318,7 +385,7 @@ pub fn big_button(ui: &mut Ui, label: &str) -> egui::Response {
 pub fn pill(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
     let text = RichText::new(label).strong().color(if on { egui::Color32::BLACK } else { crate::app::TEXT });
     ui.add(
-        egui::Button::new(text).fill(if on { ACCENT } else { SURFACE }).corner_radius(22.0).min_size(vec2(0.0, 44.0)),
+        egui::Button::new(text).fill(if on { accent() } else { SURFACE }).corner_radius(22.0).min_size(vec2(0.0, 44.0)),
     )
 }
 

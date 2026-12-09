@@ -5,8 +5,12 @@
 
 mod app;
 mod art;
+#[path = "../../gengfi-gui/src/widgets/buddy.rs"]
+#[allow(dead_code)]
+mod buddy;
 mod i18n;
 mod icons;
+mod look;
 mod net;
 pub mod platform;
 mod views;

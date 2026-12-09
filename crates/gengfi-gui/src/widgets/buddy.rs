@@ -450,10 +450,14 @@ const OUTLINE: Color32 = Color32::from_rgb(0x1B, 0x1B, 0x22);
 /// Paints `buddy` standing on `foot` (bottom center), walking right while
 /// `walking`. `time` is in seconds.
 pub fn paint(painter: &Painter, buddy: Buddy, foot: Pos2, walking: bool, time: f64) {
+    paint_scaled(painter, buddy, foot, walking, time, 2.0);
+}
+
+/// [`paint`] with `px` points per sprite pixel (bigger on phones).
+pub fn paint_scaled(painter: &Painter, buddy: Buddy, foot: Pos2, walking: bool, time: f64, px: f32) {
     if buddy == Buddy::None {
         return;
     }
-    let px = 2.0;
     let speed = match buddy {
         Buddy::Slime => 3.0,
         Buddy::Snail => 1.5,
@@ -465,7 +469,11 @@ pub fn paint(painter: &Painter, buddy: Buddy, foot: Pos2, walking: bool, time: f
     let (body, detail) = buddy.colors();
     let w = rows.iter().map(|r| r.len()).max().unwrap_or(0) as f32;
     let h = rows.len() as f32;
-    let bob = if matches!(buddy, Buddy::Ghost | Buddy::Bee) { ((time * 3.0).sin() as f32) * 1.5 - 3.0 } else { 0.0 };
+    let bob = if matches!(buddy, Buddy::Ghost | Buddy::Bee) {
+        ((time * 3.0).sin() as f32) * px * 0.75 - px * 1.5
+    } else {
+        0.0
+    };
     let origin = pos2((foot.x - w * px / 2.0).round(), (foot.y - h * px + 1.0 + bob).round());
     for (y, row) in rows.iter().enumerate() {
         for (x, c) in row.chars().enumerate() {

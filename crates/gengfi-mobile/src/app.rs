@@ -16,8 +16,7 @@ use gengfi_model::{
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-pub const ACCENT: Color32 = Color32::from_rgb(0xA7, 0x8B, 0xFA);
-pub const BG: Color32 = Color32::from_rgb(0x08, 0x08, 0x0A);
+pub use crate::look::{accent, bg};
 pub const SURFACE: Color32 = Color32::from_rgb(0x16, 0x16, 0x1A);
 pub const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF5);
 pub const DIM: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xAA);
@@ -90,13 +89,29 @@ pub struct MobileApp {
     screen_on: bool,
     last_back: Option<Instant>,
     insets: (Option<Instant>, f32, f32),
+    pub look: crate::look::Look,
 }
 
 impl MobileApp {
+    /// Keeps and applies a personalization change.
+    pub fn set_look(&mut self, ctx: &egui::Context, look: crate::look::Look) {
+        if look.text_size != self.look.text_size {
+            ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
+        }
+        look.apply();
+        look.save(&self.home);
+        self.look = look;
+        views::style(ctx);
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, home: PathBuf, files: PathBuf) -> Self {
         crate::i18n::init(platform::language().as_deref());
+        let look = crate::look::Look::load(&home);
+        look.apply();
         views::style(&cc.egui_ctx);
+        cc.egui_ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
         Self {
+            look,
             net: Net::new(cc.egui_ctx.clone()),
             art: Art::default(),
             home,
@@ -398,7 +413,7 @@ impl eframe::App for MobileApp {
         }
         let margin =
             egui::Margin { top: self.insets.1.round() as i8, bottom: self.insets.2.round() as i8, left: 0, right: 0 };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(margin)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(margin)).show(ui, |ui| {
             if self.net.client.is_none() {
                 views::starting(ui);
                 return;
