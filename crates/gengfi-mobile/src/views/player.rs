@@ -1,0 +1,208 @@
+//! The full-screen player and the car mode.
+
+use super::{artists, icon_button, text_line};
+use crate::app::{ACCENT, DIM, MobileApp, SURFACE, TEXT};
+use crate::i18n::tr;
+use crate::icons::{self, Icon};
+use egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
+use gengfi_model::{Command, PlaylistId, RepeatMode};
+
+fn time(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Seek bar across `rect`; dragging previews, releasing seeks.
+fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick: f32) {
+    let duration = app.state.as_ref().and_then(|s| s.duration_ms).unwrap_or(0);
+    let r = ui.interact(rect.expand2(vec2(0.0, 14.0)), ui.scope_id().with("seek"), Sense::click_and_drag());
+    let pos_f = |x: f32| ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+    if let Some(p) = r.interact_pointer_pos()
+        && (r.dragged() || r.is_pointer_button_down_on())
+    {
+        app.seek_drag = Some(pos_f(p.x));
+    }
+    if (r.drag_stopped() || r.clicked())
+        && let Some(f) = app.seek_drag.take()
+        && duration > 0
+    {
+        app.command(Command::Seek { position_ms: (f as f64 * duration as f64) as u64 });
+    }
+    let f = app.seek_drag.unwrap_or(if duration > 0 { app.position_ms() as f32 / duration as f32 } else { 0.0 });
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), thick));
+    ui.painter().rect_filled(track, thick / 2.0, Color32::from_white_alpha(40));
+    let done = Rect::from_min_size(track.min, vec2(track.width() * f.clamp(0.0, 1.0), thick));
+    ui.painter().rect_filled(done, thick / 2.0, color);
+    ui.painter().circle_filled(pos2(done.max.x, track.center().y), thick * 1.6, color);
+    let shown = app.seek_drag.map_or_else(|| app.position_ms(), |f| (f as f64 * duration as f64) as u64);
+    let below = rect.max.y + 10.0;
+    ui.painter().text(pos2(rect.min.x, below), egui::Align2::LEFT_TOP, time(shown), FontId::proportional(13.0), DIM);
+    ui.painter().text(pos2(rect.max.x, below), egui::Align2::RIGHT_TOP, time(duration), FontId::proportional(13.0), DIM);
+}
+
+pub fn full(ui: &mut Ui, app: &mut MobileApp) {
+    let rect = ui.max_rect();
+    let Some(track) = app.current().cloned() else {
+        // Nothing to show once the state is known; wait for it before.
+        if app.state.is_some() {
+            app.back();
+        } else {
+            super::loading(ui);
+        }
+        return;
+    };
+    // A swipe down closes the player.
+    let swipe = ui.interact(rect, ui.scope_id().with("player-swipe"), Sense::drag());
+    if swipe.drag_stopped() && swipe.drag_delta().y > 0.0 && ui.input(|i| i.pointer.velocity().y > 300.0) {
+        app.back();
+    }
+    let pad = 24.0;
+    let w = rect.width() - pad * 2.0;
+    let mut y = rect.min.y + 8.0;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.min.x + 8.0, y), vec2(rect.width() - 16.0, 48.0))));
+    child.horizontal(|ui| {
+        if icon_button(ui, Icon::Down, 48.0, TEXT).clicked() {
+            app.back();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icon_button(ui, Icon::Car, 48.0, TEXT).clicked() {
+                app.go(crate::app::Screen::Car);
+            }
+        });
+    });
+    y += 64.0;
+    let side = w.min(rect.height() * 0.42);
+    let art = Rect::from_min_size(pos2(rect.center().x - side / 2.0, y), vec2(side, side));
+    app.art.paint(ui, &app.net, art, &track.thumbnails, 14.0);
+    y = art.max.y + 28.0;
+    let heart = Rect::from_min_size(pos2(rect.max.x - pad - 44.0, y), vec2(44.0, 44.0));
+    text_line(ui, pos2(rect.min.x + pad, y), &track.title, 22.0, TEXT, w - 56.0);
+    text_line(ui, pos2(rect.min.x + pad, y + 32.0), &artists(&track), 16.0, DIM, w - 56.0);
+    icons::paint(ui.painter(), heart.shrink(10.0), Icon::Heart, TEXT);
+    if ui.interact(heart, ui.scope_id().with("like"), Sense::click()).clicked() {
+        app.command(Command::ToggleLikeCurrent);
+        app.toast(tr("Like changed"));
+    }
+    y += 80.0;
+    seek_bar(ui, app, Rect::from_min_size(pos2(rect.min.x + pad, y), vec2(w, 8.0)), TEXT, 4.0);
+    y += 56.0;
+    // Shuffle, previous, play, next, repeat.
+    let (shuffle, repeat) = app.state.as_ref().map_or((false, RepeatMode::Off), |s| (s.shuffle, s.repeat));
+    let cy = y + 40.0;
+    let cell = w / 5.0;
+    let at = |i: f32| pos2(rect.min.x + pad + cell * (i + 0.5), cy);
+    let play = Rect::from_center_size(at(2.0), vec2(76.0, 76.0));
+    ui.painter().circle_filled(play.center(), 38.0, TEXT);
+    icons::paint(ui.painter(), play.shrink(22.0), if app.playing() { Icon::Pause } else { Icon::Play }, Color32::BLACK);
+    let buttons = [
+        (0.0, Icon::Shuffle, if shuffle { ACCENT } else { DIM }, 28.0, Command::ToggleShuffle),
+        (1.0, Icon::Previous, TEXT, 34.0, Command::Previous),
+        (2.0, Icon::Play, TEXT, 0.0, Command::TogglePlay),
+        (3.0, Icon::Next, TEXT, 34.0, Command::Next),
+        (
+            4.0,
+            if repeat == RepeatMode::One { Icon::RepeatOne } else { Icon::Repeat },
+            if repeat == RepeatMode::Off { DIM } else { ACCENT },
+            28.0,
+            Command::CycleRepeat,
+        ),
+    ];
+    for (i, icon, color, size, command) in buttons {
+        let hit = Rect::from_center_size(at(i), vec2(64.0, 64.0));
+        if size > 0.0 {
+            icons::paint(ui.painter(), Rect::from_center_size(at(i), vec2(size, size)), icon, color);
+        }
+        if ui.interact(hit, ui.scope_id().with(("ctl", i as u8)), Sense::click()).clicked() {
+            app.command(command);
+        }
+    }
+}
+
+/// Car mode: black, huge buttons, big text, swipes to change songs, the
+/// screen stays on.
+pub fn car(ui: &mut Ui, app: &mut MobileApp) {
+    let rect = ui.max_rect();
+    ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+    let pad = 20.0;
+    // Exit, top left, big.
+    let exit = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(64.0, 64.0));
+    icons::paint(ui.painter(), exit.shrink(18.0), Icon::Close, DIM);
+    if ui.interact(exit, ui.scope_id().with("car-exit"), Sense::click()).clicked() {
+        app.back();
+        return;
+    }
+    ui.painter().text(
+        pos2(rect.center().x, rect.min.y + 40.0),
+        egui::Align2::CENTER_CENTER,
+        tr("Car mode"),
+        FontId::proportional(15.0),
+        DIM,
+    );
+    let controls_h = (rect.height() * 0.30).clamp(150.0, 260.0);
+    let info = Rect::from_min_max(pos2(rect.min.x, rect.min.y + 80.0), pos2(rect.max.x, rect.max.y - controls_h - 70.0));
+    let Some(track) = app.current().cloned() else {
+        // Nothing playing: one big way to start.
+        let start = Rect::from_center_size(info.center(), vec2(rect.width() - pad * 2.0, 120.0));
+        ui.painter().rect_filled(start, 24.0, SURFACE);
+        icons::paint(ui.painter(), Rect::from_center_size(start.center() - vec2(0.0, 18.0), vec2(40.0, 40.0)), Icon::Shuffle, ACCENT);
+        ui.painter().text(start.center() + vec2(0.0, 28.0), egui::Align2::CENTER_CENTER, tr("Shuffle my liked songs"), FontId::proportional(22.0), TEXT);
+        if ui.interact(start, ui.scope_id().with("car-start"), Sense::click()).clicked() {
+            if app.signed_in() {
+                app.command(Command::PlayPlaylist { playlist_id: PlaylistId::new("LM"), start_index: 0, shuffle: true });
+            } else {
+                app.toast(tr("Sign in to YouTube Music to see your playlists and liked songs."));
+            }
+        }
+        return;
+    };
+    // Swipe the song area: left = next, right = previous.
+    let swipe = ui.interact(info, ui.scope_id().with("car-swipe"), Sense::click_and_drag());
+    if swipe.drag_stopped() {
+        let dx = swipe.drag_delta().x;
+        let total = ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(dx);
+        if total < -80.0 {
+            app.command(Command::Next);
+        } else if total > 80.0 {
+            app.command(Command::Previous);
+        }
+    }
+    let side = (info.height() - 110.0).min(rect.width() * 0.62).max(80.0);
+    let art = Rect::from_min_size(pos2(info.center().x - side / 2.0, info.min.y), vec2(side, side));
+    app.art.paint(ui, &app.net, art, &track.thumbnails, 16.0);
+    let tw = rect.width() - pad * 2.0;
+    let title_y = art.max.y + 18.0;
+    centered_line(ui, pos2(rect.center().x, title_y), &track.title, 30.0, TEXT, tw);
+    centered_line(ui, pos2(rect.center().x, title_y + 42.0), &artists(&track), 21.0, DIM, tw);
+    seek_bar(ui, app, Rect::from_min_size(pos2(rect.min.x + pad, rect.max.y - controls_h - 44.0), vec2(tw, 10.0)), ACCENT, 6.0);
+    // Three huge buttons across the bottom.
+    let controls = Rect::from_min_max(pos2(rect.min.x + 10.0, rect.max.y - controls_h), pos2(rect.max.x - 10.0, rect.max.y - 10.0));
+    let gap = 10.0;
+    let bw = (controls.width() - gap * 2.0) / 3.0;
+    let items = [(Icon::Previous, Command::Previous), (if app.playing() { Icon::Pause } else { Icon::Play }, Command::TogglePlay), (Icon::Next, Command::Next)];
+    for (i, (icon, command)) in items.into_iter().enumerate() {
+        let b = Rect::from_min_size(pos2(controls.min.x + (bw + gap) * i as f32, controls.min.y), vec2(bw, controls.height()));
+        let r = ui.interact(b, ui.scope_id().with(("car", i)), Sense::click());
+        let main = i == 1;
+        let fill = if r.is_pointer_button_down_on() {
+            Color32::from_white_alpha(60)
+        } else if main {
+            ACCENT
+        } else {
+            Color32::from_rgb(0x1E, 0x1E, 0x24)
+        };
+        ui.painter().rect_filled(b, 26.0, fill);
+        let s = bw.min(b.height()) * 0.42;
+        icons::paint(ui.painter(), Rect::from_center_size(b.center(), vec2(s, s)), icon, if main { Color32::BLACK } else { TEXT });
+        if r.clicked() {
+            app.command(command);
+        }
+    }
+}
+
+fn centered_line(ui: &Ui, top: egui::Pos2, text: &str, size: f32, color: Color32, width: f32) {
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(FontId::proportional(size), color));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let pos = pos2(top.x - galley.size().x / 2.0, top.y);
+    ui.painter().galley(pos, galley, color);
+}
