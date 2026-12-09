@@ -1,0 +1,34 @@
+[package]
+name = "gengfi-mobile"
+description = "Geng-fi for Android: the engine in-process and a touch interface with a car mode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "gengfi_mobile"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gengfi-model = { workspace = true }
+gengfi-client = { workspace = true }
+gengfi-daemon = { workspace = true }
+egui = { workspace = true }
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+image = { workspace = true }
+ureq = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Android has no system OpenSSL: build it into the app.
+openssl = { version = "0.10", features = ["vendored"] }
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+jni = "0.21"
+ndk-context = "0.1"
+android_logger = "0.15"
+log = "0.4"
