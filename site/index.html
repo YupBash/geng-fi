@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<title>Geng-fi: YouTube Music for Windows, made for gaming</title>
+<meta name="description" content="Free, open-source YouTube Music app for Windows 10 and 11. No ads, even without Premium, synced lyrics, about 25 MB of RAM, and your music goes down when a game starts.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://yupbash.github.io/geng-fi/">
+<link rel="alternate" hreflang="en" href="https://yupbash.github.io/geng-fi/">
+<link rel="alternate" hreflang="fr" href="https://yupbash.github.io/geng-fi/fr/">
+<link rel="alternate" hreflang="x-default" href="https://yupbash.github.io/geng-fi/">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Geng-fi">
+<meta property="og:title" content="Geng-fi: YouTube Music for Windows, made for gaming">
+<meta property="og:description" content="No ads, even without Premium. Synced lyrics, an in-game overlay, Discord status. About 25 MB of RAM. Free and open source.">
+<meta property="og:url" content="https://yupbash.github.io/geng-fi/">
+<meta property="og:image" content="https://yupbash.github.io/geng-fi/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Geng-fi logo, a pixel-art head with headphones, next to the name Geng-fi and the words: YouTube Music for Windows, made for gaming. No ads, synced lyrics, game mode, free.">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Geng-fi: YouTube Music for Windows, made for gaming">
+<meta name="twitter:description" content="No ads, even without Premium. Synced lyrics, an in-game overlay, Discord status. Free and open source.">
+<meta name="twitter:image" content="https://yupbash.github.io/geng-fi/og.png">
+<meta name="twitter:image:alt" content="The Geng-fi logo, a pixel-art head with headphones, next to the name Geng-fi and the words: YouTube Music for Windows, made for gaming. No ads, synced lyrics, game mode, free.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Geng-fi",
+  "description": "Free, open-source YouTube Music app for Windows, made for gaming.",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "downloadUrl": "https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe",
+  "license": "https://opensource.org/licenses/MIT",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/logo.webp" alt="" width="32" height="32">Geng-fi</a>
+  <nav aria-label="Main">
+    <ul>
+      <li class="sections"><a href="#game">Game mode</a></li>
+      <li class="sections"><a href="#features">Features</a></li>
+      <li class="sections"><a href="#install">Install</a></li>
+      <li class="sections"><a href="#faq">FAQ</a></li>
+      <li><a class="lang" href="fr/" hreflang="fr" lang="fr">Français</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+  <div class="hero">
+    <div class="wrap">
+      <div class="hero-text">
+        <img class="hero-logo" src="img/logo.webp" alt="" width="148" height="148">
+        <h1>Geng-fi</h1>
+        <p class="lead">YouTube Music for Windows, made for gaming.</p>
+        <p class="pitch">No ads, even without Premium. About 25&nbsp;MB of RAM. Your music goes down when a game starts and comes back when it closes.</p>
+        <div class="get">
+          <a class="download" href="https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17zM5 19h14v2H5z"/></svg>
+            Download for Windows
+          </a>
+          <p class="release"><span id="version" data-label="Version">Latest version</span> · Windows 10 and 11 · Free · <a href="https://github.com/YupBash/geng-fi/releases/latest">What's new</a></p>
+          <p class="other-ways">Or install it with <a href="#install">Scoop</a>.</p>
+        </div>
+      </div>
+      <figure class="shot">
+        <img src="img/now-playing-680.webp" srcset="img/now-playing-680.webp 680w, img/now-playing.webp 1360w" sizes="(min-width: 1120px) 1040px, calc(100vw - 40px)" width="1360" height="860" fetchpriority="high" alt="Geng-fi playing Get Lucky by Daft Punk: the cover on the left, the synced lyrics on the right with the current line in white, the player bar at the bottom.">
+      </figure>
+    </div>
+  </div>
+
+  <section id="game" aria-labelledby="game-title">
+    <div class="wrap">
+      <div class="intro">
+        <h2 id="game-title">Your music makes room for the game</h2>
+        <p>When a game starts, Geng-fi lowers the music. When it closes, your volume comes back. It knows <strong>40 games</strong> out of the box, from CS2, Valorant and League of Legends to Fortnite, Rocket League and Minecraft, and you can add any other.</p>
+        <p>In <strong>CS2, Dota 2 and League of Legends</strong>, it follows the match itself, through the official data each game shares. League works on its own. CS2 takes one click to set up, and Dota 2 also needs the <code>-gamestateintegration</code> launch option.</p>
+      </div>
+      <figure class="match">
+        <div class="match-chart" aria-hidden="true">
+          <svg viewBox="0 0 400 100" preserveAspectRatio="none" focusable="false">
+            <defs>
+              <linearGradient id="volume-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-opacity="0.32"/>
+                <stop offset="1" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <path class="grid" d="M100 0V100M200 0V100M300 0V100"/>
+            <path class="rule" d="M0 58H400"/>
+            <path class="area" d="M0 16H100L106 58H200L206 16H350L356 58H400V100H0Z"/>
+            <path class="line" d="M0 16H100L106 58H200L206 16H350L356 58H400"/>
+          </svg>
+          <span class="level full">Your volume</span>
+          <span class="level half">Half</span>
+        </div>
+        <ol class="phases">
+          <li><strong>Buy time</strong> <span>The music plays at your volume.</span></li>
+          <li><strong>Round live</strong> <span>It drops by half.</span></li>
+          <li><strong>You die</strong> <span>It comes back while you watch.</span></li>
+          <li><strong>Next round</strong> <span>Down again when it goes live.</span></li>
+        </ol>
+        <figcaption>The music during a CS2 round. In Dota 2 it comes back when your hero dies or the game is paused, and in League of Legends while you wait to respawn.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="overlay" aria-labelledby="overlay-title">
+    <div class="wrap split">
+      <div class="intro">
+        <h2 id="overlay-title">Lyrics over your game</h2>
+        <p>A small card in the corner of the screen shows the cover, the current lyrics line and the progress bar. Clicks go through it and it never takes focus, so your mouse stays in the game.</p>
+        <p>Turn it on in <strong>Settings → In-game overlay</strong>, or show it anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd>. It shows over borderless and windowed games. In exclusive fullscreen, Geng-fi is in the Game Bar's Media widget (<kbd>Win</kbd>+<kbd>G</kbd>).</p>
+      </div>
+      <figure class="overlay-demo">
+        <img src="img/overlay.webp" width="720" height="200" loading="lazy" decoding="async" alt="The overlay card: the Get Lucky cover, the song title, the lyrics line “We're up all night to get lucky” in violet, a progress bar and playback buttons.">
+        <figcaption>The overlay card, as it shows on top of a game.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="intro">
+        <h2 id="features-title">Everything in one small window</h2>
+        <p>Geng-fi is a native Windows app written in Rust. There is no browser inside, so it stays light while a game runs.</p>
+      </div>
+      <ul class="features">
+        <li>
+          <h3>No ads, no Premium</h3>
+          <p>Geng-fi doesn't run YouTube's web player. It fetches the song's audio and plays it itself, so ads are never loaded. Playing with the window closed works without Premium too.</p>
+        </li>
+        <li>
+          <h3>Synced lyrics</h3>
+          <p>Lyrics scroll with the song, line by line, in the app and in the overlay. They come from LRCLIB, a free lyrics database.</p>
+        </li>
+        <li>
+          <h3>Discord status</h3>
+          <p>Your profile shows “Listening to Geng-fi” with the cover, the song and a progress bar, plus a button for friends to listen too. One switch turns it off.</p>
+        </li>
+        <li>
+          <h3>Voice chat stays clear</h3>
+          <p>Turn on <strong>Voice chat</strong> in <strong>Extensions → Game companion</strong>: when a friend talks in Discord, TeamSpeak or Mumble, only the music goes down, never the game, and it comes back when they stop. The Competitive equalizer also turns down the music's mids, where voices and footsteps are.</p>
+        </li>
+        <li>
+          <h3>Your library</h3>
+          <p>Sign in for your playlists, likes and history, or don't: search and playback work without an account. Import Spotify playlists, scrobble to Last.fm and ListenBrainz.</p>
+        </li>
+        <li>
+          <h3>Open source</h3>
+          <p>Free under the MIT license, with the code on GitHub. No account needed, no ads, nothing to buy. It speaks English, French, Spanish, German, Portuguese, Italian and Russian.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="install" aria-labelledby="install-title">
+    <div class="wrap">
+      <div class="intro">
+        <h2 id="install-title">Install</h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <div>
+            <p><a href="https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe"><strong>Download geng-fi.exe</strong></a></p>
+            <p>It's a single file: there is nothing to install. Put it in any folder you like.</p>
+            <p>If Edge says “geng-fi.exe isn't commonly downloaded”, click <strong>…</strong> next to it, then <strong>Keep</strong>, then <strong>Show more</strong> → <strong>Keep anyway</strong>.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <p><strong>Run it</strong></p>
+            <p>Windows SmartScreen will probably say “Windows protected your PC”, because the exe isn't signed. Click <strong>More info</strong>, then <strong>Run anyway</strong>. <a href="#smartscreen">Why does it say that?</a></p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <p><strong>Play</strong></p>
+            <p>Search a song and play it. To see your playlists and likes, sign in from <strong>Settings → Account</strong>. Geng-fi updates itself when a new version is out.</p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="managers">
+        <h3>Or with Scoop</h3>
+        <p>Geng-fi still updates itself. To leave updates to Scoop, turn off <strong>Automatic updates</strong> in <strong>Settings → Updates</strong>.</p>
+        <dl class="commands">
+          <div class="command">
+            <dt>Scoop</dt>
+            <dd><pre><code id="cmd-scoop">scoop bucket add geng-fi https://github.com/YupBash/geng-fi
+scoop install geng-fi/geng-fi</code></pre></dd>
+            <dd><button class="copy" type="button" data-copy="cmd-scoop" aria-label="Copy the Scoop commands" hidden>Copy</button></dd>
+          </div>
+        </dl>
+        <p class="visually-hidden" role="status" id="copy-status" data-done-label="Copied" data-copied="Copied to the clipboard" data-failed="Select the command and press Ctrl+C to copy it"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="screenshots" aria-labelledby="screenshots-title">
+    <div class="wrap">
+      <div class="intro">
+        <h2 id="screenshots-title">Screenshots</h2>
+      </div>
+      <div class="gallery">
+        <figure>
+          <a href="img/home.webp"><img src="img/home-680.webp" srcset="img/home-680.webp 680w, img/home.webp 1360w" sizes="(min-width: 1200px) 1120px, calc(100vw - 40px)" width="1360" height="860" loading="lazy" decoding="async" class="frame" alt="Home page: rows of YouTube Music mixes such as '80s Pop, Hip-Hop Classics and Techno Room, with the sidebar on the left."></a>
+          <figcaption>Home: YouTube Music's mixes and new releases.</figcaption>
+        </figure>
+        <figure>
+          <a href="img/settings.webp"><img src="img/settings-680.webp" srcset="img/settings-680.webp 680w, img/settings.webp 1360w" sizes="(min-width: 1200px) 544px, (min-width: 760px) 50vw, calc(100vw - 40px)" width="1360" height="860" loading="lazy" decoding="async" class="frame" alt="Settings page: True black or Dark theme, five accent colors or one taken from the artwork, the in-game overlay switch and automatic updates."></a>
+          <figcaption>Settings: true black or dark theme, accent color, overlay.</figcaption>
+        </figure>
+        <figure>
+          <a href="img/extensions.webp"><img src="img/extensions-680.webp" srcset="img/extensions-680.webp 680w, img/extensions.webp 1360w" sizes="(min-width: 1200px) 544px, (min-width: 760px) 50vw, calc(100vw - 40px)" width="1360" height="860" loading="lazy" decoding="async" class="frame" alt="Game companion settings: detection of known games or any fullscreen app, and a checklist of games such as Deadlock, Counter-Strike 2, Dota 2 and Valorant."></a>
+          <figcaption>Game companion: pick your games and what happens.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-title">
+    <div class="wrap">
+      <div class="intro">
+        <h2 id="faq-title">Questions</h2>
+      </div>
+      <div class="faq">
+        <details id="smartscreen">
+          <summary>Edge or Windows warns me about geng-fi.exe. Why?</summary>
+          <div>
+            <p>That's SmartScreen, Microsoft's reputation check. It warns about programs it hasn't seen downloaded many times, and about programs that aren't signed. Geng-fi's exe isn't signed: a code-signing certificate costs hundreds of euros a year, and Geng-fi is a free project. So Windows can't tell you who made it, and says so.</p>
+            <p>Edge makes the same check in the browser, as the file downloads. If it says “geng-fi.exe isn't commonly downloaded”, click <strong>…</strong> next to it, then <strong>Keep</strong>, then <strong>Show more</strong> → <strong>Keep anyway</strong>. Chrome can show a similar warning, for the same reason. When you run the file, Windows says “Windows protected your PC”: click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+            <p>These warnings don't mean a virus was found. If you'd rather check first, read the next answer.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Is it safe?</summary>
+          <div>
+            <p>All of Geng-fi's code is public on GitHub, under the MIT license, so anyone can read what it does. You can also scan the exe on VirusTotal, or build it yourself from the code.</p>
+            <p>It doesn't ask for administrator rights and installs no driver. Your YouTube account stays on your PC, encrypted by Windows. To count how many people use it, Geng-fi sends a random ID, its version and whether music is playing, never your account or what you listen to. You can turn that off in <strong>Extensions → Anonymous usage count</strong>.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Can I get banned? Is it safe with anti-cheat (VAC, Vanguard, EAC)?</summary>
+          <div>
+            <p>Geng-fi never touches the game: <strong>no injection, no memory reading, no keyboard or mouse hook</strong>. It sees which game runs from the process names, like Task Manager does. The overlay is a separate window that Windows draws on top of the game.</p>
+            <p>CS2 and Dota 2 send their match info through Valve's official Game State Integration, and League of Legends through Riot's official Live Client Data API. These are the same kinds of features Discord, OBS or SteelSeries use. Nobody can promise how an anti-cheat will behave in the future, which is why Geng-fi sticks to standard Windows features.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Is it really free, with no ads? Do I need Premium or an account?</summary>
+          <div>
+            <p>Yes, it's free, and you won't hear ads, with or without Premium. You don't need an account either: search and playback work without signing in. Signing in adds your playlists, likes, library and history.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Is it an official YouTube Music app?</summary>
+          <div>
+            <p>No. Geng-fi is an independent app for the same service, not made by Google or YouTube. Google only offers the YouTube Music website and its installable web app on Windows.</p>
+          </div>
+        </details>
+        <details>
+          <summary>I don't see the overlay in my game.</summary>
+          <div>
+            <p>It's off by default. Turn it on in <strong>Settings → In-game overlay</strong>, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd>. Games in exclusive fullscreen hide every other window, so switch the game to borderless or windowed mode.</p>
+          </div>
+        </details>
+        <details>
+          <summary>How do I update it?</summary>
+          <div>
+            <p>You don't have to. When a new version is out, Geng-fi installs it as it starts and opens the new version, even if you installed it with Scoop. To update with Scoop instead, or not at all, turn off <strong>Automatic updates</strong> in <strong>Settings → Updates</strong>.</p>
+          </div>
+        </details>
+        <details>
+          <summary>Mac or Linux?</summary>
+          <div>
+            <p>Not for now. Geng-fi runs on Windows 10 and 11.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="bottom">
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/YupBash/geng-fi">Source code on GitHub</a></li>
+      <li><a href="https://github.com/YupBash/geng-fi/releases">All releases</a></li>
+      <li><a href="https://github.com/YupBash/geng-fi/issues">Report a problem</a></li>
+      <li><a href="https://github.com/YupBash/geng-fi/blob/main/LICENSE">MIT license</a></li>
+      <li><a href="fr/" hreflang="fr" lang="fr">Version française</a></li>
+    </ul>
+    <p class="legal">Geng-fi is free software under the MIT license. It is an independent project, not affiliated with Google or YouTube. This page uses no cookies and no analytics.</p>
+  </div>
+</footer>
+</body>
+</html>

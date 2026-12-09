@@ -60,7 +60,46 @@ pub const TAGLINE: &str = "Music player lightweight";
 /// GitHub repository (`owner/name`): source code, releases and the updater.
 pub const GITHUB_REPO: &str = "YupBash/geng-fi";
 
-/// Web page of the project.
+/// The project on GitHub (source code, issues, releases).
 pub fn project_url() -> String {
     format!("https://github.com/{GITHUB_REPO}")
+}
+
+/// The download page: the website in `site/`, published to GitHub Pages by
+/// `.github/workflows/pages.yml`. Every "get Geng-fi" link of the app (such
+/// as Discord's "Also listen on Geng-fi" button) points here.
+pub const WEBSITE_URL: &str = "https://yupbash.github.io/geng-fi/";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn site_file(name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site").join(name);
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// The website in `site/` announces itself at [`WEBSITE_URL`] and offers
+    /// the release of [`GITHUB_REPO`]: change both together.
+    #[test]
+    fn website_url_matches_the_site() {
+        assert!(WEBSITE_URL.starts_with("https://") && WEBSITE_URL.ends_with('/'), "{WEBSITE_URL}");
+        let download = format!("https://github.com/{GITHUB_REPO}/releases/latest/download/geng-fi.exe");
+        let api = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+        for (page, url) in [("index.html", WEBSITE_URL.to_owned()), ("fr/index.html", format!("{WEBSITE_URL}fr/"))] {
+            let html = site_file(page);
+            for tag in [
+                format!(r#"<link rel="canonical" href="{url}">"#),
+                format!(r#"<meta property="og:url" content="{url}">"#),
+                format!(r#"<meta property="og:image" content="{WEBSITE_URL}og.png">"#),
+                format!(r#"href="{download}""#),
+            ] {
+                assert!(html.contains(&tag), "{page} lacks {tag}");
+            }
+        }
+        assert!(site_file("app.js").contains(&api), "app.js asks GitHub for the latest version");
+        assert!(site_file("sitemap.xml").contains(&format!("<loc>{WEBSITE_URL}</loc>")));
+        assert!(site_file("robots.txt").contains(&format!("Sitemap: {WEBSITE_URL}sitemap.xml")));
+    }
 }
