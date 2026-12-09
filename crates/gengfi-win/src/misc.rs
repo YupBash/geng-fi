@@ -2,14 +2,14 @@
 //! opening a URL in the default browser, reading a per-user registry string.
 
 pub use imp::{
-    SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, user_ui_language,
+    ShowSignal, SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, user_ui_language,
     utc_offset_minutes,
 };
 
 #[cfg(windows)]
 mod imp {
     use crate::ffi::{
-        AttachConsole, CreateMutexW, GetUserDefaultLocaleName, GetUserPreferredUILanguages, last_error_code,
+        AttachConsole, CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, GetUserDefaultLocaleName, GetUserPreferredUILanguages, last_error_code,
     };
     use crate::util::{OwnedHandle, from_wide, last_error, wide};
     use gengfi_model::{GengfiError, Result};
@@ -53,6 +53,46 @@ mod imp {
         /// Full kernel object name (`Local\...`).
         pub fn name(&self) -> &str {
             &self.name
+        }
+    }
+
+    /// "Show yourself": a named event the running instance waits on, set by
+    /// a second launch before it exits.
+    pub struct ShowSignal {
+        handle: OwnedHandle,
+    }
+
+    // SAFETY: an event handle may be waited on from any thread.
+    unsafe impl Send for ShowSignal {}
+
+    impl ShowSignal {
+        /// Creates the session-local auto-reset event `Local\<name>`.
+        pub fn create(name: &str) -> Result<ShowSignal> {
+            let w = wide(&format!("Local\\{name}"));
+            // SAFETY: `w` is a valid NUL-terminated string.
+            let h = unsafe { CreateEventW(std::ptr::null(), 0, 0, w.as_ptr()) };
+            let handle = OwnedHandle::new(h).ok_or_else(|| last_error("CreateEventW"))?;
+            Ok(ShowSignal { handle })
+        }
+
+        /// Blocks until another process calls [`ShowSignal::send`].
+        pub fn wait(&self) -> bool {
+            const INFINITE: u32 = u32::MAX;
+            // SAFETY: the handle is a live event.
+            unsafe { WaitForSingleObject(self.handle.0, INFINITE) == 0 }
+        }
+
+        /// Asks the running instance to show itself, and lets it take the
+        /// foreground (Windows refuses that to a background process otherwise).
+        pub fn send(name: &str) -> bool {
+            const EVENT_MODIFY_STATE: u32 = 0x0002;
+            let w = wide(&format!("Local\\{name}"));
+            // SAFETY: valid string; the handle is closed by OwnedHandle.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
+                let Some(h) = OwnedHandle::new(OpenEventW(EVENT_MODIFY_STATE, 0, w.as_ptr())) else { return false };
+                SetEvent(h.0) != 0
+            }
         }
     }
 
@@ -214,6 +254,21 @@ mod imp {
     /// Portable stub: always acquires.
     pub struct SingleInstance {
         name: String,
+    }
+
+    /// Portable stub: never signalled.
+    pub struct ShowSignal;
+
+    impl ShowSignal {
+        pub fn create(_name: &str) -> Result<ShowSignal> {
+            Ok(ShowSignal)
+        }
+        pub fn wait(&self) -> bool {
+            false
+        }
+        pub fn send(_name: &str) -> bool {
+            false
+        }
     }
 
     impl SingleInstance {

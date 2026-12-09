@@ -189,6 +189,7 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
     egui::Popup::menu(&moon).show(|ui| sleep_menu(ui, cx, sleep.is_some()));
     ui.add_space(8.0);
     volume(ui, cx, state, 96.0);
+    sound_effects(ui, cx);
     ui.add_space(8.0);
     if let Some(track) = cx.player.current_track().cloned() {
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
@@ -199,6 +200,29 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
             cx.emit(Intent::ToggleLike(Box::new(track)));
         }
     }
+}
+
+/// Sound effects next to the volume: lit when one is on, a click lists them.
+fn sound_effects(ui: &mut Ui, cx: &mut Cx<'_>) {
+    use gengfi_model::settings::SoundEffect;
+    let settings = cx.player.snapshot.settings.clone();
+    let on = settings.sound != SoundEffect::None;
+    let tip = if on {
+        format!("{} : {}", tr("Sound effects"), crate::views::playback::sound_label(settings.sound))
+    } else {
+        tr("Sound effects").to_owned()
+    };
+    let button = buttons::icon_toggle(ui, Icon::Music, 14.0, on, &tip);
+    egui::Popup::menu(&button).show(|ui| {
+        ui.set_min_width(170.0);
+        for e in SoundEffect::ALL {
+            let label = crate::views::playback::sound_label(e);
+            if ui.radio(settings.sound == e, label).clicked() && settings.sound != e {
+                cx.command(Command::SetPlaybackSettings { settings: gengfi_model::settings::PlaybackSettings { sound: e, ..settings.clone() } });
+                ui.close();
+            }
+        }
+    });
 }
 
 fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {

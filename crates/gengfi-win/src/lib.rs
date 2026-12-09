@@ -35,7 +35,7 @@ pub use audio_meter::{SessionMeter, SessionPeak};
 pub use hotkey::{Hotkey, HotkeyFailure, HotkeyService, Modifiers, parse_hotkey};
 pub use media_controls::{MediaButton, MediaControls, MediaInfo, MediaStatus};
 pub use misc::{
-    SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, user_ui_language,
+    ShowSignal, SingleInstance, attach_parent_console, open_url, user_locale, user_registry_string, user_ui_language,
     utc_offset_minutes,
 };
 pub use overlay::{
