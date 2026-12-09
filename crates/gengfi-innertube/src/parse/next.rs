@@ -65,7 +65,7 @@ pub fn lyrics(v: &Value) -> Result<Option<Lyrics>> {
         return Ok(None);
     };
     let source = text_at(shelf, &["footer"]);
-    Ok(Some(Lyrics { text, source, synced: Vec::new() }))
+    Ok(Some(Lyrics { text, source, synced: Vec::new(), offset_ms: 0 }))
 }
 
 #[cfg(test)]

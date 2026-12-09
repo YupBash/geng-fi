@@ -89,6 +89,16 @@ pub enum Msg {
         video_id: VideoId,
         result: Result<Option<Lyrics>>,
     },
+    /// The lyrics versions of a song ("Wrong lyrics?" menu).
+    LyricsVersions {
+        video_id: VideoId,
+        result: Result<gengfi_model::LyricsVersions>,
+    },
+    /// A saved lyrics choice and the song's lyrics that follow it.
+    LyricsChoice {
+        video_id: VideoId,
+        result: Result<(gengfi_model::LyricsChoice, Option<Lyrics>)>,
+    },
     Auth(Result<AuthStatus>),
     OAuthStarted(Result<DeviceCode>),
     OAuthPolled(Result<OAuthPoll>),

@@ -181,6 +181,31 @@ fn catalog_state_and_queue_json() {
 }
 
 #[test]
+fn lyrics_versions_and_choice() {
+    use gengfi_model::{LyricsChoice, LyricsPick};
+    let (host, server, client) = start();
+    let id = VideoId::new("aaaaaaaaaaa");
+    let list = client.lyrics_versions(&id).unwrap();
+    assert_eq!(list.versions.len(), 2);
+    assert!(list.versions[0].auto);
+    assert!(list.choice.is_default());
+    let choice = LyricsChoice { version: LyricsPick::Ytm, offset_ms: -500 };
+    client.set_lyrics_choice(&id, choice).unwrap();
+    assert_eq!(host.lyrics_choices.lock().as_slice(), &[(id.clone(), choice)]);
+    assert_eq!(client.lyrics_versions(&id).unwrap().choice, choice);
+    // Out of range offsets and unknown versions are client errors.
+    let too_far = LyricsChoice { offset_ms: 60_000, ..choice };
+    assert_eq!(client.set_lyrics_choice(&id, too_far).unwrap_err().kind, ErrorKind::InvalidInput);
+    let path = "/api/v1/lyrics/aaaaaaaaaaa/choice";
+    let body = br#"{"version":"spotify"}"#;
+    let (status, _, _) = raw(server.port(), "PUT", path, &local(server.port()), &auth(), body);
+    assert_eq!(status, 400);
+    let (status, _, _) = raw(server.port(), "GET", path, &local(server.port()), &auth(), b"");
+    assert_eq!(status, 405);
+    server.shutdown();
+}
+
+#[test]
 fn auth_routes() {
     let (_host, server, client) = start();
     assert!(!client.auth_status().unwrap().signed_in);

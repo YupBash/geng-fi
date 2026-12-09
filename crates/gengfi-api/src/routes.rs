@@ -68,7 +68,7 @@ pub(crate) fn route(
     segs: &[&str],
     sse_clients: usize,
 ) -> RouteResult {
-    use Method::{Delete, Get, Post};
+    use Method::{Delete, Get, Post, Put};
     let catalog = || host.catalog();
     let account = || host.account();
     match segs {
@@ -155,6 +155,13 @@ pub(crate) fn route(
         ["artist", id] => need(req, Get).and_then(|_| ok(&catalog().artist(&ArtistId::new(*id))?)),
         ["radio", id] => need(req, Get).and_then(|_| ok(&catalog().radio(&VideoId::new(*id), None)?)),
         ["lyrics", id] => need(req, Get).and_then(|_| ok(&host.lyrics(&VideoId::new(*id))?)),
+        ["lyrics", id, "versions"] => need(req, Get).and_then(|_| ok(&host.lyrics_versions(&VideoId::new(*id))?)),
+        ["lyrics", id, "choice"] => {
+            need(req, Put)?;
+            let choice: gengfi_model::LyricsChoice = req.json()?;
+            host.set_lyrics_choice(&VideoId::new(*id), choice)?;
+            ack()
+        }
         ["library", "playlists"] => need(req, Get).and_then(|_| ok(&catalog().library_playlists(continuation(req))?)),
         ["library", "liked"] => need(req, Get).and_then(|_| ok(&catalog().liked_songs(continuation(req))?)),
         ["library", "albums"] => need(req, Get).and_then(|_| ok(&catalog().library_albums(continuation(req))?)),

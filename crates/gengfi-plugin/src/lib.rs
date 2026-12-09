@@ -133,6 +133,14 @@ pub trait Host: Send + Sync {
     fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
         self.catalog().lyrics(id)
     }
+    /// The lyrics versions available for a track and the user's choice.
+    fn lyrics_versions(&self, _id: &gengfi_model::VideoId) -> Result<gengfi_model::LyricsVersions> {
+        Err(gengfi_model::GengfiError::unsupported("lyrics versions are not available"))
+    }
+    /// Saves the user's lyrics choice for a track (version and timing).
+    fn set_lyrics_choice(&self, _id: &gengfi_model::VideoId, _choice: gengfi_model::LyricsChoice) -> Result<()> {
+        Err(gengfi_model::GengfiError::unsupported("lyrics choices are not available"))
+    }
     /// Resolves the audio stream of a track from the network (never an offline copy).
     fn resolve_stream(&self, _id: &gengfi_model::VideoId) -> Result<gengfi_model::StreamInfo> {
         Err(gengfi_model::GengfiError::unsupported("stream resolution is not available"))
