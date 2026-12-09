@@ -1124,6 +1124,99 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
     });
 }
 
+/// The "+ Shimeji" card: drop a Shimeji (its folder or shime1.png) or any
+/// image, or click to browse. Shown while open.
+fn import_companion(ui: &mut Ui, cx: &mut Cx<'_>) {
+    let id = ui.make_persistent_id("companion-import");
+    let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let picked: Picked = ui.data_mut(|d| d.get_temp_mut_or_default::<Picked>(id.with("picked")).clone());
+    let mut error: Option<String> = ui.data(|d| d.get_temp(id.with("error")));
+    let dropped =
+        ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| !p.as_os_str().is_empty()));
+    if let Some(path) = dropped.or_else(|| picked.lock().take()) {
+        match crate::widgets::custom_buddy::import(&path) {
+            Ok(_) => {
+                error = None;
+                open = false;
+                cx.emit(Intent::SetBuddy(crate::widgets::buddy::Buddy::Custom));
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    if open {
+        let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let modal = egui::Modal::new(id.with("modal")).show(ui.ctx(), |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new(tr("Shimeji companion")).font(theme::display(theme::size::SECTION)));
+            ui.add_space(12.0);
+            let (rect, zone) = ui.allocate_exact_size(egui::vec2(460.0, 210.0), egui::Sense::click());
+            let lit = hovering || zone.hovered();
+            let accent = palette::accent();
+            let fill = if lit { accent.gamma_multiply(0.14) } else { palette::current().surface };
+            ui.painter().rect_filled(rect, 14.0, fill);
+            dashed_border(ui.painter(), rect.shrink(1.0), if lit { accent } else { palette::text_faint() });
+            common::paint_icon(
+                ui,
+                rect.center() - egui::vec2(0.0, 34.0),
+                Icon::Add,
+                34.0,
+                if lit { accent } else { palette::text_dim() },
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 12.0),
+                egui::Align2::CENTER_CENTER,
+                if hovering { tr("Drop it here") } else { tr("Drag a Shimeji file here") },
+                theme::regular(theme::size::BODY),
+                palette::text(),
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 40.0),
+                egui::Align2::CENTER_CENTER,
+                tr("or click to browse your files"),
+                theme::regular(theme::size::CAPTION),
+                palette::text_faint(),
+            );
+            if zone.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                browse(ui.ctx(), &picked);
+            }
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr(
+                        "A Shimeji (desktop mascot) found online: unzip it, then drop its folder or its shime1.png here. Any other image works too. Only use characters you are allowed to use.",
+                    ))
+                    .font(theme::regular(theme::size::CAPTION))
+                    .color(palette::text_faint()),
+                )
+                .wrap(),
+            );
+            if let Some(e) = &error {
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(e.as_str()).color(palette::danger())).wrap());
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| buttons::pill_button(ui, None, tr("Cancel"), false).clicked()).inner
+        });
+        if modal.inner || modal.should_close() {
+            open = false;
+            error = None;
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(id, open);
+        match error {
+            Some(e) => {
+                d.insert_temp(id.with("error"), e);
+            }
+            None => d.remove::<String>(id.with("error")),
+        }
+    });
+}
+
 /// Opens the system's file explorer to pick an image; the answer lands in `picked`.
 fn browse(ctx: &egui::Context, picked: &Picked) {
     let dialog = rfd::FileDialog::new()
@@ -1365,12 +1458,24 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                             cx.emit(Intent::SetBuddy(b));
                         }
                     }
+                    let custom = crate::widgets::buddy::Buddy::Custom;
+                    if crate::widgets::custom_buddy::exists()
+                        && buttons::chip(ui, custom.label(), prefs.buddy == custom).clicked()
+                        && prefs.buddy != custom
+                    {
+                        cx.emit(Intent::SetBuddy(custom));
+                    }
+                    if buttons::chip(ui, &format!("+ {}", tr("Shimeji")), false).clicked() {
+                        let id = ui.make_persistent_id("companion-import");
+                        ui.data_mut(|d| d.insert_temp(id, true));
+                    }
                 });
                 ui.label(
                     RichText::new(tr("It walks along the seek bar while the music plays."))
                         .font(theme::regular(theme::size::CAPTION))
                         .color(palette::text_faint()),
                 );
+                import_companion(ui, cx);
             });
             ui.end_row();
 

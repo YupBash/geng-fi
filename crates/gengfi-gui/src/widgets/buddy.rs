@@ -22,6 +22,8 @@ pub enum Buddy {
     Snail,
     Dino,
     Bee,
+    /// Imported by the user (see `custom_buddy`, desktop only).
+    Custom,
 }
 
 impl Buddy {
@@ -61,13 +63,14 @@ impl Buddy {
             Buddy::Snail => tr("Snail"),
             Buddy::Dino => tr("Dino"),
             Buddy::Bee => tr("Bee"),
+            Buddy::Custom => tr("Imported"),
         }
     }
 
     /// Two frames, facing left ('.' is empty).
     fn frames(self) -> [&'static [&'static str]; 2] {
         match self {
-            Buddy::None => [&[], &[]],
+            Buddy::None | Buddy::Custom => [&[], &[]],
             Buddy::Cat => [CAT_0, CAT_1],
             Buddy::Duck => [DUCK_0, DUCK_1],
             Buddy::Slime => [SLIME_0, SLIME_1],
@@ -102,7 +105,7 @@ impl Buddy {
             Buddy::Snail => (Color32::from_rgb(0xE8, 0xC6, 0x9A), Color32::from_rgb(0xC9, 0x71, 0x4B)),
             Buddy::Dino => (Color32::from_rgb(0x5D, 0xBB, 0x63), Color32::from_rgb(0xFF, 0x7A, 0x90)),
             Buddy::Bee => (Color32::from_rgb(0xFF, 0xD2, 0x3F), Color32::from_rgb(0xFF, 0xFF, 0xFF)),
-            Buddy::None => (Color32::TRANSPARENT, Color32::TRANSPARENT),
+            Buddy::None | Buddy::Custom => (Color32::TRANSPARENT, Color32::TRANSPARENT),
         }
     }
 }
@@ -455,7 +458,7 @@ pub fn paint(painter: &Painter, buddy: Buddy, foot: Pos2, walking: bool, time: f
 
 /// [`paint`] with `px` points per sprite pixel (bigger on phones).
 pub fn paint_scaled(painter: &Painter, buddy: Buddy, foot: Pos2, walking: bool, time: f64, px: f32) {
-    if buddy == Buddy::None {
+    if matches!(buddy, Buddy::None | Buddy::Custom) {
         return;
     }
     let speed = match buddy {
