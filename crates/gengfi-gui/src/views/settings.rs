@@ -938,6 +938,93 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
 }
 
 /// Theme, accent and sidebar preferences (applied live, persisted in gui.toml).
+/// A color picker and a `#RRGGBB` field for any accent color.
+fn custom_accent(ui: &mut Ui, cx: &mut Cx<'_>, accent: AccentMode) {
+    let current = match accent {
+        AccentMode::Custom(rgb) => Some(palette::rgb_color(rgb)),
+        _ => None,
+    };
+    let mut color = current.unwrap_or_else(palette::accent);
+    let picked = egui::color_picker::color_edit_button_srgba(ui, &mut color, egui::color_picker::Alpha::Opaque);
+    if picked.on_hover_text(tr("Pick any color")).changed() {
+        cx.emit(Intent::SetAccent(AccentMode::Custom(u32::from_be_bytes([0, color.r(), color.g(), color.b()]))));
+    }
+    // The field keeps what is typed until it parses; it shows the color otherwise.
+    let id = ui.make_persistent_id("accent-hex");
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| palette::to_hex(color));
+    let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(78.0).char_limit(7).hint_text("#FFFFFF"));
+    if edit.changed()
+        && let Some(rgb) = palette::parse_hex(&text)
+        && text.trim().trim_start_matches('#').len() == 6
+    {
+        cx.emit(Intent::SetAccent(AccentMode::Custom(rgb)));
+    }
+    if edit.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+}
+
+/// The background image: a path field (or a file dropped on it), Apply and Remove.
+fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
+    let id = ui.make_persistent_id("background-path");
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let mut error: Option<String> = ui.data(|d| d.get_temp(id.with("error")));
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text(tr("Drop an image here or paste its path"))
+                    .desired_width(300.0),
+            );
+            if edit.contains_pointer()
+                && let Some(path) = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).next())
+            {
+                text = path.display().to_string();
+            }
+            let apply = buttons::pill_button(ui, None, tr("Apply"), false).clicked()
+                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            if apply && !text.trim().is_empty() {
+                match crate::views::playlist_edit::store_cover(
+                    std::path::Path::new(text.trim().trim_matches('"')),
+                    "background",
+                ) {
+                    Ok(path) => {
+                        cx.emit(Intent::SetBackground(Some(path.display().to_string())));
+                        text.clear();
+                        error = None;
+                    }
+                    Err(e) => error = Some(e),
+                }
+            }
+            if current.is_some() && buttons::pill_button(ui, None, tr("Remove"), false).clicked() {
+                cx.emit(Intent::SetBackground(None));
+            }
+        });
+        let note = match (&error, current) {
+            (Some(e), _) => RichText::new(e.as_str()).color(palette::danger()),
+            (None, Some(path)) => RichText::new(trf(
+                "Showing {file} behind the pages.",
+                &[("file", std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or(path))],
+            ))
+            .color(palette::text_faint()),
+            (None, None) => RichText::new(tr("An image behind the pages, softened so the text stays readable."))
+                .color(palette::text_faint()),
+        };
+        ui.label(note.font(theme::regular(theme::size::CAPTION)));
+    });
+    ui.data_mut(|d| {
+        d.insert_temp(id, text);
+        match error {
+            Some(e) => {
+                d.insert_temp(id.with("error"), e);
+            }
+            None => d.remove::<String>(id.with("error")),
+        }
+    });
+}
+
 fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     let prefs = cx.prefs.clone();
     common::card_frame().show(ui, |ui| {
@@ -968,6 +1055,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 let hint = match prefs.theme {
                     ThemeKind::TrueBlack => tr("Pure black, for OLED screens"),
                     ThemeKind::Dark => tr("Charcoal surfaces, for LCD screens"),
+                    ThemeKind::Light => tr("Light surfaces, dark text"),
                 };
                 ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
             });
@@ -988,7 +1076,13 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                         cx.emit(Intent::SetAccent(mode));
                     }
                 }
+                ui.add_space(8.0);
+                custom_accent(ui, cx, prefs.accent);
             });
+            ui.end_row();
+
+            ui.label(RichText::new(tr("Background")).color(palette::text_dim()));
+            background_row(ui, cx, prefs.background_image.as_deref());
             ui.end_row();
 
             ui.label(RichText::new(tr("Compact sidebar")).color(palette::text_dim()));

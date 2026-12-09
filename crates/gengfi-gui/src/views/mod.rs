@@ -91,6 +91,8 @@ pub enum Intent {
         id: String,
         path: Option<String>,
     },
+    /// Sets (or clears) the image behind the pages.
+    SetBackground(Option<String>),
 }
 
 /// Keyboard navigation request for the page's primary track list.

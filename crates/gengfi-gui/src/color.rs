@@ -81,15 +81,17 @@ pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Raises the lightness of `accent` (keeping hue and saturation) until its
 /// contrast on `bg` reaches `min_ratio`; readable colors are returned as is.
-/// Dark backgrounds only ever need lighter accents.
+/// Dark backgrounds get lighter accents, light ones darker accents.
 pub fn ensure_contrast(accent: Color32, bg: Color32, min_ratio: f32) -> Color32 {
     if contrast(accent, bg) >= min_ratio {
         return accent;
     }
     let (h, s, mut l) = to_hsl(accent);
     let mut c = accent;
-    while contrast(c, bg) < min_ratio && l < 0.97 {
-        l = (l + 0.02).min(0.97);
+    // Light backgrounds (the Light theme) need darker accents instead.
+    let darken = to_hsl(bg).2 > 0.5;
+    while contrast(c, bg) < min_ratio && (if darken { l > 0.05 } else { l < 0.97 }) {
+        l = if darken { (l - 0.02).max(0.05) } else { (l + 0.02).min(0.97) };
         c = from_hsl(h, s, l);
     }
     c
