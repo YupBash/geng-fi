@@ -203,7 +203,36 @@ pub struct PlaybackSettings {
     /// Look up time-synced lyrics on LRCLIB (sends the song title and artist to lrclib.net).
     pub synced_lyrics: bool,
     pub equalizer: Equalizer,
+    /// Slowed + reverb, nightcore or bass boost, on top of the equalizer.
+    pub sound: SoundEffect,
     pub autoplay: AutoplayTuning,
+}
+
+/// A sound effect on everything that plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundEffect {
+    #[default]
+    None,
+    /// Slower and lower, with a big reverb.
+    SlowedReverb,
+    /// Faster and higher.
+    Nightcore,
+    /// Much more bass.
+    BassBoost,
+}
+
+impl SoundEffect {
+    pub const ALL: [SoundEffect; 4] = [Self::None, Self::SlowedReverb, Self::Nightcore, Self::BassBoost];
+
+    /// Playback speed in thousandths (the pitch follows, like a record).
+    pub fn speed_permille(self) -> u32 {
+        match self {
+            Self::SlowedReverb => 850,
+            Self::Nightcore => 1_250,
+            Self::None | Self::BassBoost => 1_000,
+        }
+    }
 }
 
 impl Default for PlaybackSettings {
@@ -217,6 +246,7 @@ impl Default for PlaybackSettings {
             prefer_opus: false,
             synced_lyrics: true,
             equalizer: Equalizer::default(),
+            sound: SoundEffect::None,
             autoplay: AutoplayTuning::default(),
         }
     }
@@ -249,6 +279,8 @@ pub struct AudioEffects {
     pub crossfade_ms: u64,
     pub gapless: bool,
     pub equalizer: Equalizer,
+    #[serde(default)]
+    pub sound: SoundEffect,
 }
 
 /// The sleep timer.

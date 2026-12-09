@@ -244,6 +244,11 @@ fn mix_tail(tail: &mut Option<Tail>, out: &mut [f32], rch: usize, out_rate: u32,
     }
 }
 
+/// The rate to resample to so that playback runs at `speed` thousandths.
+fn speed_rate(out_rate: u32, speed: u32) -> u32 {
+    u32::try_from(u64::from(out_rate) * 1_000 / u64::from(speed.max(1))).unwrap_or(out_rate)
+}
+
 /// Gain, crossfade and equalizer on freshly decoded samples.
 #[allow(clippy::too_many_arguments)]
 fn post_process(
@@ -321,6 +326,7 @@ impl DecoderThread {
     fn configure_eq(&mut self) {
         let rch = self.render_channels();
         self.eq.configure(&self.effects.equalizer, self.format.sample_rate, rch);
+        self.eq.set_sound(self.effects.sound, self.format.sample_rate, rch);
     }
 
     /// Everything queued so far is gone: forget the transition state.
@@ -460,8 +466,21 @@ impl DecoderThread {
             DecCmd::Reconfigure(format) => self.reconfigure(format),
             DecCmd::CancelPreload => self.preload = None,
             DecCmd::Effects(effects) => {
+                let speed = effects.sound.speed_permille();
                 self.effects = effects;
                 self.configure_eq();
+                if speed != self.render.speed_permille() {
+                    // Queued audio was made at the old speed: start again from here.
+                    let position = if self.render.boundary_pending() { 0 } else { self.render.position_ms() };
+                    self.render.set_speed(speed);
+                    self.tail = None;
+                    if let Some(a) = self.active.as_mut() {
+                        a.resampler = None;
+                        a.clear_pending();
+                        a.want_seek = Some(position);
+                        a.ended_sent = false;
+                    }
+                }
             }
             DecCmd::Shutdown => return false,
         }
@@ -547,7 +566,8 @@ impl DecoderThread {
     fn step(&mut self) -> Step {
         let ring_wait = self.ring_wait();
         let rch = self.render_channels();
-        let out_rate = self.format.sample_rate;
+        // Resampling to a lower rate than the output's plays faster (and higher).
+        let out_rate = speed_rate(self.format.sample_rate, self.render.speed_permille());
         let quality = self.config.resampler;
         let Self { active, events, render, producer, ctx, interrupt, preload, pushed, tail, eq, effects, .. } = self;
         let Some(a) = active.as_mut() else {
@@ -853,7 +873,8 @@ mod tests {
 
     #[test]
     fn gapless_continues_without_a_gap() {
-        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::default() };
+        let fx =
+            AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::default(), ..Default::default() };
         let run = play_pair("gapless", 2.0, fx);
         assert!(run.events.iter().any(|e| matches!(e, DecEvent::Advancing { from: 1, to: 2 })), "{:?}", run.events);
         assert!(!run.events.iter().any(|e| matches!(e, DecEvent::Ended { key: 1 })), "a never ends on its own");
@@ -952,7 +973,8 @@ mod tests {
 
     #[test]
     fn chained_switches_are_crossed_where_each_source_starts() {
-        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::default() };
+        let fx =
+            AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::default(), ..Default::default() };
         // The second source is shorter than the ring (400 ms): its successor
         // waits until the output reaches it.
         let secs = [1.0, 0.15, 1.0, 0.5];
@@ -969,7 +991,8 @@ mod tests {
 
     #[test]
     fn chained_crossfades_are_crossed_where_each_fade_starts() {
-        let fx = AudioEffects { crossfade_ms: 2_000, gapless: true, equalizer: EqSettings::default() };
+        let fx =
+            AudioEffects { crossfade_ms: 2_000, gapless: true, equalizer: EqSettings::default(), ..Default::default() };
         let (crossings, total) = chain_crossings("xfade_chain", &[31.0, 31.0, 31.0], fx);
         // Each fade starts 2 s before the end of the source it leaves.
         let starts = [29 * u64::from(RATE), 58 * u64::from(RATE)];
@@ -983,7 +1006,8 @@ mod tests {
 
     #[test]
     fn crossfade_overlaps_the_tracks_at_constant_power() {
-        let fx = AudioEffects { crossfade_ms: 2_000, gapless: true, equalizer: EqSettings::default() };
+        let fx =
+            AudioEffects { crossfade_ms: 2_000, gapless: true, equalizer: EqSettings::default(), ..Default::default() };
         let run = play_pair("crossfade", 31.0, fx);
         assert!(run.events.iter().any(|e| matches!(e, DecEvent::Advancing { from: 1, to: 2 })), "{:?}", run.events);
         // 31 s + 31 s - 2 s of overlap.
@@ -1008,12 +1032,30 @@ mod tests {
         // Flat bands with a -6 dB preamp: half the level of the 0.5 sines (0.35 RMS).
         let mut flat = EqSettings::from_preset("flat");
         flat.preamp_db = -6.0;
-        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: flat };
+        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: flat, ..Default::default() };
         let level = inner_mean(&play_pair("eq_flat", 1.0, fx));
         assert!((0.16..0.19).contains(&level), "flat -6 dB: {level}");
         // "Competitive" also cuts the 440/660 Hz tones by a few dB.
-        let fx = AudioEffects { crossfade_ms: 0, gapless: true, equalizer: EqSettings::from_preset("competitive") };
+        let fx = AudioEffects {
+            crossfade_ms: 0,
+            gapless: true,
+            equalizer: EqSettings::from_preset("competitive"),
+            ..Default::default()
+        };
         let cut = inner_mean(&play_pair("eq_comp", 1.0, fx));
         assert!((0.15..0.3).contains(&cut), "competitive: {cut}");
+    }
+
+    #[test]
+    fn nightcore_plays_faster_and_slowed_slower() {
+        let frames = |name: &str, sound| {
+            let fx = AudioEffects { gapless: true, sound, ..Default::default() };
+            play_pair(name, 1.0, fx).total as f64 / f64::from(RATE)
+        };
+        let normal = frames("fx_none", gengfi_model::settings::SoundEffect::None);
+        let fast = frames("fx_nightcore", gengfi_model::settings::SoundEffect::Nightcore);
+        let slow = frames("fx_slowed", gengfi_model::settings::SoundEffect::SlowedReverb);
+        assert!((fast / normal - 0.8).abs() < 0.05, "nightcore: {fast} s vs {normal} s");
+        assert!((slow / normal - 1.0 / 0.85).abs() < 0.06, "slowed: {slow} s vs {normal} s");
     }
 }
