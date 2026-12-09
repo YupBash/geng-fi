@@ -359,6 +359,18 @@ impl Client {
         self.get(&format!("/lyrics/{}", encode_component(id.as_str())))
     }
 
+    /// The lyrics versions of a song (LRCLIB records, YouTube Music's) and the
+    /// user's choice.
+    pub fn lyrics_versions(&self, id: &VideoId) -> Result<LyricsVersions> {
+        self.get(&format!("/lyrics/{}/versions", encode_component(id.as_str())))
+    }
+
+    /// Saves the lyrics version and timing offset used for a song.
+    pub fn set_lyrics_choice(&self, id: &VideoId, choice: LyricsChoice) -> Result<()> {
+        let ack: Ack = self.put(&format!("/lyrics/{}/choice", encode_component(id.as_str())), &choice)?;
+        self.ack(ack)
+    }
+
     // ---- library ---------------------------------------------------------------
 
     pub fn library_playlists(&self, continuation: Option<&str>) -> Result<Page<PlaylistSummary>> {

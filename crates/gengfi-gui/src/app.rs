@@ -231,6 +231,12 @@ impl GengfiApp {
             }
             Msg::Queue(result) => self.pages.queue.apply(result),
             Msg::Lyrics { video_id, result } => self.pages.now_playing.apply(&video_id, result),
+            Msg::LyricsVersions { video_id, result } => self.pages.now_playing.apply_versions(&video_id, result),
+            Msg::LyricsChoice { video_id, result } => {
+                if let Some(e) = self.pages.now_playing.apply_choice(&video_id, result) {
+                    self.toast(ToastKind::Error, e);
+                }
+            }
             Msg::Auth(result) => {
                 if let Some(e) = self.pages.settings.apply_auth(result) {
                     self.toast(ToastKind::Error, e);

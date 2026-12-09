@@ -3,7 +3,7 @@
 
 use crate::audio::SharedAudio;
 use gengfi_api::ApiServerHandle;
-use gengfi_core::lyrics::LyricsService;
+use gengfi_core::lyrics::{self, LyricsService};
 use gengfi_core::{ArtworkCache, EngineHandle, ExtensionHost, StatsStore};
 use gengfi_model::diagnostics::{CacheStats, Diagnostics, ExtensionStatus, ProcessStats};
 use gengfi_model::paths::AppPaths;
@@ -90,9 +90,9 @@ impl DaemonHost {
             api: OnceLock::new(),
             overlay: RwLock::new(None),
             shutdown: parts.shutdown,
-            paths: parts.paths,
             stats: parts.stats,
-            lyrics: LyricsService::new(),
+            lyrics: LyricsService::new().with_choices_file(parts.paths.data_dir.join(lyrics::CHOICES_FILE)),
+            paths: parts.paths,
             started: Instant::now(),
             offline_loader: OnceLock::new(),
         })
@@ -119,6 +119,22 @@ impl DaemonHost {
         };
         overlay.apply(action);
         Ok(())
+    }
+
+    /// The track behind `id`: the current or a queued entry already has the
+    /// metadata LRCLIB needs, otherwise it is asked from the catalog.
+    fn lyrics_track(&self, id: &gengfi_model::VideoId) -> Result<gengfi_model::Track> {
+        let known = self
+            .engine
+            .snapshot()
+            .current
+            .filter(|i| &i.track.video_id == id)
+            .map(|i| i.track)
+            .or_else(|| self.engine.queue().items.into_iter().find(|i| &i.track.video_id == id).map(|i| i.track));
+        match known {
+            Some(t) => Ok(t),
+            None => self.ytm.track(id),
+        }
     }
 
     fn caches(&self) -> Vec<CacheStats> {
@@ -223,19 +239,17 @@ impl Host for DaemonHost {
     }
 
     fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
-        let snapshot = self.engine.snapshot();
-        let use_lrclib = snapshot.settings.synced_lyrics;
-        // The current or a queued entry already has the metadata LRCLIB needs.
-        let known = snapshot
-            .current
-            .filter(|i| &i.track.video_id == id)
-            .map(|i| i.track)
-            .or_else(|| self.engine.queue().items.into_iter().find(|i| &i.track.video_id == id).map(|i| i.track));
-        let track = match known {
-            Some(t) => t,
-            None => self.ytm.track(id)?,
-        };
-        self.lyrics.lyrics(&track, self.ytm.as_ref(), use_lrclib)
+        let track = self.lyrics_track(id)?;
+        self.lyrics.lyrics(&track, self.ytm.as_ref(), self.engine.snapshot().settings.synced_lyrics)
+    }
+
+    fn lyrics_versions(&self, id: &gengfi_model::VideoId) -> Result<gengfi_model::LyricsVersions> {
+        let track = self.lyrics_track(id)?;
+        self.lyrics.versions(&track, self.ytm.as_ref(), self.engine.snapshot().settings.synced_lyrics)
+    }
+
+    fn set_lyrics_choice(&self, id: &gengfi_model::VideoId, choice: gengfi_model::LyricsChoice) -> Result<()> {
+        self.lyrics.set_choice(id, choice)
     }
 
     fn extension_http(&self, extension_id: &str, request: ExtHttpRequest) -> Result<ExtHttpResponse> {
