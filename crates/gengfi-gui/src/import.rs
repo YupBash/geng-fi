@@ -231,6 +231,10 @@ fn fetch_page(agent: &ureq::Agent, url: &str) -> Result<String, String> {
         .call()
         .map_err(|e| match e {
             ureq::Error::StatusCode(404) => tr("Spotify doesn't know this link (private or deleted?)").to_owned(),
+            ureq::Error::StatusCode(429) => {
+                tr("Spotify is limiting requests from your connection (HTTP 429). Wait a few minutes, then try again.")
+                    .to_owned()
+            }
             e => trf("couldn't reach Spotify ({error})", &[("error", &e.to_string())]),
         })?
         .into_body()
@@ -285,6 +289,31 @@ pub fn parse_song_count(page: &str) -> Option<usize> {
     let tag_end = at + page[at..].find('>')?;
     let content = page[tag_start..tag_end].split("content=\"").nth(1)?.split('"').next()?;
     content.trim().parse().ok()
+}
+
+/// Reads a song from its public page (`open.spotify.com/track/ID`): the
+/// title, artist and length Spotify puts in its link preview tags.
+pub fn parse_track_page(page: &str) -> Option<Wanted> {
+    let meta = |key: &str| {
+        let at = page.find(&format!("\"{key}\" content=\""))? + key.len() + 12;
+        let end = page[at..].find('"')?;
+        Some(unescape_html(&page[at..at + end]))
+    };
+    let title = meta("og:title").filter(|t| !t.trim().is_empty())?;
+    let artist = meta("music:musician_description")
+        .or_else(|| meta("og:description").and_then(|d| d.split(" · ").next().map(str::to_owned)))
+        .unwrap_or_default();
+    let duration_ms = meta("music:duration").and_then(|s| s.trim().parse::<u64>().ok()).map(|s| s * 1000);
+    Some(Wanted { title, artist, duration_ms })
+}
+
+fn unescape_html(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 /// Reads the `__NEXT_DATA__` JSON of an embed page.
@@ -577,8 +606,16 @@ fn read(source: Source, job: &Job, notify: &(dyn Fn() + Sync)) -> Result<Listing
     match source {
         Source::Spotify(kind, id) => read_spotify(kind, &id),
         Source::SpotifyTracks(links) => {
-            let agent = spotify_agent(BROWSER_AGENT);
-            let fetch = |id: &str| fetch_page(&agent, &format!("https://open.spotify.com/embed/track/{id}"));
+            let embed = spotify_agent(BROWSER_AGENT);
+            let public = spotify_agent(&format!("Geng-fi/{}", env!("CARGO_PKG_VERSION")));
+            // The embed page first; Spotify throttles it hard (HTTP 429), so
+            // the song's public page, which it serves to link previews, next.
+            let fetch = |id: &str| {
+                // Paced: Spotify answers HTTP 429 to quick series of requests.
+                std::thread::sleep(Duration::from_millis(300));
+                fetch_page(&embed, &format!("https://open.spotify.com/embed/track/{id}"))
+                    .or_else(|_| fetch_page(&public, &format!("https://open.spotify.com/track/{id}")))
+            };
             read_links(&links, &fetch, &job.progress, &job.cancel, notify)
         }
         Source::Lines(songs) => Ok(Listing { name: tr("Imported playlist").to_owned(), songs, ..Default::default() }),
@@ -615,6 +652,7 @@ pub fn read_links(
                             page.and_then(|page| {
                                 parse_spotify_embed(&page)
                                     .and_then(|(_, songs)| songs.into_iter().next())
+                                    .or_else(|| parse_track_page(&page))
                                     .ok_or_else(|| tr("Spotify's page changed: paste the song list instead").to_owned())
                             })
                         }
@@ -1342,6 +1380,25 @@ mod tests {
     }
 
     #[test]
+    fn a_song_is_read_from_its_public_page() {
+        let page = r#"<head><meta property="og:title" content="Don&#x27;t Stop Me Now"/><meta property="og:description" content="Queen · Jazz · Song · 1978"/><meta name="music:duration" content="209"/></head>"#;
+        let song = parse_track_page(page).unwrap();
+        assert_eq!(
+            (song.title.as_str(), song.artist.as_str(), song.duration_ms),
+            ("Don't Stop Me Now", "Queen", Some(209_000))
+        );
+        let page = r#"<meta property="og:title" content="Womanizer"/><meta name="music:musician_description" content="Britney Spears"/>"#;
+        assert_eq!(parse_track_page(page).unwrap().artist, "Britney Spears");
+        assert!(parse_track_page("<html></html>").is_none());
+
+        // Read through `read_links` when the embed page is refused.
+        let links = vec![SongLink::Track("id00000001".into())];
+        let fetch = |_: &str| Ok(page.to_owned());
+        let listing = read_links(&links, &fetch, &Arc::default(), &AtomicBool::new(false), &|| {}).unwrap();
+        assert_eq!(listing.songs[0].title, "Womanizer");
+    }
+
+    #[test]
     fn reading_links_stops_when_spotify_keeps_failing() {
         let links: Vec<SongLink> = (0..40).map(|i| SongLink::Track(format!("id{i:08}"))).collect();
         let fetch = |_: &str| Err::<String, _>("couldn't reach Spotify (timeout)".to_owned());
@@ -1374,6 +1431,13 @@ mod tests {
         assert!(listing.failed.is_empty(), "{:?}", listing.failed);
         assert_eq!(listing.songs[0].artist, "Duran Duran");
         assert_eq!(listing.songs[1].artist, "Rick Astley");
+
+        // The fallback when the embed page is refused.
+        let public = spotify_agent(&format!("Geng-fi/{}", env!("CARGO_PKG_VERSION")));
+        let page = fetch_page(&public, "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC").expect("public page");
+        let song = parse_track_page(&page).expect("preview tags");
+        assert_eq!((song.title.as_str(), song.artist.as_str()), ("Never Gonna Give You Up", "Rick Astley"));
+        assert!(song.duration_ms.is_some_and(|d| d > 200_000));
     }
 
     #[test]

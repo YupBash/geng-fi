@@ -129,6 +129,13 @@ impl QueueView {
                     cx.command(Command::ClearQueue { keep_current: true });
                     cx.emit(Intent::UndoToast { text: tr("Queue cleared").to_owned(), undo });
                 }
+                let can_shuffle = self.data.ready().is_some_and(|q| q.items.len() > 2);
+                let shuffle =
+                    ui.add_enabled_ui(can_shuffle, |ui| buttons::pill_button(ui, None, tr("Shuffle"), false)).inner;
+                if shuffle.on_hover_text(tr("Shuffle the upcoming tracks once")).clicked() {
+                    cx.command(Command::ShuffleQueue);
+                }
+                // Laid out right to left: the radio toggle ends up first.
                 if buttons::icon_toggle(
                     ui,
                     Icon::Radio,
@@ -139,12 +146,6 @@ impl QueueView {
                 .clicked()
                 {
                     cx.command(Command::SetAutoplay { enabled: !autoplay });
-                }
-                let can_shuffle = self.data.ready().is_some_and(|q| q.items.len() > 2);
-                let shuffle =
-                    ui.add_enabled_ui(can_shuffle, |ui| buttons::pill_button(ui, None, tr("Shuffle"), false)).inner;
-                if shuffle.on_hover_text(tr("Shuffle the upcoming tracks once")).clicked() {
-                    cx.command(Command::ShuffleQueue);
                 }
             });
         });

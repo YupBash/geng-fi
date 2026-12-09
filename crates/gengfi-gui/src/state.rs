@@ -48,9 +48,15 @@ impl<T> Loadable<T> {
     pub fn from_result(result: gengfi_model::Result<T>) -> Self {
         match result {
             Ok(v) => Loadable::Ready(v),
+            Err(e) if e.kind == gengfi_model::ErrorKind::Auth => Loadable::Failed(sign_in_needed().to_owned()),
             Err(e) => Loadable::Failed(e.message),
         }
     }
+}
+
+/// The failure text of pages that need a YouTube Music account.
+pub fn sign_in_needed() -> &'static str {
+    crate::i18n::tr("You're not signed in. Sign in from Settings, then retry.")
 }
 
 /// The player as known by the GUI: the last snapshot patched by events.

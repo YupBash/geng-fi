@@ -21,6 +21,7 @@ mod offline;
 #[cfg(all(test, windows))]
 mod pecheck;
 mod prefs;
+mod shortcut;
 mod shortcuts;
 mod state;
 mod sysmem;
@@ -86,6 +87,9 @@ fn startup_update(prefs: &prefs::GuiPrefs) -> Startup {
         return Startup::Open(UpdateState::Idle);
     }
     let Some(exe) = updater::updatable_exe() else { return Startup::Open(UpdateState::Done(Outcome::Skipped)) };
+    if let Some(manager) = updater::package_manager(&exe) {
+        return Startup::Open(UpdateState::Done(Outcome::Managed(manager)));
+    }
     match updater::check_latest(UPDATE_CHECK_TIMEOUT) {
         Ok(Some(release)) => Startup::Update(exe, release),
         Ok(None) => Startup::Open(UpdateState::Done(Outcome::UpToDate)),
