@@ -95,7 +95,57 @@ pub fn toast(ctx: &egui::Context, text: &str) {
 /// The current page with its title bar.
 pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     ui.add_space(8.0);
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    // Scrolled by hand: egui won't drag a list from a finger on a button,
+    // and most of a page is buttons (songs, cards).
+    let area = ui.available_rect_before_wrap();
+    let fling_id = ui.make_persistent_id(("fling", format!("{screen:?}")));
+    let mut fling: f32 = ui.data(|d| d.get_temp(fling_id)).unwrap_or(0.0);
+    if ui.input(|i| i.pointer.any_pressed()) {
+        // A new touch stops the glide.
+        fling = 0.0;
+    }
+    let delta = ui.input(|i| {
+        let p = &i.pointer;
+        match (p.press_origin(), p.interact_pos()) {
+            (Some(from), Some(now)) if p.primary_down() && area.contains(from) => {
+                let moved = now - from;
+                let vertical = moved.y.abs() >= moved.x.abs() && moved.y.abs() > 10.0;
+                Some(if vertical { p.delta().y } else { 0.0 })
+            }
+            _ => None,
+        }
+    });
+    let released = ui.input(|i| i.pointer.any_released());
+    let step = match delta {
+        Some(dy) => {
+            // Points per second, for the glide after the finger lifts.
+            let dt = ui.input(|i| i.stable_dt).max(1.0 / 120.0);
+            if dy != 0.0 {
+                fling = fling * 0.5 + dy / dt * 0.5;
+            }
+            dy
+        }
+        None if released => fling * 0.016,
+        None => {
+            let dt = ui.input(|i| i.stable_dt).min(0.05);
+            fling *= (1.0f32 - 4.0 * dt).max(0.0);
+            if fling.abs() < 20.0 {
+                fling = 0.0;
+            }
+            fling * dt
+        }
+    };
+    if delta.is_some() && delta != Some(0.0) || fling != 0.0 {
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|d| d.insert_temp(fling_id, if delta.is_some() && released { 0.0 } else { fling }));
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() })
+        .show(ui, |ui| {
+        if step != 0.0 {
+            ui.scroll_with_delta(egui::vec2(0.0, step));
+        }
         ui.set_width(ui.available_width());
         match screen {
             Screen::Home => pages::home(ui, app),

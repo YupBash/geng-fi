@@ -22,7 +22,16 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
             for (s, shelf) in shelves.iter().enumerate() {
                 section(ui, &shelf.title);
                 // Cards in a row, swiped sideways.
-                egui::ScrollArea::horizontal().id_salt(("shelf", s)).auto_shrink([false, true]).show(ui, |ui| {
+                // The row never takes the finger itself: a vertical swipe on a
+                // card scrolls the page, a sideways one moves the row (below).
+                let id = ui.make_persistent_id(("shelf-x", s));
+                let x: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+                let out = egui::ScrollArea::horizontal()
+                    .id_salt(("shelf", s))
+                    .auto_shrink([false, true])
+                    .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() })
+                    .horizontal_scroll_offset(x)
+                    .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.add_space(PAD - 10.0);
                         for item in &shelf.items {
@@ -39,6 +48,26 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
                         ui.add_space(PAD);
                     });
                 });
+                let area = out.inner_rect;
+                let max = (out.content_size.x - area.width()).max(0.0);
+                let dx = ui.input(|i| {
+                    let p = &i.pointer;
+                    match (p.press_origin(), p.interact_pos()) {
+                        (Some(from), Some(now)) if p.primary_down() && area.contains(from) => {
+                            let moved = now - from;
+                            (moved.x.abs() > moved.y.abs() && moved.x.abs() > 10.0).then(|| p.delta().x)
+                        }
+                        _ => None,
+                    }
+                });
+                let x = match dx {
+                    Some(dx) => {
+                        ui.ctx().request_repaint();
+                        (out.state.offset().x - dx).clamp(0.0, max)
+                    }
+                    None => out.state.offset().x,
+                };
+                ui.data_mut(|d| d.insert_temp(id, x));
             }
         }
     }
