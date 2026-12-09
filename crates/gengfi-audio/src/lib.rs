@@ -19,6 +19,7 @@ pub mod engine;
 pub mod loader;
 pub mod output;
 pub mod resample;
+pub mod spectrum;
 
 pub use config::{AudioConfig, OutputKind, ResamplerQuality};
 pub use engine::AudioEngine;

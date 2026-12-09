@@ -234,6 +234,16 @@ impl Client {
         self.get("/queue")
     }
 
+    /// Levels (0..=1) of `bands` frequency bands of what is playing.
+    pub fn spectrum(&self, bands: usize) -> Result<Vec<f32>> {
+        #[derive(serde::Deserialize)]
+        struct Levels {
+            bands: Vec<f32>,
+        }
+        let levels: Levels = self.get(&format!("/spectrum?bands={bands}"))?;
+        Ok(levels.bands)
+    }
+
     pub fn diagnostics(&self) -> Result<Diagnostics> {
         self.get("/diagnostics")
     }

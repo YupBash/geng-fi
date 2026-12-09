@@ -24,6 +24,7 @@ pub mod shortcuts_window;
 pub mod sidebar;
 pub mod stats;
 pub mod stats_badges;
+pub mod visualizer;
 pub mod welcome;
 
 use crate::artwork::ArtworkCache;
@@ -61,6 +62,8 @@ pub enum Intent {
     /// Find (or restart) the daemon again.
     Reconnect,
     ToggleMini,
+    /// Opens or closes the visualizer window.
+    ToggleVisualizer,
     /// Appearance settings (applied live and persisted).
     SetTheme(ThemeKind),
     SetAccent(AccentMode),

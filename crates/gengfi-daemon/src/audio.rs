@@ -21,6 +21,11 @@ impl SharedAudio {
     pub fn cache_stats(&self) -> Option<CacheStats> {
         self.0.lock().cache_stats()
     }
+
+    /// Levels of `bands` frequency bands of what is playing.
+    pub fn spectrum(&self, bands: usize) -> Vec<f32> {
+        self.0.lock().spectrum(bands)
+    }
 }
 
 impl AudioBackend for SharedAudio {

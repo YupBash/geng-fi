@@ -48,6 +48,12 @@
 //! reads Riot's official Live Client Data API (see [`live`]) and the music
 //! comes back while you wait to respawn and once the nexus has fallen.
 //!
+//! Rocket League reports its matches through its official Stats API once
+//! `PUT /rocket-league/setup` has turned it on in the game's
+//! `TAStatsAPI.ini` (see [`rocket`]; `GET /rocket-league` for the state,
+//! `PUT /rocket-league/undo` to put the file back): the music comes back
+//! during goal replays, pauses and after the match.
+//!
 //! ## Voice chat
 //! With `voice.enabled`, a polling thread watches the output level of
 //! Discord, TeamSpeak and Mumble and lowers only the music while someone
@@ -56,6 +62,7 @@
 pub mod config;
 pub mod gsi;
 pub mod live;
+pub mod rocket;
 pub mod voice;
 
 pub use config::{
@@ -93,6 +100,13 @@ pub const GSI_INSTALLED_FILE: &str = "gsi_installed.json";
 pub const GSI_SECRET_FILE: &str = "gsi_secret";
 /// Random bytes in the GSI secret (written as hex).
 const GSI_SECRET_BYTES: usize = 32;
+/// Period of [`Extension::on_tick`]: match news is applied this fast.
+pub const TICK: Duration = Duration::from_millis(250);
+/// How often League's Live Client Data API is read while League runs.
+const LIVE_EVERY: Duration = Duration::from_secs(1);
+/// File (in the data directory) with the Rocket League files changed by
+/// `PUT /rocket-league/setup`, for the undo.
+pub const ROCKET_BACKUP_FILE: &str = "rocket_league_backup.json";
 /// File (in the data directory) holding the volume to put back after a crash.
 pub const RESTORE_FILE: &str = "volume_restore.json";
 
@@ -119,6 +133,8 @@ pub struct AppliedChanges {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ActiveGame {
     pub game: String,
+    /// A relaxed game: game mode left the volume and equalizer alone.
+    pub chill: bool,
     /// Unix ms at detection.
     pub since_ms: u64,
     pub applied: AppliedChanges,
@@ -154,6 +170,8 @@ pub struct PresetView {
     pub name: &'static str,
     pub processes: &'static [&'static str],
     pub enabled: bool,
+    /// A relaxed game (see [`Preset::chill`]).
+    pub chill: bool,
 }
 
 /// Body of `GET /config` and `PUT /config`.
@@ -175,6 +193,7 @@ pub enum MatchGame {
     Cs2,
     Dota2,
     League,
+    RocketLeague,
 }
 
 impl MatchGame {
@@ -183,6 +202,7 @@ impl MatchGame {
             MatchGame::Cs2 => GsiGame::Cs2.id(),
             MatchGame::Dota2 => GsiGame::Dota2.id(),
             MatchGame::League => "league",
+            MatchGame::RocketLeague => "rocket-league",
         }
     }
 
@@ -191,6 +211,7 @@ impl MatchGame {
             MatchGame::Cs2 => GsiGame::Cs2.name(),
             MatchGame::Dota2 => GsiGame::Dota2.name(),
             MatchGame::League => live::GAME_NAME,
+            MatchGame::RocketLeague => rocket::GAME_NAME,
         }
     }
 }
@@ -273,6 +294,28 @@ pub struct GsiStatus<'a> {
     pub matched: Option<&'a MatchState>,
 }
 
+/// One Rocket League install in [`RocketStatus`].
+#[derive(Clone, Debug, Serialize)]
+pub struct RocketInstall {
+    /// The settings file the game reads.
+    pub ini_path: String,
+    /// The Stats API is on in it.
+    pub ready: bool,
+}
+
+/// Body of `GET /rocket-league`.
+#[derive(Clone, Debug, Serialize)]
+pub struct RocketStatus {
+    /// Installs found (Steam libraries, Epic Games launcher).
+    pub installs: Vec<RocketInstall>,
+    /// Found, and the API is on in every install.
+    pub ready: bool,
+    /// `PUT /rocket-league/undo` has files to put back.
+    pub can_undo: bool,
+    /// The reader, while the game runs.
+    pub link: Option<rocket::LinkStatus>,
+}
+
 /// What a crash must not lose: the volume game mode or a match would put
 /// back, saved in [`RESTORE_FILE`] while it differs from the user's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +357,14 @@ pub struct GameCompanion {
     meter: MeterFactory,
     /// Voice-chat polling thread, while `voice.enabled`.
     voice: Option<voice::VoiceWatch>,
+    /// Rocket League Stats API reader, while the game runs.
+    rocket: Option<rocket::RocketWatch>,
+    /// Epic Games manifest folder override (tests).
+    epic_dir: Option<PathBuf>,
+    /// When the process list is due again (every `poll_secs`).
+    next_poll: Option<Instant>,
+    /// When League's API is due again (every [`LIVE_EVERY`]).
+    next_live: Option<Instant>,
 }
 
 /// Former name of [`GameCompanion`].
@@ -368,6 +419,10 @@ impl GameCompanion {
             restore_echo: None,
             meter: voice::default_meter(),
             voice: None,
+            rocket: None,
+            epic_dir: None,
+            next_poll: None,
+            next_live: None,
         }
     }
 
@@ -418,7 +473,9 @@ impl GameCompanion {
 
     fn game_started(&mut self, ctx: &ExtensionContext, game: String) {
         tracing::info!("game started: {game}");
-        let policy = &self.config.on_start;
+        let chill = self.config.leaves_music_alone(&game);
+        let keep_music = OnStart { volume: None, duck_percent: None, equalizer: None, ..self.config.on_start.clone() };
+        let policy = if chill { &keep_music } else { &self.config.on_start };
         let mut snap = ctx.snapshot();
         if let Some(volume) = self.restored {
             snap.volume = volume;
@@ -467,7 +524,7 @@ impl GameCompanion {
         {
             applied.resumed_playback = true;
         }
-        self.active = Some(ActiveGame { game: game.clone(), since_ms: time::now_ms(), applied });
+        self.active = Some(ActiveGame { game: game.clone(), chill, since_ms: time::now_ms(), applied });
         ctx.host().emit(Event::GameState { game, running: true });
     }
 
@@ -618,6 +675,7 @@ impl GameCompanion {
                     name: p.name,
                     processes: p.processes,
                     enabled: self.config.preset_enabled(p.id),
+                    chill: p.chill,
                 })
                 .collect(),
             running: self.active.as_ref().map(|a| a.game.as_str()),
@@ -673,6 +731,102 @@ impl GameCompanion {
         if let Some(moment) = (self.live)().as_ref().and_then(live::moment) {
             self.match_news(ctx, MatchGame::League, moment);
         }
+    }
+
+    /// While Rocket League runs, reads its Stats API and applies the news.
+    fn poll_rocket(&mut self, ctx: &ExtensionContext) {
+        let settings = &self.config.match_volume;
+        let wanted = settings.enabled
+            && settings.rocket_league
+            && self.active.as_ref().is_some_and(|a| a.game == rocket::GAME_NAME);
+        match (wanted, self.rocket.is_some()) {
+            (true, false) => {
+                let port = self
+                    .rocket_installs()
+                    .iter()
+                    .find_map(|i| {
+                        rocket::effective_ini(&rocket::config_dir(i)).as_deref().and_then(rocket::configured_port)
+                    })
+                    .unwrap_or(rocket::DEFAULT_PORT);
+                match rocket::RocketWatch::start(port) {
+                    Ok(watch) => self.rocket = Some(watch),
+                    Err(e) => tracing::warn!("rocket league: cannot start the reader: {e}"),
+                }
+            }
+            (false, true) => {
+                if let Some(watch) = self.rocket.take() {
+                    watch.stop();
+                }
+                return;
+            }
+            _ => {}
+        }
+        let news = self.rocket.as_ref().map(rocket::RocketWatch::drain).unwrap_or_default();
+        if let Some(moment) = news.last() {
+            self.match_news(ctx, MatchGame::RocketLeague, *moment);
+        }
+    }
+
+    /// Rocket League's install folders (Steam, then Epic).
+    fn rocket_installs(&self) -> Vec<PathBuf> {
+        let mut installs: Vec<PathBuf> = rocket::steam_install(&self.steam_libraries()).into_iter().collect();
+        let epic = self.epic_dir.clone().or_else(rocket::epic_manifest_dir);
+        for dir in epic.map(|d| rocket::epic_installs(&d)).unwrap_or_default() {
+            let key = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+            if !installs.iter().any(|i| key(i) == key(&dir)) {
+                installs.push(dir);
+            }
+        }
+        installs
+    }
+
+    /// Body of `GET /rocket-league`.
+    pub fn rocket_status(&self, ctx: &ExtensionContext) -> RocketStatus {
+        let installs: Vec<RocketInstall> = self
+            .rocket_installs()
+            .iter()
+            .map(|i| {
+                let dir = rocket::config_dir(i);
+                RocketInstall {
+                    ini_path: dir.join(rocket::INI_FILE).display().to_string(),
+                    ready: rocket::effective_ini(&dir).as_deref().and_then(rocket::configured_port).is_some(),
+                }
+            })
+            .collect();
+        RocketStatus {
+            ready: !installs.is_empty() && installs.iter().all(|i| i.ready),
+            installs,
+            can_undo: !rocket_backups(ctx.data_dir()).is_empty(),
+            link: self.rocket.as_ref().map(rocket::RocketWatch::status),
+        }
+    }
+
+    /// Turns the Stats API on in every install, keeping a backup for the undo.
+    fn setup_rocket(&mut self, ctx: &ExtensionContext) -> std::result::Result<(), String> {
+        let installs = self.rocket_installs();
+        if installs.is_empty() {
+            return Err("Rocket League wasn't found in your Steam libraries or the Epic Games launcher.".into());
+        }
+        let mut backups = rocket_backups(ctx.data_dir());
+        let changed = rocket::setup(&installs);
+        let (changed, error) = match changed {
+            Ok(changed) => (changed, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        for b in changed {
+            // The first backup of a file is the one to go back to.
+            if !backups.iter().any(|old| old.path == b.path) {
+                backups.push(b);
+            }
+        }
+        save_rocket_backups(ctx.data_dir(), &backups)?;
+        error.map_or(Ok(()), Err)
+    }
+
+    /// Puts the files changed by [`Self::setup_rocket`] back.
+    fn undo_rocket(&mut self, ctx: &ExtensionContext) -> std::result::Result<(), String> {
+        rocket::undo(&rocket_backups(ctx.data_dir()))?;
+        save_rocket_backups(ctx.data_dir(), &[])
     }
 
     fn apply_moment(&mut self, ctx: &ExtensionContext, game: MatchGame, moment: Moment) {
@@ -939,12 +1093,20 @@ impl Extension for GameCompanion {
     }
 
     fn tick_interval(&self) -> Option<Duration> {
-        Some(Duration::from_secs(self.config.poll_secs.max(1)))
+        Some(TICK)
     }
 
     fn on_tick(&mut self, ctx: &ExtensionContext) {
-        self.poll(ctx);
-        self.poll_live(ctx);
+        let now = Instant::now();
+        if self.next_poll.is_none_or(|t| now >= t) {
+            self.poll(ctx);
+            self.next_poll = Some(now + Duration::from_secs(self.config.poll_secs.max(1)));
+        }
+        if self.next_live.is_none_or(|t| now >= t) {
+            self.poll_live(ctx);
+            self.next_live = Some(now + LIVE_EVERY);
+        }
+        self.poll_rocket(ctx);
         if self.matched.as_ref().is_some_and(|m| m.last_post.elapsed() > GSI_TIMEOUT) {
             tracing::debug!("gsi: no news from the game, match over");
             self.end_match(ctx);
@@ -963,6 +1125,9 @@ impl Extension for GameCompanion {
 
     fn stop(&mut self, ctx: &ExtensionContext) {
         if let Some(watch) = self.voice.take() {
+            watch.stop();
+        }
+        if let Some(watch) = self.rocket.take() {
             watch.stop();
         }
         // Restore what we changed if the daemon stops mid-game.
@@ -1024,6 +1189,15 @@ impl GameCompanion {
                 Ok(()) => ExtHttpResponse::json(&self.gsi_status(ctx)),
                 Err(e) => error_response(400, &e),
             }),
+            ("GET", "/rocket-league") => Some(ExtHttpResponse::json(&self.rocket_status(ctx))),
+            ("PUT" | "POST", "/rocket-league/setup") => Some(match self.setup_rocket(ctx) {
+                Ok(()) => ExtHttpResponse::json(&self.rocket_status(ctx)),
+                Err(e) => error_response(400, &e),
+            }),
+            ("PUT" | "POST", "/rocket-league/undo") => Some(match self.undo_rocket(ctx) {
+                Ok(()) => ExtHttpResponse::json(&self.rocket_status(ctx)),
+                Err(e) => error_response(400, &e),
+            }),
             ("PUT" | "POST", "/gsi/uninstall") => Some(match self.uninstall_gsi(ctx, &req.body) {
                 Ok(()) => ExtHttpResponse::json(&self.gsi_status(ctx)),
                 Err(e) => error_response(400, &e),
@@ -1068,6 +1242,28 @@ fn save_installed(data_dir: &Path, installed: &BTreeMap<String, PathBuf>) -> std
     let json = serde_json::to_vec_pretty(installed).map_err(|e| e.to_string())?;
     write_atomic(&data_dir.join(GSI_INSTALLED_FILE), &json)
         .map_err(|e| format!("Couldn't save the list of installed files ({e})."))
+}
+
+/// Rocket League files changed by the setup, with their content before.
+fn rocket_backups(data_dir: &Path) -> Vec<rocket::Backup> {
+    std::fs::read(data_dir.join(ROCKET_BACKUP_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_rocket_backups(data_dir: &Path, backups: &[rocket::Backup]) -> std::result::Result<(), String> {
+    let path = data_dir.join(ROCKET_BACKUP_FILE);
+    if backups.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("Couldn't update {} ({e}).", path.display()))
+            }
+            _ => Ok(()),
+        };
+    }
+    let json = serde_json::to_vec_pretty(backups).map_err(|e| e.to_string())?;
+    write_atomic(&path, &json).map_err(|e| format!("Couldn't save the backup of the game's settings ({e})."))
 }
 
 /// Real probe: the process list, keeping the last good list on errors so a
@@ -1137,6 +1333,12 @@ mod tests {
         fn set_procs(&self, names: &[&str]) {
             *self.procs.lock().unwrap() = names.iter().map(|s| s.to_string()).collect();
         }
+        /// One tick with every poll due (no waiting for `poll_secs`).
+        fn tick(&mut self) {
+            self.ext.next_poll = None;
+            self.ext.next_live = None;
+            self.ext.on_tick(&self.ctx);
+        }
         fn game_events(&self) -> Vec<(String, bool)> {
             self.events
                 .try_iter()
@@ -1153,21 +1355,21 @@ mod tests {
         let mut f = fixture(serde_json::json!({"on_start": {"show_overlay": true}}));
         f.ext.start(&f.ctx).unwrap();
         assert!(f.host.take_commands().is_empty());
-        assert_eq!(f.ext.tick_interval(), Some(Duration::from_secs(3)));
+        assert_eq!(f.ext.tick_interval(), Some(TICK));
 
         f.set_procs(&["explorer.exe", "deadlock.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(
             f.host.take_commands(),
             vec![Command::SetVolume { volume: 49 }, Command::Overlay(OverlayAction::Show), eq_on()]
         );
         assert_eq!(f.game_events(), vec![("Deadlock".to_string(), true)]);
         // Still running: nothing new.
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.host.take_commands().is_empty());
 
         f.set_procs(&["explorer.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(
             f.host.take_commands(),
             vec![Command::SetVolume { volume: 70 }, Command::Overlay(OverlayAction::Hide), eq_off()]
@@ -1187,7 +1389,7 @@ mod tests {
         f.ext.on_event(&f.ctx, &Event::VolumeChanged { volume: 80, muted: false });
         f.host.take_commands();
         f.set_procs(&[]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         // The overlay is off by default, so there is nothing to hide either.
         assert_eq!(f.host.take_commands(), vec![eq_off()]);
         assert_eq!(f.host.snapshot().volume, 80);
@@ -1204,11 +1406,11 @@ mod tests {
         };
         f.ext.start(&f.ctx).unwrap();
         f.set_procs(&["deadlock.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }], "no game preset");
         assert!(!f.ext.active().unwrap().applied.equalizer);
         f.set_procs(&[]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }], "nothing to give back");
     }
 
@@ -1217,7 +1419,7 @@ mod tests {
         let mut f = fixture(serde_json::Value::Null);
         f.ext.start(&f.ctx).unwrap();
         f.set_procs(&["deadlock.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, eq_on()]);
         let (_, view) = http(&mut f, "GET", "/config", serde_json::Value::Null);
         let mut config = view["config"].clone();
@@ -1238,7 +1440,7 @@ mod tests {
         assert_eq!(http(&mut f, "PUT", "/config", config).0, 200);
         assert_eq!(f.host.take_commands(), vec![Command::SetEqOverride { preset: Some("vocal".into()) }]);
         f.set_procs(&[]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }, eq_off()]);
         let _ = std::fs::remove_dir_all(f.ctx.data_dir());
     }
@@ -1259,15 +1461,15 @@ mod tests {
             s.status = PlaybackStatus::Paused;
         }
         f.ext.start(&f.ctx).unwrap();
-        assert_eq!(f.ext.tick_interval(), Some(Duration::from_secs(5)));
+        assert_eq!(f.ext.tick_interval(), Some(TICK));
         f.set_procs(&["deadlock.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.host.take_commands().is_empty(), "deadlock is not watched in this config");
         f.set_procs(&["robloxplayerbeta.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 20 }, eq_on(), Command::Play]);
         f.set_procs(&[]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![eq_off(), Command::Pause]);
         assert_eq!(f.game_events(), vec![("Roblox".to_string(), true), ("Roblox".to_string(), false)]);
     }
@@ -1304,7 +1506,7 @@ mod tests {
         f.ext.on_event(&f.ctx, &Event::OverlayChanged { visible: false, interactive: false });
         f.host.take_commands();
         f.set_procs(&[]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 70 }, eq_off()]);
     }
 
@@ -1326,15 +1528,63 @@ mod tests {
     }
 
     #[test]
+    fn fast_ticks_poll_processes_every_poll_secs_and_league_every_second() {
+        let procs = Arc::new(Mutex::new(0u32));
+        let counted = procs.clone();
+        let mut f = fixture(serde_json::json!({"poll_secs": 2}));
+        f.ext = GameCompanion::with_probe(Box::new(move || {
+            *counted.lock().unwrap() += 1;
+            vec!["league of legends.exe".to_string()]
+        }));
+        let reads = Arc::new(Mutex::new(0));
+        with_league_api(&mut f, Arc::new(Mutex::new(None)), reads.clone());
+        f.ext.start(&f.ctx).unwrap();
+        assert_eq!(f.ext.tick_interval(), Some(Duration::from_millis(250)));
+        let after_start = *procs.lock().unwrap();
+        for _ in 0..4 {
+            f.ext.on_tick(&f.ctx);
+        }
+        assert_eq!(*procs.lock().unwrap(), after_start + 1, "one process poll, then wait for poll_secs");
+        assert_eq!(*reads.lock().unwrap(), 1, "League's API once per second at most");
+        // Once the period has passed, both are read again.
+        f.ext.next_poll = Some(Instant::now());
+        f.ext.next_live = Some(Instant::now());
+        f.ext.on_tick(&f.ctx);
+        assert_eq!(*procs.lock().unwrap(), after_start + 2);
+        assert_eq!(*reads.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn relaxed_games_leave_the_music_alone() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["eurotrucks2.exe"]);
+        f.tick();
+        assert_eq!(f.game_events(), vec![("Euro Truck Simulator 2".to_string(), true)]);
+        assert!(f.host.take_commands().is_empty(), "no volume change, no equalizer");
+        assert!(f.ext.active().unwrap().chill);
+        f.set_procs(&[]);
+        f.tick();
+        assert!(f.host.take_commands().is_empty(), "nothing to undo");
+
+        // The setting can be turned off: then they are games like any other.
+        let mut f = fixture(serde_json::json!({"chill_keeps_music": false}));
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["eurotrucks2.exe"]);
+        f.tick();
+        assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, eq_on()]);
+    }
+
+    #[test]
     fn known_presets_are_detected() {
         let mut f = fixture(serde_json::Value::Null);
         f.ext.start(&f.ctx).unwrap();
         f.set_procs(&["explorer.exe", "valorant-win64-shipping.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.game_events(), vec![("Valorant".to_string(), true)]);
         // Switching games stops the first and starts the second.
         f.set_procs(&["r5apex_dx12.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.game_events(), vec![("Valorant".to_string(), false), ("Apex Legends".to_string(), true)]);
     }
 
@@ -1343,27 +1593,27 @@ mod tests {
         let mut f = fixture(serde_json::Value::Null);
         f.ext.start(&f.ctx).unwrap();
         *f.fullscreen.lock().unwrap() = true;
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.game_events().is_empty(), "fullscreen detection is off by default");
 
         let mut f = fixture(serde_json::json!({"detect_fullscreen": true, "detect_known_games": false}));
         f.ext.start(&f.ctx).unwrap();
         f.host.take_commands();
         *f.fullscreen.lock().unwrap() = true;
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.game_events(), vec![(FULLSCREEN_LABEL.to_string(), true)]);
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 49 }, eq_on()], "no overlay by default");
         // A known game wins over the generic label.
         f.ext.config.detect_known_games = true;
         f.set_procs(&["cs2.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(
             f.game_events(),
             vec![(FULLSCREEN_LABEL.to_string(), false), ("Counter-Strike 2".to_string(), true)]
         );
         f.set_procs(&[]);
         *f.fullscreen.lock().unwrap() = false;
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.game_events(), vec![("Counter-Strike 2".to_string(), false)]);
     }
 
@@ -1445,10 +1695,10 @@ mod tests {
 
         // Applied live: deadlock is ignored, the custom game is watched.
         f.set_procs(&["deadlock.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.game_events().is_empty());
         f.set_procs(&["mygame.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.game_events(), vec![("My game".to_string(), true)]);
 
         // A restart (same data dir, same toml table) keeps the saved settings.
@@ -1547,7 +1797,7 @@ mod tests {
         let mut f = fixture(serde_json::Value::Null);
         f.ext.start(&f.ctx).unwrap();
         f.set_procs(&["explorer.exe", "cs2.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands()[0], set_volume(49), "game mode");
         volume_event(&mut f, 49);
         cs2_post(&mut f, Some("live"));
@@ -1556,7 +1806,7 @@ mod tests {
         assert!(!f.ext.active().unwrap().applied.volume_overridden, "our own change");
         // The game closes mid-round: straight back to the volume before the game.
         f.set_procs(&["explorer.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         let commands = f.host.take_commands();
         assert_eq!(commands.iter().filter(|c| matches!(c, Command::SetVolume { .. })).count(), 1, "{commands:?}");
         assert_eq!(commands[0], set_volume(70));
@@ -1570,7 +1820,7 @@ mod tests {
         cs2_post(&mut f, Some("live"));
         assert_eq!(f.host.take_commands(), vec![set_volume(35)]);
         f.ext.matched.as_mut().unwrap().last_post = Instant::now() - GSI_TIMEOUT - Duration::from_secs(1);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands(), vec![set_volume(70)]);
 
         let mut f = fixture(serde_json::json!({ "match_volume": { "enabled": false } }));
@@ -1614,7 +1864,7 @@ mod tests {
 
         // The API moved to another port: the cfg follows on the next tick.
         api_up(&f, 40000);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(std::fs::read_to_string(&cfg).unwrap().contains(":40000/"));
 
         let (status, body) = http(&mut f, "POST", "/gsi/uninstall", serde_json::json!({ "game": "cs2" }));
@@ -1636,6 +1886,119 @@ mod tests {
             .unwrap();
         f.ext.steam_root = Some(steam);
         cs2_dir
+    }
+
+    /// A Steam library with Rocket League (shipped ini, API off) and an empty
+    /// Epic manifest folder; returns the game's config folder.
+    fn fake_rocket_league(f: &mut Fixture) -> PathBuf {
+        let steam = f.ctx.data_dir().join("Steam");
+        let game = steam.join("steamapps").join("common").join("rocketleague");
+        let config = rocket::config_dir(&game);
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(steam.join("steamapps").join("appmanifest_252950.acf"), "\"AppState\" { \"appid\" \"252950\" }")
+            .unwrap();
+        std::fs::write(
+            config.join(rocket::DEFAULT_INI_FILE),
+            "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=0\nPort=49123\n",
+        )
+        .unwrap();
+        f.ext.steam_root = Some(steam);
+        let epic = f.ctx.data_dir().join("Manifests");
+        std::fs::create_dir_all(&epic).unwrap();
+        f.ext.epic_dir = Some(epic);
+        config
+    }
+
+    #[test]
+    fn rocket_league_setup_and_undo() {
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        let (code, err) = http(&mut f, "PUT", "/rocket-league/setup", serde_json::Value::Null);
+        assert_eq!(code, 400, "not installed");
+        assert!(err["error"]["message"].as_str().unwrap().contains("wasn't found"), "{err}");
+
+        let config = fake_rocket_league(&mut f);
+        let (code, status) = http(&mut f, "GET", "/rocket-league", serde_json::Value::Null);
+        assert_eq!(code, 200);
+        assert_eq!(status["ready"], false);
+        assert_eq!(status["can_undo"], false);
+        assert_eq!(status["installs"][0]["ini_path"], config.join(rocket::INI_FILE).display().to_string());
+        assert_eq!(status["link"], serde_json::Value::Null, "the game isn't running");
+
+        let (code, status) = http(&mut f, "PUT", "/rocket-league/setup", serde_json::Value::Null);
+        assert_eq!(code, 200, "{status}");
+        assert_eq!(status["ready"], true);
+        assert_eq!(status["can_undo"], true);
+        let ini = std::fs::read_to_string(config.join(rocket::INI_FILE)).unwrap();
+        assert!(ini.contains("PacketSendRate=30") && ini.contains("Port=49123"), "{ini}");
+        // A second setup keeps the first backup (the file did not exist).
+        http(&mut f, "PUT", "/rocket-league/setup", serde_json::Value::Null);
+        let (code, status) = http(&mut f, "PUT", "/rocket-league/undo", serde_json::Value::Null);
+        assert_eq!(code, 200);
+        assert_eq!((status["ready"].as_bool(), status["can_undo"].as_bool()), (Some(false), Some(false)));
+        assert!(!config.join(rocket::INI_FILE).exists());
+        assert!(config.join(rocket::DEFAULT_INI_FILE).exists(), "the shipped file is never touched");
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn rocket_league_follows_the_stats_api() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut f = fixture(serde_json::Value::Null);
+        let config = fake_rocket_league(&mut f);
+        std::fs::write(
+            config.join(rocket::INI_FILE),
+            format!("[TAGame.MatchStatsExporter_TA]\nPacketSendRate=60\nPort={port}\n"),
+        )
+        .unwrap();
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["RocketLeague.exe"]);
+        f.tick();
+        assert_eq!(f.host.take_commands()[0], set_volume(49), "game mode");
+        volume_event(&mut f, 49);
+        let (mut game, _) = listener.accept().unwrap();
+        let mut step = |f: &mut Fixture, bytes: &[u8], expected: u8| {
+            game.write_all(bytes).unwrap();
+            wait_for("the volume", || {
+                f.ext.on_tick(&f.ctx);
+                f.host.take_commands().contains(&set_volume(expected))
+            });
+            volume_event(f, expected);
+        };
+        step(&mut f, br#"{"Event":"RoundStarted","Data":"{\"MatchGuid\":\"G\"}"}"#, 24);
+        step(&mut f, br#"{"Event":"GoalScored","Data":{"MatchGuid":"G"}}{"Event":"GoalReplayStart","Data":{}}"#, 49);
+        step(&mut f, br#"{"Event":"GoalReplayEnd","Data":{}}{"Event":"CountdownBegin","Data":{}}"#, 24);
+        assert_eq!(f.ext.match_state().unwrap().game, MatchGame::RocketLeague);
+        let (_, status) = http(&mut f, "GET", "/rocket-league", serde_json::Value::Null);
+        assert_eq!(status["link"], serde_json::json!({"connected": true, "port": port}));
+        step(&mut f, br#"{"Event":"MatchEnded","Data":{"WinnerTeamNum":0}}"#, 49);
+        // The game closes: back to the volume from before, reader stopped.
+        f.set_procs(&[]);
+        f.tick();
+        assert!(f.host.take_commands().contains(&set_volume(70)));
+        assert!(f.ext.rocket.is_none() && f.ext.match_state().is_none());
+        let _ = std::fs::remove_dir_all(f.ctx.data_dir());
+    }
+
+    #[test]
+    fn rocket_league_reader_only_runs_when_wanted() {
+        let mut f = fixture(serde_json::json!({ "match_volume": { "rocket_league": false } }));
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["RocketLeague.exe"]);
+        f.tick();
+        assert!(f.ext.rocket.is_none(), "switched off");
+        let mut f = fixture(serde_json::Value::Null);
+        f.ext.start(&f.ctx).unwrap();
+        f.set_procs(&["cs2.exe"]);
+        f.tick();
+        assert!(f.ext.rocket.is_none(), "another game");
+        f.set_procs(&["RocketLeague.exe"]);
+        f.tick();
+        assert!(f.ext.rocket.is_some());
+        f.ext.stop(&f.ctx);
+        assert!(f.ext.rocket.is_none());
     }
 
     /// Writes the runtime file of an API listening on `port`.
@@ -1747,7 +2110,7 @@ mod tests {
         save_installed(f.ctx.data_dir(), &BTreeMap::from([("cs2".to_owned(), cfg.clone())])).unwrap();
         let runtime_file = api_up(&f, 38413);
         f.ext.start(&f.ctx).unwrap();
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         let text = std::fs::read_to_string(&cfg).unwrap();
         assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
         assert!(text.contains(&format!("\"token\" \"{}\"", saved_secret(&f))), "{text}");
@@ -1769,7 +2132,7 @@ mod tests {
         save_installed(f.ctx.data_dir(), &BTreeMap::from([("cs2".to_owned(), cfg.clone())])).unwrap();
         let _ = std::fs::remove_file(f.host.paths().runtime_file());
         f.ext.start(&f.ctx).unwrap();
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         let text = std::fs::read_to_string(&cfg).unwrap();
         assert!(!text.contains(API_TOKEN) && !text.contains("token="), "{text}");
         assert!(text.contains("\"uri\" \"http://127.0.0.1:38414/api/v1/ext/game-companion/gsi\"\n"), "{text}");
@@ -1807,13 +2170,13 @@ mod tests {
         f.ext.start(&f.ctx).unwrap();
         // Loading screen: the game runs, the API has nothing yet.
         f.set_procs(&["explorer.exe", "league of legends.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(f.host.take_commands()[0], set_volume(49), "game mode");
         volume_event(&mut f, 49);
         assert!(f.ext.match_state().is_none());
         let step = |f: &mut Fixture, dead: bool, ended: bool, expected: u8| {
             *data.lock().unwrap() = Some(league_data(dead, ended));
-            f.ext.on_tick(&f.ctx);
+            f.tick();
             assert_eq!(f.host.take_commands(), vec![set_volume(expected)], "dead {dead}, ended {ended}");
             volume_event(f, expected);
         };
@@ -1824,7 +2187,7 @@ mod tests {
         assert_eq!(f.ext.gsi_status(&f.ctx).last.map(|l| l.name), Some("League of Legends"));
         // The game closes: back to the volume from before the game.
         f.set_procs(&["explorer.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.host.take_commands().contains(&set_volume(70)));
         assert!(f.ext.match_state().is_none());
     }
@@ -1837,13 +2200,13 @@ mod tests {
         with_league_api(&mut f, data.clone(), reads.clone());
         f.ext.start(&f.ctx).unwrap();
         f.set_procs(&["cs2.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(*reads.lock().unwrap(), 0, "another game");
         let mut f = fixture(serde_json::json!({ "match_volume": { "league": false } }));
         with_league_api(&mut f, data, reads.clone());
         f.ext.start(&f.ctx).unwrap();
         f.set_procs(&["league of legends.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert_eq!(*reads.lock().unwrap(), 0, "switched off");
         assert!(f.ext.match_state().is_none());
     }
@@ -1858,7 +2221,7 @@ mod tests {
         // The game is only detected now: game mode lowers the calm level (70 -> 49)
         // and the live round follows (24).
         f.set_procs(&["cs2.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         let commands = f.host.take_commands();
         assert_eq!(commands[0], set_volume(24), "{commands:?}");
         volume_event(&mut f, 24);
@@ -1867,7 +2230,7 @@ mod tests {
         assert_eq!(f.host.take_commands(), vec![set_volume(49)]);
         volume_event(&mut f, 49);
         f.set_procs(&["explorer.exe"]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.host.take_commands().contains(&set_volume(70)), "the volume from before the game");
     }
 
@@ -1913,7 +2276,7 @@ mod tests {
         volume_event(&mut f, 70);
         volume_event(&mut f, 49);
         f.set_procs(&[]);
-        f.ext.on_tick(&f.ctx);
+        f.tick();
         assert!(f.host.take_commands().contains(&set_volume(70)));
         assert!(!f.ctx.data_dir().join(RESTORE_FILE).exists(), "restored: nothing pending");
     }

@@ -92,6 +92,9 @@ pub struct CompanionCfg {
     pub on_start: OnStartCfg,
     pub match_volume: MatchVolumeCfg,
     pub voice: VoiceCfg,
+    /// Relaxed games keep the music as it is (no volume change, no equalizer).
+    #[serde(default = "yes")]
+    pub chill_keeps_music: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -151,13 +154,53 @@ pub struct MatchVolumeCfg {
     pub enabled: bool,
     pub duck_percent: u8,
     pub league: bool,
+    pub rocket_league: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for MatchVolumeCfg {
     fn default() -> Self {
-        Self { enabled: true, duck_percent: 50, league: true, extra: serde_json::Map::new() }
+        Self { enabled: true, duck_percent: 50, league: true, rocket_league: true, extra: serde_json::Map::new() }
+    }
+}
+
+/// One install of `GET /ext/game-companion/rocket-league`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct RocketInstallDoc {
+    pub ini_path: String,
+    pub ready: bool,
+}
+
+/// Connection to the game's Stats API.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct RocketLinkDoc {
+    pub connected: bool,
+    pub port: u16,
+}
+
+/// `GET /ext/game-companion/rocket-league`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct RocketDoc {
+    pub installs: Vec<RocketInstallDoc>,
+    pub ready: bool,
+    pub can_undo: bool,
+    pub link: Option<RocketLinkDoc>,
+}
+
+/// State text and whether it is good news, for the Rocket League row.
+pub fn rocket_state_text(doc: &RocketDoc) -> (&'static str, bool) {
+    if doc.installs.is_empty() {
+        (tr("Not installed on this PC"), false)
+    } else if !doc.ready {
+        (tr("Not set up"), false)
+    } else if doc.link.as_ref().is_some_and(|l| l.connected) {
+        (tr("Connected to the game"), true)
+    } else {
+        (tr("Set up"), true)
     }
 }
 
@@ -391,6 +434,10 @@ struct CompanionUi {
     /// An install / removal is in flight.
     gsi_busy: bool,
     gsi_recheck_at: Option<std::time::Instant>,
+    rocket: Loadable<RocketDoc>,
+    /// A Rocket League setup / undo is in flight.
+    rocket_busy: bool,
+    rocket_recheck_at: Option<std::time::Instant>,
     /// Live voice-chat state (polled while the setting is on).
     voice: Option<VoiceStatusDoc>,
     voice_loading: bool,
@@ -440,6 +487,58 @@ pub fn state_badge(state: ExtensionState) -> (&'static str, egui::Color32) {
         ExtensionState::Stopped => (tr("Stopped"), palette::text_faint()),
         ExtensionState::Failed => (tr("Failed"), palette::danger()),
         ExtensionState::Disabled => (tr("Disabled"), palette::text_faint()),
+    }
+}
+
+/// Rocket League's Stats API state, with Set up / Undo.
+fn rocket_row(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    rocket: &Loadable<RocketDoc>,
+    busy: &mut bool,
+    recheck_at: Option<std::time::Instant>,
+) {
+    match rocket {
+        Loadable::Ready(doc) => {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Rocket League").color(palette::text()));
+                let (text, good) = rocket_state_text(doc);
+                ui.label(RichText::new(text).color(if good { palette::success() } else { palette::text_dim() }));
+                let action = if !doc.installs.is_empty() && !doc.ready {
+                    Some((
+                        tr("Set up"),
+                        "/rocket-league/setup",
+                        trf("{name} is set up: restart the game if it's running", &[("name", "Rocket League")]),
+                    ))
+                } else if doc.can_undo {
+                    Some((
+                        tr("Undo"),
+                        "/rocket-league/undo",
+                        tr("Rocket League's settings file is back as it was").to_owned(),
+                    ))
+                } else {
+                    None
+                };
+                ui.add_enabled_ui(!*busy, |ui| {
+                    if let Some((label, path, done)) = action
+                        && buttons::pill_button(ui, None, label, false).clicked()
+                    {
+                        *busy = true;
+                        cx.net.fetch(move |client| Msg::Rocket {
+                            done: Some(done),
+                            result: client.ext_put(COMPANION_ID, path, &serde_json::json!({})),
+                        });
+                    }
+                });
+            });
+            if let Some(at) = recheck_at {
+                ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
+            }
+        }
+        Loadable::Failed(e) => {
+            caption_wrapped(ui, &trf("Couldn't check Rocket League: {e}", &[("e", &e.to_string())]));
+        }
+        Loadable::Idle | Loadable::Loading => {}
     }
 }
 
@@ -565,6 +664,29 @@ impl ExtensionsPage {
             Err(e) if done.is_some() => Some(Err(e.message)),
             Err(e) => {
                 c.gsi = Loadable::Failed(e.message);
+                None
+            }
+        }
+    }
+
+    /// Result of a Rocket League status load, setup or undo (`done` = the
+    /// toast for a successful action).
+    pub fn apply_rocket(
+        &mut self,
+        done: Option<String>,
+        result: gengfi_model::Result<RocketDoc>,
+    ) -> Option<Result<String, String>> {
+        let c = &mut self.companion;
+        c.rocket_busy = false;
+        match result {
+            Ok(doc) => {
+                c.rocket_recheck_at = doc.ready.then(|| std::time::Instant::now() + GSI_RECHECK);
+                c.rocket = Loadable::Ready(doc);
+                done.map(Ok)
+            }
+            Err(e) if done.is_some() => Some(Err(e.message)),
+            Err(e) => {
+                c.rocket = Loadable::Failed(e.message);
                 None
             }
         }
@@ -713,7 +835,7 @@ impl ExtensionsPage {
                 if switch_row(
                     ui,
                     matched,
-                    tr("Match-aware volume (CS2, Dota 2, League of Legends)"),
+                    tr("Match-aware volume (CS2, Dota 2, League of Legends, Rocket League)"),
                     tr("Quieter during the action, back up between rounds."),
                 ) && !c.saving
                 {
@@ -752,6 +874,14 @@ impl ExtensionsPage {
             }
             c.gsi_recheck_at = None;
             net.fetch(|c| Msg::Gsi { done: None, result: c.ext_get(COMPANION_ID, "/gsi") });
+        }
+        let rocket_due = c.rocket_recheck_at.is_some_and(|t| std::time::Instant::now() >= t) && !c.rocket_busy;
+        if running(COMPANION_ID) && (matches!(c.rocket, Loadable::Idle) || rocket_due) {
+            if matches!(c.rocket, Loadable::Idle) {
+                c.rocket = Loadable::Loading;
+            }
+            c.rocket_recheck_at = None;
+            net.fetch(|c| Msg::Rocket { done: None, result: c.ext_get(COMPANION_ID, "/rocket-league") });
         }
         let voice_on = c.doc.ready().is_some_and(|d| d.config.voice.enabled);
         let voice_due = c.voice_recheck_at.is_none_or(|t| std::time::Instant::now() >= t);
@@ -841,6 +971,7 @@ impl ExtensionsPage {
         if buttons::pill_button(ui, Some(Icon::Refresh), tr("Refresh"), false).clicked() {
             self.companion.doc = Loadable::Idle;
             self.companion.gsi = Loadable::Idle;
+            self.companion.rocket = Loadable::Idle;
             self.now_playing.doc = Loadable::Idle;
             self.discord.doc = Loadable::Idle;
             self.usage_ping.doc = Loadable::Idle;
@@ -1043,7 +1174,18 @@ impl ExtensionsPage {
             ),
         );
 
-        subheading(ui, tr("Match-aware volume (CS2, Dota 2, League of Legends)"));
+        if switch_row(
+            ui,
+            draft.chill_keeps_music,
+            tr("Leave the music alone in relaxed games"),
+            tr(
+                "Driving, flight, farming and building games (Euro Truck Simulator, Stardew Valley…) keep your volume and equalizer.",
+            ),
+        ) {
+            draft.chill_keeps_music = !draft.chill_keeps_music;
+        }
+
+        subheading(ui, tr("Match-aware volume (CS2, Dota 2, League of Legends, Rocket League)"));
         if switch_row(
             ui,
             draft.match_volume.enabled,
@@ -1072,7 +1214,18 @@ impl ExtensionsPage {
             ) {
                 draft.match_volume.league = !draft.match_volume.league;
             }
+            if switch_row(
+                ui,
+                draft.match_volume.rocket_league,
+                tr("Rocket League: music back during goal replays"),
+                tr(
+                    "Read from the game's official Stats API: the music goes down while the ball is in play and comes back during goal replays, pauses and after the match. Click Set up once, then restart the game.",
+                ),
+            ) {
+                draft.match_volume.rocket_league = !draft.match_volume.rocket_league;
+            }
         });
+        rocket_row(ui, cx, &c.rocket, &mut c.rocket_busy, c.rocket_recheck_at);
         ui.add_space(4.0);
         match &c.gsi {
             Loadable::Ready(gsi) => {
@@ -1827,7 +1980,12 @@ mod tests {
         assert!(cfg.match_volume.enabled);
         assert_eq!(cfg.match_volume.duck_percent, 50);
         let back = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(back["match_volume"], serde_json::json!({ "enabled": true, "duck_percent": 50, "league": true }));
+        assert_eq!(
+            back["match_volume"],
+            serde_json::json!({ "enabled": true, "duck_percent": 50, "league": true, "rocket_league": true })
+        );
+        assert!(cfg.chill_keeps_music, "relaxed games keep the music unless turned off");
+        assert_eq!(back["chill_keeps_music"], true);
 
         // What the companion serves on GET /gsi.
         let doc: GsiDoc = serde_json::from_value(serde_json::json!({
@@ -1849,6 +2007,24 @@ mod tests {
             Some("Last news from Counter-Strike 2: in action, music lowered (4 s ago).")
         );
         assert_eq!(gsi_last_text(&GsiDoc::default()), None);
+    }
+
+    #[test]
+    fn rocket_league_status() {
+        // What the companion serves on GET /rocket-league.
+        let mut doc: RocketDoc = serde_json::from_value(serde_json::json!({
+            "installs": [{ "ini_path": "D:/rocketleague/TAGame/Config/TAStatsAPI.ini", "ready": false }],
+            "ready": false,
+            "can_undo": false,
+            "link": null
+        }))
+        .unwrap();
+        assert_eq!(rocket_state_text(&doc), ("Not set up", false));
+        doc.ready = true;
+        assert_eq!(rocket_state_text(&doc), ("Set up", true));
+        doc.link = Some(RocketLinkDoc { connected: true, port: 49123 });
+        assert_eq!(rocket_state_text(&doc), ("Connected to the game", true));
+        assert_eq!(rocket_state_text(&RocketDoc::default()), ("Not installed on this PC", false));
     }
 
     #[test]
