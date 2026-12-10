@@ -17,6 +17,7 @@ pub mod platform;
 mod spectrum;
 mod update;
 mod views;
+mod whats_new;
 
 pub use app::MobileApp;
 

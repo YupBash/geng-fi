@@ -24,7 +24,7 @@ $tagged = [bool](git tag --list $tag)
 $have = @()
 if ($tagged) {
     # Completing it is fine while what goes into the builds is as tagged.
-    git diff --quiet $tag HEAD -- . ':!scripts' ':!bucket' ':!packaging' ':!docs' ':!site' ':!README.md' ':!.github'
+    git diff --quiet $tag HEAD -- . ':!scripts' ':!bucket' ':!packaging' ':!docs' ':!site' ':!README.md' ':!.github' ':!release-notes'
     if ($LASTEXITCODE -ne 0) { throw "The code changed since ${tag}: bump the version in Cargo.toml." }
     $have = @(gh release view $tag --json assets -q '.assets[].name' 2>$null)
     if ($have -contains 'geng-fi.exe' -and $have -contains 'geng-fi-cli.exe') { throw "$tag already has its .exe files." }

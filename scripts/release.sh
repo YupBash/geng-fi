@@ -5,7 +5,9 @@
 # updates on Windows, the update card on Android).
 #
 #   1. Bump `version` in Cargo.toml (e.g. 0.2.15 -> 0.2.16), run
-#      `cargo update -w`, and commit.
+#      `cargo update -w`, write what's new in release-notes/vX.Y.Z.md (the
+#      apps' "What's new" window shows it: `###` headings ending in
+#      "(Windows)" or "(Android)" show only on that app), and commit.
 #   2. Run:  scripts/release.sh
 #
 # On a version already released (nothing that goes into the builds changed
@@ -28,13 +30,17 @@ repo_slug=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 say "Releasing Geng-fi $tag"
 
 [ -z "$(git status --porcelain)" ] || die 'Commit your changes first (the release is built from the last commit).'
+notes_file="release-notes/$tag.md"
+[ -f "$notes_file" ] || git rev-parse -q --verify "refs/tags/$tag" >/dev/null \
+    || die "Write what's new in $notes_file first (the apps show it after updating)."
+
 git fetch --tags --quiet
 
 # What the release already has, when it is out.
 have=""
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
     # Completing it is fine while what goes into the builds is as tagged.
-    git diff --quiet "$tag" HEAD -- . ':!scripts' ':!bucket' ':!packaging' ':!docs' ':!site' ':!README.md' ':!.github' ||
+    git diff --quiet "$tag" HEAD -- . ':!scripts' ':!bucket' ':!packaging' ':!docs' ':!site' ':!README.md' ':!.github' ':!release-notes' ||
         die "The code changed since $tag: bump the version in Cargo.toml."
     if have=$(gh release view "$tag" --json assets -q '.assets[].name' 2>/dev/null); then
         say "$tag is out already; adding what it lacks."
@@ -115,8 +121,10 @@ if [ -z "$have" ]; then
 
 \`geng-fi-cli.exe\` is the optional command-line remote (put it next to geng-fi.exe).
 
-**Android:** download [geng-fi.apk](https://github.com/$repo_slug/releases/download/$tag/geng-fi.apk). Already installed? The app offers the update."
-    gh release create "$tag" "${files[@]}" --title "Geng-fi $version" --notes "$notes" --generate-notes
+**Android:** download [geng-fi.apk](https://github.com/$repo_slug/releases/download/$tag/geng-fi.apk). Already installed? The app offers the update.
+
+$(cat "$notes_file")"
+    gh release create "$tag" "${files[@]}" --title "Geng-fi $version" --notes "$notes"
 else
     gh release upload "$tag" "${files[@]}"
 fi

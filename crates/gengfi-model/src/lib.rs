@@ -22,6 +22,7 @@ pub mod media;
 pub mod offline;
 pub mod paths;
 pub mod player;
+pub mod release_notes;
 pub mod search;
 pub mod service;
 pub mod settings;

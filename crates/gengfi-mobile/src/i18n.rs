@@ -41,6 +41,7 @@ mod tests {
             "views/stats.rs",
             "views/pages.rs",
             "views/player.rs",
+            "whats_new.rs",
             "../../gengfi-gui/src/widgets/buddy.rs",
         ]
         .map(|f| std::fs::read_to_string(format!("{}/src/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap())

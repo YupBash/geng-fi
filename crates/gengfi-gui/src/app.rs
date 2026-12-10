@@ -344,8 +344,10 @@ impl GengfiApp {
             },
             Msg::UrlOpened { url, result } => {
                 // The daemon could not open it (older daemon, no shell): open it from here.
-                if result.is_err() {
-                    self.ctx.open_url(egui::OpenUrl::new_tab(url));
+                if result.is_err()
+                    && let Err(e) = gengfi_win::open_url(&url)
+                {
+                    self.toast(ToastKind::Error, e.message);
                 }
             }
             Msg::Diagnostics(result) => self.pages.diagnostics.apply(result),
@@ -703,7 +705,13 @@ impl GengfiApp {
                     self.ctx.copy_text(text);
                     self.toast(ToastKind::Info, tr("Copied to the clipboard"));
                 }
-                Intent::OpenUrl(url) => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
+                // egui's own `open_url` does nothing here (eframe is built
+                // without its `links` feature): the shell opens it.
+                Intent::OpenUrl(url) => {
+                    if let Err(e) = gengfi_win::open_url(&url) {
+                        self.toast(ToastKind::Error, e.message);
+                    }
+                }
                 Intent::Reload => self.reload_current(),
                 Intent::Offline(action) => self.offline.send(&self.net, action),
                 Intent::ImportPlaylist => self.pages.importer.open(),

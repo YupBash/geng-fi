@@ -304,37 +304,111 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
     step
 }
 
-/// The current page, scrolled by hand.
+/// The fast-scroll handle of a long page, between two frames.
+#[derive(Clone, Copy, Default)]
+struct Fast {
+    /// The page is long enough to want it.
+    long: bool,
+    /// The offset last seen, and when it last changed (s).
+    last: f32,
+    moved_at: f64,
+    /// The handle is held.
+    held: bool,
+    /// Where the held handle sends the page, next frame.
+    jump: Option<f32>,
+}
+
+/// How long the handle stays after the page stops moving (s).
+const FAST_LINGER: f64 = 1.5;
+/// The strip along the right edge the handle takes (points).
+const FAST_STRIP: f32 = 40.0;
+const FAST_THUMB: f32 = 56.0;
+
+/// The current page, scrolled by hand. A long page (a big playlist) also
+/// gets a handle along the right edge, under the thumb: it shows while the
+/// page moves, and dragging it goes anywhere in the page at once.
 pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
-    let step = touch_scroll(ui, ("fling", format!("{screen:?}")), ui.max_rect());
+    let rect = ui.max_rect();
+    let key = format!("{screen:?}");
     let mini = app.current().is_some();
-    egui::ScrollArea::vertical()
-        .id_salt(("page", format!("{screen:?}")))
+    let fast_id = ui.make_persistent_id(("fast", &key));
+    let mut fast: Fast = ui.data(|d| d.get_temp(fast_id)).unwrap_or_default();
+    let now = ui.input(|i| i.time);
+    let lift = if mini { MINI_HEIGHT + MINI_GAP + 8.0 } else { 8.0 };
+    let track =
+        Rect::from_min_max(pos2(rect.max.x - FAST_STRIP, rect.min.y + 8.0), pos2(rect.max.x, rect.max.y - lift));
+    let shown = fast.long && (fast.held || now - fast.moved_at < FAST_LINGER);
+    // While the handle shows, its strip is the handle's, not the page's.
+    let fling_area = if shown { Rect::from_min_max(rect.min, pos2(track.min.x, rect.max.y)) } else { rect };
+    let step = touch_scroll(ui, ("fling", &key), fling_area);
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt(("page", &key))
         .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         // Animated, each frame's step would start from where the last
         // animation had got to: a fast swipe lost half its distance.
-        .animated(step == 0.0)
+        .animated(step == 0.0 && fast.jump.is_none())
         .scroll_source(egui::scroll_area::ScrollSource {
             drag: egui::scroll_area::DragScroll::Never,
             ..Default::default()
-        })
-        .show(ui, |ui| {
-            if step != 0.0 {
-                ui.scroll_with_delta_animation(egui::vec2(0.0, step), egui::style::ScrollAnimation::none());
-            }
-            ui.set_width(ui.available_width());
-            match screen {
-                Screen::Home => pages::home(ui, app),
-                Screen::Search => pages::search(ui, app),
-                Screen::Library => library::show(ui, app),
-                Screen::Stats => stats::show(ui, app),
-                Screen::More => more::show(ui, app),
-                Screen::Detail(_) => pages::detail(ui, app),
-                Screen::Player => {}
-            }
-            // Room to scroll the last items above the mini player.
-            ui.add_space(if mini { MINI_HEIGHT + MINI_GAP + 24.0 } else { 24.0 });
         });
+    if let Some(y) = fast.jump.take() {
+        area = area.vertical_scroll_offset(y);
+    }
+    let out = area.show(ui, |ui| {
+        if step != 0.0 {
+            ui.scroll_with_delta_animation(egui::vec2(0.0, step), egui::style::ScrollAnimation::none());
+        }
+        ui.set_width(ui.available_width());
+        match screen {
+            Screen::Home => pages::home(ui, app),
+            Screen::Search => pages::search(ui, app),
+            Screen::Library => library::show(ui, app),
+            Screen::Stats => stats::show(ui, app),
+            Screen::More => more::show(ui, app),
+            Screen::Detail(_) => pages::detail(ui, app),
+            Screen::Player => {}
+        }
+        // Room to scroll the last items above the mini player.
+        ui.add_space(if mini { MINI_HEIGHT + MINI_GAP + 24.0 } else { 24.0 });
+    });
+    let view = out.inner_rect.height();
+    let max = (out.content_size.y - view).max(0.0);
+    let offset = out.state.clamped_offset().y.clamp(0.0, max);
+    fast.long = max > view * 3.0;
+    if (offset - fast.last).abs() > 0.5 {
+        fast.last = offset;
+        fast.moved_at = now;
+    }
+    if fast.long && (shown || fast.held) {
+        let room = (track.height() - FAST_THUMB).max(1.0);
+        let r = ui.interact(track, fast_id.with("handle"), Sense::drag());
+        if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged() || r.drag_started()) {
+            fast.held = true;
+            let f = ((p.y - track.min.y - FAST_THUMB / 2.0) / room).clamp(0.0, 1.0);
+            fast.jump = Some(f * max);
+            fast.moved_at = now;
+            ui.ctx().request_repaint();
+        }
+        if r.drag_stopped() {
+            fast.held = false;
+            fast.moved_at = now;
+        }
+        // Fades out once the page has been still a moment.
+        let fade = if fast.held { 1.0 } else { ((FAST_LINGER - (now - fast.moved_at)) / 0.3).clamp(0.0, 1.0) as f32 };
+        if fade > 0.0 {
+            let f = if max > 0.0 { fast.jump.unwrap_or(offset) / max } else { 0.0 };
+            let w = if fast.held { 10.0 } else { 6.0 };
+            let thumb = Rect::from_min_size(
+                pos2(track.max.x - 8.0 - w, track.min.y + f.clamp(0.0, 1.0) * room),
+                egui::vec2(w, FAST_THUMB),
+            );
+            let color = if fast.held { accent() } else { TEXT.gamma_multiply(0.55) };
+            ui.painter().rect_filled(thumb, w / 2.0, color.gamma_multiply(fade));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(fast_id, fast));
 }
 
 /// A big page title, with a back arrow under the tabs' own pages.

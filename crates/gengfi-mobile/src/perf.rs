@@ -63,7 +63,7 @@ pub fn fonts_for(ctx: &egui::Context, text: &str) {
     if want == *loaded {
         return;
     }
-    let mut fonts = egui::FontDefinitions::default();
+    let mut fonts = base_fonts();
     for (i, (path, _)) in SCRIPTS.iter().enumerate() {
         if !want[i] {
             continue;
@@ -82,6 +82,17 @@ pub fn fonts_for(ctx: &egui::Context, text: &str) {
     }
     *loaded = want;
     ctx.set_fonts(fonts);
+}
+
+/// egui's own fonts, plus the two icon fonts (see [`crate::icons`]).
+pub fn base_fonts() -> egui::FontDefinitions {
+    use crate::icons::{FILLED, FILLED_TTF, REGULAR, REGULAR_TTF};
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes) in [(REGULAR, REGULAR_TTF), (FILLED, FILLED_TTF)] {
+        fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+        fonts.families.insert(egui::FontFamily::Name(name.into()), vec![name.to_owned()]);
+    }
+    fonts
 }
 
 /// [`fonts_for`] every text in something the engine sent.
