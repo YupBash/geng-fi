@@ -312,7 +312,7 @@ impl GengfiApp {
             Msg::Queue(result) => self.pages.queue.apply(result),
             Msg::Resync { mark, result } => {
                 if let Ok(snapshot) = result {
-                    self.player.resync(snapshot, mark);
+                    self.player.resync(*snapshot, mark);
                 }
             }
             Msg::Lyrics { video_id, result } => self.pages.now_playing.apply(&video_id, result),
@@ -1330,7 +1330,7 @@ impl eframe::App for GengfiApp {
         if matches!(self.conn, Conn::Online)
             && let Some(mark) = self.player.resync_due(gengfi_model::time::now_ms(), Instant::now())
         {
-            self.net.fetch(move |c| Msg::Resync { mark, result: c.state() });
+            self.net.fetch(move |c| Msg::Resync { mark, result: c.state().map(Box::new) });
         }
         self.art.drain();
         self.poll_game_mode();

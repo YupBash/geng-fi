@@ -8,7 +8,7 @@ use crate::icons::{self, Icon};
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
 /// Sorts `items` by their title as asked ("Recent" keeps YouTube Music's order).
-fn sorted<'a, T>(items: &'a [T], sort: LibSort, title: impl Fn(&T) -> &str) -> Vec<&'a T> {
+fn sorted<T>(items: &[T], sort: LibSort, title: impl Fn(&T) -> &str) -> Vec<&T> {
     let mut v: Vec<&T> = items.iter().collect();
     match sort {
         LibSort::Recent => {}

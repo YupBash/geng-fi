@@ -27,18 +27,13 @@ pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xA3, 0xAE);
 const CONNECT_POLL: Duration = Duration::from_millis(600);
 
 /// Something loaded from the engine. Shared, so drawing it each frame copies nothing.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub enum Loadable<T> {
+    #[default]
     Idle,
     Loading,
     Ready(Arc<T>),
     Failed(String),
-}
-
-impl<T> Default for Loadable<T> {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 impl<T> Clone for Loadable<T> {
@@ -598,7 +593,7 @@ impl MobileApp {
             match msg {
                 Msg::State(Ok(s)) => {
                     let queue_moved = self.queue_version.is_some_and(|v| v != s.queue_version);
-                    self.state = Some(s);
+                    self.state = Some(*s);
                     self.state_at = Instant::now();
                     self.ask_like();
                     if queue_moved && matches!(self.sheet, Some(Sheet::Queue)) {

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub enum Msg {
-    State(Result<PlayerSnapshot>),
+    State(Result<Box<PlayerSnapshot>>),
     Home(Result<Vec<Shelf>>),
     Search {
         query: String,
@@ -165,7 +165,7 @@ impl Net {
                 };
                 if changed || poked {
                     last = Some((state.clone(), Instant::now()));
-                    if tx.send(Msg::State(Ok(state))).is_err() {
+                    if tx.send(Msg::State(Ok(Box::new(state)))).is_err() {
                         return;
                     }
                     ctx.request_repaint();

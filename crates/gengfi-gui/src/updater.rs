@@ -498,12 +498,12 @@ mod tests {
         assert_eq!(wait_started(script(vec![Some(Ok(()))]), within, step), Ok(()));
     }
 
+    /// The temp dir, the result, and each start: the exe's bytes and its note.
+    type Started = (PathBuf, Result<(), String>, Vec<(Vec<u8>, String)>);
+
     /// Installs version "new" over "old" in a temp dir, then starts it with
     /// `outcome` as its first seconds. Returns the dir and the start calls.
-    fn update_then_start(
-        name: &str,
-        outcome: Result<(), String>,
-    ) -> (PathBuf, Result<(), String>, Vec<(Vec<u8>, String)>) {
+    fn update_then_start(name: &str, outcome: Result<(), String>) -> Started {
         let dir = temp_dir(name);
         let exe = dir.join(ASSET_NAME);
         std::fs::write(&exe, b"MZ old").unwrap();
