@@ -259,7 +259,7 @@ pub fn equalizer(ui: &mut Ui, app: &mut MobileApp) {
 
 /// Stop the music after a while, or at the end of the song.
 pub fn sleep_timer(ui: &mut Ui, app: &mut MobileApp) {
-    let timer = app.state.as_ref().and_then(|s| s.sleep_timer.clone());
+    let timer = app.state.as_ref().and_then(|s| s.sleep_timer);
     match &timer {
         Some(t) if t.end_of_track => {
             ui.label(RichText::new(tr("Stops at the end of this song")).color(accent()));

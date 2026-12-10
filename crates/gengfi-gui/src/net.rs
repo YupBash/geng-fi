@@ -108,7 +108,7 @@ pub enum Msg {
     /// Snapshot asked for to catch up with missed events.
     Resync {
         mark: crate::state::ResyncMark,
-        result: Result<gengfi_model::PlayerSnapshot>,
+        result: Result<Box<gengfi_model::PlayerSnapshot>>,
     },
     Lyrics {
         video_id: VideoId,

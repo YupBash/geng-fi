@@ -28,8 +28,11 @@ pub fn set_economy(on: bool) {
     ECONOMY.store(on, Ordering::Relaxed);
 }
 
+/// A system font file, and the characters it is for.
+type Script = (&'static str, fn(char) -> bool);
+
 /// The system fonts for scripts egui's own font lacks.
-const SCRIPTS: [(&str, fn(char) -> bool); 5] = [
+const SCRIPTS: [Script; 5] = [
     (
         "/system/fonts/NotoSansCJK-Regular.ttc",
         |c| matches!(c, '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{FF00}'..='\u{FFEF}'),
@@ -65,19 +68,16 @@ pub fn fonts_for(ctx: &egui::Context, text: &str) {
         if !want[i] {
             continue;
         }
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                if !loaded[i] {
-                    tracing::info!("loading the font {path}");
-                }
-                let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-                fonts.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-                for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                    fonts.families.entry(family).or_default().push(name.clone());
-                }
+        // Not on this phone: nothing to load, and no second try (it stays wanted).
+        if let Ok(bytes) = std::fs::read(path) {
+            if !loaded[i] {
+                tracing::info!("loading the font {path}");
             }
-            // Not on this phone: don't try again.
-            Err(_) => {}
+            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+            fonts.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.entry(family).or_default().push(name.clone());
+            }
         }
     }
     *loaded = want;
