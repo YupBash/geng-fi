@@ -50,6 +50,17 @@ jobs:
       - name: Release build
         run: cargo build --release --locked --workspace --exclude gengfi-mobile
 
+      # The unit tests only see their own test binaries: check that every
+      # import of the shipped executables is bound by the loader.
+      - name: Import tables of the executables
+        shell: pwsh
+        run: |
+          foreach ($exe in "target/debug/geng-fi.exe", "target/release/geng-fi.exe", "target/release/geng-fi-cli.exe") {
+            $env:GENGFI_PECHECK_EXE = (Resolve-Path $exe).Path
+            cargo test --locked -p gengfi-daemon --lib other_exe -- --ignored
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: geng-fi-${{ github.sha }}
