@@ -141,8 +141,12 @@ pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
 /// finger, then glides. egui won't drag a list from a finger on a button,
 /// and most of a list is buttons (songs, cards).
 pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect) -> f32 {
-    /// Fastest glide, in points per second.
-    const MAX_SPEED: f32 = 4500.0;
+    /// Fastest glide, in points per second (Android's own fling limit).
+    const MAX_SPEED: f32 = 8000.0;
+    /// How long the finger's moves are remembered to measure its speed, and
+    /// how long it may rest before lifting and still throw the list. Long
+    /// enough for a slow phone's frames.
+    const WINDOW: f64 = 0.15;
     let id = ui.make_persistent_id(key);
     #[derive(Clone, Default)]
     struct Touch {
@@ -152,6 +156,8 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
         speed: f32,
         /// When the last glide step was drawn.
         at: f64,
+        /// The glide a new touch stopped: a swipe the same way adds to it.
+        carry: f32,
     }
     let mut t: Touch = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let (now, pressed, released, down, origin, pos, delta) = ui.input(|i| {
@@ -159,7 +165,8 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
         (i.time, p.any_pressed(), p.any_released(), p.primary_down(), p.press_origin(), p.interact_pos(), p.delta().y)
     });
     if pressed {
-        // A new touch stops the glide.
+        // A new touch stops the glide (and remembers it, for a repeat swipe).
+        t.carry = t.speed;
         t.speed = 0.0;
         t.trail.clear();
     }
@@ -175,25 +182,37 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
         step = delta;
         if let Some(at) = pos {
             t.trail.push((now, at.y));
-            t.trail.retain(|(time, _)| now - time <= 0.1);
+            t.trail.retain(|(time, _)| now - time <= WINDOW);
         }
         ui.ctx().request_repaint();
     } else if released && !t.trail.is_empty() {
-        // Speed over the last tenth of a second, from the real times of the
-        // finger's moves (frames come irregularly).
+        // The finger's last move, made in the frame it lifted.
+        step = delta;
+        if let Some(at) = pos {
+            t.trail.push((now, at.y));
+        }
+        // Speed over the last moves, from the real times of the frames
+        // (they come irregularly).
         if let (Some(first), Some(last)) = (t.trail.first(), t.trail.last()) {
             let span = (last.0 - first.0) as f32;
-            if span > 0.01 && now - last.0 < 0.08 {
-                t.speed = ((last.1 - first.1) / span).clamp(-MAX_SPEED, MAX_SPEED);
+            if span > 0.01 && now - last.0 < WINDOW {
+                t.speed = (last.1 - first.1) / span;
             }
         }
         if t.speed.abs() < 150.0 {
             t.speed = 0.0;
+        } else if t.speed * t.carry > 0.0 {
+            // Swiping again the same way while it glides: faster still.
+            t.speed += t.carry;
         }
+        t.speed = t.speed.clamp(-MAX_SPEED, MAX_SPEED);
+        t.carry = 0.0;
         t.trail.clear();
         t.at = now;
+        ui.ctx().request_repaint();
     } else if t.speed != 0.0 {
-        let dt = ((now - t.at) as f32).clamp(0.0, 0.05);
+        // A slow frame moves further, so the glide keeps its real speed.
+        let dt = ((now - t.at) as f32).clamp(0.0, 0.1);
         t.at = now;
         step = t.speed * dt;
         t.speed *= (-3.0 * dt).exp();
@@ -213,13 +232,16 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     egui::ScrollArea::vertical()
         .id_salt(("page", format!("{screen:?}")))
         .auto_shrink([false, false])
+        // Animated, each frame's step would start from where the last
+        // animation had got to: a fast swipe lost half its distance.
+        .animated(step == 0.0)
         .scroll_source(egui::scroll_area::ScrollSource {
             drag: egui::scroll_area::DragScroll::Never,
             ..Default::default()
         })
         .show(ui, |ui| {
             if step != 0.0 {
-                ui.scroll_with_delta(egui::vec2(0.0, step));
+                ui.scroll_with_delta_animation(egui::vec2(0.0, step), egui::style::ScrollAnimation::none());
             }
             ui.set_width(ui.available_width());
             match screen {

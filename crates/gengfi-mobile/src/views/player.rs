@@ -315,13 +315,14 @@ fn lyrics(ui: &mut Ui, app: &mut MobileApp, rect: Rect) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         egui::ScrollArea::vertical()
             .id_salt("lyrics")
+            .animated(step == 0.0)
             .scroll_source(egui::scroll_area::ScrollSource {
                 drag: egui::scroll_area::DragScroll::Never,
                 ..Default::default()
             })
             .show(&mut child, |ui| {
                 if step != 0.0 {
-                    ui.scroll_with_delta(vec2(0.0, step));
+                    ui.scroll_with_delta_animation(vec2(0.0, step), egui::style::ScrollAnimation::none());
                 }
                 ui.label(egui::RichText::new(&lyr.text).size(18.0).color(TEXT).line_height(Some(28.0)));
             });
@@ -491,6 +492,7 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
     let current = queue.current_index;
     egui::ScrollArea::vertical()
         .id_salt("queue")
+        .animated(step == 0.0)
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource {
             drag: egui::scroll_area::DragScroll::Never,
@@ -498,7 +500,7 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
         })
         .show(ui, |ui| {
             if step != 0.0 {
-                ui.scroll_with_delta(vec2(0.0, step));
+                ui.scroll_with_delta_animation(vec2(0.0, step), egui::style::ScrollAnimation::none());
             }
             let start = current.unwrap_or(0);
             for (i, item) in queue.items.iter().enumerate().skip(start) {
