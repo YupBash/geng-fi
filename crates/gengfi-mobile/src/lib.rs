@@ -32,7 +32,7 @@ pub fn start_engine(home: PathBuf) {
             .name("geng-fi-engine".into())
             .spawn(move || {
                 let home = home.display().to_string();
-                gengfi_daemon::run_main_from(["geng-fi-service", "--no-desktop", "--home", home.as_str()]);
+                let _ = gengfi_daemon::run_main_from(["geng-fi-service", "--no-desktop", "--home", home.as_str()]);
             })
             .expect("engine thread");
     });
