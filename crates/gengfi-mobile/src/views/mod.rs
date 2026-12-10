@@ -220,6 +220,12 @@ fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
 /// finger, then glides. egui won't drag a list from a finger on a button,
 /// and most of a list is buttons (songs, cards).
 pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect) -> f32 {
+    touch_scroll_except(ui, key, area, None)
+}
+
+/// [`touch_scroll`], but a touch starting in `except` (a handle drawn over
+/// the list) doesn't move the list.
+fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect, except: Option<Rect>) -> f32 {
     /// Fastest glide, in points per second (Android's own fling limit).
     const MAX_SPEED: f32 = 8000.0;
     /// How long the finger's moves are remembered to measure its speed, and
@@ -251,7 +257,7 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
     }
     let mut step = 0.0;
     let dragging = match (origin, pos) {
-        (Some(from), Some(at)) if down && area.contains(from) => {
+        (Some(from), Some(at)) if down && area.contains(from) && !except.is_some_and(|e| e.contains(from)) => {
             let moved = at - from;
             moved.y.abs() >= moved.x.abs() && moved.y.abs() > 10.0
         }
@@ -309,24 +315,29 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
 struct Fast {
     /// The page is long enough to want it.
     long: bool,
-    /// The offset last seen, and when it last changed (s).
+    /// The offset and the largest offset last seen, and when the offset
+    /// last changed (s).
     last: f32,
+    max: f32,
     moved_at: f64,
-    /// The handle is held.
+    /// The handle is held, this far below the thumb's top.
     held: bool,
+    grab: f32,
     /// Where the held handle sends the page, next frame.
     jump: Option<f32>,
 }
 
 /// How long the handle stays after the page stops moving (s).
 const FAST_LINGER: f64 = 1.5;
-/// The strip along the right edge the handle takes (points).
+/// The strip along the right edge the handle runs in (points).
 const FAST_STRIP: f32 = 40.0;
 const FAST_THUMB: f32 = 56.0;
 
 /// The current page, scrolled by hand. A long page (a big playlist) also
 /// gets a handle along the right edge, under the thumb: it shows while the
-/// page moves, and dragging it goes anywhere in the page at once.
+/// page moves, and dragging it moves through the whole page at once. Only
+/// the handle itself takes a touch: a swipe anywhere else on the edge still
+/// scrolls the page.
 pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     let rect = ui.max_rect();
     let key = format!("{screen:?}");
@@ -337,10 +348,14 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     let lift = if mini { MINI_HEIGHT + MINI_GAP + 8.0 } else { 8.0 };
     let track =
         Rect::from_min_max(pos2(rect.max.x - FAST_STRIP, rect.min.y + 8.0), pos2(rect.max.x, rect.max.y - lift));
+    let room = (track.height() - FAST_THUMB).max(1.0);
+    let thumb_top =
+        |offset: f32, max: f32| track.min.y + if max > 0.0 { (offset / max).clamp(0.0, 1.0) } else { 0.0 } * room;
     let shown = fast.long && (fast.held || now - fast.moved_at < FAST_LINGER);
-    // While the handle shows, its strip is the handle's, not the page's.
-    let fling_area = if shown { Rect::from_min_max(rect.min, pos2(track.min.x, rect.max.y)) } else { rect };
-    let step = touch_scroll(ui, ("fling", &key), fling_area);
+    // Where a finger takes the handle: the thumb, a little taller, across the strip.
+    let top = thumb_top(fast.last, fast.max);
+    let grip = Rect::from_min_max(pos2(track.min.x, top - 14.0), pos2(track.max.x, top + FAST_THUMB + 14.0));
+    let step = touch_scroll_except(ui, ("fling", &key), rect, shown.then_some(grip));
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("page", &key))
         .auto_shrink([false, false])
@@ -376,33 +391,39 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     let max = (out.content_size.y - view).max(0.0);
     let offset = out.state.clamped_offset().y.clamp(0.0, max);
     fast.long = max > view * 3.0;
+    fast.max = max;
     if (offset - fast.last).abs() > 0.5 {
         fast.last = offset;
         fast.moved_at = now;
     }
-    if fast.long && (shown || fast.held) {
-        let room = (track.height() - FAST_THUMB).max(1.0);
-        let r = ui.interact(track, fast_id.with("handle"), Sense::drag());
-        if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged() || r.drag_started()) {
+    if !fast.long {
+        fast.held = false;
+    } else if shown || fast.held {
+        let r = ui.interact(grip, fast_id.with("handle"), Sense::drag());
+        if r.drag_started() {
             fast.held = true;
-            let f = ((p.y - track.min.y - FAST_THUMB / 2.0) / room).clamp(0.0, 1.0);
+            // Held where it was taken: the thumb doesn't jump to the finger.
+            let from = ui.input(|i| i.pointer.press_origin()).map_or(top + FAST_THUMB / 2.0, |p| p.y);
+            fast.grab = (from - top).clamp(0.0, FAST_THUMB);
+        }
+        if fast.held
+            && r.dragged()
+            && let Some(p) = r.interact_pointer_pos()
+        {
+            let f = ((p.y - fast.grab - track.min.y) / room).clamp(0.0, 1.0);
             fast.jump = Some(f * max);
             fast.moved_at = now;
             ui.ctx().request_repaint();
         }
-        if r.drag_stopped() {
+        if r.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
             fast.held = false;
-            fast.moved_at = now;
         }
         // Fades out once the page has been still a moment.
         let fade = if fast.held { 1.0 } else { ((FAST_LINGER - (now - fast.moved_at)) / 0.3).clamp(0.0, 1.0) as f32 };
         if fade > 0.0 {
-            let f = if max > 0.0 { fast.jump.unwrap_or(offset) / max } else { 0.0 };
             let w = if fast.held { 10.0 } else { 6.0 };
-            let thumb = Rect::from_min_size(
-                pos2(track.max.x - 8.0 - w, track.min.y + f.clamp(0.0, 1.0) * room),
-                egui::vec2(w, FAST_THUMB),
-            );
+            let y = thumb_top(fast.jump.unwrap_or(offset), max);
+            let thumb = Rect::from_min_size(pos2(track.max.x - 8.0 - w, y), egui::vec2(w, FAST_THUMB));
             let color = if fast.held { accent() } else { TEXT.gamma_multiply(0.55) };
             ui.painter().rect_filled(thumb, w / 2.0, color.gamma_multiply(fade));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
@@ -735,5 +756,44 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
     }
     if r.dragged() {
         ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    /// The total scroll of a finger swiping up from `from` by 200 points.
+    fn swipe(from: egui::Pos2, except: Option<Rect>) -> f32 {
+        let ctx = egui::Context::default();
+        let area = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(400.0, 800.0));
+        let mut total = 0.0;
+        let mut frame = |events: Vec<egui::Event>, t: f64| {
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(t), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ui| total += touch_scroll_except(ui, "test", area, except));
+            let mut delta = out.textures_delta;
+            delta.clear();
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(from), button(from, true)], 0.0);
+        for k in 1..=10 {
+            frame(vec![egui::Event::PointerMoved(from - egui::vec2(0.0, 20.0 * k as f32))], 0.016 * k as f64);
+        }
+        frame(vec![button(from - egui::vec2(0.0, 200.0), false)], 0.2);
+        total
+    }
+
+    #[test]
+    fn only_the_handle_keeps_a_swipe_from_the_page() {
+        let handle = Rect::from_min_size(pos2(360.0, 300.0), egui::vec2(40.0, 84.0));
+        // A swipe up moves the content up (negative step), like a list.
+        assert!(swipe(pos2(380.0, 600.0), Some(handle)) < -100.0, "swipe on the edge, off the handle");
+        assert!(swipe(pos2(200.0, 600.0), None) < -100.0);
+        assert_eq!(swipe(pos2(380.0, 340.0), Some(handle)), 0.0, "swipe starting on the handle");
     }
 }
