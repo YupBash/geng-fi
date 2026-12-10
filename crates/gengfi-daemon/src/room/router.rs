@@ -39,7 +39,7 @@ pub fn open(port: u16, lan: Option<IpAddr>, global_v6: Option<IpAddr>) -> Option
         {
             Ok(()) => {
                 m.mapped = true;
-                m.external_v4 = m.gateway.get_external_ip().ok().filter(|ip| is_public_v4(ip));
+                m.external_v4 = m.gateway.get_external_ip().ok().filter(is_public_v4);
             }
             Err(e) => tracing::info!("room: the router refused the port mapping ({e})"),
         }

@@ -233,7 +233,7 @@ mod tests {
     use gengfi_model::stats::{DayStats, GameStats, TopArtist, TopTrack};
 
     fn day(date: &str, hours: u64) -> DayStats {
-        DayStats { date: date.into(), played_ms: hours * HOUR_MS, ..Default::default() }
+        DayStats { date: date.into(), played_ms: hours * HOUR_MS }
     }
 
     #[test]

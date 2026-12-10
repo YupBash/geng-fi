@@ -7,7 +7,7 @@ use crate::net::Msg;
 use crate::theme::{self, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{art, buttons};
-use egui::{Color32, Id, Modal, RichText, vec2};
+use egui::{Id, Modal, RichText, vec2};
 use gengfi_model::{Command, PlaylistId, Track};
 use std::time::{Duration, Instant};
 
@@ -273,7 +273,7 @@ impl Blindtest {
                 _ => palette::current().surface,
             };
             let button = egui::Button::new(RichText::new(text).color(palette::text()))
-                .fill(Color32::from(fill))
+                .fill(fill)
                 .corner_radius(theme::radius_art())
                 .min_size(vec2(ui.available_width(), 46.0));
             if ui.add_enabled(!showing, button).clicked() {

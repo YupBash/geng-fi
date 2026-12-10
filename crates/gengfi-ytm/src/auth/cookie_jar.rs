@@ -168,7 +168,7 @@ impl SetCookie {
 pub fn parse_cookie_date(s: &str) -> Option<u64> {
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let (mut day, mut month, mut year, mut time) = (None, None, None, None);
-    for token in s.split(|c: char| c == ' ' || c == '-' || c == ',').filter(|t| !t.is_empty()) {
+    for token in s.split([' ', '-', ',']).filter(|t| !t.is_empty()) {
         let lower = token.to_ascii_lowercase();
         if time.is_none() && token.contains(':') {
             let mut hms = token.split(':').map(|p| p.parse::<u64>().ok());
