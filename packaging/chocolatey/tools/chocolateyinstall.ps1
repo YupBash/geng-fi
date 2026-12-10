@@ -1,11 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$version = '0.2.15'
+$version = '0.2.16'
 $base = "https://github.com/YupBash/geng-fi/releases/download/v$version"
 
 $files = @(
-    @{ Name = 'geng-fi.exe'; Sha256 = '07529d5cb0fd71f75d2697cb12067055db6b6696ea351d68acf95c2d6e97f56c' },
-    @{ Name = 'geng-fi-cli.exe'; Sha256 = 'ab7df52bc8b7e99dae9945a87ae6be35bde36d07ca23de869d77c511a22f79ff' }
+    @{ Name = 'geng-fi.exe'; Sha256 = 'fb470db82c20b6a69eebf11eba2c2cd140b658f29df71d9afe1eca8423ccc434' },
+    @{ Name = 'geng-fi-cli.exe'; Sha256 = 'f606e2a34ad53d00b8a97d78ab34bd38d0b457375144b6a1dbabc09de5520faf' }
 )
 foreach ($f in $files) {
     Get-ChocolateyWebFile -PackageName $env:ChocolateyPackageName `
