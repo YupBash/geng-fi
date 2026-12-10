@@ -3,7 +3,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>geng-fi</id>
-    <version>0.2.13</version>
+    <version>0.2.14</version>
     <packageSourceUrl>https://github.com/YupBash/geng-fi/tree/main/packaging/chocolatey</packageSourceUrl>
     <owners>YupBash</owners>
     <title>Geng-fi</title>
@@ -25,7 +25,7 @@
 * A game mode that lowers the music while you play, with match-aware volume in CS2, Dota 2 and League of Legends
 
 Installed with Chocolatey, Geng-fi leaves updates to Chocolatey: run `choco upgrade geng-fi`.]]></description>
-    <releaseNotes>https://github.com/YupBash/geng-fi/releases/tag/v0.2.13</releaseNotes>
+    <releaseNotes>https://github.com/YupBash/geng-fi/releases/tag/v0.2.14</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />
