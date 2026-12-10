@@ -75,6 +75,7 @@ impl Layout {
     }
 
     /// Button under (x, y) in window pixels.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<OverlayButton> {
         let pad = 3.0 * self.scale;
         [
