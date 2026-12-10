@@ -68,7 +68,9 @@ pub fn orphan_imports(image: &[u8]) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    /// This test binary itself: a Windows executable only on Windows.
     #[test]
+    #[cfg(windows)]
     fn no_orphan_imports() {
         let exe = std::env::current_exe().expect("current exe");
         let image = std::fs::read(exe).expect("read own executable");
