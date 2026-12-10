@@ -344,13 +344,13 @@ impl VisualizerPage {
     }
 }
 
-/// A cover color bright and lively enough to glow on a dark page.
 /// White on a dark page, near black on a light one.
 fn neutral() -> Color32 {
     let (_, _, l) = color::to_hsl(palette::bg());
     if l < 0.5 { Color32::from_gray(232) } else { Color32::from_gray(28) }
 }
 
+/// A cover color bright and lively enough to glow on a dark page.
 fn vivid(c: Color32) -> Color32 {
     let (h, s, l) = color::to_hsl(c);
     color::from_hsl(h, s.max(0.55), l.clamp(0.55, 0.72))

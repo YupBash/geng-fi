@@ -193,7 +193,7 @@ pub fn parse_hex(text: &str) -> Option<u32> {
         3 => {
             let v = u32::from_str_radix(hex, 16).ok()?;
             let (r, g, b) = ((v >> 8) & 0xF, (v >> 4) & 0xF, v & 0xF);
-            Some((r * 17) << 16 | (g * 17) << 8 | b * 17)
+            Some(((r * 17) << 16) | ((g * 17) << 8) | (b * 17))
         }
         _ => None,
     }

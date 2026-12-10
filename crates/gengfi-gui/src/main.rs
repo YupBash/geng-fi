@@ -180,7 +180,7 @@ fn start_service(window: &Window, wake: &std::sync::mpsc::Sender<Wake>) {
             let (window, wake) = (window.clone(), wake.clone());
             gengfi_daemon::set_show_window(move || show(&window, &wake));
         }
-        gengfi_daemon::run_main_from(["geng-fi"]);
+        let _ = gengfi_daemon::run_main_from(["geng-fi"]);
         // Stopped ("Quit" in the tray, or Windows shutting down): close too.
         QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(ctx) = window.lock().ok().and_then(|w| w.clone()) {

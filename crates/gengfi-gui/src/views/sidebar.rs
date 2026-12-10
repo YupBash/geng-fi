@@ -21,15 +21,10 @@ pub fn is_compact(window_width: f32, user_compact: bool) -> bool {
     user_compact || window_width < AUTO_COMPACT_BELOW
 }
 
-/// Width of the sidebar for a compact state.
-pub fn width(compact: bool) -> f32 {
-    if compact { COMPACT_WIDTH } else { WIDTH }
-}
-
 /// How long the sidebar takes to fold or unfold.
 const FOLD_SECS: f32 = 0.22;
 
-/// The sidebar's width this frame, gliding to [`width`] of `compact`, and
+/// The sidebar's width this frame, gliding to the full or compact width, and
 /// whether to draw it folded (icons only) at that width.
 pub fn animated_width(ctx: &egui::Context, compact: bool) -> (f32, bool) {
     let t = ctx.animate_bool_with_time_and_easing(
@@ -294,8 +289,6 @@ mod tests {
         assert!(!is_compact(1280.0, false));
         assert!(is_compact(1280.0, true));
         assert!(is_compact(800.0, false), "narrow windows collapse");
-        assert_eq!(width(false), WIDTH);
-        assert_eq!(width(true), COMPACT_WIDTH);
         assert_eq!(folded_at(0.0), (WIDTH, false));
         assert_eq!(folded_at(1.0), (COMPACT_WIDTH, true));
         assert!(folded_at(0.5).0 < WIDTH && folded_at(0.5).0 > COMPACT_WIDTH);
