@@ -1086,6 +1086,9 @@ impl GengfiApp {
         if queue_shown != queue_open {
             cx.emit(Intent::ToggleQueuePanel);
         }
+        // The visualizer draws its own backdrop: the wallpaper showing through it
+        // whenever the cover changes size or loads made it flicker.
+        let background = background.filter(|_| route != Route::Visualizer);
         let page_fill = if background.is_some() { egui::Color32::TRANSPARENT } else { palette::bg() };
         CentralPanel::default().frame(Frame::new().fill(page_fill)).show(ui, |ui| {
             if let Some(texture) = &background {
