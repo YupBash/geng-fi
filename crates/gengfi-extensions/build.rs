@@ -38,8 +38,13 @@ const KERNEL32: &[&str] = &[
     "TlsSetValue",
 ];
 
+// The extensions also pull in `gengfi-win` (overlay, media controls) and the
+// COM / shell functions the daemon lists.
+include!("../gengfi-daemon/link_imports.rs");
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../gengfi-daemon/link_imports.rs");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if os != "windows" || env != "gnu" {
@@ -48,5 +53,11 @@ fn main() {
     println!("cargo:rustc-link-lib=dylib=kernel32");
     for name in KERNEL32 {
         println!("cargo:rustc-link-arg=-Wl,-u,__imp_{name}");
+    }
+    for (lib, names) in IMPORTS {
+        println!("cargo:rustc-link-lib=dylib={lib}");
+        for name in *names {
+            println!("cargo:rustc-link-arg=-Wl,-u,__imp_{name}");
+        }
     }
 }

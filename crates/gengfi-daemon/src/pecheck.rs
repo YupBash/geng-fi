@@ -79,6 +79,17 @@ mod tests {
         );
     }
 
+    /// Checks another build, e.g. a release exe:
+    /// `GENGFI_PECHECK_EXE=target/release/geng-fi.exe cargo test -p gengfi-daemon other_exe -- --ignored`
+    #[test]
+    #[ignore]
+    fn other_exe_has_no_orphan_imports() {
+        let path = std::env::var("GENGFI_PECHECK_EXE").expect("GENGFI_PECHECK_EXE");
+        let image = std::fs::read(&path).expect("read exe");
+        let orphans = super::orphan_imports(&image).expect("parse import table");
+        assert!(orphans.is_empty(), "{path}: imports never bound by the loader: {orphans:?}");
+    }
+
     #[test]
     fn rejects_garbage() {
         assert!(super::orphan_imports(&[0u8; 16]).is_err());

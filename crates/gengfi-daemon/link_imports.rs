@@ -50,11 +50,13 @@ const IMPORTS: &[(&str, &[&str])] = &[
         ],
     ),
     // OLE drag and drop: winit in the all-in-one geng-fi.exe.
-    ("ole32", &["CoCreateFreeThreadedMarshaler", "OleInitialize", "RegisterDragDrop", "RevokeDragDrop"]),
+    ("ole32", &["CoCreateFreeThreadedMarshaler", "CoTaskMemFree", "OleInitialize", "RegisterDragDrop", "RevokeDragDrop"]),
     // Browser sign-in (gengfi-ytm): closing the sign-in window, default browser lookup.
     ("user32", &["EnumWindows", "GetWindowThreadProcessId", "IsWindowVisible", "PostMessageW", "GetWindowTextW"]),
     // Tray icon from the bundled .ico (gengfi-win::tray).
     ("user32", &["CreateIconFromResourceEx", "GetSystemMetrics"]),
+    // Per-monitor DPI for the in-game overlay window (gengfi-win::overlay).
+    ("user32", &["SetThreadDpiAwarenessContext"]),
     ("advapi32", &["RegCloseKey", "RegOpenKeyExW", "RegQueryValueExW"]),
     // SHQueryUserNotificationState: the Game companion's "any fullscreen app" probe.
     ("shell32", &["SHGetKnownFolderPath", "SHQueryUserNotificationState", "ShellExecuteW", "Shell_NotifyIconW"]),

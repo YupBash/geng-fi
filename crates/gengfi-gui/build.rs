@@ -57,6 +57,81 @@ const KERNEL32: &[&str] = &[
     "lstrlenW",
 ];
 
+/// Other DLLs imported through `raw-dylib` by the window stack (winit,
+/// clipboard, file drop, rfd). Without them the unoptimized `geng-fi.exe`
+/// crashes on the first clipboard, keyboard or monitor call.
+const GUI_IMPORTS: &[(&str, &[&str])] = &[
+    ("advapi32", &["CryptAcquireContextW", "CryptDestroyKey", "CryptImportKey", "CryptReleaseContext", "RegGetValueW"]),
+    ("gdi32", &["CreateBitmap", "CreateCompatibleBitmap", "CreateRectRgn", "GetDeviceCaps", "SetBitmapBits"]),
+    ("shell32", &["DragFinish"]),
+    (
+        "user32",
+        &[
+            "AdjustWindowRectEx",
+            "ChangeDisplaySettingsExW",
+            "ClientToScreen",
+            "ClipCursor",
+            "CloseClipboard",
+            "CountClipboardFormats",
+            "CreateIcon",
+            "CreateIconIndirect",
+            "DestroyCursor",
+            "DestroyIcon",
+            "EmptyClipboard",
+            "EnableMenuItem",
+            "EnumClipboardFormats",
+            "GetActiveWindow",
+            "GetAsyncKeyState",
+            "GetClientRect",
+            "GetClipboardData",
+            "GetClipboardFormatNameW",
+            "GetClipCursor",
+            "GetKeyboardLayout",
+            "GetKeyboardState",
+            "GetKeyState",
+            "GetMenu",
+            "GetRawInputData",
+            "GetRawInputDeviceInfoW",
+            "GetSystemMenu",
+            "GetWindowLongW",
+            "GetWindowTextLengthW",
+            "InvalidateRgn",
+            "IsClipboardFormatAvailable",
+            "IsIconic",
+            "IsProcessDPIAware",
+            "LoadImageW",
+            "MapVirtualKeyExW",
+            "MapVirtualKeyW",
+            "MonitorFromPoint",
+            "MonitorFromRect",
+            "MonitorFromWindow",
+            "MsgWaitForMultipleObjectsEx",
+            "OpenClipboard",
+            "RedrawWindow",
+            "RegisterClipboardFormatW",
+            "RegisterRawInputDevices",
+            "RegisterWindowMessageA",
+            "ReleaseCapture",
+            "ReleaseDC",
+            "ScreenToClient",
+            "SendInput",
+            "SendMessageW",
+            "SetCapture",
+            "SetClipboardData",
+            "SetCursor",
+            "SetWindowDisplayAffinity",
+            "SetWindowLongW",
+            "SetWindowPlacement",
+            "SetWindowTextW",
+            "ShowCursor",
+            "SystemParametersInfoA",
+            "ToUnicode",
+            "ToUnicodeEx",
+            "ValidateRect",
+        ],
+    ),
+];
+
 // The daemon runs inside this executable too (`geng-fi.exe --service`).
 include!("../gengfi-daemon/link_imports.rs");
 
@@ -73,7 +148,7 @@ fn main() {
     for name in KERNEL32 {
         println!("cargo:rustc-link-arg=-Wl,-u,__imp_{name}");
     }
-    for (lib, names) in IMPORTS {
+    for (lib, names) in IMPORTS.iter().chain(GUI_IMPORTS) {
         println!("cargo:rustc-link-lib=dylib={lib}");
         for name in *names {
             println!("cargo:rustc-link-arg=-Wl,-u,__imp_{name}");
