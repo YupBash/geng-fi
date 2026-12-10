@@ -31,6 +31,7 @@ pub fn attach_console() {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn request(reason: ShutdownReason) {
     if let Some(s) = SIGNAL.get() {
         s.request(reason);

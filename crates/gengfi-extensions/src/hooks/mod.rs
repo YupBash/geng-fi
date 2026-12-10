@@ -372,6 +372,7 @@ impl Extension for Hooks {
 mod tests {
     use super::*;
     use gengfi_model::PlaybackStatus;
+    #[cfg(windows)]
     use gengfi_plugin::Host;
     use gengfi_plugin::testing::{MockHost, sample_track};
 

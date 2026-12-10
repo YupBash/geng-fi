@@ -15,6 +15,7 @@ pub(crate) enum Align {
 
 /// Text style.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct TextStyle {
     pub px: f32,
     pub bold: bool,

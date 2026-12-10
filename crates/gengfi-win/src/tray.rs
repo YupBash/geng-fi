@@ -82,16 +82,19 @@ impl TrayAction {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn menu_id(self) -> usize {
         Self::ALL.iter().position(|a| *a == self).unwrap_or(0) + 1
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn from_menu_id(id: usize) -> Option<TrayAction> {
         id.checked_sub(1).and_then(|i| Self::ALL.get(i).copied())
     }
 }
 
 /// Truncates a tooltip to the 127 UTF-16 units Windows accepts.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn clamp_tooltip(text: &str) -> String {
     let mut out = String::new();
     let mut units = 0;

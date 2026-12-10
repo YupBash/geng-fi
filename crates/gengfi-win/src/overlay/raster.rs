@@ -41,6 +41,7 @@ impl Rect {
     pub(crate) const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn contains(&self, px: f32, py: f32) -> bool {
         px >= self.x && py >= self.y && px < self.x + self.w && py < self.y + self.h
     }
