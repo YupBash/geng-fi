@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes a Geng-fi release on GitHub from a Mac: the Windows executables
 # (cross-built for x86_64-pc-windows-gnu), the Android app, then the Scoop
-# and Chocolatey manifests. Every installed copy picks it up (automatic
+# manifest. Every installed copy picks it up (automatic
 # updates on Windows, the update card on Android).
 #
 #   1. Bump `version` in Cargo.toml (e.g. 0.2.15 -> 0.2.16), run
@@ -121,7 +121,7 @@ else
     gh release upload "$tag" "${files[@]}"
 fi
 
-# ---- Scoop and Chocolatey ------------------------------------------------------
+# ---- Scoop ---------------------------------------------------------------------
 if [ $want_exe = 1 ]; then
     gui_hash=$(shasum -a 256 dist/geng-fi.exe | cut -d' ' -f1)
     cli_hash=$(shasum -a 256 dist/geng-fi-cli.exe | cut -d' ' -f1)
@@ -140,16 +140,9 @@ edit("bucket/geng-fi.json",
      (r'download/v[^/]+/geng-fi\.exe"', f'download/v{version}/geng-fi.exe"'),
      (r'download/v[^/]+/geng-fi-cli\.exe"', f'download/v{version}/geng-fi-cli.exe"'),
      (r'"hash": \[\s*"[0-9a-f]+",\s*"[0-9a-f]+"', f'"hash": [\n        "{gui}",\n        "{cli}"'))
-edit("packaging/chocolatey/geng-fi.nuspec",
-     (r"<version>[^<]+</version>", f"<version>{version}</version>"),
-     (r"releases/tag/v[^<]+</releaseNotes>", f"releases/tag/v{version}</releaseNotes>"))
-edit("packaging/chocolatey/tools/chocolateyinstall.ps1",
-     (r"\$version = '[^']+'", f"$version = '{version}'"),
-     (r"(Name = 'geng-fi\.exe'; Sha256 = ')[0-9a-f]+", rf"\g<1>{gui}"),
-     (r"(Name = 'geng-fi-cli\.exe'; Sha256 = ')[0-9a-f]+", rf"\g<1>{cli}"))
 EOF
-    git add bucket/geng-fi.json packaging/chocolatey
-    git commit -q -m "Scoop and Chocolatey: $version"
+    git add bucket/geng-fi.json
+    git commit -q -m "Scoop: $version"
     git push origin HEAD
 fi
 

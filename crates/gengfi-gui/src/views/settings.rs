@@ -932,14 +932,10 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
             UpdateState::Done(Outcome::Installed(v)) => {
                 (trf("Updated to version {version}.", &[("version", v)]), palette::accent())
             }
-            UpdateState::Done(Outcome::Managed(manager)) => (
+            UpdateState::Done(Outcome::Managed(_)) => (
                 trf(
                     "Version {version}, installed with {manager}: update it with \"{command}\".",
-                    &[
-                        ("version", version),
-                        ("manager", if *manager == "scoop" { "Scoop" } else { "Chocolatey" }),
-                        ("command", if *manager == "scoop" { "scoop update geng-fi" } else { "choco upgrade geng-fi" }),
-                    ],
+                    &[("version", version), ("manager", "Scoop"), ("command", "scoop update geng-fi")],
                 ),
                 palette::text_faint(),
             ),
