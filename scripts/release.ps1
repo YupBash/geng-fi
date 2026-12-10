@@ -5,6 +5,10 @@
 #   2. Close Geng-fi (the build replaces target\release\geng-fi.exe).
 #   3. Run:  powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 #
+# On a version already released (nothing that goes into the builds changed
+# since its tag, e.g. published from the Mac with the APK only), it builds and adds the .exe files the
+# release lacks. scripts/release.sh does the whole release from a Mac.
+#
 # Needs the GitHub CLI signed in (`gh auth login`).
 
 $ErrorActionPreference = 'Stop'
@@ -16,7 +20,16 @@ Write-Host "Releasing Geng-fi $tag" -ForegroundColor Magenta
 
 if (git status --porcelain) { throw 'Commit your changes first (the release is built from the last commit).' }
 git fetch --tags --quiet
-if (git tag --list $tag) { throw "Tag $tag already exists: bump the version in Cargo.toml." }
+$tagged = [bool](git tag --list $tag)
+$have = @()
+if ($tagged) {
+    # Completing it is fine while what goes into the builds is as tagged.
+    git diff --quiet $tag HEAD -- . ':!scripts' ':!bucket' ':!packaging' ':!docs' ':!site' ':!README.md' ':!.github'
+    if ($LASTEXITCODE -ne 0) { throw "The code changed since ${tag}: bump the version in Cargo.toml." }
+    $have = @(gh release view $tag --json assets -q '.assets[].name' 2>$null)
+    if ($have -contains 'geng-fi.exe' -and $have -contains 'geng-fi-cli.exe') { throw "$tag already has its .exe files." }
+    Write-Host "$tag is out already: adding its .exe files." -ForegroundColor Magenta
+}
 
 # Keep local folder names (user name, project path, cargo cache) out of the
 # executables: source paths are embedded for error messages.
@@ -49,9 +62,16 @@ New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item target\release\geng-fi.exe dist\geng-fi.exe -Force
 Copy-Item target\release\geng-fi-cli.exe dist\geng-fi-cli.exe -Force
 
-git tag -a $tag -m "Geng-fi $version"
+if (-not $tagged) { git tag -a $tag -m "Geng-fi $version" }
 git push origin HEAD --follow-tags
 if ($LASTEXITCODE -ne 0) { throw 'Push failed.' }
+
+if ($have.Count -gt 0) {
+    gh release upload $tag dist\geng-fi.exe dist\geng-fi-cli.exe --clobber
+    if ($LASTEXITCODE -ne 0) { throw 'Adding the .exe files to the release failed.' }
+    Write-Host "Done: $tag has its .exe files." -ForegroundColor Green
+    exit 0
+}
 
 $notes = @"
 **Download [geng-fi.exe](https://github.com/$((gh repo view --json nameWithOwner -q .nameWithOwner))/releases/download/$tag/geng-fi.exe)** and run it. Already installed? Geng-fi updates itself at its next start.
