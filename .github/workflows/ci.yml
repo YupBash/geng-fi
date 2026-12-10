@@ -45,6 +45,12 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked --exclude gengfi-mobile
 
+      # The tests don't build the executables themselves: the import check
+      # below needs the unoptimized geng-fi.exe too (it once crashed at start
+      # while the release one ran).
+      - name: Debug build
+        run: cargo build --locked --workspace --exclude gengfi-mobile
+
       # The release profile links differently (fat LTO): make sure it still
       # builds, and keep the exe for a manual try.
       - name: Release build
