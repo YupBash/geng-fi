@@ -27,8 +27,16 @@ struct UpdateApp {
     error: Option<String>,
 }
 
-/// Runs the update window until the new version is started.
-pub fn run(exe: PathBuf, release: Release, prefs: &GuiPrefs) -> eframe::Result {
+/// Runs the update window until the new version is started. `instance` is
+/// this process's one-window lock: let go just before the new version starts,
+/// which waits for it (holding it, the new version would think a window is
+/// already open and quit, leaving none).
+pub fn run(
+    exe: PathBuf,
+    release: Release,
+    prefs: &GuiPrefs,
+    instance: Option<gengfi_win::SingleInstance>,
+) -> eframe::Result {
     let shared = Arc::new(Shared { total: AtomicU64::new(release.size), ..Default::default() });
     let palette = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
     let options = eframe::NativeOptions {
@@ -66,6 +74,7 @@ pub fn run(exe: PathBuf, release: Release, prefs: &GuiPrefs) -> eframe::Result {
                     // Success: start the new version (or the previous one
                     // again if it fails to start). Failure: open this one
                     // again, which tells Settings what went wrong.
+                    drop(instance);
                     let started = match installed {
                         Ok(()) => updater::launch_new_version(&target, &release.version),
                         Err(e) => updater::relaunch(&target, &format!("!{e}")),

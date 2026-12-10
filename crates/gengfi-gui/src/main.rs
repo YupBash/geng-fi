@@ -58,8 +58,10 @@ const INSTANCE: &str = "gengfi-gui";
 const SHOW_SIGNAL: &str = "gengfi-gui-show";
 
 fn single_instance() -> Option<Option<gengfi_win::SingleInstance>> {
-    // After an update the old version may still be closing: wait for it.
-    let tries = if std::env::var_os(updater::RELAUNCH_ENV).is_some() { 50 } else { 1 };
+    // After an update the old version lets go before starting this one, but
+    // may still be closing: wait for it (generously: giving up here would
+    // leave no window open at all).
+    let tries = if std::env::var_os(updater::RELAUNCH_ENV).is_some() { 150 } else { 1 };
     for i in 0..tries {
         match gengfi_win::SingleInstance::acquire(INSTANCE) {
             Ok(Some(guard)) => return Some(Some(guard)),
@@ -72,7 +74,7 @@ fn single_instance() -> Option<Option<gengfi_win::SingleInstance>> {
 }
 
 fn run() -> eframe::Result {
-    let Some(_instance) = single_instance() else {
+    let Some(instance) = single_instance() else {
         gengfi_win::ShowSignal::send(SHOW_SIGNAL);
         return Ok(());
     };
@@ -89,8 +91,12 @@ fn run() -> eframe::Result {
     }
     i18n::apply(prefs.language);
     match startup_update(&prefs) {
-        Startup::Update(exe, release) => update_window::run(exe, release, &prefs),
-        Startup::Open(state) => run_app(prefs, prefs_path, state),
+        // The update hands the one-window lock over to the new version.
+        Startup::Update(exe, release) => update_window::run(exe, release, &prefs, instance),
+        Startup::Open(state) => {
+            let _instance = instance;
+            run_app(prefs, prefs_path, state)
+        }
     }
 }
 
