@@ -31,6 +31,7 @@ pub enum Icon {
     Sliders,
     Close,
     Sort,
+    Visualizer,
 }
 
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -187,6 +188,16 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             p.line_segment([at(4.0, 7.0), at(20.0, 7.0)], line);
             p.line_segment([at(4.0, 12.0), at(15.0, 12.0)], line);
             p.line_segment([at(4.0, 17.0), at(10.0, 17.0)], line);
+        }
+        Icon::Visualizer => {
+            // Bars around a ring.
+            p.circle_stroke(at(12.0, 12.0), 3.6 * u, line);
+            for k in 0..8 {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                let len = if k % 2 == 0 { 4.6 } else { 2.8 };
+                let d = egui::vec2(a.cos(), a.sin());
+                p.line_segment([at(12.0, 12.0) + d * 6.4 * u, at(12.0, 12.0) + d * (6.4 + len) * u], line);
+            }
         }
         Icon::Check => {
             p.add(Shape::line(vec![at(6.0, 12.5), at(10.5, 17.0), at(18.5, 8.0)], Stroke::new(2.6 * u, color)));

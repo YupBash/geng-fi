@@ -81,6 +81,7 @@ pub struct LibraryPages {
     pub liked: Loadable<Playlist>,
     liked_loading_more: bool,
     liked_selected: Option<usize>,
+    liked_sort: crate::views::collection::PlaylistSort,
     pub history: Loadable<Vec<HistorySection>>,
     history_selected: Option<usize>,
     /// Hidden playlists are listed too.
@@ -272,6 +273,7 @@ impl LibraryPages {
                     &self.liked,
                     self.liked_loading_more,
                     &mut self.liked_selected,
+                    &mut self.liked_sort,
                     tr("Liked songs"),
                 ) {
                     self.load_more(shelf, cx.net);

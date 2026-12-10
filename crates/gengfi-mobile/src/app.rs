@@ -165,6 +165,9 @@ pub struct MobileApp {
     pub history: Loadable<Vec<HistorySection>>,
     pub lib_tab: LibTab,
     pub lib_sort: LibSort,
+    /// The order a playlist's songs are shown in, and them in that order.
+    pub track_sort: gengfi_model::TrackSort,
+    pub sorted: gengfi_model::SortedTracks,
     pub stats: Loadable<StatsReport>,
     pub stats_range: StatsRange,
     pub queue: Loadable<QueueSnapshot>,
@@ -255,6 +258,8 @@ impl MobileApp {
             history: Loadable::Idle,
             lib_tab: LibTab::Playlists,
             lib_sort: LibSort::Recent,
+            track_sort: gengfi_model::TrackSort::Playlist,
+            sorted: gengfi_model::SortedTracks::default(),
             stats: Loadable::Idle,
             stats_range: StatsRange::Month,
             queue: Loadable::Idle,
@@ -693,7 +698,7 @@ impl MobileApp {
                         Err(e) => self.toast(e.message),
                     }
                 }
-                Msg::Art { url, image } => self.art.apply(ctx, url, image),
+                Msg::Art { url, size, image } => self.art.apply(ctx, url, size, image),
                 Msg::Done(Err(e)) => self.toast(e.message),
                 Msg::Done(Ok(())) => {}
             }

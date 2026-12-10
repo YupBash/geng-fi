@@ -1114,7 +1114,26 @@ impl GengfiApp {
             if route_changed {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
+            // Long track lists get a wide bar, always shown: drag its handle
+            // (or click along it) to go far down at once.
+            let long_list = matches!(route, Route::Playlist(_) | Route::LikedSongs | Route::Album(_) | Route::History);
+            if long_list {
+                scroll = scroll.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+                ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                    bar_width: 10.0,
+                    handle_min_length: 40.0,
+                    bar_outer_margin: 2.0,
+                    dormant_background_opacity: 0.25,
+                    dormant_handle_opacity: 0.55,
+                    active_handle_opacity: 0.8,
+                    ..egui::style::ScrollStyle::solid()
+                };
+            }
             scroll.show(ui, |ui| {
+                if long_list {
+                    // Menus and lists inside the page keep the usual thin bars.
+                    ui.spacing_mut().scroll = ui.ctx().global_style().spacing.scroll;
+                }
                 Frame::new().inner_margin(margin).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     match &route {

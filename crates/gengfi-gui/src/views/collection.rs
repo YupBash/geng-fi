@@ -12,7 +12,10 @@ use crate::views::{Cx, PlayContext};
 use crate::widgets::tracks::{TrackListOpts, track_list};
 use crate::widgets::{art, buttons, common};
 use egui::{RichText, Sense, Ui};
-use gengfi_model::{Album, AlbumId, AlbumKind, ArtistRef, Command, EnqueuePosition, Playlist, PlaylistId, Thumbnail};
+use gengfi_model::{
+    Album, AlbumId, AlbumKind, ArtistRef, Command, EnqueuePosition, Playlist, PlaylistId, SortedTracks, Thumbnail,
+    TrackSort,
+};
 
 /// Upper bound on loaded playlist tracks (continuations stop there).
 pub const MAX_PLAYLIST_TRACKS: usize = 5000;
@@ -140,6 +143,15 @@ pub struct PlaylistPage {
     pub data: Loadable<Playlist>,
     pub loading_more: bool,
     pub selected: Option<usize>,
+    pub sort: PlaylistSort,
+}
+
+/// The order a playlist page shows its songs in (kept from one playlist to
+/// the next), and the songs in that order.
+#[derive(Debug, Default)]
+pub struct PlaylistSort {
+    pub sort: TrackSort,
+    view: SortedTracks,
 }
 
 impl PlaylistPage {
@@ -185,7 +197,7 @@ impl PlaylistPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        if playlist_body(ui, cx, &self.data, self.loading_more, &mut self.selected, tr("Playlist")) {
+        if playlist_body(ui, cx, &self.data, self.loading_more, &mut self.selected, &mut self.sort, tr("Playlist")) {
             self.load_more(cx.net);
         }
     }
@@ -224,6 +236,7 @@ pub fn playlist_body(
     data: &Loadable<Playlist>,
     loading_more: bool,
     selected: &mut Option<usize>,
+    sort: &mut PlaylistSort,
     kind: &str,
 ) -> bool {
     let playlist = match data {
@@ -249,13 +262,17 @@ pub fn playlist_body(
         meta.push(d.to_owned());
     }
     let author = playlist.author.as_slice();
+    let title = if playlist.title.is_empty() { kind } else { &playlist.title };
+    let order = sort.sort;
+    let shown = sort.view.get(order, &playlist.tracks);
+    let sorted = order != TrackSort::Playlist;
     let action = header(
         ui,
         cx,
         &Header {
             thumbnails: &playlist.thumbnails,
             kind,
-            title: if playlist.title.is_empty() { kind } else { &playlist.title },
+            title,
             artists: author,
             meta,
             description: playlist.description.as_deref(),
@@ -264,13 +281,19 @@ pub fn playlist_body(
         },
     );
     match action {
+        // In another order, "Play" plays the songs in that order.
+        HeaderAction::Play if sorted && !shown.is_empty() => {
+            if let Some(c) = crate::views::play_command(PlayContext::Sorted(&playlist.id, Some(title)), shown, 0) {
+                cx.command(c);
+            }
+        }
         HeaderAction::Play | HeaderAction::Shuffle => cx.command(Command::PlayPlaylist {
             playlist_id: playlist.id.clone(),
             start_index: 0,
             shuffle: action == HeaderAction::Shuffle,
         }),
         HeaderAction::Enqueue if !playlist.tracks.is_empty() => cx.command(Command::Enqueue {
-            tracks: playlist.tracks.iter().take(crate::views::MAX_ADHOC_TRACKS).cloned().collect(),
+            tracks: shown.iter().take(crate::views::MAX_ADHOC_TRACKS).cloned().collect(),
             position: EnqueuePosition::End,
         }),
         HeaderAction::Offline if !cx.offline.busy => {
@@ -300,10 +323,51 @@ pub fn playlist_body(
         );
         return false;
     }
-    track_list(ui, cx, &playlist.tracks, TrackListOpts::new(PlayContext::Playlist(&playlist.id)), selected);
-    playlist.continuation.is_some()
-        && playlist.tracks.len() < MAX_PLAYLIST_TRACKS
-        && common::load_more(ui, loading_more)
+    let more = playlist.continuation.is_some() && playlist.tracks.len() < MAX_PLAYLIST_TRACKS;
+    if sort_row(ui, &mut sort.sort) {
+        *selected = None;
+    }
+    // Sorting needs every song: the rest loads by itself.
+    if sorted && more {
+        common::caption(ui, tr("Loading the whole playlist to sort it…"));
+        ui.add_space(6.0);
+    }
+    let context =
+        if sorted { PlayContext::Sorted(&playlist.id, Some(title)) } else { PlayContext::Playlist(&playlist.id) };
+    let shown = sort.view.get(order, &playlist.tracks);
+    track_list(ui, cx, shown, TrackListOpts::new(context), selected);
+    if sorted {
+        return more && !loading_more;
+    }
+    more && common::load_more(ui, loading_more)
+}
+
+pub fn sort_label(s: TrackSort) -> &'static str {
+    match s {
+        TrackSort::Playlist => tr("Playlist order"),
+        TrackSort::Reversed => tr("Reverse order"),
+        TrackSort::Title => tr("Title"),
+        TrackSort::Artist => tr("Artist"),
+        TrackSort::Album => tr("Album"),
+        TrackSort::Duration => tr("Duration"),
+    }
+}
+
+/// "Sort by" and the orders, one chip each. True when the order changed.
+fn sort_row(ui: &mut Ui, sort: &mut TrackSort) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(RichText::new(tr("Sort by")).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
+        for s in TrackSort::ALL {
+            if buttons::chip(ui, sort_label(s), *sort == s).clicked() && *sort != s {
+                *sort = s;
+                changed = true;
+            }
+        }
+    });
+    ui.add_space(8.0);
+    changed
 }
 
 /// Album detail page.

@@ -194,6 +194,9 @@ pub enum PlayContext<'a> {
     Album(&'a AlbumId),
     /// An ad-hoc list (history, top songs...) with an optional "playing from" label.
     List(Option<&'a str>),
+    /// A playlist shown in another order: played as a list in that order,
+    /// its songs can still be taken out of the playlist.
+    Sorted(&'a PlaylistId, Option<&'a str>),
     /// Independent results (search): play the track alone, autoplay continues.
     Single,
 }
@@ -209,7 +212,7 @@ pub fn play_command(context: PlayContext<'_>, tracks: &[Track], index: usize) ->
             Command::PlayPlaylist { playlist_id: id.clone(), start_index: index, shuffle: false }
         }
         PlayContext::Album(id) => Command::PlayAlbum { album_id: id.clone(), start_index: index, shuffle: false },
-        PlayContext::List(origin) => {
+        PlayContext::List(origin) | PlayContext::Sorted(_, origin) => {
             let (slice, start) = if tracks.len() > MAX_ADHOC_TRACKS {
                 let end = (index + MAX_ADHOC_TRACKS).min(tracks.len());
                 (&tracks[index..end], 0)

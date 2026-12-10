@@ -524,8 +524,124 @@ pub struct AccountInfo {
     pub photo: Vec<Thumbnail>,
 }
 
+/// An order a playlist's songs can be shown in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackSort {
+    /// The playlist's own order.
+    #[default]
+    Playlist,
+    /// The playlist's order, last first.
+    Reversed,
+    Title,
+    Artist,
+    Album,
+    /// Shortest first.
+    Duration,
+}
+
+impl TrackSort {
+    pub const ALL: [TrackSort; 6] = [
+        TrackSort::Playlist,
+        TrackSort::Reversed,
+        TrackSort::Title,
+        TrackSort::Artist,
+        TrackSort::Album,
+        TrackSort::Duration,
+    ];
+
+    /// English name, for the interfaces to translate.
+    pub fn label(self) -> &'static str {
+        match self {
+            TrackSort::Playlist => "Playlist order",
+            TrackSort::Reversed => "Reverse order",
+            TrackSort::Title => "Title",
+            TrackSort::Artist => "Artist",
+            TrackSort::Album => "Album",
+            TrackSort::Duration => "Duration",
+        }
+    }
+
+    /// The next one, for a button that cycles through them.
+    pub fn next(self) -> TrackSort {
+        let i = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    /// `tracks` in this order (a stable sort: equal songs keep the
+    /// playlist's order; songs without the key go last).
+    pub fn sorted(self, tracks: &[Track]) -> Vec<Track> {
+        let mut out = tracks.to_vec();
+        let text = |s: &str| s.trim().to_lowercase();
+        match self {
+            TrackSort::Playlist => {}
+            TrackSort::Reversed => out.reverse(),
+            TrackSort::Title => out.sort_by_cached_key(|t| text(&t.title)),
+            TrackSort::Artist => out.sort_by_cached_key(|t| {
+                let a = text(&t.artist_line());
+                (a.is_empty(), a, text(&t.title))
+            }),
+            TrackSort::Album => out.sort_by_cached_key(|t| {
+                let a = t.album.as_ref().map(|a| text(&a.name)).unwrap_or_default();
+                (a.is_empty(), a)
+            }),
+            TrackSort::Duration => out.sort_by_key(|t| (t.duration_ms.is_none(), t.duration_ms.unwrap_or(0))),
+        }
+        out
+    }
+}
+
+/// A playlist's songs in a chosen order, sorted again only when the order
+/// or the songs change (not on every frame).
+#[derive(Debug, Default)]
+pub struct SortedTracks {
+    key: Option<(TrackSort, usize, Option<VideoId>, Option<VideoId>)>,
+    tracks: Vec<Track>,
+}
+
+impl SortedTracks {
+    pub fn get<'a>(&'a mut self, sort: TrackSort, tracks: &'a [Track]) -> &'a [Track] {
+        if sort == TrackSort::Playlist {
+            return tracks;
+        }
+        let key = Some((
+            sort,
+            tracks.len(),
+            tracks.first().map(|t| t.video_id.clone()),
+            tracks.last().map(|t| t.video_id.clone()),
+        ));
+        if self.key != key {
+            self.tracks = sort.sorted(tracks);
+            self.key = key;
+        }
+        &self.tracks
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn track_sorts() {
+        let t = |title: &str, artist: &str, ms: Option<u64>| Track {
+            video_id: VideoId::new(title),
+            title: title.into(),
+            artists: vec![ArtistRef { name: artist.into(), id: None }],
+            duration_ms: ms,
+            ..Default::default()
+        };
+        let list = vec![t("b", "Zed", Some(200)), t("A", "", None), t("c", "amy", Some(100))];
+        let titles = |s: TrackSort| s.sorted(&list).into_iter().map(|t| t.title).collect::<Vec<_>>().join("");
+        assert_eq!(titles(TrackSort::Playlist), "bAc");
+        assert_eq!(titles(TrackSort::Reversed), "cAb");
+        assert_eq!(titles(TrackSort::Title), "Abc");
+        assert_eq!(titles(TrackSort::Artist), "cbA");
+        assert_eq!(titles(TrackSort::Duration), "cbA");
+        assert_eq!(TrackSort::Duration.next(), TrackSort::Playlist);
+        let mut view = SortedTracks::default();
+        assert_eq!(view.get(TrackSort::Title, &list).len(), 3);
+        assert_eq!(view.get(TrackSort::Title, &list[..2])[0].title, "A");
+    }
+
     use super::*;
 
     #[test]

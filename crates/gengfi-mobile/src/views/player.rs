@@ -65,8 +65,9 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
 /// The full-screen player: the cover's color fills the page, the cover (or
 /// the lyrics), the sound's spectrum, title and artist with the like button,
 /// the seek bar, the controls, then the output, sound mode, lyrics, timer and
-/// queue buttons.
-pub fn full(ui: &mut Ui, app: &mut MobileApp) {
+/// queue buttons. With `flying`, the cover is left out: the transition from
+/// the mini player draws it on its way.
+pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     let rect = ui.max_rect();
     let Some(track) = app.current().cloned() else {
         // Nothing to show once the state is known; wait for it before.
@@ -122,18 +123,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     });
     ui.painter().galley(pos2(rect.center().x - galley.size().x / 2.0, top + 25.0), galley, TEXT);
 
-    // Laid out from the bottom up; the cover gets the room left.
-    let bottom = rect.max.y - 12.0;
-    let tools_y = bottom - 22.0;
-    let controls_y = tools_y - 74.0;
-    let seek_y = controls_y - 78.0;
-    let title_y = seek_y - 72.0;
-    let bars_h = 36.0;
-    let cover_top = top + 66.0;
-    let room = title_y - cover_top - bars_h - 28.0;
-    let side = w.min(room).max(120.0);
-    let art =
-        Rect::from_min_size(pos2(rect.center().x - side / 2.0, cover_top + (room - side) / 2.0), vec2(side, side));
+    let Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art } = layout(rect);
     if app.show_lyrics {
         app.want_lyrics();
         lyrics(ui, app, Rect::from_min_max(pos2(left, cover_top), pos2(left + w, title_y - 12.0)));
@@ -144,14 +134,18 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
         if cr.dragged() {
             ui.ctx().request_repaint();
         }
-        cover(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, 10.0);
+        if app.look.visualizer {
+            visualizer(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, tint, !flying);
+        } else if !flying {
+            cover(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, 10.0);
+        }
         if cr.drag_stopped() && cr.drag_delta().x.abs() > 70.0 && cr.drag_delta().x.abs() > cr.drag_delta().y.abs() {
             app.command(if cr.drag_delta().x < 0.0 { Command::Next } else { Command::Previous });
         } else if cr.drag_stopped() && cr.drag_delta().y > 80.0 {
             app.back();
         }
         // The spectrum, under the cover (not in economy mode).
-        if !crate::perf::economy() {
+        if !crate::perf::economy() && !app.look.visualizer {
             let bars = Rect::from_min_size(pos2(left, art.max.y + 14.0), vec2(w, bars_h));
             spectrum(ui, app, bars, tint);
         }
@@ -225,12 +219,13 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
     let tools = [
         (Icon::Sliders, effect, 0),
         (Icon::Lyrics, app.show_lyrics, 1),
+        (Icon::Visualizer, app.look.visualizer && !app.show_lyrics, 4),
         (Icon::Moon, timer, 2),
         (Icon::Queue, false, 3),
     ];
-    let gap = w / 4.0;
-    for (icon, on, i) in tools {
-        let c = pos2(left + gap * (i as f32 + 0.5), tools_y);
+    let gap = w / tools.len() as f32;
+    for (slot, (icon, on, i)) in tools.into_iter().enumerate() {
+        let c = pos2(left + gap * (slot as f32 + 0.5), tools_y);
         let hit = Rect::from_center_size(c, vec2(56.0, 44.0));
         let r = ui.interact(hit, ui.scope_id().with(("tool", i)), Sense::click());
         if on {
@@ -242,9 +237,121 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp) {
                 0 => app.open_sheet(Sheet::Sound),
                 1 => app.show_lyrics = !app.show_lyrics,
                 2 => app.open_sheet(Sheet::Timer),
+                4 => {
+                    // Over the lyrics, a tap brings the visualizer back.
+                    let on = !app.look.visualizer || app.show_lyrics;
+                    app.show_lyrics = false;
+                    if on != app.look.visualizer {
+                        let look = crate::look::Look { visualizer: on, ..app.look.clone() };
+                        app.set_look(ui.ctx(), look);
+                    }
+                }
                 _ => app.open_sheet(Sheet::Queue),
             }
         }
+    }
+}
+
+/// Where things go in the full player, from the bottom up; the cover gets
+/// the room left.
+struct Layout {
+    tools_y: f32,
+    controls_y: f32,
+    seek_y: f32,
+    title_y: f32,
+    bars_h: f32,
+    cover_top: f32,
+    art: Rect,
+}
+
+fn layout(rect: Rect) -> Layout {
+    let w = rect.width() - 48.0;
+    let bottom = rect.max.y - 12.0;
+    let tools_y = bottom - 22.0;
+    let controls_y = tools_y - 74.0;
+    let seek_y = controls_y - 78.0;
+    let title_y = seek_y - 72.0;
+    let bars_h = 36.0;
+    let cover_top = rect.min.y + 8.0 + 66.0;
+    let room = title_y - cover_top - bars_h - 28.0;
+    let side = w.min(room).max(120.0);
+    let art =
+        Rect::from_min_size(pos2(rect.center().x - side / 2.0, cover_top + (room - side) / 2.0), vec2(side, side));
+    Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art }
+}
+
+/// Where the cover lands in the full player over `rect`, and its rounding,
+/// in the chosen style (on a record, its label; in the visualizer, its middle).
+pub fn cover_spot(app: &MobileApp, rect: Rect) -> (Rect, f32) {
+    let art = layout(rect).art;
+    if app.look.visualizer && !app.show_lyrics {
+        let r = art.width() * VIS_COVER;
+        return (Rect::from_center_size(art.center(), vec2(r * 2.0, r * 2.0)), r);
+    }
+    match app.look.cover {
+        crate::look::Cover::Square => (art, 10.0),
+        crate::look::Cover::Round => (art, art.width() / 2.0),
+        crate::look::Cover::Vinyl => {
+            let label = Rect::from_center_size(art.center(), art.size() * 0.6);
+            (label, label.width() / 2.0)
+        }
+    }
+}
+
+/// The visualizer's round cover, as a share of its square's side (radius).
+const VIS_COVER: f32 = 0.25;
+
+/// The sound around the cover: bars all around a round cover, the bass at
+/// the top and the treble at the bottom, mirrored left and right; a halo in
+/// the cover's color breathing with the bass, the cover beating with it.
+fn visualizer(
+    ui: &mut Ui,
+    app: &mut MobileApp,
+    rect: Rect,
+    thumbs: &[gengfi_model::Thumbnail],
+    tint: Color32,
+    with_cover: bool,
+) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let playing = app.playing();
+    let levels: Vec<f32> = match app.net.client.clone() {
+        Some(client) if playing => app.spectrum.levels(&client, ui.ctx()).to_vec(),
+        _ => vec![0.0; crate::spectrum::BANDS],
+    };
+    let n = levels.len().max(1);
+    let bass = levels.iter().take(4).sum::<f32>() / levels.len().clamp(1, 4) as f32;
+    // The halo eases instead of jumping with each beat.
+    let glow = ui.ctx().animate_value_with_time(ui.scope_id().with("vis-bass"), bass, 0.12);
+    let painter = ui.painter();
+    let c = rect.center();
+    let side = rect.width().min(rect.height());
+    let r0 = side * VIS_COVER;
+    let inner = r0 + side * 0.035;
+    let reach = side / 2.0 - inner - 2.0;
+    let color = super::lerp_color(tint, TEXT, 0.45);
+    for k in (1..=5).rev() {
+        let r = inner + reach * (0.25 + 0.75 * glow) * k as f32 / 5.0;
+        painter.circle_filled(c, r, tint.gamma_multiply(0.05 + 0.05 * glow));
+    }
+    let total = n * 2;
+    let width = (TAU * inner / total as f32) * 0.55;
+    for j in 0..total {
+        let band = if j < n { j } else { total - 1 - j };
+        let v = levels.get(band).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+        let a = -FRAC_PI_2 + (j as f32 + 0.5) / total as f32 * TAU;
+        let d = vec2(a.cos(), a.sin());
+        let len = 3.0 + reach * v;
+        painter.line_segment(
+            [c + d * inner, c + d * (inner + len)],
+            egui::Stroke::new(width, color.gamma_multiply(0.45 + 0.55 * v)),
+        );
+    }
+    if with_cover {
+        let r = r0 * (1.0 + 0.05 * glow);
+        app.art.paint(ui, &app.net, Rect::from_center_size(c, vec2(r * 2.0, r * 2.0)), thumbs, r);
+    }
+    if playing {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 

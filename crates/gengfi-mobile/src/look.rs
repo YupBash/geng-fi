@@ -41,6 +41,8 @@ pub struct Look {
     /// Pure black background (OLED screens).
     pub black: bool,
     pub cover: Cover,
+    /// The full player shows the sound around the cover instead of the cover alone.
+    pub visualizer: bool,
     pub buddy: Buddy,
     pub text_size: u16,
     /// Economy mode: on, off, or None to let the phone decide.
@@ -53,6 +55,7 @@ impl Default for Look {
             accent: ACCENTS[0],
             black: false,
             cover: Cover::Square,
+            visualizer: false,
             buddy: Buddy::None,
             text_size: 100,
             economy: None,
