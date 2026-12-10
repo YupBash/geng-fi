@@ -77,7 +77,7 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
     }
     // Opens on hover, like the desktop's own menus.
     ui.menu_button(tr("Add to playlist"), |ui| add_to_playlist_menu(ui, cx, track));
-    if let PlayContext::Playlist(playlist) = context
+    if let PlayContext::Playlist(playlist) | PlayContext::Sorted(playlist, _) = context
         && let Some(set_video_id) = &track.set_video_id
         && ui.button(tr("Remove from this playlist")).clicked()
     {

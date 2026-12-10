@@ -97,26 +97,29 @@ pub fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
 }
 
 /// The whole screen: the page (sliding in) with the mini player and the
-/// tabs, or the player; and the sheet over them.
+/// tabs, or the player; and the sheet over them. Between the mini player and
+/// the player, the one grows into the other.
 pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
     let rect = ui.max_rect();
     let screen = app.screen().clone();
     let (at, how) = app.moved;
+    let vertical = matches!(how, Move::Up | Move::Down);
     // No transitions in economy mode: each one redraws the screen many times.
-    let t = if crate::perf::economy() {
-        1.0
-    } else {
-        eased(at, if matches!(how, Move::Up | Move::Down) { 0.32 } else { 0.24 })
-    };
+    let t = if crate::perf::economy() { 1.0 } else { eased(at, if vertical { MORPH_SECS } else { 0.24 }) };
     if t < 1.0 {
         ui.ctx().request_repaint();
     }
-    if screen == Screen::Player {
-        let shift = if how == Move::Up { vec2(0.0, (1.0 - t) * rect.height() * 0.6) } else { vec2(0.0, 0.0) };
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.translate(shift)));
-        child.set_clip_rect(rect);
-        player::full(&mut child, app);
+    let morph = vertical && t < 1.0 && app.current().is_some();
+    if screen == Screen::Player && !morph {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        player::full(&mut child, app, false);
     } else {
+        // While the player opens, the page it opens from stays beneath.
+        let under = if screen == Screen::Player {
+            app.stack.iter().rev().nth(1).cloned().unwrap_or(Screen::Home)
+        } else {
+            screen.clone()
+        };
         let body = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - NAV_HEIGHT));
         let shift = match how {
             Move::Forward => vec2((1.0 - t) * 60.0, 0.0),
@@ -126,15 +129,91 @@ pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
         };
         let mut page_ui = ui.new_child(egui::UiBuilder::new().max_rect(body.translate(shift)));
         page_ui.set_clip_rect(body);
-        if t < 1.0 {
+        if t < 1.0 && !vertical {
             page_ui.multiply_opacity(0.2 + 0.8 * t);
         }
-        page(&mut page_ui, app, &screen);
-        bottom(ui, app, rect, &screen);
+        page(&mut page_ui, app, &under);
+        bottom(ui, app, rect, !morph);
+        if morph {
+            // Taps wait for the player to settle (nothing beneath takes them).
+            ui.interact(rect, ui.scope_id().with("growing"), Sense::click_and_drag());
+            let p = if how == Move::Up { t } else { 1.0 - t };
+            grow(ui, app, rect, p);
+        }
     }
     if app.sheet.is_some() {
         player::sheet(ui.ctx(), app, rect);
     }
+}
+
+/// How long the mini player takes to grow into the player, and back.
+const MORPH_SECS: f32 = 0.42;
+
+/// The mini player's card on a screen `rect`, and its cover.
+fn mini_card(rect: Rect) -> (Rect, Rect) {
+    let top = rect.max.y - NAV_HEIGHT - MINI_GAP - MINI_HEIGHT;
+    let card = Rect::from_min_size(pos2(rect.min.x + 8.0, top), vec2(rect.width() - 16.0, MINI_HEIGHT));
+    (card, Rect::from_min_size(card.min + vec2(8.0, 8.0), vec2(44.0, 44.0)))
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
+}
+
+/// The mini player halfway (`p`, 0 → 1) to the full player: its card swells
+/// to fill the screen in the cover's color, its words fade as the player's
+/// appear, and the cover flies from the card to its place. Only drawn: taps
+/// go through to nothing until it settles.
+fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
+    let Some(track) = app.current().cloned() else { return };
+    let (card, mini_art) = mini_card(rect);
+    let (spot, spot_round) = player::cover_spot(app, rect);
+    // The player's own color at the top of its page, from the mini player's.
+    let accent_of = app.art.accent(&track.thumbnails);
+    let from = accent_of.map_or(RAISED, |c| deepen(c, 70.0));
+    let to = deepen(accent_of.unwrap_or(Color32::from_rgb(60, 60, 80)), 105.0);
+    let smooth = |a: f32, b: f32| {
+        let x = ((p - a) / (b - a)).clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    egui::Area::new(egui::Id::unique("player-grow"))
+        .order(egui::Order::Middle)
+        .interactable(false)
+        .fixed_pos(rect.min)
+        .show(ui.ctx(), |ui| {
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            ui.set_clip_rect(rect);
+            let shape = lerp_rect(card, rect, p);
+            let radius = 14.0 * (1.0 - p).powi(2);
+            ui.painter().rect_filled(shape, radius, lerp_color(from, to, smooth(0.0, 0.7)));
+            // The mini player's words, fading out as the card grows.
+            let fade = 1.0 - smooth(0.0, 0.3);
+            if fade > 0.0 {
+                let x = shape.min.x + 64.0;
+                let w = card.width() - 44.0 - 24.0 - 104.0;
+                let title = TEXT.gamma_multiply(fade);
+                text_line(&ui, pos2(x, shape.min.y + 11.0), &track.title, 15.0, title, w);
+                text_line(&ui, pos2(x, shape.min.y + 32.0), &artists(&track), 13.0, title.gamma_multiply(0.7), w);
+            }
+            // The player rising into it.
+            let show = smooth(0.35, 1.0);
+            if show > 0.0 {
+                let mut inner =
+                    ui.new_child(egui::UiBuilder::new().max_rect(rect.translate(vec2(0.0, (1.0 - p) * 48.0))));
+                inner.set_clip_rect(shape);
+                inner.multiply_opacity(show);
+                player::full(&mut inner, app, true);
+            }
+            // The cover on its way (over the lyrics, it fades as it goes).
+            let mut fly = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            if app.show_lyrics {
+                fly.multiply_opacity(1.0 - smooth(0.2, 0.9));
+            }
+            let at = lerp_rect(mini_art, spot, p);
+            let round = 8.0 + (spot_round - 8.0) * p;
+            let px = crate::art::Art::pixels(&fly, spot.width());
+            app.art.paint_px(&fly, &app.net, at, &track.thumbnails, round, px);
+        });
 }
 
 /// How far to scroll a list in `area` this frame, by hand: follows the
@@ -476,7 +555,7 @@ pub fn item_subtitle(item: &MediaItem) -> String {
 }
 
 /// The floating mini player and the five tabs.
-pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, screen: &Screen) {
+pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, show_mini: bool) {
     let nav = Rect::from_min_max(pos2(rect.min.x, rect.max.y - NAV_HEIGHT), rect.max);
     // The page fades out under the mini player and the tabs.
     let fade_h = if app.current().is_some() { MINI_HEIGHT + MINI_GAP + 28.0 } else { 24.0 };
@@ -484,7 +563,12 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, screen: &Screen) {
     gradient(ui, fade, Color32::TRANSPARENT, bg().gamma_multiply(0.92));
     ui.painter().rect_filled(nav, 0.0, bg());
     if let Some(track) = app.current().cloned() {
-        mini(ui, app, &track, nav.min.y - MINI_GAP - MINI_HEIGHT);
+        if show_mini {
+            mini(ui, app, &track, rect);
+        }
+        // The full player's cover, ready before it opens.
+        let side = player::cover_spot(app, rect).0.width();
+        app.art.prefetch(ui, &app.net, &track.thumbnails, side);
     }
     let tabs = [
         (Icon::Home, tr("Home"), Screen::Home),
@@ -530,14 +614,12 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, screen: &Screen) {
             }
         }
     }
-    let _ = screen;
 }
 
 /// The song playing, on a rounded card tinted by its cover: a tap opens the
 /// player, a swipe up too, a swipe sideways changes the song.
-fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, top: f32) {
-    let full = ui.max_rect();
-    let card = Rect::from_min_size(pos2(full.min.x + 8.0, top), vec2(full.width() - 16.0, MINI_HEIGHT));
+fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
+    let (card, _) = mini_card(screen);
     let r = ui.interact(card, egui::Id::unique("mini"), Sense::click_and_drag());
     let tint = app.art.accent(&track.thumbnails).map_or(RAISED, |c| deepen(c, 70.0));
     let pressed = r.is_pointer_button_down_on();

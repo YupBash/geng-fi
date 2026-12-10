@@ -63,6 +63,14 @@
   "it": "Aggiunto ai brani che ti piacciono",
   "ru": "Добавлено в понравившиеся"
  },
+ "Album": {
+  "fr": "Album",
+  "es": "Álbum",
+  "de": "Album",
+  "pt": "Álbum",
+  "it": "Album",
+  "ru": "Альбом"
+ },
  "Albums": {
   "fr": "Albums",
   "es": "Álbumes",
@@ -303,6 +311,14 @@
   "it": "Papera",
   "ru": "Утка"
  },
+ "Duration": {
+  "fr": "Durée",
+  "es": "Duración",
+  "de": "Dauer",
+  "pt": "Duração",
+  "it": "Durata",
+  "ru": "Длительность"
+ },
  "Economy mode": {
   "fr": "Mode économie",
   "es": "Modo ahorro",
@@ -470,6 +486,14 @@
   "pt": "Músicas curtidas",
   "it": "Brani piaciuti",
   "ru": "Понравившиеся"
+ },
+ "Loading the whole playlist to sort it…": {
+  "fr": "Chargement de toute la playlist pour la trier…",
+  "es": "Cargando toda la lista para ordenarla…",
+  "de": "Die ganze Playlist wird zum Sortieren geladen…",
+  "pt": "Carregando a playlist inteira para ordená-la…",
+  "it": "Caricamento dell'intera playlist per ordinarla…",
+  "ru": "Загрузка всего плейлиста для сортировки…"
  },
  "More": {
   "fr": "Plus",
@@ -703,6 +727,14 @@
   "it": "Riproduzione",
   "ru": "Воспроизведение"
  },
+ "Playlist order": {
+  "fr": "Ordre de la playlist",
+  "es": "Orden de la lista",
+  "de": "Playlist-Reihenfolge",
+  "pt": "Ordem da playlist",
+  "it": "Ordine della playlist",
+  "ru": "Порядок плейлиста"
+ },
  "Playlists": {
   "fr": "Playlists",
   "es": "Playlists",
@@ -742,6 +774,14 @@
   "pt": "Removida das músicas curtidas",
   "it": "Rimosso dai brani che ti piacciono",
   "ru": "Удалено из понравившихся"
+ },
+ "Reverse order": {
+  "fr": "Ordre inverse",
+  "es": "Orden inverso",
+  "de": "Umgekehrt",
+  "pt": "Ordem inversa",
+  "it": "Ordine inverso",
+  "ru": "Обратный порядок"
  },
  "Robot": {
   "fr": "Robot",
@@ -943,6 +983,14 @@
   "it": "Brani, artisti, album…",
   "ru": "Песни, исполнители, альбомы…"
  },
+ "Sort by": {
+  "fr": "Trier par",
+  "es": "Ordenar por",
+  "de": "Sortieren nach",
+  "pt": "Ordenar por",
+  "it": "Ordina per",
+  "ru": "Сортировка"
+ },
  "Sound": {
   "fr": "Son",
   "es": "Sonido",
@@ -1055,6 +1103,14 @@
   "it": "Questo telefono",
   "ru": "Этот телефон"
  },
+ "Title": {
+  "fr": "Titre",
+  "es": "Título",
+  "de": "Titel",
+  "pt": "Título",
+  "it": "Titolo",
+  "ru": "Название"
+ },
  "Top artists": {
   "fr": "Artistes préférés",
   "es": "Artistas principales",
@@ -1110,6 +1166,14 @@
   "pt": "Vinil",
   "it": "Vinile",
   "ru": "Винил"
+ },
+ "Visualizer": {
+  "fr": "Visualiseur",
+  "es": "Visualizador",
+  "de": "Visualizer",
+  "pt": "Visualizador",
+  "it": "Visualizzatore",
+  "ru": "Визуализатор"
  },
  "Vocal": {
   "fr": "Voix",

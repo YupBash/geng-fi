@@ -37,6 +37,8 @@ pub enum Msg {
     Auth(Result<AuthStatus>),
     Art {
         url: String,
+        /// The size asked for (one of the cover sizes in `art`).
+        size: u32,
         image: Option<(egui::ColorImage, egui::Color32)>,
     },
     /// Whether a song is liked (asked when it starts).

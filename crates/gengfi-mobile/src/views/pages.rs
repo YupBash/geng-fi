@@ -5,7 +5,7 @@ use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, a
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
-use gengfi_model::{Command, MediaItem, PlaylistId};
+use gengfi_model::{Command, MediaItem, PlaylistId, TrackSort};
 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     glow(ui, accent(), 260.0);
@@ -241,8 +241,15 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
             _ => None,
         }
     };
+    // A playlist's songs can be shown in another order, then played in it.
+    let sortable = matches!(key, Some(DetailKey::Playlist(_) | DetailKey::Liked));
+    let order = if sortable { app.track_sort } else { TrackSort::Playlist };
+    let mut view = std::mem::take(&mut app.sorted);
+    let shown = view.get(order, &detail.tracks);
+    let sorted = order != TrackSort::Playlist;
+    let play = |shuffle: bool, start: usize| if sorted && !shuffle { None } else { play(shuffle, start) };
     let list_play = |i: usize, shuffled: bool| {
-        let mut tracks = detail.tracks.clone();
+        let mut tracks = shown.to_vec();
         if shuffled {
             shuffle(&mut tracks);
         }
@@ -273,10 +280,14 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
         });
     });
     ui.add_space(4.0);
+    if sortable && detail.tracks.len() > 1 {
+        sort_button(ui, app);
+    }
     if matches!(key, Some(DetailKey::Artist(_))) && !detail.tracks.is_empty() {
         section(ui, tr("Top songs"));
     }
-    super::tracks(ui, app, &detail.tracks, |i| play(false, i).unwrap_or_else(|| list_play(i, false)));
+    super::tracks(ui, app, shown, |i| play(false, i).unwrap_or_else(|| list_play(i, false)));
+    app.sorted = view;
     if !detail.albums.is_empty() {
         section(ui, tr("Albums"));
         for a in &detail.albums {
@@ -285,6 +296,45 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
             }
         }
     }
+}
+
+/// The order of a playlist's songs; a tap goes to the next one.
+fn sort_button(ui: &mut Ui, app: &mut MobileApp) {
+    ui.horizontal(|ui| {
+        ui.add_space(PAD - 4.0);
+        let label = match app.track_sort {
+            TrackSort::Playlist => tr("Playlist order"),
+            TrackSort::Reversed => tr("Reverse order"),
+            TrackSort::Title => tr("Title"),
+            TrackSort::Artist => tr("Artist"),
+            TrackSort::Album => tr("Album"),
+            TrackSort::Duration => tr("Duration"),
+        };
+        let (rect, r) = ui.allocate_exact_size(vec2(240.0, 36.0), Sense::click());
+        let lit = app.track_sort != TrackSort::Playlist;
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.min.x + 16.0, rect.center().y), vec2(18.0, 18.0)),
+            Icon::Sort,
+            if lit { accent() } else { TEXT },
+        );
+        ui.painter().text(
+            pos2(rect.min.x + 34.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(14.5),
+            if r.is_pointer_button_down_on() {
+                DIM
+            } else if lit {
+                accent()
+            } else {
+                TEXT
+            },
+        );
+        if r.clicked() {
+            app.track_sort = app.track_sort.next();
+        }
+    });
 }
 
 /// "A new version is out": one tap downloads it and opens Android's
