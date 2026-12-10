@@ -40,11 +40,11 @@ fn parse(tag: &str) -> Option<(u64, u64, u64)> {
     Some((p.next()??, p.next().unwrap_or(Some(0))?, p.next().unwrap_or(Some(0))?))
 }
 
-fn is_newer(tag: &str, current: &str) -> bool {
+pub(crate) fn is_newer(tag: &str, current: &str) -> bool {
     matches!((parse(tag), parse(current)), (Some(a), Some(b)) if a > b)
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
+pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     // The system TLS (OpenSSL on Android, reading its root certificates).
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)

@@ -423,6 +423,14 @@
   "it": "Fantasma",
   "ru": "Призрак"
  },
+ "Got it": {
+  "fr": "Compris",
+  "es": "Entendido",
+  "de": "Verstanden",
+  "pt": "Entendi",
+  "it": "Ho capito",
+  "ru": "Понятно"
+ },
  "Headphones": {
   "fr": "Écouteurs",
   "es": "Auriculares",
@@ -494,6 +502,14 @@
   "pt": "Carregando a playlist inteira para ordená-la…",
   "it": "Caricamento dell'intera playlist per ordinarla…",
   "ru": "Загрузка всего плейлиста для сортировки…"
+ },
+ "Loading…": {
+  "fr": "Chargement…",
+  "es": "Cargando…",
+  "de": "Wird geladen…",
+  "pt": "Carregando…",
+  "it": "Caricamento…",
+  "ru": "Загрузка…"
  },
  "More": {
   "fr": "Plus",
@@ -815,6 +831,14 @@
   "it": "Cerca",
   "ru": "Поиск"
  },
+ "See the release page": {
+  "fr": "Voir la page de la version",
+  "es": "Ver la página de la versión",
+  "de": "Release-Seite öffnen",
+  "pt": "Ver a página da versão",
+  "it": "Vedi la pagina della versione",
+  "ru": "Открыть страницу выпуска"
+ },
  "Seek bar companion": {
   "fr": "Compagnon de la barre",
   "es": "Compañero de la barra",
@@ -1079,6 +1103,14 @@
   "it": "Il download è incompleto",
   "ru": "Загрузка не завершена"
  },
+ "The notes couldn't be loaded. They are on the release page.": {
+  "fr": "Les notes n'ont pas pu être chargées. Vous les trouverez sur la page de la version.",
+  "es": "No se pudieron cargar las notas. Están en la página de la versión.",
+  "de": "Die Notizen konnten nicht geladen werden. Sie stehen auf der Release-Seite.",
+  "pt": "Não foi possível carregar as notas. Elas estão na página da versão.",
+  "it": "Non è stato possibile caricare le note. Si trovano nella pagina della versione.",
+  "ru": "Не удалось загрузить заметки. Они есть на странице выпуска."
+ },
  "The update could not be verified": {
   "fr": "La mise à jour n'a pas pu être vérifiée",
   "es": "No se pudo verificar la actualización",
@@ -1190,6 +1222,14 @@
   "pt": "Site",
   "it": "Sito web",
   "ru": "Сайт"
+ },
+ "What's new in Geng-fi {version}": {
+  "fr": "Quoi de neuf dans Geng-fi {version}",
+  "es": "Novedades de Geng-fi {version}",
+  "de": "Neu in Geng-fi {version}",
+  "pt": "Novidades do Geng-fi {version}",
+  "it": "Novità di Geng-fi {version}",
+  "ru": "Что нового в Geng-fi {version}"
  },
  "When you listen": {
   "fr": "Quand vous écoutez",

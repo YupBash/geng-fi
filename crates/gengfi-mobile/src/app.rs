@@ -106,6 +106,7 @@ pub enum Sheet {
     Queue,
     Sound,
     Timer,
+    WhatsNew,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,6 +162,10 @@ pub struct MobileApp {
     pub lib_tab: LibTab,
     pub lib_sort: LibSort,
     /// The order a playlist's songs are shown in, and them in that order.
+    /// This version's notes, at the first start after an update; and
+    /// whether their sheet was opened.
+    pub whats_new: Option<crate::whats_new::Notes>,
+    whats_new_opened: bool,
     pub track_sort: gengfi_model::TrackSort,
     pub sorted: gengfi_model::SortedTracks,
     pub stats: Loadable<StatsReport>,
@@ -210,7 +215,9 @@ impl MobileApp {
         let look = crate::look::Look::load(&home);
         look.apply();
         views::style(&cc.egui_ctx);
+        cc.egui_ctx.set_fonts(crate::perf::base_fonts());
         cc.egui_ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
+        let whats_new = crate::whats_new::after_update(&home, &files).then(|| crate::whats_new::fetch(&cc.egui_ctx));
         Self {
             look,
             net: Net::new(cc.egui_ctx.clone()),
@@ -253,6 +260,8 @@ impl MobileApp {
             history: Loadable::Idle,
             lib_tab: LibTab::Playlists,
             lib_sort: LibSort::Recent,
+            whats_new,
+            whats_new_opened: false,
             track_sort: gengfi_model::TrackSort::Playlist,
             sorted: gengfi_model::SortedTracks::default(),
             stats: Loadable::Idle,
@@ -749,6 +758,11 @@ impl eframe::App for MobileApp {
             if self.net.client.is_none() {
                 views::starting(ui);
                 return;
+            }
+            // Once the app is up, so the sheet slides in where it can be seen.
+            if self.whats_new.is_some() && !self.whats_new_opened && self.sheet.is_none() {
+                self.whats_new_opened = true;
+                self.open_sheet(Sheet::WhatsNew);
             }
             views::screen(ui, self);
         });

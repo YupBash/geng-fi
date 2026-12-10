@@ -299,11 +299,12 @@ pub fn cover_spot(app: &MobileApp, rect: Rect) -> (Rect, f32) {
 }
 
 /// The visualizer's round cover, as a share of its square's side (radius).
-const VIS_COVER: f32 = 0.25;
+const VIS_COVER: f32 = 0.22;
 
-/// The sound around the cover: bars all around a round cover, the bass at
-/// the top and the treble at the bottom, mirrored left and right; a halo in
-/// the cover's color breathing with the bass, the cover beating with it.
+/// The PC's visualizer ("Ring"), fitted to the cover's square: a glow and
+/// slow particles pushed out by the bass, a liquid ring, glowing bars all
+/// around the cover (bass at the bottom, mirrored, slowly turning) with
+/// falling peak caps, and the song's progress around the cover.
 fn visualizer(
     ui: &mut Ui,
     app: &mut MobileApp,
@@ -312,47 +313,204 @@ fn visualizer(
     tint: Color32,
     with_cover: bool,
 ) {
-    use std::f32::consts::{FRAC_PI_2, TAU};
-    let playing = app.playing();
-    let levels: Vec<f32> = match app.net.client.clone() {
-        Some(client) if playing => app.spectrum.levels(&client, ui.ctx()).to_vec(),
-        _ => vec![0.0; crate::spectrum::BANDS],
-    };
-    let n = levels.len().max(1);
-    let bass = levels.iter().take(4).sum::<f32>() / levels.len().clamp(1, 4) as f32;
-    // The halo eases instead of jumping with each beat.
-    let glow = ui.ctx().animate_value_with_time(ui.scope_id().with("vis-bass"), bass, 0.12);
-    let painter = ui.painter();
-    let c = rect.center();
-    let side = rect.width().min(rect.height());
-    let r0 = side * VIS_COVER;
-    let inner = r0 + side * 0.035;
-    let reach = side / 2.0 - inner - 2.0;
-    let color = super::lerp_color(tint, TEXT, 0.45);
-    for k in (1..=5).rev() {
-        let r = inner + reach * (0.25 + 0.75 * glow) * k as f32 / 5.0;
-        painter.circle_filled(c, r, tint.gamma_multiply(0.05 + 0.05 * glow));
+    use std::f32::consts::{PI, TAU};
+    #[derive(Clone, Default)]
+    struct Vis {
+        levels: Vec<f32>,
+        peaks: Vec<f32>,
+        bass: f32,
     }
-    let total = n * 2;
-    let width = (TAU * inner / total as f32) * 0.55;
-    for j in 0..total {
-        let band = if j < n { j } else { total - 1 - j };
-        let v = levels.get(band).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        let a = -FRAC_PI_2 + (j as f32 + 0.5) / total as f32 * TAU;
-        let d = vec2(a.cos(), a.sin());
-        let len = 3.0 + reach * v;
-        painter.line_segment(
-            [c + d * inner, c + d * (inner + len)],
-            egui::Stroke::new(width, color.gamma_multiply(0.45 + 0.55 * v)),
-        );
+    let playing = app.playing();
+    let fresh: Vec<f32> = match app.net.client.clone() {
+        Some(client) if playing => app.spectrum.levels(&client, ui.ctx()).to_vec(),
+        _ => Vec::new(),
+    };
+    let id = ui.make_persistent_id("vis-ring");
+    let mut v: Vis = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    // Rise at once, fall slowly; the caps fall slower still.
+    let n = v.levels.len().max(fresh.len()).max(crate::spectrum::BANDS);
+    v.levels = (0..n)
+        .map(|i| (v.levels.get(i).copied().unwrap_or(0.0) * 0.86).max(fresh.get(i).copied().unwrap_or(0.0)))
+        .collect();
+    v.peaks = (0..n).map(|i| (v.peaks.get(i).copied().unwrap_or(0.0) - 0.012).max(v.levels[i])).collect();
+    let bass_now = v.levels.iter().take(4).sum::<f32>() / 4.0;
+    v.bass = v.bass * 0.7 + bass_now * 0.3;
+    let (levels, peaks, bass) = (v.levels.clone(), v.peaks.clone(), v.bass);
+    let moving = levels.iter().any(|l| *l > 0.002);
+    ui.data_mut(|d| d.insert_temp(id, v));
+
+    let t = ui.input(|i| i.time) as f32;
+    let (accent, warm, light) = vis_colors(tint);
+    let painter = ui.painter().clone();
+    let c = rect.center();
+    let size = rect.width().min(rect.height());
+    let cover_r = size * VIS_COVER * (1.0 + 0.045 * bass);
+    let ring_r = cover_r + size * 0.025;
+
+    vis_glow(&painter, c, size * 0.62, accent.gamma_multiply(0.10 + 0.25 * bass));
+    // Slow dots around the circle, pushed out by the bass.
+    let dots = if crate::perf::economy() { 30 } else { 60 };
+    for i in 0..dots {
+        let seed = i as f32 * 12.9898;
+        let r0 = (seed.sin() * 43_758.547).fract().abs();
+        let speed = 0.02 + 0.05 * (seed * 1.7).cos().abs();
+        let a = r0 * TAU + t * speed * if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dist = size * (0.30 + 0.19 * (seed * 0.37).sin().abs()) * (1.0 + 0.08 * bass);
+        let twinkle = 0.25 + 0.5 * ((t * (0.6 + r0) + seed).sin() * 0.5 + 0.5);
+        let p = c + vec2(a.cos(), a.sin()) * dist;
+        painter.circle_filled(p, 1.0 + 1.4 * r0, light.gamma_multiply(twinkle * (0.35 + 0.65 * bass)));
+    }
+    // The liquid ring, swelling with the levels.
+    let ring_at = cover_r + size * 0.17;
+    let points: Vec<egui::Pos2> = (0..120)
+        .map(|i| {
+            let a = i as f32 / 120.0 * TAU;
+            let x = (a / TAU * 2.0).fract();
+            let x = if x > 0.5 { 1.0 - x } else { x } * 2.0;
+            let level = vis_sample(&levels, x);
+            let wobble = (a * 3.0 + t * 0.9).sin() * size * 0.005;
+            let turn = a - t * 0.05;
+            c + vec2(turn.cos(), turn.sin()) * (ring_at + level * size * 0.05 + wobble)
+        })
+        .collect();
+    let liquid = warm.gamma_multiply(0.55);
+    painter.add(egui::Shape::closed_line(points.clone(), egui::Stroke::new(4.0, liquid.gamma_multiply(0.25))));
+    painter.add(egui::Shape::closed_line(points, egui::Stroke::new(1.4, liquid)));
+
+    // Bars: bass at the bottom, up both sides, slowly turning, glowing.
+    let spin = t * 0.08;
+    let base = ring_r + size * 0.015;
+    let reach = size * 0.2;
+    let bars = levels.len();
+    let step = PI / bars.max(1) as f32;
+    let count = (bars * 2).max(1) as f32;
+    let thick = (TAU * base / count * 0.45).clamp(1.5, 4.0);
+    for (i, level) in levels.iter().enumerate() {
+        let off = (i as f32 + 0.5) * step;
+        for (k, angle) in [PI / 2.0 - off, PI / 2.0 + off].into_iter().enumerate() {
+            let a = angle + spin;
+            let dir = vec2(a.cos(), a.sin());
+            let start = c + dir * base;
+            let end = start + dir * (3.0 + level * reach);
+            let j = (i * 2 + k) as f32;
+            let tone = super::lerp_color(accent, warm, (j / count * 2.0 - 1.0).abs());
+            let tone = super::lerp_color(tone, light, level * 0.6);
+            painter
+                .line_segment([start, end], egui::Stroke::new(thick * 2.6, tone.gamma_multiply(0.12 + 0.25 * level)));
+            painter.line_segment([start, end], egui::Stroke::new(thick, tone.gamma_multiply(0.55 + 0.45 * level)));
+            painter.circle_filled(end, thick * 0.55, tone);
+            let peak = peaks.get(i).copied().unwrap_or(0.0);
+            if peak >= 0.03 {
+                painter.circle_filled(c + dir * (base + 6.0 + peak * reach), 1.6, light.gamma_multiply(0.8));
+            }
+        }
+    }
+
+    // The cover with a soft halo, and the song's progress around it.
+    for k in 1..=4 {
+        let k = k as f32;
+        painter.circle_filled(c, cover_r + k * 6.0, accent.gamma_multiply(0.05 * (1.0 + bass) / k));
     }
     if with_cover {
-        let r = r0 * (1.0 + 0.05 * glow);
-        app.art.paint(ui, &app.net, Rect::from_center_size(c, vec2(r * 2.0, r * 2.0)), thumbs, r);
+        app.art.paint(ui, &app.net, Rect::from_center_size(c, vec2(cover_r * 2.0, cover_r * 2.0)), thumbs, cover_r);
     }
-    if playing {
+    painter.circle_stroke(c, ring_r, egui::Stroke::new(2.0, TEXT.gamma_multiply(0.12)));
+    let done = match app.state.as_ref().and_then(|s| s.duration_ms).filter(|d| *d > 0) {
+        Some(d) => (app.position_ms() as f32 / d as f32).clamp(0.0, 1.0),
+        None => 0.0,
+    };
+    if done > 0.0 {
+        let (from, to) = (-PI / 2.0, -PI / 2.0 + TAU * done);
+        let steps = ((to - from) / TAU * 120.0).ceil().max(2.0) as usize;
+        let arc: Vec<egui::Pos2> = (0..=steps)
+            .map(|i| {
+                let a = from + (to - from) * i as f32 / steps as f32;
+                c + vec2(a.cos(), a.sin()) * ring_r
+            })
+            .collect();
+        painter.add(egui::Shape::line(arc, egui::Stroke::new(3.0, light)));
+    }
+    if playing || moving {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
+}
+
+/// The visualizer's three colors, as on PC: the cover's color made bright
+/// enough to glow, a warmer shade and a lighter one.
+fn vis_colors(tint: Color32) -> (Color32, Color32, Color32) {
+    let (h, s, l) = to_hsl(tint);
+    // A black-and-white cover glows white.
+    let accent = if s < 0.08 { Color32::from_gray(232) } else { from_hsl(h, s.max(0.55), l.clamp(0.55, 0.72)) };
+    let (h, s, l) = to_hsl(accent);
+    let warm = from_hsl(h + 40.0 / 360.0, (s * 1.1).min(1.0), (l + 0.08).min(0.8));
+    let light = super::lerp_color(accent, Color32::WHITE, 0.35);
+    (accent, warm, light)
+}
+
+/// A soft round glow: `color` in the middle, fading out at `r`.
+fn vis_glow(painter: &egui::Painter, c: egui::Pos2, r: f32, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(c, color);
+    let n = 48u32;
+    for i in 0..=n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * r, Color32::TRANSPARENT);
+    }
+    for i in 1..=n {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// `levels` read at `x` (0..=1), linearly between bands.
+fn vis_sample(levels: &[f32], x: f32) -> f32 {
+    if levels.is_empty() {
+        return 0.0;
+    }
+    let f = x.clamp(0.0, 1.0) * (levels.len() - 1) as f32;
+    let i = f.floor() as usize;
+    let j = (i + 1).min(levels.len() - 1);
+    levels[i] + (levels[j] - levels[i]) * (f - i as f32)
+}
+
+/// Hue (0..1), saturation, lightness of a color.
+fn to_hsl(c: Color32) -> (f32, f32, f32) {
+    let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    if max - min < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
+    let h = h.rem_euclid(1.0);
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let channel = |t: f32| {
+        let t = t.rem_euclid(1.0);
+        let v = if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        };
+        (v.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    Color32::from_rgb(channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0))
 }
 
 /// Bars rising with the sound, in the cover's color.
@@ -462,6 +620,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
         Sheet::Queue => screen.height() * 0.82,
         Sheet::Sound => 470.0_f32.min(screen.height() * 0.85),
         Sheet::Timer => 230.0,
+        Sheet::WhatsNew => screen.height() * 0.75,
     };
     let mut close = false;
     egui::Area::new(egui::Id::unique("sheet")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -494,6 +653,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
                 super::more::equalizer(ui, app);
             }),
             Sheet::Timer => padded_body(&mut child, tr("Sleep timer"), |ui| super::more::sleep_timer(ui, app)),
+            Sheet::WhatsNew => close |= crate::whats_new::body(&mut child, app),
         }
         if veil.clicked() {
             close = true;
@@ -716,4 +876,22 @@ fn vinyl(ui: &Ui, app: &mut MobileApp, rect: Rect, thumbs: &[gengfi_model::Thumb
         }
     }
     painter.circle_filled(c, (r * 0.05).max(3.0), disc);
+}
+
+#[cfg(test)]
+mod vis_tests {
+    use super::*;
+
+    #[test]
+    fn hsl_round_trips() {
+        for c in [Color32::from_rgb(200, 40, 90), Color32::from_rgb(20, 180, 120), Color32::from_rgb(60, 60, 220)] {
+            let (h, s, l) = to_hsl(c);
+            let back = from_hsl(h, s, l);
+            for (a, b) in [(c.r(), back.r()), (c.g(), back.g()), (c.b(), back.b())] {
+                assert!(a.abs_diff(b) <= 1, "{c:?} -> {back:?}");
+            }
+        }
+        assert_eq!(vis_sample(&[], 0.5), 0.0);
+        assert!((vis_sample(&[0.0, 1.0], 0.5) - 0.5).abs() < 1e-6);
+    }
 }
