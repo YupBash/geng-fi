@@ -147,6 +147,8 @@ Details: [game companion](docs/GAME-COMPANION.md) · [extensions and API](docs/E
 
 **Mac or Linux?** Not for now. Geng-fi runs on Windows 10 and 11.
 
+**Something doesn't work?** [Report a problem](https://github.com/YupBash/geng-fi/issues/new/choose): a short form asks what happened and which version (Settings → Updates). Any language is fine. On Windows, the logs in `%LOCALAPPDATA%\Geng-fi\data\logs` help a lot. Ideas go there too.
+
 **Does it send anything about me?** No. To count how many people use Geng-fi, it sends a random ID made on your PC, its version, and whether music is playing, every few minutes while it runs. It never sends your account, your name or what you listen to. You can turn it off in Extensions → Anonymous usage count. Details are in [docs/USAGE-STATS.md](docs/USAGE-STATS.md).
 
 <details>
