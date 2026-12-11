@@ -1,4 +1,4 @@
-//! # gengfi-extensions — built-in extensions
+//! # gengfi-extensions: built-in extensions
 //!
 //! * [`now_playing`] (`now-playing`): `now_playing.txt` / `.json` / `cover.jpg`
 //!   for OBS text and image sources,

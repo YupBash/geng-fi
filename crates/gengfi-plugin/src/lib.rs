@@ -1,4 +1,4 @@
-//! # gengfi-plugin — the Geng-fi extension API
+//! # gengfi-plugin: the Geng-fi extension API
 //!
 //! An extension is a Rust type implementing [`Extension`]. The daemon runs every
 //! enabled extension on **its own thread** and feeds it:
@@ -66,7 +66,7 @@ impl ExtensionManifest {
 
 /// The extension trait. All hooks run on the extension's dedicated thread, so
 /// implementations may block briefly (file I/O, small HTTP calls) without stalling
-/// the player — but should keep hooks short to avoid dropping events.
+/// the player. Long hooks make the extension drop events.
 pub trait Extension: Send {
     fn manifest(&self) -> ExtensionManifest;
 
