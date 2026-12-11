@@ -1,4 +1,4 @@
-//! # gengfi-deadlock — the Game companion
+//! # gengfi-deadlock: the Game companion
 //!
 //! [`GameCompanion`] is a Geng-fi extension (id `game-companion`, formerly
 //! `deadlock`) that notices when a game starts or stops and applies a "game

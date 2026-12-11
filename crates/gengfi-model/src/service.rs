@@ -1,9 +1,9 @@
 //! Service traits: the seams between the engine (`gengfi-core`) and its backends.
 //!
-//! * [`Catalog`] + [`AccountService`] — implemented by `gengfi-ytm` (InnerTube).
-//! * [`StreamResolver`] — implemented by `gengfi-ytm` (native InnerTube player
+//! * [`Catalog`] + [`AccountService`]: implemented by `gengfi-ytm` (InnerTube).
+//! * [`StreamResolver`]: implemented by `gengfi-ytm` (native InnerTube player
 //!   client, yt-dlp fallback, chained resolver).
-//! * [`AudioBackend`] — implemented by `gengfi-audio` (streaming loader, decoder,
+//! * [`AudioBackend`]: implemented by `gengfi-audio` (streaming loader, decoder,
 //!   resampler, output device), plus a null backend for tests.
 //!
 //! All methods are blocking. Callers run catalog/resolver calls on worker threads

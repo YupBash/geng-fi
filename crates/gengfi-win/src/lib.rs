@@ -1,15 +1,15 @@
-//! # gengfi-win — Windows desktop integration
+//! # gengfi-win: Windows desktop integration
 //!
-//! * [`hotkey`] — global hotkeys (`RegisterHotKey`, no keyboard hooks),
-//! * [`tray`] — notification-area icon with a context menu,
-//! * [`overlay`] — an anti-cheat-safe, click-through, top-most mini player
+//! * [`hotkey`]: global hotkeys (`RegisterHotKey`, no keyboard hooks),
+//! * [`tray`]: notification-area icon with a context menu,
+//! * [`overlay`]: an anti-cheat-safe, click-through, top-most mini player
 //!   window owned by our own process (layered window + GDI/DIB painting),
-//! * [`process`] — running process names (game detection) and memory stats,
-//! * [`audio_meter`] — output level of other apps' audio sessions (voice-chat
+//! * [`process`]: running process names (game detection) and memory stats,
+//! * [`audio_meter`]: output level of other apps' audio sessions (voice-chat
 //!   ducking), read through the public Core Audio API,
-//! * [`dpapi`] — per-user secret encryption,
-//! * [`random`] — secure random bytes for secrets (API token, game keys),
-//! * [`misc`] — single-instance mutex, user locale, console attach.
+//! * [`dpapi`]: per-user secret encryption,
+//! * [`random`]: secure random bytes for secrets (API token, game keys),
+//! * [`misc`]: single-instance mutex, user locale, console attach.
 //!
 //! Everything that touches Win32 is behind `cfg(windows)`; other platforms get
 //! portable no-op or `Unsupported` stubs with the same API, so dependent crates
