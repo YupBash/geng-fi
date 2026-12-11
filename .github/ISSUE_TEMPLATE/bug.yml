@@ -1,0 +1,48 @@
+name: Something doesn't work
+description: A bug, a crash, a song that won't play, something that looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Write in English, French or your own language, whatever is easiest for you.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen too?
+      description: The steps, if you know them. "It happens every time I open a playlist" is already a lot.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where?
+      options:
+        - Windows 11
+        - Windows 10
+        - Android
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Geng-fi version
+      description: Shown in Settings → Updates. Leave empty if you don't know.
+      placeholder: 0.2.21
+  - type: input
+    id: game
+    attributes:
+      label: Game, if it's about the game features
+      placeholder: CS2, League of Legends, Valorant…
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: |
+        On Windows, the logs are in `%LOCALAPPDATA%\Geng-fi\data\logs` (paste that in the Explorer address bar). Drag the latest file here.
+        Screenshots or a short video help a lot too.
