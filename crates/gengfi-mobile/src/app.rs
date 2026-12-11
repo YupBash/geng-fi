@@ -186,6 +186,8 @@ pub struct MobileApp {
     pub signing_in: bool,
     last_back: Option<Instant>,
     insets: (Option<Instant>, f32, f32),
+    /// Window size (points) and focus when the insets were last read.
+    insets_for: (egui::Vec2, bool),
     pub look: crate::look::Look,
 }
 
@@ -280,6 +282,7 @@ impl MobileApp {
             signing_in: false,
             last_back: None,
             insets: (None, 0.0, 0.0),
+            insets_for: (egui::Vec2::ZERO, false),
         }
     }
 
@@ -747,6 +750,12 @@ impl eframe::App for MobileApp {
             self.on_back();
         }
         // Keep clear of the status bar and the navigation bar.
+        // Coming back from another app: read them again right away.
+        let now_for = (ctx.content_rect().size(), ctx.input(|i| i.viewport().focused.unwrap_or(true)));
+        if now_for != self.insets_for {
+            self.insets_for = now_for;
+            self.insets.0 = None;
+        }
         if self.insets.0.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
             let (top, bottom) = platform::insets();
             let ppp = ui.pixels_per_point();
