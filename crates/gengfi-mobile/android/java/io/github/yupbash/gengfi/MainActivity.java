@@ -49,18 +49,37 @@ public class MainActivity extends NativeActivity {
         return Locale.getDefault().getLanguage();
     }
 
-    /** Status bar (top) and navigation bar (bottom) heights, in pixels. */
+    /**
+     * Status bar (top) and navigation bar (bottom) heights, in pixels.
+     * These are the stable sizes: they leave out the keyboard and stay the
+     * same when a full-screen app hides the bars.
+     */
     public int[] insets() {
         int top = 0, bottom = 0;
+        boolean measured = false;
         android.view.WindowInsets w = getWindow().getDecorView().getRootWindowInsets();
         if (w != null) {
-            top = w.getSystemWindowInsetTop();
-            bottom = w.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = w.getInsetsIgnoringVisibility(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.displayCutout());
+                top = i.top;
+                bottom = i.bottom;
+            } else {
+                top = w.getStableInsetTop();
+                bottom = w.getStableInsetBottom();
+                if (Build.VERSION.SDK_INT >= 28 && w.getDisplayCutout() != null) {
+                    top = Math.max(top, w.getDisplayCutout().getSafeInsetTop());
+                    bottom = Math.max(bottom, w.getDisplayCutout().getSafeInsetBottom());
+                }
+            }
+            measured = top > 0 || bottom > 0;
         }
-        // The native surface spans the whole screen while the window may
-        // report no insets: fall back on the system bar sizes.
-        if (top == 0) top = dimen("status_bar_height");
-        if (bottom == 0) bottom = dimen("navigation_bar_height");
+        // Not laid out yet (or no insets given): the system bar sizes.
+        if (!measured) {
+            top = dimen("status_bar_height");
+            bottom = dimen("navigation_bar_height");
+        }
         return new int[] {top, bottom};
     }
 
