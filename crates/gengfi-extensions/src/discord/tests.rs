@@ -26,6 +26,15 @@ fn playing_info() -> NowInfo {
 }
 
 #[test]
+fn the_sound_effect_shows_and_nightcore_ends_sooner() {
+    let info = NowInfo { sound: gengfi_model::settings::SoundEffect::Nightcore, ..playing_info() };
+    let a = activity(&info, &DiscordSettings::default(), 1_000_000).expect("activity");
+    assert_eq!(a["state"], "Band · Nightcore");
+    // 30 s into the song took 24 s; the 200 s song lasts 160 s.
+    assert_eq!(a["timestamps"], json!({ "start": 976_000, "end": 1_136_000 }));
+}
+
+#[test]
 fn activity_for_a_playing_track() {
     let a = activity(&playing_info(), &DiscordSettings::default(), 1_000_000).expect("activity");
     assert_eq!(a["type"], 2);

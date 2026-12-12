@@ -10,24 +10,166 @@ const HEIGHT: f32 = 34.0;
 /// Biggest image side accepted, in pixels.
 const MAX_SIDE: u32 = 1024;
 
-/// Where the imported frames are kept.
+/// Longest name kept for a companion.
+const MAX_NAME: usize = 40;
+
+/// Where the imported companions are kept: one folder each.
 pub fn dir() -> Option<PathBuf> {
     crate::prefs::GuiPrefs::default_path().and_then(|p| p.parent().map(|d| d.join("companion")))
 }
 
-/// True once a companion was imported.
-pub fn exists() -> bool {
-    dir().is_some_and(|d| d.join("frame0.png").is_file())
+/// An imported companion: its folder (`slot`) and the name shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Companion {
+    pub slot: String,
+    pub name: String,
 }
 
-/// Imports `picked`. A Shimeji frame (shimeN.png) brings its standing and
-/// walking frames from the same folder (shime1, shime2, shime3); any other
-/// image walks as it is. Returns the number of frames.
-pub fn import(picked: &Path) -> Result<usize, String> {
-    let dir = dir().ok_or_else(|| crate::i18n::tr("No settings folder to keep the image in.").to_owned())?;
-    import_into(picked, &dir)
+/// The imported companions, oldest first (read again after each change).
+pub fn list() -> Vec<Companion> {
+    let Some(root) = dir() else { return Vec::new() };
+    let mut cached = LIST.lock();
+    if let Some(list) = cached.as_ref() {
+        return list.clone();
+    }
+    let list = list_in(&root);
+    *cached = Some(list.clone());
+    list
 }
 
+static LIST: parking_lot::Mutex<Option<Vec<Companion>>> = parking_lot::Mutex::new(None);
+
+fn changed() {
+    *LIST.lock() = None;
+}
+
+fn list_in(root: &Path) -> Vec<Companion> {
+    migrate(root);
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut slots: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().join("frame0.png").is_file())
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .collect();
+    // Slots are numbers: in import order.
+    slots.sort_by_key(|s| (s.len(), s.clone()));
+    slots
+        .into_iter()
+        .map(|slot| {
+            let name = std::fs::read_to_string(root.join(&slot).join("name.txt"))
+                .ok()
+                .map(|n| n.trim().to_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| crate::i18n::tr("Imported").to_owned());
+            Companion { slot, name }
+        })
+        .collect()
+}
+
+/// Before several companions: the one companion's frames sat in the folder
+/// itself. They move to a folder of their own.
+fn migrate(root: &Path) {
+    if !root.join("frame0.png").is_file() {
+        return;
+    }
+    let to = root.join("1");
+    if std::fs::create_dir_all(&to).is_err() {
+        return;
+    }
+    for i in 0..3 {
+        let name = format!("frame{i}.png");
+        let _ = std::fs::rename(root.join(&name), to.join(&name));
+    }
+}
+
+/// The companion to draw: `slot` if it still exists, else the first one.
+pub fn resolve(slot: Option<&str>) -> Option<String> {
+    let all = list();
+    slot.and_then(|s| all.iter().find(|c| c.slot == s)).or_else(|| all.first()).map(|c| c.slot.clone())
+}
+
+/// Imports `picked` as a new companion. A Shimeji frame (shimeN.png) brings
+/// its standing and walking frames from the same folder (shime1, shime2,
+/// shime3); any other image walks as it is. Returns the new companion.
+pub fn import(picked: &Path) -> Result<Companion, String> {
+    let root = dir().ok_or_else(|| crate::i18n::tr("No settings folder to keep the image in.").to_owned())?;
+    let result = import_new(picked, &root);
+    changed();
+    result
+}
+
+fn import_new(picked: &Path, root: &Path) -> Result<Companion, String> {
+    migrate(root);
+    let next = list_in(root).iter().filter_map(|c| c.slot.parse::<u64>().ok()).max().unwrap_or(0) + 1;
+    let slot = next.to_string();
+    let folder = root.join(&slot);
+    import_into(picked, &folder)?;
+    let name = default_name(picked);
+    let _ = std::fs::write(folder.join("name.txt"), &name);
+    Ok(Companion { slot, name })
+}
+
+/// A name from what was picked: the character's folder, or the image's name.
+fn default_name(picked: &Path) -> String {
+    let generic = |s: &str| {
+        let s = s.to_ascii_lowercase();
+        s.is_empty() || s == "img" || s == "image" || s == "images" || s.starts_with("shime")
+    };
+    let mut candidates: Vec<String> = Vec::new();
+    if picked.is_dir() {
+        candidates.extend(picked.file_name().and_then(|n| n.to_str()).map(str::to_owned));
+    } else {
+        candidates.extend(picked.file_stem().and_then(|n| n.to_str()).map(str::to_owned));
+    }
+    let mut up = picked.parent();
+    for _ in 0..2 {
+        if let Some(d) = up {
+            candidates.extend(d.file_name().and_then(|n| n.to_str()).map(str::to_owned));
+            up = d.parent();
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|c| !generic(c))
+        .map(|c| clean_name(&c))
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "Shimeji".to_owned())
+}
+
+fn clean_name(name: &str) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect()
+}
+
+/// Renames companion `slot` (an empty name is ignored).
+pub fn rename(slot: &str, name: &str) -> Result<(), String> {
+    let name = clean_name(name);
+    if name.is_empty() {
+        return Ok(());
+    }
+    let folder = slot_dir(slot).ok_or_else(|| crate::i18n::tr("This companion is gone.").to_owned())?;
+    let result = std::fs::write(folder.join("name.txt"), name).map_err(|e| e.to_string());
+    changed();
+    result
+}
+
+/// Deletes companion `slot` and its images.
+pub fn remove(slot: &str) -> Result<(), String> {
+    let folder = slot_dir(slot).ok_or_else(|| crate::i18n::tr("This companion is gone.").to_owned())?;
+    let result = std::fs::remove_dir_all(folder).map_err(|e| e.to_string());
+    changed();
+    result
+}
+
+/// The folder of `slot`, if it is one of ours (a plain number).
+fn slot_dir(slot: &str) -> Option<PathBuf> {
+    if slot.is_empty() || !slot.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let folder = dir()?.join(slot);
+    folder.join("frame0.png").is_file().then_some(folder)
+}
+
+/// Reads the frames of `picked` into `dir` (replacing what was there).
 fn import_into(picked: &Path, dir: &Path) -> Result<usize, String> {
     use crate::i18n::tr;
     // A dropped folder: its shime1.png, or the one in its img folder.
@@ -89,11 +231,11 @@ struct Loaded {
     frames: Vec<TextureHandle>,
 }
 
-/// The frames as textures, reloaded after a new import.
-fn frames(ctx: &Context) -> Vec<TextureHandle> {
-    let Some(dir) = dir() else { return Vec::new() };
+/// The frames of `slot` as textures, reloaded after a new import.
+fn frames(ctx: &Context, slot: &str) -> Vec<TextureHandle> {
+    let Some(dir) = slot_dir(slot) else { return Vec::new() };
     let stamp = std::fs::metadata(dir.join("frame0.png")).and_then(|m| m.modified()).ok();
-    let id = Id::unique("custom-buddy-frames");
+    let id = Id::unique("custom-buddy-frames").with(slot);
     if let Some(loaded) = ctx.data(|d| d.get_temp::<Loaded>(id))
         && loaded.stamp == stamp
     {
@@ -106,17 +248,17 @@ fn frames(ctx: &Context) -> Vec<TextureHandle> {
             let img = img.to_rgba8();
             let size = [img.width() as usize, img.height() as usize];
             let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-            ctx.load_texture(format!("custom-buddy-{i}"), color, TextureOptions::LINEAR)
+            ctx.load_texture(format!("custom-buddy-{slot}-{i}"), color, TextureOptions::LINEAR)
         })
         .collect();
     ctx.data_mut(|d| d.insert_temp(id, Loaded { stamp, frames: frames.clone() }));
     frames
 }
 
-/// Paints the imported companion standing on `foot`, walking while the music
+/// Paints companion `slot` standing on `foot`, walking while the music
 /// plays (stand, step, stand, other step).
-pub fn paint(painter: &Painter, foot: Pos2, walking: bool, time: f64) {
-    let frames = frames(painter.ctx());
+pub fn paint(painter: &Painter, slot: &str, foot: Pos2, walking: bool, time: f64) {
+    let frames = frames(painter.ctx(), slot);
     let Some(first) = frames.first() else { return };
     let frame = if walking && frames.len() >= 3 { &frames[[0, 1, 0, 2][(time * 6.0) as usize % 4]] } else { first };
     // A single image hops instead of stepping.
@@ -157,6 +299,32 @@ mod tests {
         assert!(!out.join("frame1.png").exists());
         // A folder without a Shimeji.
         assert!(import_into(&out.join("nothing"), &out).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keeps_several_companions_and_moves_the_old_one() {
+        let root = std::env::temp_dir().join(format!("gengfi-companions-{}", std::process::id()));
+        let store = root.join("companion");
+        std::fs::create_dir_all(&store).unwrap();
+        // The one companion of an older version, straight in the folder.
+        frame(&store.join("frame0.png"), 1);
+        let img = root.join("Downloads").join("Neko").join("img");
+        std::fs::create_dir_all(&img).unwrap();
+        for n in 1..=3 {
+            frame(&img.join(format!("shime{n}.png")), n as u8);
+        }
+        let single = root.join("my cat.png");
+        frame(&single, 9);
+        let neko = import_new(&root.join("Downloads").join("Neko"), &store).unwrap();
+        assert_eq!(neko, Companion { slot: "2".into(), name: "Neko".into() }, "named after its folder");
+        let cat = import_new(&single, &store).unwrap();
+        assert_eq!((cat.slot.as_str(), cat.name.as_str()), ("3", "my cat"));
+        let all = list_in(&store);
+        assert_eq!(all.iter().map(|c| c.slot.as_str()).collect::<Vec<_>>(), ["1", "2", "3"]);
+        assert!(store.join("1").join("frame0.png").is_file() && !store.join("frame0.png").exists());
+        // From the shime1.png itself: its character folder gives the name.
+        assert_eq!(default_name(&img.join("shime1.png")), "Neko");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

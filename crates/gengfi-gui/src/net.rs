@@ -53,7 +53,11 @@ pub enum Msg {
         result: Result<()>,
     },
     /// A song was removed from a playlist.
-    RemovedFromPlaylist(Result<()>),
+    RemovedFromPlaylist {
+        playlist: gengfi_model::PlaylistId,
+        set_video_id: String,
+        result: Result<()>,
+    },
     /// A playlist was created with a song.
     PlaylistCreated {
         title: String,

@@ -26,12 +26,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Decoded sizes (square, in physical pixels).
-pub const SIZES: [u32; 4] = [60, 120, 226, 544];
+/// 384 covers the cards on a 150 % screen: without it they all took the
+/// largest size, more of them than its cache holds, and kept pushing each
+/// other out (the covers flickered).
+pub const SIZES: [u32; 5] = [60, 120, 226, 384, 544];
 const WORKERS: usize = 2;
 const MAX_QUEUED: usize = 48;
 const SMALL_CAPACITY: usize = 160;
-const MEDIUM_CAPACITY: usize = 64;
-const LARGE_CAPACITY: usize = 6;
+/// More than a page of cards ever shows at once.
+const MEDIUM_CAPACITY: usize = 96;
+const LARGE_CAPACITY: usize = 12;
 const ACCENT_CAPACITY: usize = 256;
 const MAX_DOWNLOAD_PX: u32 = 4096;
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(60);
@@ -40,6 +44,15 @@ const PENDING_TIMEOUT: Duration = Duration::from_secs(20);
 /// Smallest decoded size covering `px` physical pixels.
 pub fn bucket(px: f32) -> u32 {
     SIZES.iter().copied().find(|&s| s as f32 >= px).unwrap_or(SIZES[SIZES.len() - 1])
+}
+
+/// Which cache holds a decoded size: 0 small, 1 medium, 2 large.
+fn tier(size: u32) -> u8 {
+    match size {
+        0..=120 => 0,
+        121..=384 => 1,
+        _ => 2,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -167,9 +180,9 @@ impl ArtworkCache {
     }
 
     fn lru_for(&mut self, size: u32) -> &mut Lru<Key, TextureHandle> {
-        match size {
-            0..=120 => &mut self.small,
-            121..=226 => &mut self.medium,
+        match tier(size) {
+            0 => &mut self.small,
+            1 => &mut self.medium,
             _ => &mut self.large,
         }
     }
@@ -215,9 +228,9 @@ impl ArtworkCache {
         // Fallback: any other size of the same image already in memory.
         SIZES.iter().rev().filter(|&&s| s != size).find_map(|&s| {
             let k = Key { url_hash: key.url_hash, size: s };
-            let lru = match s {
-                0..=120 => &self.small,
-                121..=226 => &self.medium,
+            let lru = match tier(s) {
+                0 => &self.small,
+                1 => &self.medium,
                 _ => &self.large,
             };
             lru.peek(&k).map(|t| t.id())
@@ -326,6 +339,7 @@ mod tests {
         assert_eq!(bucket(60.0), 60);
         assert_eq!(bucket(61.0), 120);
         assert_eq!(bucket(200.0), 226);
+        assert_eq!(bucket(246.0), 384, "a card on a 150 % screen");
         assert_eq!(bucket(400.0), 544);
         assert_eq!(bucket(5000.0), 544);
     }

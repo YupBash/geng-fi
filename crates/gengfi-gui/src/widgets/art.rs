@@ -31,6 +31,19 @@ pub fn paint(ui: &Ui, art: &mut ArtworkCache, rect: Rect, thumbnails: &[Thumbnai
     }
 }
 
+/// Paints the artwork only once its texture is in memory (no placeholder):
+/// for backdrops, where a placeholder would flash. False when nothing was drawn.
+pub fn paint_if_loaded(ui: &Ui, art: &mut ArtworkCache, rect: Rect, thumbnails: &[Thumbnail]) -> bool {
+    match art.texture(thumbnails, rect.width().max(rect.height())) {
+        Some(texture) => {
+            ui.painter()
+                .add(RectShape::filled(rect, CornerRadius::ZERO, Color32::WHITE).with_texture(texture, FULL_UV));
+            true
+        }
+        None => false,
+    }
+}
+
 /// Allocates and paints an artwork square of `side` points.
 pub fn square(
     ui: &mut Ui,

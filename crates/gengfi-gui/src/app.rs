@@ -105,8 +105,12 @@ pub struct GengfiApp {
     toasts: Toasts,
     bar: BarState,
     queue_open: bool,
-    /// Window size to restore when leaving mini mode (`Some` = mini mode on).
-    mini: Option<egui::Vec2>,
+    /// The mini player is open: a small window of its own, next to this one.
+    mini: bool,
+    /// Keys pressed in the mini player, applied with the main window's next.
+    mini_actions: Vec<shortcuts::Action>,
+    /// Where the mini player opened (moving it afterwards is the window's own business).
+    mini_start: Option<[f32; 2]>,
     prefs: GuiPrefs,
     prefs_path: Option<PathBuf>,
     /// Displayed palette (fades on theme and accent changes).
@@ -173,7 +177,9 @@ impl GengfiApp {
             toasts: Toasts::default(),
             bar: BarState::default(),
             queue_open: false,
-            mini: None,
+            mini: false,
+            mini_actions: Vec::new(),
+            mini_start: None,
             prefs,
             prefs_path,
             palette: Transition::new(initial),
@@ -294,10 +300,11 @@ impl GengfiApp {
                     trf("Couldn't add to {title}: {error}", &[("title", &title), ("error", &e.message)]),
                 ),
             },
-            Msg::RemovedFromPlaylist(result) => match result {
+            Msg::RemovedFromPlaylist { playlist, set_video_id, result } => match result {
                 Ok(()) => {
                     self.toast(ToastKind::Info, tr("Removed from the playlist"));
-                    self.pages.playlist.reload(&self.net);
+                    // Taken out of the page as it is: a reload would scroll back to the top.
+                    self.pages.playlist.remove_item(&playlist, &set_video_id);
                 }
                 Err(e) => self.toast(ToastKind::Error, e.message),
             },
@@ -613,13 +620,10 @@ impl GengfiApp {
                 Action::VolumeDown => self.command(Command::ChangeVolume { delta: -VOLUME_STEP }),
                 Action::ToggleLike => self.toggle_like_current(),
                 Action::ToggleQueue => self.queue_open = !self.queue_open,
-                Action::ToggleMini => self.set_mini(self.mini.is_none()),
+                Action::ToggleMini => self.set_mini(!self.mini),
                 Action::Back => self.back(),
                 Action::Forward => self.forward(),
                 Action::FocusSearch => {
-                    if self.mini.is_some() {
-                        self.set_mini(false);
-                    }
                     self.pages.search.request_focus();
                 }
                 Action::Escape if self.shortcuts_open => self.shortcuts_open = false,
@@ -642,12 +646,7 @@ impl GengfiApp {
         let intents = std::mem::take(&mut self.intents);
         for intent in intents {
             match intent {
-                Intent::Navigate(route) => {
-                    if self.mini.is_some() {
-                        self.set_mini(false);
-                    }
-                    self.navigate(route);
-                }
+                Intent::Navigate(route) => self.navigate(route),
                 Intent::Back => self.back(),
                 Intent::Forward => self.forward(),
                 Intent::Command(cmd) => self.command(cmd),
@@ -665,16 +664,10 @@ impl GengfiApp {
                 Intent::Toast(text) => self.toast(ToastKind::Info, text),
                 Intent::UndoToast { text, undo } => self.toasts.push_undo(text, undo, Instant::now()),
                 Intent::OpenSettings(section) => {
-                    if self.mini.is_some() {
-                        self.set_mini(false);
-                    }
                     self.navigate(Route::Settings);
                     self.pages.settings.reveal(section);
                 }
                 Intent::OpenImport => {
-                    if self.mini.is_some() {
-                        self.set_mini(false);
-                    }
                     self.navigate(Route::LibraryPlaylists);
                     self.pages.importer.open();
                 }
@@ -690,7 +683,8 @@ impl GengfiApp {
                 }
                 Intent::RemoveFromPlaylist { playlist, item } => {
                     self.net.fetch(move |c| {
-                        Msg::RemovedFromPlaylist(c.remove_from_playlist(&playlist, std::slice::from_ref(&item)))
+                        let result = c.remove_from_playlist(&playlist, std::slice::from_ref(&item));
+                        Msg::RemovedFromPlaylist { playlist, set_video_id: item.set_video_id, result }
                     });
                 }
                 Intent::NewPlaylistWith { title, video_id } => {
@@ -767,7 +761,7 @@ impl GengfiApp {
                 }
                 Intent::ToggleQueuePanel => self.queue_open = !self.queue_open,
                 Intent::Reconnect => self.reconnect(),
-                Intent::ToggleMini => self.set_mini(self.mini.is_none()),
+                Intent::ToggleMini => self.set_mini(!self.mini),
                 Intent::StartBlindtest(id, title) => self.pages.blindtest_request = Some((id, title)),
                 Intent::ToggleVisualizer => {
                     if *self.nav.current() == Route::Visualizer {
@@ -825,6 +819,12 @@ impl GengfiApp {
                     self.ctx.request_repaint();
                     self.save_prefs();
                 }
+                Intent::SetCustomBuddy(slot) => {
+                    self.prefs.buddy = crate::widgets::buddy::Buddy::Custom;
+                    self.prefs.custom_buddy = Some(slot);
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
                 Intent::SetCompactSidebar(compact) => {
                     self.prefs.compact_sidebar = compact;
                     self.ctx.request_repaint();
@@ -836,42 +836,27 @@ impl GengfiApp {
 
     // ---- window -------------------------------------------------------------------
 
+    /// Opens or closes the mini player. The main window stays where it is;
+    /// closing the mini player brings it to the front.
     fn set_mini(&mut self, on: bool) {
-        let ctx = &self.ctx;
-        if on && self.mini.is_none() {
-            let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())).unwrap_or(DEFAULT_SIZE);
-            self.mini = Some(size);
-            self.prefs.window_size = Some(size.into());
-            // A small floating player: fixed size, no title bar (dragged by its background).
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MINI_SIZE));
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(MINI_SIZE));
-            ctx.send_viewport_cmd(ViewportCommand::Resizable(false));
-            ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
-            if let Some([x, y]) = self.prefs.mini_position {
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
-            }
-            if self.prefs.mini_on_top {
-                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
-            }
-            self.save_prefs();
-        } else if !on && let Some(size) = self.mini.take() {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
-            ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
-            ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.max(MIN_SIZE)));
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MIN_SIZE));
-            self.save_prefs();
+        if on == self.mini {
+            return;
         }
+        self.mini = on;
+        self.mini_start = self.prefs.mini_position;
+        if !on {
+            let root = egui::ViewportId::ROOT;
+            self.ctx.send_viewport_cmd_to(root, ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd_to(root, ViewportCommand::Focus);
+        }
+        self.save_prefs();
+        self.ctx.request_repaint();
     }
 
     /// Remembers the window geometry (saved on exit and mode switches).
     fn track_geometry(&mut self) {
-        let (inner, outer) = self.ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
-        if self.mini.is_some() {
-            if let Some(r) = outer {
-                self.prefs.mini_position = Some(r.min.into());
-            }
-        } else if let Some(r) = inner.filter(|r| r.width() >= MIN_SIZE.x - 1.0) {
+        let inner = self.ctx.input(|i| i.viewport().inner_rect);
+        if let Some(r) = inner.filter(|r| r.width() >= MIN_SIZE.x - 1.0) {
             self.prefs.window_size = Some(r.size().into());
         }
     }
@@ -971,7 +956,7 @@ impl GengfiApp {
 
     fn schedule_repaint(&self) {
         let visible = !self.ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        if visible && self.player.snapshot.status == PlaybackStatus::Playing {
+        if (visible || self.mini) && self.player.snapshot.status == PlaybackStatus::Playing {
             self.ctx.request_repaint_after(PLAYING_REPAINT);
         }
     }
@@ -1007,12 +992,10 @@ impl GengfiApp {
         let can_back = self.nav.can_go_back();
         let can_forward = self.nav.can_go_forward();
         let queue_open = self.queue_open;
-        let visible = !self.ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let visible = self.mini || !self.ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         let window_width = self.ctx.input(|i| i.viewport().inner_rect.map_or(DEFAULT_SIZE.x, |r| r.width()));
         let auto_compact = window_width < sidebar::AUTO_COMPACT_BELOW;
         let compact = sidebar::is_compact(window_width, self.prefs.compact_sidebar);
-        let mini_on_top = self.prefs.mini_on_top;
-        let mut toggle_on_top = false;
         let background = self.background_texture();
 
         let pages = &mut self.pages;
@@ -1034,24 +1017,6 @@ impl GengfiApp {
             my_playlists: &self.my_playlists,
         };
 
-        if self.mini.is_some() {
-            CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(
-                ui,
-                |ui| match player_bar::show_mini(ui, &mut cx, &mut self.bar, mini_on_top) {
-                    MiniAction::Exit => cx.emit(Intent::ToggleMini),
-                    MiniAction::ToggleOnTop => toggle_on_top = true,
-                    MiniAction::None => {}
-                },
-            );
-            if toggle_on_top {
-                self.prefs.mini_on_top = !self.prefs.mini_on_top;
-                let level = if self.prefs.mini_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
-                self.ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
-                self.save_prefs();
-            }
-            return;
-        }
-
         if !self.prefs.welcome_done {
             CentralPanel::default()
                 .frame(Frame::new().fill(palette::bg()))
@@ -1066,7 +1031,7 @@ impl GengfiApp {
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(palette::panel()))
-            .show(ui, |ui| player_bar::show(ui, &mut cx, &mut self.bar, queue_open));
+            .show(ui, |ui| player_bar::show(ui, &mut cx, &mut self.bar, queue_open, route == Route::Visualizer));
         let (sidebar_width, folded) = sidebar::animated_width(ui.ctx(), compact);
         Panel::left("sidebar")
             .exact_size(sidebar_width)
@@ -1193,7 +1158,81 @@ impl GengfiApp {
         if pages.importer.take_created() {
             pages.library.reload(Shelf::Playlists, cx.net);
         }
+        if self.mini {
+            let mini = show_mini_window(ui.ctx(), &mut cx, &mut self.bar, &self.prefs, self.mini_start);
+            self.mini_actions.extend(mini.keys);
+            if let Some(position) = mini.position {
+                self.prefs.mini_position = Some(position);
+            }
+            if mini.toggle_on_top {
+                self.prefs.mini_on_top = !self.prefs.mini_on_top;
+                self.save_prefs();
+            }
+            if mini.close {
+                self.set_mini(false);
+            }
+        }
     }
+}
+
+/// What the mini player's window asked for this frame.
+#[derive(Default)]
+struct MiniOutput {
+    close: bool,
+    toggle_on_top: bool,
+    /// Its outer position, to open it there next time.
+    position: Option<[f32; 2]>,
+    keys: Vec<shortcuts::Action>,
+}
+
+/// The mini player: a small borderless window of its own (the main window
+/// stays as it is, where it is).
+fn show_mini_window(
+    ctx: &egui::Context,
+    cx: &mut Cx<'_>,
+    bar: &mut player_bar::BarState,
+    prefs: &GuiPrefs,
+    start: Option<[f32; 2]>,
+) -> MiniOutput {
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    let icon = ICON.get_or_init(|| std::sync::Arc::new(theme::window_icon())).clone();
+    // The same builder every frame but for the level: egui only sends what changed.
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("Geng-fi")
+        .with_app_id("gengfi")
+        .with_icon(icon)
+        .with_inner_size(MINI_SIZE)
+        .with_min_inner_size(MINI_SIZE)
+        .with_resizable(false)
+        .with_decorations(false)
+        .with_window_level(if prefs.mini_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+    if let Some([x, y]) = start {
+        builder = builder.with_position(egui::pos2(x, y));
+    }
+    let on_top = prefs.mini_on_top;
+    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("gengfi-mini"), builder, |ui, _class| {
+        let mut out = MiniOutput::default();
+        let ctx = ui.ctx().clone();
+        out.close = ctx.input(|i| i.viewport().close_requested());
+        out.position = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min.into());
+        for action in shortcuts::collect(&ctx) {
+            // Ctrl+M there closes it; the other keys work as in the main window.
+            if action == shortcuts::Action::ToggleMini {
+                out.close = true;
+            } else {
+                out.keys.push(action);
+            }
+        }
+        CentralPanel::default().frame(Frame::new().fill(palette::panel())).show(ui, |ui| {
+            match player_bar::show_mini(ui, cx, bar, on_top) {
+                MiniAction::Exit => out.close = true,
+                // The builder's level follows on the next frame.
+                MiniAction::ToggleOnTop => out.toggle_on_top = true,
+                MiniAction::None => {}
+            }
+        });
+        out
+    })
 }
 
 /// Draws `texture` over the whole page (cropped to fill it), under a veil of
@@ -1382,15 +1421,15 @@ impl eframe::App for GengfiApp {
                 return;
             }
         }
-        let actions = shortcuts::collect(&ctx);
+        let mut actions = shortcuts::collect(&ctx);
+        actions.append(&mut self.mini_actions);
         let list_key = self.apply_actions(actions);
         self.draw(ui, list_key);
         if self.shortcuts_open && !crate::views::shortcuts_window::show(&ctx) {
             self.shortcuts_open = false;
         }
         self.apply_intents();
-        let bottom = if self.mini.is_some() { 0.0 } else { player_bar::HEIGHT };
-        if let Some(undo) = self.toasts.show(&ctx, bottom) {
+        if let Some(undo) = self.toasts.show(&ctx, player_bar::HEIGHT) {
             for command in undo {
                 self.command(command);
             }

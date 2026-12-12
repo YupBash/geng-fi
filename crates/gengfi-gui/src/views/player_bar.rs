@@ -70,7 +70,9 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
         let layer =
             ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with(("buddy", id_salt))));
         if buddy == crate::widgets::buddy::Buddy::Custom {
-            crate::widgets::custom_buddy::paint(&layer, foot, playing, time);
+            if let Some(slot) = crate::widgets::custom_buddy::resolve(cx.prefs.custom_buddy.as_deref()) {
+                crate::widgets::custom_buddy::paint(&layer, &slot, foot, playing, time);
+            }
         } else {
             crate::widgets::buddy::paint(&layer, buddy, foot, playing, time);
         }
@@ -87,7 +89,7 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
 }
 
 /// Draws the full-width bar.
-pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) {
+pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, visualizer_open: bool) {
     let rect = ui.max_rect();
     let strip = Rect::from_min_size(rect.min + vec2(8.0, 2.0), vec2(rect.width() - 16.0, SLUR_STRIP));
     let rise = if cx.prefs.seek_shape == crate::custom::SeekShape::Straight { 0.0 } else { SLUR_RISE };
@@ -104,7 +106,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool
     let mut c = child(ui, slot, Layout::left_to_right(Align::Center));
     transport(&mut c, cx, true);
     let mut r = child(ui, right.shrink2(vec2(18.0, 0.0)), Layout::right_to_left(Align::Center));
-    extras(&mut r, cx, state, queue_open);
+    extras(&mut r, cx, state, queue_open, visualizer_open);
 }
 
 /// Artwork, title and artists of the current track.
@@ -120,8 +122,25 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
         );
         return;
     };
+    // Right click anywhere on the song: its menu (registered first, so the
+    // cover, the title and the artists drawn after it keep their clicks).
+    let zone = ui.interact(rect, ui.scope_id().with("bar-song"), Sense::click());
+    let playlist = cx
+        .player
+        .snapshot
+        .current
+        .as_ref()
+        .and_then(|i| i.origin.as_ref())
+        .filter(|o| o.kind == gengfi_model::OriginKind::Playlist)
+        .and_then(|o| o.id.as_deref())
+        .map(gengfi_model::PlaylistId::from_browse_id);
+    let menu = |response: &egui::Response, cx: &mut Cx<'_>| {
+        response.context_menu(|ui| tracks::playing_menu(ui, cx, &track, playlist.as_ref()));
+    };
+    menu(&zone, cx);
     let art_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - ART / 2.0), vec2(ART, ART));
     let art_response = ui.interact(art_rect, ui.scope_id().with("bar-art"), Sense::click());
+    menu(&art_response, cx);
     let playing = cx.player.is_playing();
     art::paint_styled(ui, cx.art, art_rect, &track.thumbnails, cx.prefs.cover_style, playing, &track.title);
     if art_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Now playing")).clicked() {
@@ -131,6 +150,7 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     let text_w = (rect.right() - text_left).max(20.0);
     let title_rect = Rect::from_min_size(pos2(text_left, rect.center().y - 20.0), vec2(text_w, 20.0));
     let title_response = ui.interact(title_rect, ui.scope_id().with("bar-title"), Sense::click());
+    menu(&title_response, cx);
     let title_color = if title_response.hovered() {
         palette::text()
     } else {
@@ -192,7 +212,7 @@ fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
 }
 
 /// Right side, laid out right to left: mini, queue, volume, like.
-fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) {
+fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, visualizer_open: bool) {
     ui.spacing_mut().item_spacing.x = 4.0;
     if buttons::icon_button(ui, Icon::Mini, 14.0, tr("Mini player (Ctrl+M)")).clicked() {
         cx.emit(Intent::ToggleMini);
@@ -200,7 +220,7 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool) 
     if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, tr("Queue (Ctrl+Q)")).clicked() {
         cx.emit(Intent::ToggleQueuePanel);
     }
-    if buttons::icon_button(ui, Icon::Stats, 14.0, tr("Visualizer")).clicked() {
+    if buttons::icon_toggle(ui, Icon::Stats, 14.0, visualizer_open, tr("Visualizer")).clicked() {
         cx.emit(Intent::ToggleVisualizer);
     }
     let sleep = cx.player.snapshot.sleep_timer;

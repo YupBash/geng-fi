@@ -72,6 +72,21 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
     if ui.button(tr("Add to queue")).clicked() {
         cx.command(enqueue_command(track, EnqueuePosition::End));
     }
+    track_actions(ui, cx, track, context);
+}
+
+/// The menu of the song playing (right click on it in the player bar):
+/// `playlist` is the playlist it plays from, if any, to take it out of.
+pub fn playing_menu(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, playlist: Option<&gengfi_model::PlaylistId>) {
+    let context = match playlist {
+        Some(id) => PlayContext::Playlist(id),
+        None => PlayContext::Single,
+    };
+    track_actions(ui, cx, track, context);
+}
+
+/// Everything in a track's menu but playing it.
+fn track_actions(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, context: PlayContext<'_>) {
     if ui.button(tr("Start radio")).clicked() {
         cx.command(Command::StartRadio { video_id: track.video_id.clone() });
     }

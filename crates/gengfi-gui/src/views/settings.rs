@@ -1120,6 +1120,82 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
     });
 }
 
+/// One chip per imported companion: a click picks it, a right click
+/// renames or deletes it.
+fn imported_companions(ui: &mut Ui, cx: &mut Cx<'_>, prefs: &crate::prefs::GuiPrefs) {
+    use crate::widgets::custom_buddy;
+    let all = custom_buddy::list();
+    let walking = (prefs.buddy == crate::widgets::buddy::Buddy::Custom)
+        .then(|| custom_buddy::resolve(prefs.custom_buddy.as_deref()))
+        .flatten();
+    for companion in &all {
+        let selected = walking.as_deref() == Some(companion.slot.as_str());
+        let chip = buttons::chip(ui, &companion.name, selected);
+        if chip.clicked() && !selected {
+            cx.emit(Intent::SetCustomBuddy(companion.slot.clone()));
+        }
+        chip.context_menu(|ui| {
+            if ui.button(tr("Rename")).clicked() {
+                let state = (companion.slot.clone(), companion.name.clone());
+                ui.data_mut(|d| d.insert_temp(companion_rename_id(), Some(state)));
+                ui.close();
+            }
+            if ui.button(tr("Delete")).clicked() {
+                match custom_buddy::remove(&companion.slot) {
+                    Ok(()) if selected => {
+                        // The next one walks instead, or none is left.
+                        match custom_buddy::list().first() {
+                            Some(next) => cx.emit(Intent::SetCustomBuddy(next.slot.clone())),
+                            None => cx.emit(Intent::SetBuddy(crate::widgets::buddy::Buddy::None)),
+                        }
+                    }
+                    Ok(()) => {}
+                    Err(e) => cx.emit(Intent::Toast(e)),
+                }
+                ui.close();
+            }
+        });
+    }
+}
+
+fn companion_rename_id() -> egui::Id {
+    egui::Id::unique("companion-rename")
+}
+
+/// The window that renames an imported companion, while open.
+fn rename_companion(ui: &mut Ui) {
+    let id = companion_rename_id();
+    let Some((slot, mut name)) = ui.data(|d| d.get_temp::<Option<(String, String)>>(id)).flatten() else { return };
+    let mut open = true;
+    let modal = egui::Modal::new(id.with("modal")).show(ui.ctx(), |ui| {
+        ui.set_width(360.0);
+        ui.label(RichText::new(tr("Rename the companion")).font(theme::display(theme::size::SECTION)));
+        ui.add_space(12.0);
+        let field = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY).char_limit(40));
+        if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
+            field.request_focus();
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let save = buttons::pill_button(ui, None, tr("Save"), true).clicked() || enter;
+            let cancel = buttons::pill_button(ui, None, tr("Cancel"), false).clicked();
+            (save, cancel)
+        })
+        .inner
+    });
+    let (save, cancel) = modal.inner;
+    if save {
+        let _ = crate::widgets::custom_buddy::rename(&slot, &name);
+        open = false;
+    }
+    if cancel || modal.should_close() {
+        open = false;
+    }
+    let state = open.then_some((slot, name));
+    ui.data_mut(|d| d.insert_temp(id, state));
+}
+
 /// The "+ Shimeji" card: drop a Shimeji (its folder or shime1.png) or any
 /// image, or click to browse. Shown while open.
 /// Whether the card is open: one id for the button and the card (they sit
@@ -1140,10 +1216,10 @@ fn import_companion(ui: &mut Ui, cx: &mut Cx<'_>) {
         ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| !p.as_os_str().is_empty()));
     if let Some(path) = dropped.or_else(|| picked.lock().take()) {
         match crate::widgets::custom_buddy::import(&path) {
-            Ok(_) => {
+            Ok(companion) => {
                 error = None;
                 open = false;
-                cx.emit(Intent::SetBuddy(crate::widgets::buddy::Buddy::Custom));
+                cx.emit(Intent::SetCustomBuddy(companion.slot));
             }
             Err(e) => error = Some(e),
         }
@@ -1460,23 +1536,19 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                             cx.emit(Intent::SetBuddy(b));
                         }
                     }
-                    let custom = crate::widgets::buddy::Buddy::Custom;
-                    if crate::widgets::custom_buddy::exists()
-                        && buttons::chip(ui, custom.label(), prefs.buddy == custom).clicked()
-                        && prefs.buddy != custom
-                    {
-                        cx.emit(Intent::SetBuddy(custom));
-                    }
+                    imported_companions(ui, cx, &prefs);
                     if buttons::pill_button(ui, Some(Icon::Add), tr("Shimeji"), true).clicked() {
                         ui.data_mut(|d| d.insert_temp(companion_import_id(), true));
                     }
                 });
-                ui.label(
-                    RichText::new(tr("It walks along the seek bar while the music plays."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
+                let hint = if crate::widgets::custom_buddy::list().is_empty() {
+                    tr("It walks along the seek bar while the music plays.")
+                } else {
+                    tr("It walks along the seek bar while the music plays. Right-click an imported one to rename or delete it.")
+                };
+                ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
                 import_companion(ui, cx);
+                rename_companion(ui);
             });
             ui.end_row();
 
