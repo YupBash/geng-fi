@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 /// Repaint period while audio plays (progress bar / lyrics).
 const PLAYING_REPAINT: Duration = Duration::from_millis(250);
 /// Size of the window in mini mode.
-const MINI_SIZE: egui::Vec2 = egui::vec2(400.0, 150.0);
+const MINI_SIZE: egui::Vec2 = egui::vec2(440.0, 150.0);
 /// Minimum size of the full window (the sidebar collapses below 900 points).
 pub const MIN_SIZE: egui::Vec2 = egui::vec2(720.0, 540.0);
 /// Default size of the full window.
