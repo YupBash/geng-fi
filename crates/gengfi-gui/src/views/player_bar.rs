@@ -482,32 +482,13 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     transport(&mut c, cx, true);
     let mut v = child(
         ui,
-        Rect::from_min_max(pos2(row.right() - 70.0, row.top()), row.max),
+        Rect::from_min_max(pos2(row.right() - 88.0, row.top()), row.max),
         Layout::right_to_left(Align::Center),
     );
-    mini_volume(&mut v, cx, state);
+    // The same volume as the full bar, shorter: drag it, or scroll over it.
+    volume(&mut v, cx, state, 52.0);
     slur_progress(ui, cx, strip, "mini-seek", 7.0);
     action
-}
-
-/// Volume of the mini player: the value and the mute button (the wheel
-/// over them changes the volume).
-fn mini_volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState) {
-    let zone = ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let snap = &cx.player.snapshot;
-        let text = volume_label(snap.volume, snap.muted);
-        let label = egui::Label::new(
-            egui::RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_dim()),
-        )
-        .selectable(false);
-        ui.add(label).on_hover_text(tr("Volume (scroll to change)"));
-        mute_button(ui, cx, 12.0);
-        game_badge(ui, cx);
-    });
-    if ui.rect_contains_pointer(zone.response.rect) {
-        wheel_volume(ui, cx, state);
-    }
 }
 
 /// Window-level requests from the mini player.
