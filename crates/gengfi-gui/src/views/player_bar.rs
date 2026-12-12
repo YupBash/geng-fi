@@ -433,7 +433,7 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     }
     let mut header = child(
         ui,
-        Rect::from_min_size(pos2(full.right() - 64.0, full.top() - 4.0), vec2(64.0, 26.0)),
+        Rect::from_min_size(pos2(full.right() - 92.0, full.top() - 4.0), vec2(92.0, 26.0)),
         Layout::right_to_left(Align::Center),
     );
     header.spacing_mut().item_spacing.x = 2.0;
@@ -443,8 +443,16 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     if buttons::icon_toggle(&mut header, Icon::Pin, 12.0, always_on_top, tr("Keep on top")).clicked() {
         action = MiniAction::ToggleOnTop;
     }
+    if let Some(t) = &track {
+        let liked = cx.likes.status_of(t) == LikeStatus::Like;
+        let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
+        let tip = if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") };
+        if buttons::icon_toggle(&mut header, icon, 12.0, liked, tip).clicked() {
+            cx.emit(Intent::ToggleLike(Box::new(t.clone())));
+        }
+    }
     let text_left = art_rect.right() + 12.0;
-    let text_w = (full.right() - 70.0 - text_left).max(20.0);
+    let text_w = (full.right() - 98.0 - text_left).max(20.0);
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), format::track_subtitle(t)),
         None => (tr("Nothing playing").to_owned(), String::new()),
