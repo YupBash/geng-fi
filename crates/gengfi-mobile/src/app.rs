@@ -469,7 +469,9 @@ impl MobileApp {
         let Some(s) = &self.state else { return 0 };
         let mut p = s.position_ms;
         if s.status == PlaybackStatus::Playing {
-            p += self.state_at.elapsed().as_millis() as u64;
+            // At the sound effect's speed (nightcore goes through the song faster).
+            let speed = u64::from(s.settings.sound.speed_permille());
+            p += self.state_at.elapsed().as_millis() as u64 * speed / 1000;
         }
         s.duration_ms.map_or(p, |d| p.min(d))
     }

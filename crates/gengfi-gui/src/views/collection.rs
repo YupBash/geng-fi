@@ -188,6 +188,27 @@ impl PlaylistPage {
         });
     }
 
+    /// Takes a song removed from playlist `id` out of the page, keeping the
+    /// rest (and the scroll position) as it is.
+    pub fn remove_item(&mut self, id: &PlaylistId, set_video_id: &str) {
+        if self.id.as_ref() != Some(id) {
+            return;
+        }
+        let Some(p) = self.data.ready_mut() else { return };
+        let Some(at) = p.tracks.iter().position(|t| t.set_video_id.as_deref() == Some(set_video_id)) else { return };
+        p.tracks.remove(at);
+        p.track_count = p.track_count.map(|n| n.saturating_sub(1));
+        // The duration text is YouTube's: it would be wrong now.
+        p.duration_text = None;
+        self.selected = match self.selected {
+            // Rows of another order: no telling where it went.
+            Some(_) if self.sort.sort != TrackSort::Playlist => None,
+            Some(s) if s > at => Some(s - 1),
+            Some(s) if s == at => None,
+            other => other,
+        };
+    }
+
     /// Applies a response; returns an error for a toast when a continuation failed.
     pub fn apply(&mut self, id: &PlaylistId, append: bool, result: gengfi_model::Result<Playlist>) -> Option<String> {
         if self.id.as_ref() != Some(id) {
@@ -266,11 +287,12 @@ pub fn playlist_body(
     let order = sort.sort;
     let shown = sort.view.get(order, &playlist.tracks);
     let sorted = order != TrackSort::Playlist;
+    let cover = playlist_cover(cx, playlist);
     let action = header(
         ui,
         cx,
         &Header {
-            thumbnails: &playlist.thumbnails,
+            thumbnails: &cover,
             kind,
             title,
             artists: author,
@@ -340,6 +362,23 @@ pub fn playlist_body(
         return more && !loading_more;
     }
     more && common::load_more(ui, loading_more)
+}
+
+/// The cover of a playlist page: the one chosen on this PC, else YouTube's,
+/// else the one the library shows, else the first song's.
+fn playlist_cover(cx: &Cx<'_>, playlist: &Playlist) -> Vec<Thumbnail> {
+    if let Some(path) = cx.prefs.playlist_images.get(playlist.id.as_str()) {
+        return crate::views::playlist_edit::local_thumbnails(path);
+    }
+    if playlist.thumbnails.iter().any(|t| !t.url.is_empty()) {
+        return playlist.thumbnails.clone();
+    }
+    if let Some(summary) = cx.my_playlists.ready().and_then(|all| all.iter().find(|p| p.id == playlist.id))
+        && summary.thumbnails.iter().any(|t| !t.url.is_empty())
+    {
+        return summary.thumbnails.clone();
+    }
+    playlist.tracks.first().map(|t| t.thumbnails.clone()).unwrap_or_default()
 }
 
 pub fn sort_label(s: TrackSort) -> &'static str {

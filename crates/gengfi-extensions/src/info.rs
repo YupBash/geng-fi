@@ -29,6 +29,9 @@ pub struct NowInfo {
     pub url: String,
     /// Best thumbnail URL around 544 px, or empty.
     pub thumbnail: String,
+    /// Sound effect on the music (nightcore also plays it faster).
+    #[serde(skip)]
+    pub sound: gengfi_model::settings::SoundEffect,
 }
 
 impl NowInfo {
@@ -40,6 +43,7 @@ impl NowInfo {
             volume: snapshot.volume,
             muted: snapshot.muted,
             duration_ms: snapshot.duration_ms,
+            sound: snapshot.settings.sound,
             ..NowInfo::default()
         };
         if let Some(item) = &snapshot.current {
@@ -112,7 +116,13 @@ impl NowInfo {
     }
 
     fn clear_track(&mut self) {
-        *self = NowInfo { status: self.status, volume: self.volume, muted: self.muted, ..NowInfo::default() };
+        *self = NowInfo {
+            status: self.status,
+            volume: self.volume,
+            muted: self.muted,
+            sound: self.sound,
+            ..NowInfo::default()
+        };
     }
 
     /// Value of a template placeholder (`None` for unknown names).

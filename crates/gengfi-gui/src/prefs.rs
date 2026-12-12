@@ -45,6 +45,8 @@ pub struct GuiPrefs {
     pub desktop_shortcut_done: bool,
     /// The little companion walking on the seek bar.
     pub buddy: crate::widgets::buddy::Buddy,
+    /// Which imported companion walks when `buddy` is the imported one (its folder).
+    pub custom_buddy: Option<String>,
     pub visualizer_style: crate::views::visualizer::VisualizerStyle,
     pub visualizer_colors: crate::views::visualizer::VisualizerColors,
     /// Interface size, in percent.
@@ -75,6 +77,7 @@ impl Default for GuiPrefs {
             profile_photo: None,
             desktop_shortcut_done: false,
             buddy: Default::default(),
+            custom_buddy: None,
             visualizer_style: Default::default(),
             visualizer_colors: Default::default(),
             ui_scale: 100,
@@ -105,6 +108,7 @@ struct Loose {
     profile_photo: Option<toml::Value>,
     desktop_shortcut_done: Option<toml::Value>,
     buddy: Option<toml::Value>,
+    custom_buddy: Option<toml::Value>,
     visualizer_style: Option<toml::Value>,
     visualizer_colors: Option<toml::Value>,
     ui_scale: Option<toml::Value>,
@@ -162,6 +166,7 @@ impl GuiPrefs {
             profile_photo: field(loose.profile_photo),
             desktop_shortcut_done: field(loose.desktop_shortcut_done).unwrap_or(false),
             buddy: field(loose.buddy).unwrap_or_default(),
+            custom_buddy: field(loose.custom_buddy),
             visualizer_style: field(loose.visualizer_style).unwrap_or_default(),
             visualizer_colors: field(loose.visualizer_colors).unwrap_or_default(),
             ui_scale: field::<u16>(loose.ui_scale).filter(|s| (50..=200).contains(s)).unwrap_or(100),
@@ -245,6 +250,7 @@ mod tests {
             profile_photo: Some("/covers/profile-1.png".to_owned()),
             desktop_shortcut_done: true,
             buddy: crate::widgets::buddy::Buddy::Duck,
+            custom_buddy: Some("2".to_owned()),
             visualizer_style: crate::views::visualizer::VisualizerStyle::Wave,
             visualizer_colors: crate::views::visualizer::VisualizerColors::Rainbow,
             ui_scale: 125,

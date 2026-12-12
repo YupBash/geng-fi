@@ -146,11 +146,13 @@ pub struct PlayerSnapshot {
 }
 
 impl PlayerSnapshot {
-    /// Position extrapolated to `now_ms` (unix ms) while playing.
+    /// Position extrapolated to `now_ms` (unix ms) while playing, at the speed
+    /// of the sound effect (nightcore runs through the song faster than the clock).
     pub fn position_at(&self, now_ms: u64) -> u64 {
         let base = self.position_ms;
         let pos = if self.status == PlaybackStatus::Playing {
-            base + now_ms.saturating_sub(self.captured_at_ms)
+            let elapsed = now_ms.saturating_sub(self.captured_at_ms);
+            base + elapsed * u64::from(self.settings.sound.speed_permille()) / 1000
         } else {
             base
         };
@@ -188,8 +190,12 @@ mod tests {
         };
         assert_eq!(s.position_at(2_000), 11_000);
         assert_eq!(s.position_at(9_000), 12_000); // clamped to duration
-        let paused = PlayerSnapshot { status: PlaybackStatus::Paused, ..s };
+        let paused = PlayerSnapshot { status: PlaybackStatus::Paused, ..s.clone() };
         assert_eq!(paused.position_at(9_000), 10_000);
+        // Nightcore runs through the song a quarter faster than the clock.
+        let mut fast = PlayerSnapshot { duration_ms: Some(60_000), ..s };
+        fast.settings.sound = crate::settings::SoundEffect::Nightcore;
+        assert_eq!(fast.position_at(5_000), 15_000);
     }
 
     #[test]

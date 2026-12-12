@@ -148,7 +148,12 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
         return None;
     }
     let artist = if info.artist.trim().is_empty() { "YouTube Music" } else { info.artist.as_str() };
-    let state = if playing { artist.to_owned() } else { format!("{artist} · paused") };
+    // The effect the song is heard with, for the friends looking.
+    let artist = match effect_name(info.sound) {
+        Some(effect) => format!("{artist} · {effect}"),
+        None => artist.to_owned(),
+    };
+    let state = if playing { artist } else { format!("{artist} · paused") };
     let mut a = json!({
         "type": LISTENING,
         "details": text_field(&info.title),
@@ -156,9 +161,11 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
         "instance": false,
     });
     if playing {
-        let start = now_ms.saturating_sub(info.position_ms);
+        // In clock time: nightcore gets through the song faster than its length.
+        let speed = u64::from(info.sound.speed_permille().max(1));
+        let start = now_ms.saturating_sub(info.position_ms * 1000 / speed);
         a["timestamps"] = match info.duration_ms.filter(|d| *d > 0) {
-            Some(d) => json!({ "start": start, "end": start + d }),
+            Some(d) => json!({ "start": start, "end": start + d * 1000 / speed }),
             None => json!({ "start": start }),
         };
     }
@@ -175,6 +182,17 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
         a["buttons"] = json!([{ "label": "Listen on Geng-fi", "url": gengfi_model::WEBSITE_URL }]);
     }
     Some(a)
+}
+
+/// How Discord names a sound effect (`None` without one).
+fn effect_name(sound: gengfi_model::settings::SoundEffect) -> Option<&'static str> {
+    use gengfi_model::settings::SoundEffect;
+    match sound {
+        SoundEffect::None => None,
+        SoundEffect::SlowedReverb => Some("Slowed + reverb"),
+        SoundEffect::Nightcore => Some("Nightcore"),
+        SoundEffect::BassBoost => Some("Bass boost"),
+    }
 }
 
 /// Start timestamp of an activity (ms).
@@ -423,7 +441,10 @@ impl Extension for Discord {
 
     fn on_event(&mut self, ctx: &ExtensionContext, event: &Event) {
         match event {
-            Event::Snapshot { .. } | Event::TrackChanged { .. } | Event::StatusChanged { .. } => {
+            Event::Snapshot { .. }
+            | Event::TrackChanged { .. }
+            | Event::StatusChanged { .. }
+            | Event::SettingsChanged { .. } => {
                 self.dirty = true;
                 self.sync(ctx);
             }

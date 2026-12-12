@@ -89,7 +89,8 @@ impl PlayerState {
     /// `true` while playing well past the end of the displayed track.
     fn looks_stale(&self, now_ms: u64) -> bool {
         let s = &self.snapshot;
-        let position = s.position_ms + now_ms.saturating_sub(s.captured_at_ms);
+        let speed = u64::from(s.settings.sound.speed_permille());
+        let position = s.position_ms + now_ms.saturating_sub(s.captured_at_ms) * speed / 1000;
         s.status == PlaybackStatus::Playing && s.duration_ms.is_some_and(|d| position > d + STALE_AFTER_END_MS)
     }
 
@@ -190,6 +191,8 @@ impl PlayerState {
             }
             Event::SleepTimerChanged { timer } => self.snapshot.sleep_timer = *timer,
             Event::SettingsChanged { settings, eq_override } => {
+                // The speed may change: the position so far stays put.
+                self.anchor(now_ms);
                 self.snapshot.settings = settings.clone();
                 self.snapshot.eq_override = eq_override.clone();
             }
@@ -211,8 +214,11 @@ impl PlayerState {
             Command::SetVolume { volume } => s.volume = (*volume).min(100),
             Command::SetMuted { muted } => s.muted = *muted,
             // Quick equalizer edits build on each other, not on the last event.
-            Command::SetPlaybackSettings { settings } => s.settings = settings.clone(),
-            Command::SetEqOverride { preset } => s.eq_override = preset.clone(),
+            Command::SetPlaybackSettings { settings } => {
+                self.anchor(gengfi_model::time::now_ms());
+                self.snapshot.settings = settings.clone();
+            }
+            Command::SetEqOverride { preset } => self.snapshot.eq_override = preset.clone(),
             _ => {}
         }
     }

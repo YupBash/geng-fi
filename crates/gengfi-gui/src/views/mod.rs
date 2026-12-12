@@ -96,6 +96,8 @@ pub enum Intent {
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
     SetBuddy(crate::widgets::buddy::Buddy),
+    /// One of the imported companions walks (its folder).
+    SetCustomBuddy(String),
     /// Any of the app-wide look choices (size, corners, cover, seek bar, ambient).
     SetLook(Box<crate::prefs::GuiPrefs>),
     SetVisualizer(visualizer::VisualizerStyle, visualizer::VisualizerColors),

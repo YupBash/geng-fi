@@ -123,16 +123,17 @@ impl VisualizerPage {
         let warm = color::from_hsl(h + 40.0 / 360.0, (s * 1.1).min(1.0), (l + 0.08).min(0.8));
         let light = color::lighten(accent, 0.35);
 
-        // Backdrop: the cover, huge and dark, then a glow in the middle.
+        // Backdrop: the cover, huge and dark, then a glow in the middle. The
+        // page color first: while a new cover loads nothing flashes through.
+        painter.rect_filled(area, 0.0, palette::bg());
         if let Some(song) = &track {
             let side = area.width().max(area.height()) * 1.15;
             let r = Rect::from_center_size(area.center(), Vec2::splat(side));
             let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(area));
             clipped.set_clip_rect(area);
-            art::paint(&clipped, cx.art, r, &song.thumbnails, 0, &song.title);
-            painter.rect_filled(area, 0.0, palette::bg().gamma_multiply(0.82));
-        } else {
-            painter.rect_filled(area, 0.0, palette::bg());
+            if art::paint_if_loaded(&clipped, cx.art, r, &song.thumbnails) {
+                painter.rect_filled(area, 0.0, palette::bg().gamma_multiply(0.82));
+            }
         }
         glow(&painter, area, accent.gamma_multiply(0.10 + 0.25 * self.bass));
 
