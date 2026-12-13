@@ -267,12 +267,11 @@ fn run_window(
     let window = window.clone();
     let size = prefs.window_size.map_or(app::DEFAULT_SIZE, egui::Vec2::from).max(app::MIN_SIZE);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: theme::with_window_icon(egui::ViewportBuilder::default())
             .with_title(app::window_title(None))
             .with_app_id("gengfi")
             .with_inner_size(size)
-            .with_min_inner_size(app::MIN_SIZE)
-            .with_icon(Arc::new(theme::window_icon())),
+            .with_min_inner_size(app::MIN_SIZE),
         renderer: eframe::Renderer::Glow,
         centered: true,
         ..Default::default()

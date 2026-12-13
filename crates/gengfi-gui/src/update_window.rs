@@ -40,11 +40,10 @@ pub fn run(
     let shared = Arc::new(Shared { total: AtomicU64::new(release.size), ..Default::default() });
     let palette = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: theme::with_window_icon(egui::ViewportBuilder::default())
             .with_title(gengfi_model::DISPLAY_NAME)
             .with_inner_size([440.0, 250.0])
-            .with_resizable(false)
-            .with_icon(Arc::new(theme::window_icon())),
+            .with_resizable(false),
         renderer: eframe::Renderer::Glow,
         centered: true,
         ..Default::default()

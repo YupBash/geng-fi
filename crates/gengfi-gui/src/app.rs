@@ -1238,13 +1238,10 @@ fn show_mini_window(
     prefs: &GuiPrefs,
     start: Option<[f32; 2]>,
 ) -> MiniOutput {
-    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
-    let icon = ICON.get_or_init(|| std::sync::Arc::new(theme::window_icon())).clone();
     // The same builder every frame but for the level: egui only sends what changed.
-    let mut builder = egui::ViewportBuilder::default()
+    let mut builder = theme::with_window_icon(egui::ViewportBuilder::default())
         .with_title("Geng-fi")
         .with_app_id("gengfi")
-        .with_icon(icon)
         .with_inner_size(MINI_SIZE)
         .with_min_inner_size(MINI_SIZE)
         .with_resizable(false)

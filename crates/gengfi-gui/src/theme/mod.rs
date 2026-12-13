@@ -162,6 +162,17 @@ pub fn window_icon() -> egui::IconData {
     egui::IconData { rgba: logo::rasterize(WINDOW_ICON_SIZE), width: WINDOW_ICON_SIZE, height: WINDOW_ICON_SIZE }
 }
 
+/// `builder` with the window icon, except on macOS: there a window icon
+/// becomes the Dock icon, and the app's own (the logo on its tile, from
+/// Geng-fi.app) is the right one.
+pub fn with_window_icon(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    if cfg!(target_os = "macos") {
+        return builder;
+    }
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    builder.with_icon(ICON.get_or_init(|| std::sync::Arc::new(window_icon())).clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

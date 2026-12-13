@@ -224,7 +224,65 @@ pub fn download_and_install(exe: &Path, release: &Release, progress: impl Fn(u64
 /// Starts `exe` (the freshly installed version). `note` goes to
 /// [`RELAUNCH_ENV`]: the version, or `!` + an error.
 pub fn relaunch(exe: &Path, note: &str) -> Result<(), String> {
+    if open_app(exe, note).is_ok() {
+        return Ok(());
+    }
     spawn(exe, note).map(drop)
+}
+
+/// macOS: starts the app holding `exe` through Launch Services (`open -n`),
+/// like a click in the Finder. Started as a child process instead, it would
+/// belong to the version that is quitting, and the Dock would keep a second
+/// icon for that one. `Err` elsewhere, or when `open` can't (`--env` needs
+/// macOS 13): the caller then starts `exe` itself.
+fn open_app(exe: &Path, note: &str) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("not macOS".into());
+    }
+    let mut open = std::process::Command::new("/usr/bin/open");
+    open.arg("-n").arg("--env").arg(format!("{RELAUNCH_ENV}={note}"));
+    // A copy run on another data folder keeps it (Launch Services starts the
+    // app with a fresh environment).
+    if let Some(home) = std::env::var_os(gengfi_model::paths::HOME_ENV) {
+        let mut pair = std::ffi::OsString::from(format!("{}=", gengfi_model::paths::HOME_ENV));
+        pair.push(home);
+        open.arg("--env").arg(pair);
+    }
+    let status = open
+        .arg(Layout::Mac.root(exe))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err(status.to_string()) }
+}
+
+/// Watches a copy of `exe` started with [`open_app`] (not a child, so its exit
+/// code can't be read): fine while one runs, an error when it stops or never
+/// shows up.
+fn watch_opened(exe: &Path) -> impl FnMut() -> Option<Result<(), String>> + use<> {
+    let exe = exe.to_path_buf();
+    let started = std::time::Instant::now();
+    let mut seen = false;
+    move || {
+        if other_copy_running(&exe) {
+            seen = true;
+            None
+        } else if seen {
+            Some(Err("it quit".into()))
+        } else if started.elapsed() >= Duration::from_secs(4) {
+            Some(Err("it didn't start".into()))
+        } else {
+            None
+        }
+    }
+}
+
+/// A process other than this one runs `exe` (`pgrep -f`).
+fn other_copy_running(exe: &Path) -> bool {
+    let Ok(out) = std::process::Command::new("pgrep").arg("-f").arg(exe).output() else { return false };
+    let me = std::process::id();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse::<u32>().ok()).any(|pid| pid != me)
 }
 
 fn spawn(exe: &Path, note: &str) -> Result<std::process::Child, String> {
@@ -426,13 +484,17 @@ const START_CHECK: Duration = Duration::from_secs(5);
 /// (`.old`) is put back and started instead, with a note for Settings saying
 /// why. Errors only when nothing could be started.
 pub fn launch_new_version(exe: &Path, version: &str) -> Result<(), String> {
+    type Poll = Box<dyn FnMut() -> Option<Result<(), String>>>;
     launch_checked(Layout::HERE, exe, version, START_CHECK, Duration::from_millis(100), |exe, note| {
+        if open_app(exe, note).is_ok() {
+            return Ok(Box::new(watch_opened(exe)) as Poll);
+        }
         let mut child = spawn(exe, note)?;
-        Ok(move || match child.try_wait() {
+        Ok(Box::new(move || match child.try_wait() {
             Ok(Some(status)) if status.success() => Some(Ok(())),
             Ok(Some(status)) => Some(Err(status.to_string())),
             Ok(None) | Err(_) => None,
-        })
+        }) as Poll)
     })
 }
 
@@ -920,6 +982,54 @@ mod tests {
         }
         assert!(!dir.join("Geng-fi.app.old").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live, macOS: the new version starts through Launch Services, gets the
+    /// note and the data folder, isn't a child of the version that started it
+    /// (else the Dock shows two icons), and the start watch sees it run.
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "starts an app"]
+    fn live_mac_relaunch_goes_through_launch_services() {
+        let dir = temp_dir("open");
+        let app = dir.join("Geng-fi.app");
+        let exe = app.join("Contents/MacOS/geng-fi");
+        let out = dir.join("seen.txt");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(
+            &exe,
+            format!("#!/bin/sh\necho \"$GENGFI_UPDATED|$GENGFI_HOME|$PPID\" > '{}'\nsleep 8\n", out.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+                 <key>CFBundleExecutable</key><string>geng-fi</string>\
+                 <key>CFBundleIdentifier</key><string>io.github.yupbash.gengfi.test{}</string>\
+                 <key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/>\
+                 </dict></plist>",
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        // SAFETY: test-only, no other thread reads the environment meanwhile.
+        unsafe { std::env::set_var(gengfi_model::paths::HOME_ENV, "/tmp/gengfi-test-home") };
+        open_app(&exe, "9.9.9").expect("open -n");
+        let watched = wait_started(watch_opened(&exe), Duration::from_secs(3), Duration::from_millis(100));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !out.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let seen = std::fs::read_to_string(&out).unwrap_or_default();
+        let _ = std::process::Command::new("pkill").arg("-f").arg(&exe).status();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(watched, Ok(()), "seen running");
+        let parts: Vec<&str> = seen.trim().split('|').collect();
+        assert_eq!(&parts[..2], ["9.9.9", "/tmp/gengfi-test-home"], "{seen}");
+        assert_eq!(parts[2], "1", "started by launchd, not as a child of this process");
     }
 
     /// Live: the real GitHub release seen from an older version, downloaded
