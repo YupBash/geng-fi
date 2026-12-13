@@ -34,9 +34,37 @@ jobs:
 
       - uses: actions/configure-pages@v6
 
+      # Browsers keep style.css and app.js for a while: their links carry a
+      # version taken from their content, so a changed file is fetched again.
+      - name: Version the stylesheet and script links
+        run: |
+          v=$(cat site/style.css site/app.js | sha1sum | cut -c1-8)
+          sed -i -E "s/(style\.css|app\.js)\?v=[0-9a-f]+/\1?v=$v/g" site/index.html site/fr/index.html
+          grep -c "?v=$v" site/index.html site/fr/index.html
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
       - id: deployment
         uses: actions/deploy-pages@v5
+
+      # GitHub Pages once served an empty style.css after a deployment that
+      # reported success: check that what is online is what was sent.
+      - name: Check the files online
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          sleep 20
+          bad=0
+          for f in index.html fr/index.html style.css app.js; do
+            want=$(wc -c < "site/$f")
+            for try in 1 2 3 4 5 6; do
+              got=$(curl -fsS "${URL}${f}?check=$GITHUB_RUN_ID-$try" | wc -c)
+              [ "$got" -eq "$want" ] && break
+              sleep 20
+            done
+            echo "$f: $got bytes online, $want sent"
+            [ "$got" -eq "$want" ] || bad=1
+          done
+          if [ $bad = 1 ]; then echo "::error::A file online differs from the one sent: run this workflow again."; exit 1; fi
