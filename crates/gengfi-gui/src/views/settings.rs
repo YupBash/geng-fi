@@ -658,7 +658,7 @@ impl SettingsPage {
                     ui.add(egui::Spinner::new().size(18.0).color(palette::text_dim()));
                     ui.label(RichText::new(tr("Reading your session…")).font(theme::strong(theme::size::BODY)));
                 });
-                if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with(tr("Reading your session"))) {
+                if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Reading your session")) {
                     ui.label(RichText::new(m).color(palette::text_dim()));
                 }
             } else {
@@ -677,12 +677,18 @@ impl SettingsPage {
                 });
                 ui.label(
                     RichText::new(
-                        tr("Geng-fi closes that window and finishes by itself once YouTube Music has loaded (or click Done). Your usual browser profile is not touched."),
+                        // Elsewhere than on Windows, Geng-fi can't see that YouTube Music loaded.
+                        if cfg!(windows) {
+                            tr("Geng-fi closes that window and finishes by itself once YouTube Music has loaded (or click Done). Your usual browser profile is not touched.")
+                        } else {
+                            tr("Once YouTube Music shows in that window, click Done: Geng-fi closes it and finishes. Your usual browser profile is not touched.")
+                        },
                     )
                     .color(palette::text_dim()),
                 );
-                // Progress notes of the daemon ("Close the … window to continue.").
-                if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with(tr("Sign in to Google"))) {
+                // Progress notes of the daemon ("Close the … window to continue."), in
+                // English: its first message repeats the line above.
+                if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Sign in to Google")) {
                     ui.label(RichText::new(m).color(palette::text_dim()));
                 }
             }
@@ -743,10 +749,17 @@ impl SettingsPage {
             }
             let name = browser.as_deref().unwrap_or(tr("a browser"));
             for text in [
-                trf(
-                    "Opens {browser} in a separate window on the Google sign-in page. Once YouTube Music shows up, Geng-fi closes it and you are signed in.",
-                    &[("browser", name)],
-                ),
+                if cfg!(windows) {
+                    trf(
+                        "Opens {browser} in a separate window on the Google sign-in page. Once YouTube Music shows up, Geng-fi closes it and you are signed in.",
+                        &[("browser", name)],
+                    )
+                } else {
+                    trf(
+                        "Opens {browser} in a separate window on the Google sign-in page. Once YouTube Music shows up, click Done here and you are signed in.",
+                        &[("browser", name)],
+                    )
+                },
                 tr("Why sign in again? Geng-fi never reads the session or the passwords of your usual browser: a session of its own is not cut off when that browser renews its cookies.").to_owned(),
             ] {
                 ui.add(

@@ -10,9 +10,11 @@
 //!    is Chromium-based) is started as a normal window on the Google sign-in
 //!    page, *without* any remote-debugging or automation flag. The user signs in
 //!    and closes the window (or clicks "Done", which posts `WM_CLOSE` to the
-//!    browser's windows). The phase ends once no process holds the profile
-//!    (`<profile>/lockfile`), which also covers browsers that hand the launch off
-//!    to another process.
+//!    browser's windows on Windows, and asks the browser to quit with
+//!    `SIGTERM` on macOS and Linux, where closing the window doesn't quit it).
+//!    The phase ends once no process holds the profile (`<profile>/lockfile`,
+//!    or the `SingletonLock` of a running process), which also covers
+//!    browsers that hand the launch off to another process.
 //! 2. **Harvest**: the same executable is relaunched headless on that profile
 //!    with a loopback DevTools endpoint (`--remote-debugging-port=0`, port read
 //!    from `<profile>/DevToolsActivePort`); the YouTube cookies are read with
@@ -212,11 +214,70 @@ pub fn choose_browser(
 }
 
 /// The installed browser to use, if any.
+#[cfg(windows)]
 pub fn find_browser() -> Option<BrowserExe> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let prog_id = registry::default_https_prog_id();
     tracing::debug!(prog_id = ?prog_id, "default browser");
     choose_browser(prog_id.as_deref(), &registry::open_command, &env, &|p: &Path| p.is_file())
+}
+
+/// The installed browser to use, if any: the first of
+/// [`unix_browser_candidates`] that is there.
+#[cfg(not(windows))]
+pub fn find_browser() -> Option<BrowserExe> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
+    unix_browser_candidates(cfg!(target_os = "macos"), home.as_deref(), &path).into_iter().find(|b| b.path.is_file())
+}
+
+/// macOS and Linux candidates, in preference order (Chrome, Edge, Brave,
+/// Vivaldi, Opera, Chromium). On macOS, the executable inside each app in
+/// `/Applications` and `~/Applications`; on Linux, each launcher name in the
+/// `path` folders (`PATH`), then `/snap/bin`.
+pub fn unix_browser_candidates(macos: bool, home: Option<&Path>, path: &[PathBuf]) -> Vec<BrowserExe> {
+    let mut out: Vec<BrowserExe> = Vec::new();
+    let mut add = |name: &'static str, path: PathBuf| {
+        if !out.iter().any(|b| b.path == path) {
+            out.push(BrowserExe { name, path });
+        }
+    };
+    if macos {
+        const APPS: [(&str, &str); 6] = [
+            ("Google Chrome", "Google Chrome.app/Contents/MacOS/Google Chrome"),
+            ("Microsoft Edge", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            ("Brave", "Brave Browser.app/Contents/MacOS/Brave Browser"),
+            ("Vivaldi", "Vivaldi.app/Contents/MacOS/Vivaldi"),
+            ("Opera", "Opera.app/Contents/MacOS/Opera"),
+            ("Chromium", "Chromium.app/Contents/MacOS/Chromium"),
+        ];
+        let roots: Vec<PathBuf> =
+            std::iter::once(PathBuf::from("/Applications")).chain(home.map(|h| h.join("Applications"))).collect();
+        for (name, rel) in APPS {
+            for root in &roots {
+                add(name, join_rel(&root.to_string_lossy(), rel));
+            }
+        }
+    } else {
+        const LAUNCHERS: [(&str, &str); 9] = [
+            ("Google Chrome", "google-chrome"),
+            ("Google Chrome", "google-chrome-stable"),
+            ("Microsoft Edge", "microsoft-edge"),
+            ("Microsoft Edge", "microsoft-edge-stable"),
+            ("Brave", "brave-browser"),
+            ("Vivaldi", "vivaldi"),
+            ("Opera", "opera"),
+            ("Chromium", "chromium"),
+            ("Chromium", "chromium-browser"),
+        ];
+        let dirs: Vec<PathBuf> = path.iter().cloned().chain(std::iter::once(PathBuf::from("/snap/bin"))).collect();
+        for (name, exe) in LAUNCHERS {
+            for dir in &dirs {
+                add(name, dir.join(exe));
+            }
+        }
+    }
+    out
 }
 
 /// Keeps the Google session of the sign-in window from being bound to that
@@ -317,16 +378,6 @@ mod registry {
             return None;
         }
         read_string(HKEY_CLASSES_ROOT, &format!(r"{prog_id}\shell\open\command"), None)
-    }
-}
-
-#[cfg(not(windows))]
-mod registry {
-    pub fn default_https_prog_id() -> Option<String> {
-        None
-    }
-    pub fn open_command(_prog_id: &str) -> Option<String> {
-        None
     }
 }
 
@@ -755,10 +806,35 @@ pub fn profile_locked(profile_dir: &Path) -> bool {
     }
 }
 
-/// `true` while a browser holds the profile (`SingletonLock` symlink).
+/// `true` while a browser holds the profile. Chromium marks it with a
+/// `SingletonLock` symlink to `<host>-<pid>`, which a browser that was asked
+/// to quit (or killed) can leave behind: the lock only counts while that
+/// process runs.
 #[cfg(not(windows))]
 pub fn profile_locked(profile_dir: &Path) -> bool {
-    std::fs::symlink_metadata(profile_dir.join("SingletonLock")).is_ok()
+    let Ok(target) = std::fs::read_link(profile_dir.join("SingletonLock")) else { return false };
+    match lock_holder_pid(&target.to_string_lossy()) {
+        Some(pid) => process_running(pid),
+        // Not a lock this code understands: trust it.
+        None => true,
+    }
+}
+
+/// The process id in a `SingletonLock` target (`MacBook-Air.local-4321`).
+pub fn lock_holder_pid(target: &str) -> Option<u32> {
+    target.rsplit_once('-').and_then(|(_, pid)| pid.parse().ok()).filter(|&pid| pid > 0)
+}
+
+/// `true` while process `pid` runs (`kill -0`, which sends nothing).
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Posts `WM_CLOSE` to the visible top-level windows of process `pid`; returns
@@ -793,9 +869,20 @@ fn close_windows_of(pid: u32) -> usize {
     search.found
 }
 
+/// Asks process `pid` to quit (`SIGTERM`): Chromium browsers close their
+/// windows and write the session to the profile, like when the user quits
+/// them. On macOS, closing the last window doesn't quit the browser, so this
+/// is how "Done" ends the sign-in there.
 #[cfg(not(windows))]
-fn close_windows_of(_pid: u32) -> usize {
-    0
+fn close_windows_of(pid: u32) -> usize {
+    let sent = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    usize::from(sent)
 }
 
 /// Titles of the visible top-level windows of process `pid`.
@@ -831,6 +918,9 @@ fn window_titles_of(pid: u32) -> Vec<String> {
     search.titles
 }
 
+/// macOS and Linux don't let another app read window titles without a
+/// permission (macOS) or a display-specific tool (Linux): there, the user
+/// clicks "Done" once YouTube Music shows.
 #[cfg(not(windows))]
 fn window_titles_of(_pid: u32) -> Vec<String> {
     Vec::new()
@@ -1169,6 +1259,54 @@ mod tests {
     }
 
     #[test]
+    fn mac_and_linux_browsers() {
+        let home = Path::new("/Users/me");
+        let mac = unix_browser_candidates(true, Some(home), &[]);
+        assert_eq!(mac[0].name, "Google Chrome");
+        assert_eq!(mac[0].path, Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+        assert_eq!(mac[1].path, Path::new("/Users/me/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+        assert!(
+            mac.iter().any(|b| b.path == Path::new("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"))
+        );
+        assert_eq!(mac.last().unwrap().name, "Chromium");
+
+        let path = [PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin"), PathBuf::from("/usr/bin")];
+        let linux = unix_browser_candidates(false, Some(home), &path);
+        assert_eq!(linux[0].path, Path::new("/usr/local/bin/google-chrome"));
+        assert!(linux.iter().any(|b| b.path == Path::new("/snap/bin/chromium")));
+        assert_eq!(linux.iter().filter(|b| b.path == Path::new("/usr/bin/google-chrome")).count(), 1, "no duplicates");
+    }
+
+    /// Live, on a machine with a Chromium browser: opens the sign-in window on
+    /// a throwaway profile, presses "Done" after a few seconds, then reads the
+    /// profile headless. Nobody signs in, so the end is `NoSession`, with the
+    /// cookies Google set on the way.
+    #[test]
+    #[ignore = "opens a browser window"]
+    fn live_sign_in_window_done_and_harvest() {
+        let exe = find_browser().expect("a Chromium browser");
+        let profile = std::env::temp_dir().join(format!("gengfi-login-live-{}", std::process::id()));
+        let mut session = BrowserSession::launch(&exe, &profile).expect("launch");
+        let ctl = FlowControl::default();
+        let started = Instant::now();
+        let mut sleep = |d: Duration| {
+            if started.elapsed() > Duration::from_secs(8) {
+                ctl.finish.store(true, Ordering::SeqCst);
+            }
+            std::thread::sleep(d);
+        };
+        let mut seen = Vec::new();
+        let end = run_flow(&mut session, &ctl, FlowTiming::default(), &Instant::now, &mut sleep, &mut |e| seen.push(e));
+        drop(session);
+        let _ = std::fs::remove_dir_all(&profile);
+        eprintln!("{} via {}: {end:?}, events {seen:?}, {:?}", exe.name, exe.path.display(), started.elapsed());
+        assert!(seen.contains(&FlowEvent::CloseRequested { posted: true }), "Done closed the window: {seen:?}");
+        assert!(seen.contains(&FlowEvent::Harvesting));
+        assert_eq!(end.unwrap(), FlowEnd::NoSession);
+        assert!(started.elapsed() < Duration::from_secs(60));
+    }
+
+    #[test]
     fn prog_id_mapping() {
         assert_eq!(browser_name_for_prog_id("BraveHTML"), Some("Brave"));
         assert_eq!(browser_name_for_prog_id("BraveBHTML"), Some("Brave"));
@@ -1267,6 +1405,33 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gengfi-lock-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         assert!(!profile_locked(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_target_names_its_process() {
+        assert_eq!(lock_holder_pid("MacBook-Air-de-Ben.local-44756"), Some(44756));
+        assert_eq!(lock_holder_pid("host-1"), Some(1));
+        assert_eq!(lock_holder_pid("host-0"), None);
+        assert_eq!(lock_holder_pid("garbage"), None);
+    }
+
+    /// A lock left by a browser that has quit doesn't hold the profile; one
+    /// naming a running process does.
+    #[test]
+    #[cfg(unix)]
+    fn a_stale_lock_is_not_in_use() {
+        let dir = std::env::temp_dir().join(format!("gengfi-stale-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut gone = Command::new("true").spawn().unwrap();
+        let gone_pid = gone.id();
+        gone.wait().unwrap();
+        std::os::unix::fs::symlink(format!("host-{gone_pid}"), dir.join("SingletonLock")).unwrap();
+        assert!(!profile_locked(&dir), "the browser that held it has quit");
+        std::fs::remove_file(dir.join("SingletonLock")).unwrap();
+        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), dir.join("SingletonLock")).unwrap();
+        assert!(profile_locked(&dir), "held by a running process");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
