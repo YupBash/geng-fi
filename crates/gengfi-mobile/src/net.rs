@@ -50,6 +50,19 @@ pub enum Msg {
     Done(Result<()>),
     /// Signed in from the sign-in page.
     SignedIn(Result<AuthStatus>),
+    /// The song's lyrics in the phone's language.
+    Translation {
+        id: VideoId,
+        result: Result<gengfi_model::LyricsTranslation>,
+    },
+    /// How lyrics are translated (`saved`: the answer to a change).
+    TranslationSettings {
+        result: Result<gengfi_model::LyricsTranslationSettings>,
+        saved: bool,
+    },
+    /// The music files of the phone.
+    LocalStatus(Result<gengfi_model::LocalLibraryStatus>),
+    LocalTracks(Result<Vec<gengfi_model::Track>>),
 }
 
 pub struct Net {

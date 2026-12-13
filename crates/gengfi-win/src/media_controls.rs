@@ -353,7 +353,291 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// MPRIS on D-Bus: desktop media widgets (GNOME, KDE…), media keys and
+/// `playerctl` show the current track and control playback.
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{MediaButton, MediaInfo, MediaStatus};
+    use gengfi_model::{GengfiError, Result};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::time::Instant;
+    use zbus::object_server::SignalEmitter;
+    use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+
+    const PATH: &str = "/org/mpris/MediaPlayer2";
+    const BUS_NAME: &str = "org.mpris.MediaPlayer2.gengfi";
+    /// A position this far from where playback should be is a seek.
+    const SEEK_JUMP_MS: u64 = 1_500;
+
+    type OnButton = Arc<dyn Fn(MediaButton) + Send + Sync>;
+
+    /// What the desktop is shown, and when it was told.
+    #[derive(Default)]
+    struct Shown {
+        info: MediaInfo,
+        /// Bumped with each track, for its MPRIS track id.
+        track: u64,
+        at: Option<Instant>,
+    }
+
+    impl Shown {
+        /// The position now, moving on from the last update while playing.
+        fn position_ms(&self) -> u64 {
+            let elapsed = match (self.info.status, self.at) {
+                (MediaStatus::Playing, Some(at)) => u64::try_from(at.elapsed().as_millis()).unwrap_or(0),
+                _ => 0,
+            };
+            let p = self.info.position_ms.saturating_add(elapsed);
+            self.info.duration_ms.map_or(p, |d| p.min(d))
+        }
+    }
+
+    fn lock(shown: &Mutex<Shown>) -> MutexGuard<'_, Shown> {
+        shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn value<'a>(v: impl Into<Value<'a>>) -> Option<OwnedValue> {
+        OwnedValue::try_from(v.into()).ok()
+    }
+
+    fn us(ms: u64) -> i64 {
+        i64::try_from(ms).unwrap_or(i64::MAX / 1000).saturating_mul(1000)
+    }
+
+    struct Root;
+
+    #[zbus::interface(name = "org.mpris.MediaPlayer2")]
+    impl Root {
+        fn raise(&self) {}
+        fn quit(&self) {}
+        #[zbus(property)]
+        fn can_quit(&self) -> bool {
+            false
+        }
+        #[zbus(property)]
+        fn can_raise(&self) -> bool {
+            false
+        }
+        #[zbus(property)]
+        fn has_track_list(&self) -> bool {
+            false
+        }
+        #[zbus(property)]
+        fn identity(&self) -> &str {
+            "Geng-fi"
+        }
+        #[zbus(property)]
+        fn desktop_entry(&self) -> &str {
+            "geng-fi"
+        }
+        #[zbus(property)]
+        fn supported_uri_schemes(&self) -> Vec<String> {
+            Vec::new()
+        }
+        #[zbus(property)]
+        fn supported_mime_types(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    struct Player {
+        shown: Arc<Mutex<Shown>>,
+        on_button: OnButton,
+    }
+
+    #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl Player {
+        fn next(&self) {
+            (self.on_button)(MediaButton::Next);
+        }
+        fn previous(&self) {
+            (self.on_button)(MediaButton::Previous);
+        }
+        fn pause(&self) {
+            (self.on_button)(MediaButton::Pause);
+        }
+        fn play(&self) {
+            (self.on_button)(MediaButton::Play);
+        }
+        fn stop(&self) {
+            (self.on_button)(MediaButton::Stop);
+        }
+        fn play_pause(&self) {
+            let playing = lock(&self.shown).info.status == MediaStatus::Playing;
+            (self.on_button)(if playing { MediaButton::Pause } else { MediaButton::Play });
+        }
+        /// Moves by `offset` µs.
+        fn seek(&self, offset: i64) {
+            let now = i64::try_from(lock(&self.shown).position_ms()).unwrap_or(0);
+            let to = now.saturating_add(offset / 1000).max(0);
+            (self.on_button)(MediaButton::Seek(u64::try_from(to).unwrap_or(0)));
+        }
+        fn set_position(&self, _track_id: ObjectPath<'_>, position: i64) {
+            if let Ok(us) = u64::try_from(position) {
+                (self.on_button)(MediaButton::Seek(us / 1000));
+            }
+        }
+        fn open_uri(&self, _uri: &str) {}
+
+        #[zbus(signal)]
+        async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
+
+        #[zbus(property)]
+        fn playback_status(&self) -> &str {
+            match lock(&self.shown).info.status {
+                MediaStatus::Playing | MediaStatus::Changing => "Playing",
+                MediaStatus::Paused => "Paused",
+                MediaStatus::Stopped | MediaStatus::Closed => "Stopped",
+            }
+        }
+        #[zbus(property)]
+        fn rate(&self) -> f64 {
+            1.0
+        }
+        #[zbus(property)]
+        fn minimum_rate(&self) -> f64 {
+            1.0
+        }
+        #[zbus(property)]
+        fn maximum_rate(&self) -> f64 {
+            1.0
+        }
+        #[zbus(property)]
+        fn volume(&self) -> f64 {
+            1.0
+        }
+        #[zbus(property(emits_changed_signal = "false"))]
+        fn position(&self) -> i64 {
+            us(lock(&self.shown).position_ms())
+        }
+        #[zbus(property)]
+        fn metadata(&self) -> HashMap<String, OwnedValue> {
+            let s = lock(&self.shown);
+            let mut m = HashMap::new();
+            let track = if s.info.status == MediaStatus::Closed {
+                "/org/mpris/MediaPlayer2/TrackList/NoTrack".to_owned()
+            } else {
+                format!("/org/gengfi/track/{}", s.track)
+            };
+            if let Some(v) = ObjectPath::try_from(track).ok().and_then(value) {
+                m.insert("mpris:trackid".to_owned(), v);
+            }
+            if s.info.status == MediaStatus::Closed {
+                return m;
+            }
+            let mut put = |k: &str, v: Option<OwnedValue>| {
+                if let Some(v) = v {
+                    m.insert(k.to_owned(), v);
+                }
+            };
+            put("xesam:title", value(s.info.title.clone()));
+            put("xesam:artist", value(vec![s.info.artist.clone()]));
+            if !s.info.album.is_empty() {
+                put("xesam:album", value(s.info.album.clone()));
+            }
+            put("mpris:length", s.info.duration_ms.and_then(|d| value(us(d))));
+            put("mpris:artUrl", s.info.thumbnail_url.clone().and_then(value));
+            m
+        }
+        #[zbus(property)]
+        fn can_go_next(&self) -> bool {
+            lock(&self.shown).info.can_next
+        }
+        #[zbus(property)]
+        fn can_go_previous(&self) -> bool {
+            lock(&self.shown).info.can_previous
+        }
+        #[zbus(property)]
+        fn can_play(&self) -> bool {
+            lock(&self.shown).info.status != MediaStatus::Closed
+        }
+        #[zbus(property)]
+        fn can_pause(&self) -> bool {
+            lock(&self.shown).info.status != MediaStatus::Closed
+        }
+        #[zbus(property)]
+        fn can_seek(&self) -> bool {
+            lock(&self.shown).info.duration_ms.is_some()
+        }
+        #[zbus(property)]
+        fn can_control(&self) -> bool {
+            true
+        }
+    }
+
+    /// The MPRIS player on the session bus, for as long as the value lives.
+    pub struct MediaControls {
+        conn: zbus::blocking::Connection,
+        shown: Arc<Mutex<Shown>>,
+    }
+
+    fn bus_error(e: zbus::Error) -> GengfiError {
+        GengfiError::unsupported(format!("MPRIS: {e}"))
+    }
+
+    impl MediaControls {
+        pub fn start(on_button: impl Fn(MediaButton) + Send + Sync + 'static) -> Result<MediaControls> {
+            let shown = Arc::new(Mutex::new(Shown::default()));
+            let player = Player { shown: shown.clone(), on_button: Arc::new(on_button) };
+            let conn = zbus::blocking::connection::Builder::session()
+                .and_then(|b| b.serve_at(PATH, Root))
+                .and_then(|b| b.serve_at(PATH, player))
+                .and_then(|b| b.build())
+                .map_err(bus_error)?;
+            // A second player (another data folder) gets its own name.
+            if conn.request_name(BUS_NAME).is_err() {
+                let name = format!("{BUS_NAME}.instance{}", std::process::id());
+                conn.request_name(name.as_str()).map_err(bus_error)?;
+            }
+            Ok(MediaControls { conn, shown })
+        }
+
+        pub fn update(&self, info: MediaInfo) {
+            let (metadata, status, caps, seeked) = {
+                let mut s = lock(&self.shown);
+                let expected = s.position_ms();
+                let metadata = !s.info.same_metadata(&info) || s.info.duration_ms != info.duration_ms;
+                if metadata {
+                    s.track += 1;
+                }
+                let status = s.info.status != info.status;
+                let caps =
+                    status || metadata || (s.info.can_next, s.info.can_previous) != (info.can_next, info.can_previous);
+                let seeked = (!metadata && s.at.is_some() && info.position_ms.abs_diff(expected) > SEEK_JUMP_MS)
+                    .then_some(info.position_ms);
+                s.info = info;
+                s.at = Some(Instant::now());
+                (metadata, status, caps, seeked)
+            };
+            let Ok(iface) = self.conn.object_server().interface::<_, Player>(PATH) else { return };
+            let emitter = iface.signal_emitter();
+            let player = iface.get();
+            zbus::block_on(async {
+                if metadata {
+                    let _ = player.metadata_changed(emitter).await;
+                }
+                if status {
+                    let _ = player.playback_status_changed(emitter).await;
+                }
+                if caps {
+                    let _ = player.can_go_next_changed(emitter).await;
+                    let _ = player.can_go_previous_changed(emitter).await;
+                    let _ = player.can_play_changed(emitter).await;
+                    let _ = player.can_pause_changed(emitter).await;
+                    let _ = player.can_seek_changed(emitter).await;
+                }
+                if let Some(ms) = seeked {
+                    let _ = Player::seeked(emitter, us(ms)).await;
+                }
+            });
+        }
+
+        pub fn stop(self) {}
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use super::{MediaButton, MediaInfo};
     use gengfi_model::{GengfiError, Result};
@@ -363,7 +647,7 @@ mod imp {
 
     impl MediaControls {
         pub fn start(_on_button: impl Fn(MediaButton) + Send + Sync + 'static) -> Result<MediaControls> {
-            Err(GengfiError::unsupported("system media controls are only available on Windows"))
+            Err(GengfiError::unsupported("system media controls are only available on Windows and Linux"))
         }
         pub fn update(&self, _info: MediaInfo) {}
         pub fn stop(self) {}

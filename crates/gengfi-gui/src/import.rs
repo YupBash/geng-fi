@@ -54,10 +54,24 @@ pub enum SpotifyKind {
     Track,
 }
 
+/// What a Deezer link points to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeezerKind {
+    Playlist,
+    Album,
+    Track,
+}
+
 /// What the user pasted.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Spotify(SpotifyKind, String),
+    /// A Deezer playlist, album or song (read from Deezer's public API).
+    Deezer(DeezerKind, u64),
+    /// A Deezer share link (`link.deezer.com/s/…`), resolved when read.
+    DeezerShare(String),
+    /// An Apple Music playlist or album page.
+    AppleMusic(String),
     /// Song links copied from Spotify, one per line.
     SpotifyTracks(Vec<SongLink>),
     Lines(Vec<Wanted>),
@@ -80,6 +94,15 @@ pub fn parse_source(input: &str) -> Option<Source> {
     }
     if let Some(link) = spotify_link(input) {
         return Some(Source::Spotify(link.0, link.1));
+    }
+    if let Some((kind, id)) = deezer_link(input) {
+        return Some(Source::Deezer(kind, id));
+    }
+    if let Some(url) = deezer_share_link(input) {
+        return Some(Source::DeezerShare(url));
+    }
+    if let Some(url) = apple_music_link(input) {
+        return Some(Source::AppleMusic(url));
     }
     if let Some(mut links) = song_links(input) {
         links.truncate(MAX_SONGS);
@@ -144,6 +167,213 @@ pub fn spotify_link(text: &str) -> Option<(SpotifyKind, String)> {
     };
     let valid = (10..=40).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric());
     valid.then(|| (kind, (*id).to_owned()))
+}
+
+/// The address part of a link (`https://` and query left out), if `text` is one link.
+fn link_path<'a>(text: &'a str, hosts: &[&str]) -> Option<&'a str> {
+    let text = text.trim();
+    if text.contains(char::is_whitespace) {
+        return None;
+    }
+    let rest = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")).unwrap_or(text);
+    let rest = rest.split(['?', '#']).next()?;
+    hosts.iter().find_map(|h| rest.strip_prefix(h)?.strip_prefix('/'))
+}
+
+/// `https://www.deezer.com/fr/playlist/123`, `/album/123` or `/track/123`.
+pub fn deezer_link(text: &str) -> Option<(DeezerKind, u64)> {
+    let path = link_path(text, &["www.deezer.com", "deezer.com"])?;
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    // An optional language first (`fr`, `en`, `pt-br`).
+    let parts = if parts.first().is_some_and(|p| p.len() <= 5 && !matches!(*p, "album" | "track")) && parts.len() > 2 {
+        &parts[1..]
+    } else {
+        &parts[..]
+    };
+    let kind = match *parts.first()? {
+        "playlist" => DeezerKind::Playlist,
+        "album" => DeezerKind::Album,
+        "track" => DeezerKind::Track,
+        _ => return None,
+    };
+    Some((kind, parts.get(1)?.parse().ok()?))
+}
+
+/// A Deezer share link, which leads to the real one.
+pub fn deezer_share_link(text: &str) -> Option<String> {
+    let path = link_path(text, &["link.deezer.com", "deezer.page.link"])?;
+    let valid = !path.is_empty() && path.chars().all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '-' || c == '_');
+    let host = if text.contains("deezer.page.link") { "deezer.page.link" } else { "link.deezer.com" };
+    valid.then(|| format!("https://{host}/{path}"))
+}
+
+/// `https://music.apple.com/fr/playlist/name/pl.…` or `/album/name/123`.
+pub fn apple_music_link(text: &str) -> Option<String> {
+    let path = link_path(text, &["music.apple.com"])?;
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let kind_at = parts.iter().position(|p| matches!(*p, "playlist" | "album"))?;
+    let id = parts.last()?;
+    let valid = kind_at + 1 < parts.len()
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && path.chars().all(|c| !c.is_control() && c != '"' && c != '<');
+    valid.then(|| format!("https://music.apple.com/{path}"))
+}
+
+/// The songs of a Deezer API answer (a playlist's or album's `tracks`, a
+/// tracks page, or one track), and the next page's address.
+pub fn parse_deezer(body: &str) -> Option<(Option<String>, Vec<Wanted>, Option<String>)> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    if v.get("error").is_some() {
+        return None;
+    }
+    let song = |t: &serde_json::Value| -> Option<Wanted> {
+        Some(Wanted {
+            title: t.get("title")?.as_str()?.trim().to_owned(),
+            artist: t
+                .get("artist")
+                .and_then(|a| a.get("name"))
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
+            duration_ms: t.get("duration").and_then(|d| d.as_u64()).map(|s| s * 1000),
+        })
+        .filter(|w| !w.title.is_empty())
+    };
+    let name = v.get("title").and_then(|t| t.as_str()).map(str::to_owned);
+    // A playlist or album holds its tracks; a tracks page is the list itself.
+    let list = v.get("tracks").unwrap_or(&v);
+    if let Some(items) = list.get("data").and_then(|d| d.as_array()) {
+        let next = list.get("next").and_then(|n| n.as_str()).map(str::to_owned);
+        let name = if v.get("tracks").is_some() { name } else { None };
+        return Some((name, items.iter().filter_map(song).collect(), next));
+    }
+    // One track.
+    Some((None, vec![song(&v)?], None))
+}
+
+/// The page's songs and name, from the data an Apple Music page carries
+/// (the first section listing songs: the playlist or the album).
+pub fn parse_apple_music(page: &str) -> Option<(String, Vec<Wanted>)> {
+    let start = page.find("id=\"serialized-server-data\"")?;
+    let body_start = start + page[start..].find('>')? + 1;
+    let body_end = body_start + page[body_start..].find("</script>")?;
+    let data: serde_json::Value = serde_json::from_str(&page[body_start..body_end]).ok()?;
+    let sections = data.pointer("/data/0/data/sections")?.as_array()?;
+    let songs = sections.iter().find_map(|section| {
+        let items = section.get("items")?.as_array()?;
+        let songs: Vec<Wanted> = items
+            .iter()
+            .filter(|i| i.pointer("/contentDescriptor/kind").and_then(|k| k.as_str()) == Some("song"))
+            .filter_map(|i| {
+                Some(Wanted {
+                    title: i.get("title")?.as_str()?.trim().to_owned(),
+                    artist: i.get("artistName").and_then(|a| a.as_str()).unwrap_or("").trim().to_owned(),
+                    duration_ms: i.get("duration").and_then(|d| d.as_u64()),
+                })
+            })
+            .collect();
+        (!songs.is_empty()).then_some(songs)
+    })?;
+    let title = page.split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or("");
+    let title = unescape_html(title.trim_start_matches('\u{200e}'));
+    let name = title.split(" - ").next().unwrap_or("").trim().to_owned();
+    let name = if name.is_empty() { tr("Imported playlist").to_owned() } else { name };
+    Some((name, songs))
+}
+
+/// Downloads a public page or API answer of `service` (8 MiB at most).
+fn fetch_from(agent: &ureq::Agent, url: &str, service: &str) -> Result<String, String> {
+    let reach = |e: &dyn std::fmt::Display| {
+        trf("couldn't reach {service} ({error})", &[("service", service), ("error", &e.to_string())])
+    };
+    agent
+        .get(url)
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(404) => {
+                trf("{service} doesn't know this link (private or deleted?)", &[("service", service)])
+            }
+            e => reach(&e),
+        })?
+        .into_body()
+        .with_config()
+        .limit(8 * 1024 * 1024)
+        .read_to_string()
+        .map_err(|e| reach(&e))
+}
+
+fn read_deezer(kind: DeezerKind, id: u64) -> Result<Listing, String> {
+    let agent = spotify_agent(&format!("Geng-fi/{}", env!("CARGO_PKG_VERSION")));
+    let path = match kind {
+        DeezerKind::Playlist => "playlist",
+        DeezerKind::Album => "album",
+        DeezerKind::Track => "track",
+    };
+    let changed = || tr("Deezer's answer changed: paste the song list instead").to_owned();
+    let first = fetch_from(&agent, &format!("https://api.deezer.com/{path}/{id}"), "Deezer")?;
+    let (name, mut songs, _) = parse_deezer(&first).ok_or_else(|| {
+        if first.contains("\"error\"") {
+            tr("Deezer doesn't know this link (private or deleted?)").to_owned()
+        } else {
+            changed()
+        }
+    })?;
+    // A long playlist comes in pages.
+    if kind == DeezerKind::Playlist {
+        songs.clear();
+        let mut next = Some(format!("https://api.deezer.com/playlist/{id}/tracks?limit=100"));
+        while let Some(url) =
+            next.take().filter(|u| u.starts_with("https://api.deezer.com/") && songs.len() < MAX_SONGS)
+        {
+            let (_, page, after) = parse_deezer(&fetch_from(&agent, &url, "Deezer")?).ok_or_else(changed)?;
+            if page.is_empty() {
+                break;
+            }
+            songs.extend(page);
+            next = after;
+        }
+        songs.truncate(MAX_SONGS);
+    }
+    let name = name.unwrap_or_else(|| tr("Imported playlist").to_owned());
+    Ok(Listing { name, songs, ..Default::default() })
+}
+
+/// Follows a Deezer share link to the link it stands for.
+fn resolve_deezer_share(url: &str) -> Result<(DeezerKind, u64), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into();
+    let mut at = url.to_owned();
+    // A couple of hops at most (share link, then the app link page).
+    for _ in 0..3 {
+        if let Some(found) = deezer_link(&at) {
+            return Ok(found);
+        }
+        let resp = agent.get(&at).call().map_err(|e| {
+            trf("couldn't reach {service} ({error})", &[("service", "Deezer"), ("error", &e.to_string())])
+        })?;
+        let Some(next) = resp.headers().get("location").and_then(|l| l.to_str().ok()) else { break };
+        at = next.to_owned();
+    }
+    deezer_link(&at).ok_or_else(|| tr("Deezer doesn't know this link (private or deleted?)").to_owned())
+}
+
+fn read_apple_music(url: &str) -> Result<Listing, String> {
+    let page = fetch_from(&spotify_agent(BROWSER_AGENT), url, "Apple Music")?;
+    let (name, mut songs) = parse_apple_music(&page)
+        .ok_or_else(|| tr("Apple Music's page changed: paste the song list instead").to_owned())?;
+    songs.truncate(MAX_SONGS);
+    Ok(Listing { name, songs, ..Default::default() })
 }
 
 /// Splits one CSV line (quotes, doubled quotes).
@@ -605,6 +835,9 @@ pub fn start(client: Client, source: Source, target: Target, ctx: egui::Context)
 fn read(source: Source, job: &Job, notify: &(dyn Fn() + Sync)) -> Result<Listing, String> {
     match source {
         Source::Spotify(kind, id) => read_spotify(kind, &id),
+        Source::Deezer(kind, id) => read_deezer(kind, id),
+        Source::DeezerShare(url) => resolve_deezer_share(&url).and_then(|(kind, id)| read_deezer(kind, id)),
+        Source::AppleMusic(url) => read_apple_music(&url),
         Source::SpotifyTracks(links) => {
             let embed = spotify_agent(BROWSER_AGENT);
             let public = spotify_agent(&format!("Geng-fi/{}", env!("CARGO_PKG_VERSION")));
@@ -966,6 +1199,79 @@ fn save_to_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Invented songs only.
+    #[test]
+    fn deezer_and_apple_music_links() {
+        assert_eq!(
+            deezer_link("https://www.deezer.com/fr/playlist/1109890291?utm=x"),
+            Some((DeezerKind::Playlist, 1109890291))
+        );
+        assert_eq!(deezer_link("deezer.com/album/302127"), Some((DeezerKind::Album, 302127)));
+        assert_eq!(deezer_link("https://www.deezer.com/en/track/3135556"), Some((DeezerKind::Track, 3135556)));
+        assert_eq!(deezer_link("https://www.deezer.com/fr/artist/27"), None);
+        assert_eq!(
+            deezer_share_link("https://link.deezer.com/s/31TfEHYO0V4m").as_deref(),
+            Some("https://link.deezer.com/s/31TfEHYO0V4m")
+        );
+        assert_eq!(
+            apple_music_link("https://music.apple.com/fr/playlist/my-list/pl.u-abc123").as_deref(),
+            Some("https://music.apple.com/fr/playlist/my-list/pl.u-abc123")
+        );
+        assert!(apple_music_link("https://music.apple.com/fr/album/name/123456?i=7").is_some());
+        assert!(apple_music_link("https://music.apple.com/fr/artist/name/123").is_none());
+        assert!(matches!(
+            parse_source("https://www.deezer.com/fr/album/302127"),
+            Some(Source::Deezer(DeezerKind::Album, 302127))
+        ));
+        assert!(matches!(parse_source("https://music.apple.com/us/album/x/1"), Some(Source::AppleMusic(_))));
+    }
+
+    #[test]
+    #[ignore = "network"]
+    fn live_deezer_and_apple_music() {
+        let deezer = read_deezer(DeezerKind::Playlist, 1109890291).unwrap();
+        assert!(deezer.songs.len() >= 50, "{}", deezer.songs.len());
+        assert!(deezer.songs.iter().all(|s| !s.artist.is_empty()));
+        let apple =
+            read_apple_music("https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb")
+                .unwrap();
+        assert!(apple.songs.len() >= 20, "{}", apple.songs.len());
+        eprintln!(
+            "deezer {} ({}), apple {} ({}): {:?}",
+            deezer.name,
+            deezer.songs.len(),
+            apple.name,
+            apple.songs.len(),
+            apple.songs[0]
+        );
+    }
+
+    #[test]
+    fn deezer_answers() {
+        let playlist = r#"{"title":"My mix","tracks":{"data":[{"title":"Song A","duration":200,"artist":{"name":"Band"}},{"title":"","artist":{"name":"X"}}],"next":"https://api.deezer.com/playlist/1/tracks?index=100"}}"#;
+        let (name, songs, next) = parse_deezer(playlist).unwrap();
+        assert_eq!(name.as_deref(), Some("My mix"));
+        assert_eq!(songs, vec![Wanted { title: "Song A".into(), artist: "Band".into(), duration_ms: Some(200_000) }]);
+        assert!(next.is_some());
+        let page = r#"{"data":[{"title":"Song B","duration":60,"artist":{"name":"Solo"}}]}"#;
+        assert_eq!(parse_deezer(page).unwrap().1.len(), 1);
+        let track = r#"{"title":"Song C","duration":90,"artist":{"name":"Duo"}}"#;
+        assert_eq!(parse_deezer(track).unwrap().1[0].artist, "Duo");
+        assert!(parse_deezer(r#"{"error":{"code":800}}"#).is_none());
+    }
+
+    #[test]
+    fn apple_music_pages() {
+        let data = r#"{"data":[{"data":{"sections":[{"items":[{"title":"Header"}]},{"items":[{"title":"Song A","artistName":"Band","duration":181000,"contentDescriptor":{"kind":"song"}},{"title":"Other album","artistName":"Band","contentDescriptor":{"kind":"album"}}]},{"items":[{"title":"Later","artistName":"X","contentDescriptor":{"kind":"song"}}]}]}}]}"#;
+        let page = format!(
+            "<html><title>\u{200e}My List - Playlist - Apple Music</title><script type=\"application/json\" id=\"serialized-server-data\">{data}</script></html>"
+        );
+        let (name, songs) = parse_apple_music(&page).unwrap();
+        assert_eq!(name, "My List");
+        assert_eq!(songs, vec![Wanted { title: "Song A".into(), artist: "Band".into(), duration_ms: Some(181_000) }]);
+        assert!(parse_apple_music("<html></html>").is_none());
+    }
     use gengfi_model::{ArtistRef, VideoId};
 
     fn track(title: &str, artist: &str, ms: u64) -> Track {

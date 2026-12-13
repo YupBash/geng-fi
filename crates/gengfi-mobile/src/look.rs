@@ -31,6 +31,9 @@ impl Cover {
 
 /// Accent colors offered.
 pub const ACCENTS: [u32; 8] = [0xA78BFA, 0x60A5FA, 0x5EEAD4, 0xA3E635, 0xFFD166, 0xFF9F5A, 0xFF7A7A, 0xF472B6];
+/// Sizes of the lyrics (points of a line), from small to huge.
+pub const LYRICS_SIZES: [f32; 4] = [15.0, 18.0, 22.0, 26.0];
+
 /// Text sizes offered, in percent.
 pub const SIZES: [u16; 4] = [90, 100, 115, 130];
 
@@ -47,6 +50,12 @@ pub struct Look {
     pub text_size: u16,
     /// Economy mode: on, off, or None to let the phone decide.
     pub economy: Option<bool>,
+    /// Index in [`LYRICS_SIZES`].
+    pub lyrics_size: u8,
+    /// Lyrics centered instead of left-aligned.
+    pub lyrics_center: bool,
+    /// Lyrics also shown in the phone's language.
+    pub lyrics_translate: bool,
 }
 
 impl Default for Look {
@@ -59,6 +68,9 @@ impl Default for Look {
             buddy: Buddy::None,
             text_size: 100,
             economy: None,
+            lyrics_size: 1,
+            lyrics_center: false,
+            lyrics_translate: false,
         }
     }
 }
@@ -74,7 +86,13 @@ impl Look {
         if !SIZES.contains(&look.text_size) {
             look.text_size = 100;
         }
+        look.lyrics_size = look.lyrics_size.min(LYRICS_SIZES.len() as u8 - 1);
         look
+    }
+
+    /// Points of a lyrics line.
+    pub fn lyrics_points(&self) -> f32 {
+        LYRICS_SIZES[usize::from(self.lyrics_size).min(LYRICS_SIZES.len() - 1)]
     }
 
     pub fn save(&self, home: &Path) {

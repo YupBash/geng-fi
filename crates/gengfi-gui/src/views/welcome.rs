@@ -105,9 +105,13 @@ fn intro(ui: &mut Ui, cx: &mut Cx<'_>, width: f32) -> WelcomeAction {
     ui.add_space(12.0);
     ui.label(RichText::new(tr("Welcome to Geng-fi")).font(theme::display(32.0)).color(palette::text()));
     ui.label(
-        RichText::new(tr("A light YouTube Music player for Windows."))
-            .font(theme::regular(theme::size::SECONDARY))
-            .color(palette::text_dim()),
+        RichText::new(if cfg!(windows) {
+            tr("A light YouTube Music player for Windows.")
+        } else {
+            tr("A light YouTube Music player.")
+        })
+        .font(theme::regular(theme::size::SECONDARY))
+        .color(palette::text_dim()),
     );
     ui.add_space(22.0);
     ui.allocate_ui(vec2(width, 0.0), |ui| {
@@ -193,7 +197,7 @@ fn games(ui: &mut Ui, cx: &mut Cx<'_>, extensions: &mut ExtensionsPage, width: f
     ui.add_space(10.0);
     let import = buttons::text_link(
         ui,
-        tr("Import a Spotify playlist"),
+        tr("Import a playlist (Spotify, Deezer, Apple Music…)"),
         theme::regular(theme::size::SECONDARY),
         palette::text_dim(),
     );

@@ -72,7 +72,7 @@ pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
         for ms in stamps {
             // A positive offset shows the lyrics earlier.
             let start_ms = (ms as i64 - offset_ms).max(0) as u64;
-            lines.push(LyricLine { start_ms, text: text.to_owned() });
+            lines.push(LyricLine { start_ms, text: text.to_owned(), ..Default::default() });
         }
     }
     lines.sort_by_key(|l| l.start_ms);
@@ -185,6 +185,22 @@ fn best_match<'a>(records: &'a [Record], artist: &str, secs: Option<f64>) -> Opt
     records.iter().filter(|r| plausible(r, &artist, secs)).max_by_key(|r| rank(r, secs))
 }
 
+/// The exact match without synced lyrics loses to a synced search result
+/// (the same song is often uploaded several times, one of them synced).
+fn prefer_synced<'a>(
+    exact: Option<&'a Record>,
+    records: &'a [Record],
+    artist: &str,
+    secs: Option<f64>,
+) -> Option<&'a Record> {
+    let best = best_match(records, artist, secs);
+    match (exact.filter(|r| record_to_lyrics(r).is_some()), best) {
+        (_, Some(b)) if has_text(&b.synced_lyrics) => Some(b),
+        (Some(e), _) => Some(e),
+        (None, b) => b,
+    }
+}
+
 /// Moves every line by `offset_ms` (positive: later), never before the start.
 pub fn shift_lines(lines: &mut [LyricLine], offset_ms: i32) {
     if offset_ms == 0 {
@@ -195,7 +211,7 @@ pub fn shift_lines(lines: &mut [LyricLine], offset_ms: i32) {
     }
 }
 
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
@@ -237,6 +253,10 @@ struct SongData {
     ytm: Option<Option<Lyrics>>,
     /// Records fetched by id (a chosen record missing from the search results).
     by_id: Vec<Record>,
+    /// NetEase's matching song.
+    netease: Option<Option<crate::netease::Song>>,
+    /// NetEase lyrics fetched, by song id.
+    netease_lyrics: Vec<(u64, Option<Lyrics>)>,
 }
 
 /// A map that forgets its oldest entries past `cap`.
@@ -332,7 +352,7 @@ fn read_choices(path: &Path) -> Vec<StoredChoice> {
     for item in items {
         // Bad entries are skipped one by one; a later entry for a song wins.
         let Ok(c) = serde_json::from_value::<StoredChoice>(item) else { continue };
-        if c.id.looks_valid() && c.offset_ms.abs() <= LYRICS_OFFSET_MAX_MS {
+        if (c.id.looks_valid() || crate::local::is_local(&c.id)) && c.offset_ms.abs() <= LYRICS_OFFSET_MAX_MS {
             out.retain(|o| o.id != c.id);
             out.push(c);
         }
@@ -346,28 +366,31 @@ fn read_choices(path: &Path) -> Vec<StoredChoice> {
 type Fetch = Box<dyn Fn(&str) -> Result<Option<String>> + Send + Sync>;
 
 fn http_get(agent: &ureq::Agent, url: &str) -> Result<Option<String>> {
-    let mut resp = agent.get(url).call().map_err(|e| GengfiError::network(format!("LRCLIB: {e}")))?;
+    let mut resp = agent.get(url).call().map_err(|e| GengfiError::network(format!("lyrics: {e}")))?;
     let status = resp.status().as_u16();
     if status == 404 {
         return Ok(None);
     }
     if status != 200 {
-        return Err(GengfiError::network(format!("LRCLIB: HTTP {status}")));
+        return Err(GengfiError::network(format!("lyrics: HTTP {status}")));
     }
     resp.body_mut()
         .with_config()
         .limit(MAX_BODY)
         .read_to_string()
         .map(Some)
-        .map_err(|e| GengfiError::network(format!("LRCLIB: {e}")))
+        .map_err(|e| GengfiError::network(format!("lyrics: {e}")))
 }
 
 /// The LRCLIB lookup, the per-song choices and a small in-memory cache.
 pub struct LyricsService {
     fetch: Fetch,
     api: String,
+    netease_api: String,
     songs: Mutex<Bounded<SongData>>,
     choices: ChoiceStore,
+    /// Translations into the user's language.
+    translator: crate::translate::Translator,
 }
 
 impl Default for LyricsService {
@@ -385,13 +408,23 @@ impl LyricsService {
     /// Service talking to another LRCLIB-compatible server (tests).
     pub fn with_api(api: &str) -> Self {
         let agent = crate::store::http_agent(std::time::Duration::from_secs(8));
-        Self::with_fetch(api, Box::new(move |url| http_get(&agent, url)))
+        let translator = crate::translate::Translator::new(agent.clone());
+        let mut service = Self::with_fetch(api, Box::new(move |url| http_get(&agent, url)));
+        service.netease_api = crate::netease::API.to_owned();
+        service.translator = translator;
+        service
     }
 
     fn with_fetch(api: &str, fetch: Fetch) -> Self {
         Self {
             fetch,
             api: api.trim_end_matches('/').to_owned(),
+            netease_api: "http://netease.test/api".to_owned(),
+            translator: crate::translate::Translator::with_http(
+                "http://translate.test/api",
+                Some("http://deepl.test"),
+                Box::new(|_| Err(GengfiError::network("no translation in tests"))),
+            ),
             songs: Mutex::new(Bounded::new(CACHE_ENTRIES)),
             choices: ChoiceStore::load(None),
         }
@@ -437,13 +470,12 @@ impl LyricsService {
         if q.title.is_empty() {
             return Ok(None);
         }
-        if !q.artist.is_empty()
-            && let Some(lyrics) = self.fetch_exact(&q)?.as_ref().and_then(record_to_lyrics)
-        {
-            return Ok(Some(lyrics));
+        let exact = if q.artist.is_empty() { None } else { self.fetch_exact(&q)? };
+        if let Some(r) = exact.as_ref().filter(|r| has_text(&r.synced_lyrics) || r.instrumental) {
+            return Ok(record_to_lyrics(r));
         }
         let records = self.fetch_search(&q)?;
-        Ok(best_match(&records, &q.artist, q.secs).and_then(record_to_lyrics))
+        Ok(prefer_synced(exact.as_ref(), &records, &q.artist, q.secs).and_then(record_to_lyrics))
     }
 
     fn exact(&self, q: &Query, data: &mut SongData) -> Option<Record> {
@@ -479,6 +511,45 @@ impl LyricsService {
         Ok(data.ytm.clone().flatten())
     }
 
+    /// NetEase's song for this track, asked once.
+    fn netease_song(&self, q: &Query, data: &mut SongData) -> Option<crate::netease::Song> {
+        if q.title.is_empty() {
+            return None;
+        }
+        if data.netease.is_none() {
+            match (self.fetch)(&crate::netease::search_url(&self.netease_api, &q.title, &q.artist)) {
+                Ok(body) => {
+                    let songs = body.as_deref().map(crate::netease::parse_search).unwrap_or_default();
+                    let ms = q.secs.map(|s| (s * 1000.0) as u64);
+                    data.netease = Some(crate::netease::best_match(&songs, &q.title, &q.artist, ms).cloned());
+                }
+                Err(e) => tracing::debug!("NetEase: {e}"),
+            }
+        }
+        data.netease.clone().flatten()
+    }
+
+    /// The lyrics of NetEase song `id`, asked once.
+    fn netease_lyrics(&self, id: u64, data: &mut SongData) -> Option<Lyrics> {
+        if let Some((_, l)) = data.netease_lyrics.iter().find(|(i, _)| *i == id) {
+            return l.clone();
+        }
+        match (self.fetch)(&crate::netease::lyric_url(&self.netease_api, id)) {
+            Ok(body) => {
+                let lyrics = body.as_deref().and_then(crate::netease::parse_lyrics);
+                if data.netease_lyrics.len() >= 3 {
+                    data.netease_lyrics.remove(0);
+                }
+                data.netease_lyrics.push((id, lyrics.clone()));
+                lyrics
+            }
+            Err(e) => {
+                tracing::debug!("NetEase: {e}");
+                None
+            }
+        }
+    }
+
     /// LRCLIB record `id`, from what is known or fetched by id.
     fn record(&self, id: u64, data: &mut SongData) -> Option<Record> {
         let known = data.exact.iter().flatten().chain(data.search.iter().flatten()).chain(&data.by_id);
@@ -504,10 +575,11 @@ impl LyricsService {
     /// LRCLIB's best record: the exact match when it has lyrics, else the
     /// best search result.
     fn lrclib_pick(&self, q: &Query, data: &mut SongData) -> Option<Record> {
-        if let Some(r) = self.exact(q, data).filter(|r| record_to_lyrics(r).is_some()) {
-            return Some(r);
+        let exact = self.exact(q, data);
+        if let Some(r) = exact.as_ref().filter(|r| has_text(&r.synced_lyrics) || r.instrumental) {
+            return Some(r.clone());
         }
-        best_match(&self.search(q, data), &q.artist, q.secs).cloned()
+        prefer_synced(exact.as_ref(), &self.search(q, data), &q.artist, q.secs).cloned()
     }
 
     /// The automatic pick: LRCLIB's synced lyrics when `use_lrclib`, else (or
@@ -520,13 +592,29 @@ impl LyricsService {
         use_lrclib: bool,
         data: &mut SongData,
     ) -> Result<(LyricsPick, Option<Lyrics>)> {
+        // Word-by-word timing first (NetEase), then line timing (LRCLIB, then NetEase).
+        let netease = if use_lrclib {
+            self.netease_song(q, data).and_then(|s| self.netease_lyrics(s.id, data).map(|l| (s.id, l)))
+        } else {
+            None
+        };
+        if let Some((id, lyrics)) = netease.as_ref().filter(|(_, l)| l.synced.iter().any(|x| !x.words.is_empty())) {
+            return Ok((LyricsPick::Netease(*id), Some(lyrics.clone())));
+        }
         let from_lrclib = if use_lrclib {
             self.lrclib_pick(q, data).and_then(|r| record_to_lyrics(&r).map(|l| (LyricsPick::Lrclib(r.id), l)))
         } else {
             None
         };
         if let Some((pick, lyrics)) = from_lrclib.as_ref().filter(|(_, l)| !l.synced.is_empty()) {
-            return Ok((*pick, Some(lyrics.clone())));
+            let mut lyrics = lyrics.clone();
+            if let Some((_, ne)) = &netease {
+                crate::netease::borrow_romaji(&mut lyrics.synced, &ne.synced);
+            }
+            return Ok((*pick, Some(lyrics)));
+        }
+        if let Some((id, lyrics)) = netease.filter(|(_, l)| !l.synced.is_empty()) {
+            return Ok((LyricsPick::Netease(id), Some(lyrics)));
         }
         let other = from_lrclib.map(|(pick, l)| (pick, Some(l)));
         match self.ytm(track, catalog, data) {
@@ -560,7 +648,13 @@ impl LyricsService {
                 Some(lyrics) => Ok(Some(lyrics)),
                 None => self.auto(track, q, catalog, use_lrclib, data).map(|(_, l)| l),
             },
-            LyricsPick::Lrclib(_) | LyricsPick::Auto => self.auto(track, q, catalog, use_lrclib, data).map(|(_, l)| l),
+            LyricsPick::Netease(id) if use_lrclib => match self.netease_lyrics(id, data) {
+                Some(lyrics) => Ok(Some(lyrics)),
+                None => self.auto(track, q, catalog, use_lrclib, data).map(|(_, l)| l),
+            },
+            LyricsPick::Lrclib(_) | LyricsPick::Netease(_) | LyricsPick::Auto => {
+                self.auto(track, q, catalog, use_lrclib, data).map(|(_, l)| l)
+            }
         }
     }
 
@@ -574,6 +668,27 @@ impl LyricsService {
 
     /// Lyrics for `track`, following the user's choice for the song (version
     /// and timing). `use_lrclib` is the "synced lyrics" setting.
+    /// `lyrics` translated into `target` (`fr`, `en`…), line by line. All
+    /// lines `None` when the lyrics already are in that language.
+    pub fn translate(&self, lyrics: &Lyrics, target: &str) -> Result<gengfi_model::LyricsTranslation> {
+        self.translator.translate(lyrics, target)
+    }
+
+    /// How lyrics are translated.
+    pub fn translator(&self) -> &crate::translate::Translator {
+        &self.translator
+    }
+
+    /// Keeps the translation settings and translations in `dir`.
+    pub fn with_translations_dir(mut self, dir: PathBuf) -> Self {
+        let translator = std::mem::replace(
+            &mut self.translator,
+            crate::translate::Translator::with_http("", None, Box::new(|_| Ok((500, String::new())))),
+        );
+        self.translator = translator.with_dir(dir);
+        self
+    }
+
     pub fn lyrics(&self, track: &Track, catalog: &dyn Catalog, use_lrclib: bool) -> Result<Option<Lyrics>> {
         let choice = self.choices.get(&track.video_id);
         let q = Query::of(track);
@@ -582,6 +697,10 @@ impl LyricsService {
         self.keep(&track.video_id, data);
         let mut lyrics = result?;
         if let Some(l) = &mut lyrics {
+            // Japanese in Latin letters, where the source had none.
+            for line in l.synced.iter_mut().filter(|line| line.romaji.is_none()) {
+                line.romaji = crate::romaji::line(&line.text);
+            }
             shift_lines(&mut l.synced, choice.offset_ms);
             l.offset_ms = choice.offset_ms;
         }
@@ -609,12 +728,33 @@ impl LyricsService {
                 records.extend(self.record(id, &mut data));
             }
         }
+        let netease = if use_lrclib {
+            self.netease_song(&q, &mut data).and_then(|s| self.netease_lyrics(s.id, &mut data).map(|l| (s, l)))
+        } else {
+            None
+        };
         let ytm = self.ytm(track, catalog, &mut data).unwrap_or_else(|e| {
             tracing::debug!("catalog lyrics: {e}");
             None
         });
         self.keep(&track.video_id, data);
-        Ok(LyricsVersions { versions: list_versions(records, ytm.as_ref(), track, &q, auto), choice })
+        let mut versions = list_versions(records, ytm.as_ref(), track, &q, auto);
+        if let Some((song, lyrics)) = netease {
+            let version = LyricsPick::Netease(song.id);
+            let entry = LyricsVersion {
+                version,
+                track: song.name.clone(),
+                artist: song.artist_line(),
+                album: song.album.as_ref().map(|a| a.name.clone()).filter(|a| !a.trim().is_empty()),
+                duration_ms: Some(song.duration).filter(|d| *d > 0),
+                synced: !lyrics.synced.is_empty(),
+                instrumental: false,
+                auto: version == auto,
+            };
+            let at = if entry.auto { 0 } else { versions.iter().take_while(|v| v.auto).count() };
+            versions.insert(at, entry);
+        }
+        Ok(LyricsVersions { versions, choice })
     }
 
     /// The user's choice for a song (the default when none was made).
@@ -625,7 +765,7 @@ impl LyricsService {
     /// Saves the user's choice for a song; the next [`Self::lyrics`] call
     /// follows it.
     pub fn set_choice(&self, id: &VideoId, choice: LyricsChoice) -> Result<()> {
-        if !id.looks_valid() {
+        if !id.looks_valid() && !crate::local::is_local(id) {
             return Err(GengfiError::invalid(format!("invalid video id {:?}", id.as_str())));
         }
         if choice.offset_ms.abs() > LYRICS_OFFSET_MAX_MS {
@@ -843,10 +983,72 @@ mod tests {
         service.set_choice(id, LyricsChoice::default()).unwrap();
         assert_eq!(get(), Some((1_000, "Exact line".into())));
 
-        let urls = log.lock().clone();
+        let urls: Vec<String> = log.lock().iter().filter(|u| u.contains("lrclib.test")).cloned().collect();
         assert_eq!(urls.iter().filter(|u| u.contains("/get?")).count(), 1, "answers are cached: {urls:?}");
         assert_eq!(urls.iter().filter(|u| u.ends_with("/get/99")).count(), 1, "unknown records are asked by id");
         assert!(urls[0].contains("track_name=Song&artist_name=Band&duration=200"), "clean title: {}", urls[0]);
+    }
+
+    #[test]
+    fn word_timed_netease_lyrics_come_first_with_romaji() {
+        let fetch: Fetch = Box::new(move |url: &str| {
+            Ok(if url.starts_with("http://netease.test/api/search/get") {
+                Some(
+                    r#"{"result":{"songs":[{"id":42,"name":"Song","artists":[{"name":"Band"}],"duration":200500}]}}"#
+                        .into(),
+                )
+            } else if url.starts_with("http://netease.test/api/song/lyric/v1?id=42") {
+                Some(r#"{"yrc":{"lyric":"[1000,800](1000,400,0)あり(1400,400,0)がとう"}}"#.into())
+            } else if url.contains("lrclib.test/api/get?") {
+                Some(r#"{"id":1,"trackName":"Song","artistName":"Band","duration":200.0,"syncedLyrics":"[00:01.00]Line"}"#.into())
+            } else {
+                None
+            })
+        });
+        let service = LyricsService::with_fetch("http://lrclib.test/api", fetch);
+        let catalog = gengfi_plugin::testing::MockCatalog::default();
+        let l = service.lyrics(&song(), &catalog, true).unwrap().unwrap();
+        assert_eq!(l.source.as_deref(), Some(crate::netease::SOURCE));
+        assert_eq!(l.synced[0].words.len(), 2);
+        assert_eq!(l.synced[0].romaji.as_deref(), Some("arigatou"));
+        let versions = service.versions(&song(), &catalog, true).unwrap();
+        assert_eq!(versions.versions[0].version, LyricsPick::Netease(42));
+        assert!(versions.versions[0].auto);
+        // Turned off: nothing is asked.
+        let off = service.lyrics(&song(), &catalog, false).unwrap();
+        assert!(off.is_none_or(|l| l.source.as_deref() != Some(crate::netease::SOURCE)));
+    }
+
+    #[test]
+    fn a_synced_upload_beats_a_plain_exact_match() {
+        // Trinity Encore: LRCLIB's exact match has plain text only, another
+        // upload of the same song (artist "Springless, Springless") is synced.
+        let records = serde_json::json!([
+            {"id": 7, "trackName": "Trinity Encore", "artistName": "Springless", "duration": 491.0, "plainLyrics": "Plain"},
+            {"id": 8, "trackName": "Trinity Encore", "artistName": "Springless, Springless", "duration": 491.0,
+             "plainLyrics": "Synced", "syncedLyrics": "[00:03.00]Synced"}
+        ]);
+        let fetch: Fetch = Box::new(move |url: &str| {
+            let path = url.strip_prefix("http://lrclib.test/api").unwrap_or(url);
+            Ok(if path.starts_with("/search?") {
+                Some(records.to_string())
+            } else if path.starts_with("/get?") {
+                Some(records[0].to_string())
+            } else {
+                None
+            })
+        });
+        let service = LyricsService::with_fetch("http://lrclib.test/api", fetch);
+        let track = Track {
+            video_id: VideoId::new("bbbbbbbbbbb"),
+            title: "Trinity Encore".into(),
+            artists: vec![gengfi_model::ArtistRef { id: None, name: "Springless".into() }],
+            duration_ms: Some(492_000),
+            ..Default::default()
+        };
+        let catalog = gengfi_plugin::testing::MockCatalog::default();
+        assert_eq!(first_line(service.lyrics(&track, &catalog, true).unwrap()), Some((3_000, "Synced".into())));
+        assert_eq!(first_line(service.lrclib(&track).unwrap()), Some((3_000, "Synced".into())));
     }
 
     #[test]

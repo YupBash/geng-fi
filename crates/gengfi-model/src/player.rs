@@ -101,6 +101,30 @@ pub struct StreamSummary {
     pub cached: bool,
 }
 
+/// Tempo of the current song, found by listening to it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tempo {
+    /// Beats per minute.
+    pub bpm: f32,
+    /// Track time (ms) of one beat: the others are whole periods away.
+    pub beat_ms: u64,
+}
+
+impl Tempo {
+    /// Where `position_ms` falls between two beats (0 on a beat, up to 1).
+    pub fn phase(&self, position_ms: u64) -> f32 {
+        let period = 60_000.0 / self.bpm.max(1.0);
+        ((position_ms as f32 - self.beat_ms as f32) / period).rem_euclid(1.0)
+    }
+
+    /// Where `position_ms` falls in a cycle of `beats` beats (0 on the
+    /// cycle's first beat, up to 1).
+    pub fn phase_over(&self, position_ms: u64, beats: u32) -> f32 {
+        let period = 60_000.0 / self.bpm.max(1.0) * beats.max(1) as f32;
+        ((position_ms as f32 - self.beat_ms as f32) / period).rem_euclid(1.0)
+    }
+}
+
 /// Complete, cheap-to-clone view of the player. Clients interpolate the position
 /// between events using `position_ms` + `captured_at_ms` when `status == Playing`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -126,6 +150,9 @@ pub struct PlayerSnapshot {
     pub queue_version: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<StreamSummary>,
+    /// Tempo of the current song, once heard for a few seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<Tempo>,
     /// Last playback error message, cleared when playback resumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

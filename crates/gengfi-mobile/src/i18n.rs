@@ -4,11 +4,18 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+static LANG: OnceLock<String> = OnceLock::new();
+
+/// The phone's language (`fr`, `en`…): what lyrics are translated into.
+pub fn code() -> &'static str {
+    LANG.get().map_or("en", String::as_str)
+}
 
 /// Picks the phone's language (English when it isn't translated).
 pub fn init(language: Option<&str>) {
     let lang = language.unwrap_or("en").to_ascii_lowercase();
     let lang: String = lang.chars().take(2).collect();
+    let _ = LANG.set(lang.clone());
     let all: HashMap<String, HashMap<String, String>> =
         serde_json::from_str(include_str!("i18n.json")).expect("i18n.json is valid");
     let mut table = HashMap::new();

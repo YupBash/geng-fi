@@ -230,7 +230,6 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, 
     ui.add_space(8.0);
     volume(ui, cx, state, 96.0);
     sound_effects(ui, cx);
-    ui.add_space(8.0);
     if let Some(track) = cx.player.current_track().cloned() {
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };

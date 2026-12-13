@@ -115,6 +115,8 @@ pub enum LibTab {
     Albums,
     Artists,
     History,
+    /// The music files on the phone.
+    Local,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,6 +176,18 @@ pub struct MobileApp {
     queue_version: Option<u64>,
     pub lyrics: Option<(VideoId, Loadable<Option<Lyrics>>)>,
     pub show_lyrics: bool,
+    /// The lyrics in the phone's language (when turned on).
+    pub translation: Option<(VideoId, Loadable<gengfi_model::LyricsTranslation>)>,
+    /// Translation settings, and what is typed in their fields.
+    pub tr_settings: Loadable<gengfi_model::LyricsTranslationSettings>,
+    pub tr_key: String,
+    pub tr_email: String,
+    /// The answer to the last save (an error, or "saved").
+    pub tr_note: Option<(String, bool)>,
+    /// The phone's music files.
+    pub local: Loadable<Vec<Track>>,
+    pub local_status: Option<gengfi_model::LocalLibraryStatus>,
+    local_polled: Option<Instant>,
     /// Likes known for sure (asked, or just changed here).
     likes: std::collections::HashMap<VideoId, gengfi_model::LikeStatus>,
     pub spectrum: crate::spectrum::Spectrum,
@@ -189,6 +203,17 @@ pub struct MobileApp {
     /// Window size (points) and focus when the insets were last read.
     insets_for: (egui::Vec2, bool),
     pub look: crate::look::Look,
+}
+
+/// What went wrong saving the translation settings, in the phone's language.
+fn saving_error(message: &str) -> &str {
+    if message.contains("e-mail") {
+        tr("This e-mail address is not valid")
+    } else if message.contains("DeepL key") {
+        tr("This DeepL key is not valid")
+    } else {
+        message
+    }
 }
 
 impl MobileApp {
@@ -219,7 +244,8 @@ impl MobileApp {
         views::style(&cc.egui_ctx);
         cc.egui_ctx.set_fonts(crate::perf::base_fonts());
         cc.egui_ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
-        let whats_new = crate::whats_new::after_update(&home, &files).then(|| crate::whats_new::fetch(&cc.egui_ctx));
+        let whats_new =
+            crate::whats_new::after_update(&home, &files).map(|seen| crate::whats_new::fetch(&cc.egui_ctx, seen));
         Self {
             look,
             net: Net::new(cc.egui_ctx.clone()),
@@ -272,6 +298,14 @@ impl MobileApp {
             queue_version: None,
             lyrics: None,
             show_lyrics: false,
+            translation: None,
+            tr_settings: Loadable::Idle,
+            tr_key: String::new(),
+            tr_email: String::new(),
+            tr_note: None,
+            local: Loadable::Idle,
+            local_status: None,
+            local_polled: None,
             likes: Default::default(),
             spectrum: Default::default(),
             detail: Loadable::Idle,
@@ -340,6 +374,10 @@ impl MobileApp {
 
     /// The library tab's list (again if `force`).
     pub fn load_library(&mut self, force: bool) {
+        // The phone's music needs no account.
+        if self.lib_tab == LibTab::Local {
+            return self.load_local(force);
+        }
         if !self.signed_in() {
             return;
         }
@@ -349,6 +387,7 @@ impl MobileApp {
             LibTab::Albums => self.albums.is_settled(),
             LibTab::Artists => self.artists.is_settled(),
             LibTab::History => self.history.is_settled(),
+            LibTab::Local => return,
         };
         if slot_ready && !force {
             return;
@@ -385,6 +424,7 @@ impl MobileApp {
                 self.history = Loadable::Loading;
                 self.net.fetch(|c| Msg::History(c.history()));
             }
+            LibTab::Local => {}
         }
     }
 
@@ -545,6 +585,91 @@ impl MobileApp {
         });
     }
 
+    /// Asks for the playing song's lyrics in the phone's language, once.
+    pub fn want_translation(&mut self) {
+        if !self.look.lyrics_translate {
+            return;
+        }
+        let Some((id, Loadable::Ready(lyrics))) = self.lyrics.as_ref() else { return };
+        if lyrics.is_none() {
+            return;
+        }
+        let id = id.clone();
+        if self.translation.as_ref().is_some_and(|(v, _)| v == &id) {
+            return;
+        }
+        self.translation = Some((id.clone(), Loadable::Loading));
+        let lang = crate::i18n::code();
+        self.net.fetch(move |c| {
+            let result = c.lyrics_translation(&id, lang);
+            Msg::Translation { id, result }
+        });
+    }
+
+    /// Loads the translation settings, once.
+    pub fn want_translation_settings(&mut self) {
+        if matches!(self.tr_settings, Loadable::Idle) {
+            self.tr_settings = Loadable::Loading;
+            self.net.fetch(|c| Msg::TranslationSettings { result: c.translation_settings(), saved: false });
+        }
+    }
+
+    /// Saves the translation settings: `None` keeps a value, empty clears it.
+    pub fn save_translation_settings(&mut self, key: Option<String>, email: Option<String>) {
+        self.tr_note = None;
+        self.net.fetch(move |c| Msg::TranslationSettings {
+            result: c.set_translation_settings(key.as_deref(), email.as_deref()),
+            saved: true,
+        });
+    }
+
+    /// The phone's music: the library's state and songs. Without folders yet,
+    /// the phone's Music and Download folders are scanned.
+    pub fn load_local(&mut self, force: bool) {
+        if !platform::has_music_access() {
+            return;
+        }
+        if matches!(self.local, Loadable::Idle) || force {
+            self.local = Loadable::Loading;
+            self.net.fetch(|c| Msg::LocalStatus(c.local_library()));
+            self.net.fetch(|c| Msg::LocalTracks(c.local_tracks()));
+        }
+    }
+
+    /// Scans the phone's music again.
+    pub fn rescan_local(&mut self) {
+        if let Some(s) = self.local_status.as_mut() {
+            s.scanning = true;
+        }
+        self.net.fetch(|c| Msg::LocalStatus(c.rescan_local()));
+    }
+
+    /// While a scan runs, asks how it goes.
+    pub fn follow_local_scan(&mut self, ctx: &egui::Context) {
+        let poll = std::time::Duration::from_millis(900);
+        if self.local_status.as_ref().is_some_and(|s| s.scanning) {
+            if self.local_polled.is_none_or(|t| t.elapsed() >= poll) {
+                self.local_polled = Some(Instant::now());
+                self.net.fetch(|c| Msg::LocalStatus(c.local_library()));
+            }
+            ctx.request_repaint_after(poll);
+        }
+    }
+
+    fn apply_local_status(&mut self, status: gengfi_model::LocalLibraryStatus) {
+        let was_scanning = self.local_status.as_ref().is_some_and(|s| s.scanning);
+        if status.folders.is_empty() && !status.scanning {
+            let folders = platform::music_dirs();
+            if !folders.is_empty() {
+                self.net.fetch(move |c| Msg::LocalStatus(c.set_local_folders(&folders)));
+            }
+        }
+        if was_scanning && !status.scanning {
+            self.net.fetch(|c| Msg::LocalTracks(c.local_tracks()));
+        }
+        self.local_status = Some(status);
+    }
+
     fn connect(&mut self) {
         if self.net.client.is_some() || self.connect_tried.is_some_and(|t| t.elapsed() < CONNECT_POLL) {
             return;
@@ -632,6 +757,26 @@ impl MobileApp {
                         self.lyrics = Some((id, Loadable::from(result)));
                     }
                 }
+                Msg::Translation { id, result } => {
+                    if self.translation.as_ref().is_some_and(|(v, _)| v == &id) {
+                        self.translation = Some((id, Loadable::from(result)));
+                    }
+                }
+                Msg::TranslationSettings { result, saved } => match result {
+                    Ok(s) => {
+                        self.tr_email.clone_from(&s.email);
+                        self.tr_key.clear();
+                        if saved {
+                            self.tr_note = Some((tr("Saved.").to_owned(), false));
+                        }
+                        self.tr_settings = Loadable::Ready(std::sync::Arc::new(s));
+                    }
+                    Err(e) if saved => self.tr_note = Some((saving_error(&e.message).to_owned(), true)),
+                    Err(e) => self.tr_settings = Loadable::from(Err(e)),
+                },
+                Msg::LocalStatus(Ok(s)) => self.apply_local_status(s),
+                Msg::LocalStatus(Err(e)) => self.local = Loadable::from(Err(e)),
+                Msg::LocalTracks(r) => self.local = Loadable::from(r),
                 Msg::Like { id, result } => {
                     if let Ok(Some(status)) = result {
                         self.likes.insert(id, status);

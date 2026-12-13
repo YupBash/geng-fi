@@ -4,29 +4,30 @@
 use crate::app::{DIM, MobileApp, TEXT, accent};
 use crate::i18n::tr;
 use egui::{FontId, RichText, Ui, vec2};
-use gengfi_model::release_notes::{NoteLine, Platform, parse};
+use gengfi_model::release_notes::{self, NoteLine, Platform, parse};
 use parking_lot::Mutex;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The notes, loading or loaded.
-pub type Notes = Arc<Mutex<Option<Result<Vec<NoteLine>, String>>>>;
+/// The notes of each unread version (newest first), loading or loaded.
+pub type Notes = Arc<Mutex<Option<Result<Vec<(String, Vec<NoteLine>)>, String>>>>;
 
 /// The last version that ran, in the app's folder.
 const SEEN: &str = "seen-version";
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Whether this start is the first after an update; remembers this version.
-/// Phones that updated before this file existed have the update they
-/// installed left in `files` (a first install has none).
-pub fn after_update(home: &Path, files: &Path) -> bool {
-    let seen = std::fs::read_to_string(home.join(SEEN)).ok();
-    if seen.as_deref().map(str::trim) != Some(VERSION) {
+/// After an update, the version that ran before (`Some(None)` when unknown);
+/// `None` when nothing is new. Remembers this version. Phones that updated
+/// before this file existed have the update they installed left in `files`
+/// (a first install has none).
+pub fn after_update(home: &Path, files: &Path) -> Option<Option<String>> {
+    let seen = std::fs::read_to_string(home.join(SEEN)).ok().map(|s| s.trim().to_owned());
+    if seen.as_deref() != Some(VERSION) {
         let _ = std::fs::write(home.join(SEEN), VERSION);
     }
-    should_show(seen.as_deref().map(str::trim), files.join("update.apk").exists())
+    should_show(seen.as_deref(), files.join("update.apk").exists()).then_some(seen)
 }
 
 fn should_show(seen: Option<&str>, updated_before: bool) -> bool {
@@ -36,23 +37,54 @@ fn should_show(seen: Option<&str>, updated_before: bool) -> bool {
     }
 }
 
-/// Starts reading this version's notes from GitHub.
-pub fn fetch(ctx: &egui::Context) -> Notes {
+/// The notes of every version since `seen`: built into the app, or read from
+/// GitHub for the ones that are not.
+pub fn fetch(ctx: &egui::Context, seen: Option<String>) -> Notes {
+    let versions = release_notes::unread(seen.as_deref(), VERSION, &[]);
+    if versions.iter().all(|v| release_notes::bundled(v).is_some()) {
+        return Arc::new(Mutex::new(Some(Ok(collect(&versions, &[])))));
+    }
     let notes: Notes = Arc::default();
     let (slot, ctx) = (notes.clone(), ctx.clone());
     std::thread::spawn(move || {
-        let url = format!("https://api.github.com/repos/{}/releases/tags/v{VERSION}", gengfi_model::GITHUB_REPO);
+        let url = format!("https://api.github.com/repos/{}/releases?per_page=30", gengfi_model::GITHUB_REPO);
         let result = crate::update::agent(Duration::from_secs(15))
             .get(&url)
             .header("Accept", "application/vnd.github+json")
             .call()
             .map_err(|e| e.to_string())
-            .and_then(|mut r| r.body_mut().read_json::<serde_json::Value>().map_err(|e| e.to_string()))
-            .map(|doc| parse(doc["body"].as_str().unwrap_or_default(), Platform::Android));
+            .and_then(|mut r| {
+                r.body_mut()
+                    .with_config()
+                    .limit(2 * 1024 * 1024)
+                    .read_json::<serde_json::Value>()
+                    .map_err(|e| e.to_string())
+            })
+            .map(|doc| {
+                let online = release_notes::from_github(&doc);
+                let known: Vec<String> = online.iter().map(|(v, _)| v.clone()).collect();
+                collect(&release_notes::unread(seen.as_deref(), VERSION, &known), &online)
+            });
+        let result = match result {
+            Err(_) if versions.iter().any(|v| release_notes::bundled(v).is_some()) => Ok(collect(&versions, &[])),
+            other => other,
+        };
         *slot.lock() = Some(result);
         ctx.request_repaint();
     });
     notes
+}
+
+/// The parsed notes of `versions`, from the app or else from `online`.
+fn collect(versions: &[String], online: &[(String, String)]) -> Vec<(String, Vec<NoteLine>)> {
+    versions
+        .iter()
+        .filter_map(|v| {
+            let body =
+                release_notes::bundled(v).or_else(|| online.iter().find(|(o, _)| o == v).map(|(_, b)| b.as_str()))?;
+            Some((v.clone(), parse(body, Platform::Android)))
+        })
+        .collect()
 }
 
 fn release_url() -> String {
@@ -100,7 +132,21 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp) -> bool {
                             ui.label(RichText::new(tr("Loading…")).color(DIM));
                         });
                     }
-                    Some(Ok(lines)) if !lines.is_empty() => draw(ui, lines),
+                    Some(Ok(versions)) if versions.iter().any(|(_, l)| !l.is_empty()) => {
+                        let several = versions.len() > 1;
+                        for (i, (version, lines)) in versions.iter().enumerate() {
+                            if several {
+                                ui.add_space(if i > 0 { 18.0 } else { 4.0 });
+                                ui.label(
+                                    RichText::new(format!("Geng-fi {version}"))
+                                        .font(FontId::proportional(19.0))
+                                        .strong()
+                                        .color(accent()),
+                                );
+                            }
+                            draw(ui, lines);
+                        }
+                    }
                     Some(_) => {
                         ui.label(
                             RichText::new(tr("The notes couldn't be loaded. They are on the release page.")).color(DIM),

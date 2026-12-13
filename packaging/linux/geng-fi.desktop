@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Geng-fi
+GenericName=Music player
+Comment=A light YouTube Music player
+Exec=geng-fi
+Icon=geng-fi
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=music;youtube;player;lyrics;
+StartupWMClass=geng-fi

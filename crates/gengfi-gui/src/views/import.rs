@@ -144,7 +144,7 @@ impl ImportDialog {
         ui.add(
             egui::Label::new(
                 RichText::new(tr(
-                    "Paste a Spotify link (playlist, album or song), songs copied from Spotify, a CSV export, or one song per line as \"Artist - Title\".",
+                    "Paste a Spotify, Deezer or Apple Music link (playlist, album or song), songs copied from Spotify, a CSV export, or one song per line as \"Artist - Title\".",
                 ))
                 .color(palette::text_dim()),
             )
@@ -202,6 +202,8 @@ impl ImportDialog {
             }
             match &source {
                 Some(Source::Spotify(..)) => hint(ui, tr("Spotify link")),
+                Some(Source::Deezer(..) | Source::DeezerShare(_)) => hint(ui, tr("Deezer link")),
+                Some(Source::AppleMusic(_)) => hint(ui, tr("Apple Music link")),
                 Some(Source::SpotifyTracks(links)) => {
                     hint(ui, &trf("{count} Spotify songs", &[("count", &links.len().to_string())]));
                 }

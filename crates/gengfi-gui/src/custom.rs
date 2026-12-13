@@ -95,3 +95,140 @@ pub fn art_radius() -> u8 {
 pub fn card_radius() -> u8 {
     CARD_RADIUS.load(Ordering::Relaxed)
 }
+
+/// Size of the lyrics text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    Huge,
+}
+
+impl LyricsSize {
+    pub const ALL: [LyricsSize; 4] = [Self::Small, Self::Medium, Self::Large, Self::Huge];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => tr("Small"),
+            Self::Medium => tr("Medium"),
+            Self::Large => tr("Large"),
+            Self::Huge => tr("Huge"),
+        }
+    }
+
+    /// Font size of a line, in points.
+    pub fn points(self) -> f32 {
+        match self {
+            Self::Small => 15.0,
+            Self::Medium => 17.0,
+            Self::Large => 21.0,
+            Self::Huge => 26.0,
+        }
+    }
+}
+
+/// How fast the interface animates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    /// No transitions.
+    Off,
+    Fast,
+    #[default]
+    Normal,
+    Slow,
+}
+
+impl Motion {
+    pub const ALL: [Motion; 4] = [Self::Off, Self::Fast, Self::Normal, Self::Slow];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => tr("Off"),
+            Self::Fast => tr("Fast"),
+            Self::Normal => tr("Normal"),
+            Self::Slow => tr("Slow"),
+        }
+    }
+
+    /// Duration factor of every animation.
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Fast => 0.5,
+            Self::Normal => 1.0,
+            Self::Slow => 1.8,
+        }
+    }
+}
+
+/// How much room lists and controls take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Compact,
+    #[default]
+    Normal,
+    Comfortable,
+}
+
+impl Density {
+    pub const ALL: [Density; 3] = [Self::Compact, Self::Normal, Self::Comfortable];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => tr("Compact"),
+            Self::Normal => tr("Normal"),
+            Self::Comfortable => tr("Comfortable"),
+        }
+    }
+
+    /// Height of a song row in lists.
+    pub fn row_height(self) -> f32 {
+        match self {
+            Self::Compact => 36.0,
+            Self::Normal => 44.0,
+            Self::Comfortable => 54.0,
+        }
+    }
+
+    /// Vertical space between items.
+    pub fn item_gap(self) -> f32 {
+        match self {
+            Self::Compact => 4.0,
+            Self::Normal => 6.0,
+            Self::Comfortable => 9.0,
+        }
+    }
+}
+
+static MOTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+static DENSITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+/// Applies the animation speed and density to egui's style and to the
+/// app's own animations and lists.
+pub fn set_motion_and_density(ctx: &egui::Context, motion: Motion, density: Density) {
+    use std::sync::atomic::Ordering;
+    MOTION.store(Motion::ALL.iter().position(|m| *m == motion).unwrap_or(2) as u8, Ordering::Relaxed);
+    DENSITY.store(Density::ALL.iter().position(|d| *d == density).unwrap_or(1) as u8, Ordering::Relaxed);
+    ctx.all_styles_mut(|style| {
+        style.animation_time = crate::theme::ANIMATION_SECS * motion.factor();
+        style.spacing.item_spacing.y = density.item_gap();
+    });
+}
+
+/// `secs` at the chosen animation speed (0 when animations are off).
+pub fn anim(secs: f32) -> f32 {
+    secs * motion().factor()
+}
+
+pub fn motion() -> Motion {
+    Motion::ALL[usize::from(MOTION.load(std::sync::atomic::Ordering::Relaxed)).min(3)]
+}
+
+pub fn density() -> Density {
+    Density::ALL[usize::from(DENSITY.load(std::sync::atomic::Ordering::Relaxed)).min(2)]
+}

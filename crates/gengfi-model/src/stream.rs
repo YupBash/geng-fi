@@ -182,6 +182,9 @@ pub struct LoadRequest {
     /// Per-track gain (loudness normalization), in dB.
     #[serde(default)]
     pub gain_db: f32,
+    /// The loudness is unknown: measure it while playing and even it out.
+    #[serde(default)]
+    pub auto_gain: bool,
 }
 
 fn default_true() -> bool {

@@ -153,6 +153,8 @@ pub(crate) struct Runner {
     next_key: u64,
     stream_cache: StreamCache,
     preloaded: Option<Preloaded>,
+    /// Tempo heard in a source decoded ahead (gapless), for when it plays.
+    early_tempo: Option<(u64, gengfi_model::Tempo)>,
     prefetch_requested: Option<u64>,
     expiry_retries: u32,
     consecutive_failures: u32,
@@ -214,6 +216,7 @@ impl Runner {
             pending_resolve: None,
             next_key: 1,
             preloaded: None,
+            early_tempo: None,
             prefetch_requested: None,
             expiry_retries: 0,
             consecutive_failures: 0,
@@ -549,6 +552,7 @@ impl Runner {
         self.segments = None;
         self.snap.position_ms = 0;
         self.snap.stream = None;
+        self.snap.tempo = None;
         self.set_status(PlaybackStatus::Stopped);
         self.emit_position(true);
     }
@@ -687,6 +691,7 @@ impl Runner {
         self.load = None;
         self.pending_resolve = None;
         self.snap.stream = None;
+        self.snap.tempo = None;
     }
 
     fn fetch_tracks(&mut self, request: FetchRequest) {
@@ -733,6 +738,7 @@ impl Runner {
         self.snap.position_ms = start_ms;
         self.snap.duration_ms = item.track.duration_ms;
         self.snap.stream = None;
+        self.snap.tempo = None;
         self.dirty = true;
         self.set_status(if self.want_play { PlaybackStatus::Loading } else { PlaybackStatus::Paused });
         self.emit_position(true);
@@ -787,14 +793,20 @@ impl Runner {
             None => self.alloc_key(),
         };
         self.prefetch_requested = None;
-        let gain_db = self.cfg.normalization_gain_db(stream.loudness_db);
+        let (gain_db, auto_gain) = self.cfg.normalization(stream.loudness_db);
         let summary = self.stream_summary(&stream, gain_db);
         if self.snap.duration_ms.is_none() {
             self.snap.duration_ms = stream.duration_ms;
         }
         let video_id = stream.video_id.clone();
-        let request =
-            LoadRequest { key, source: AudioSource::Stream(stream), start_ms, autoplay: self.want_play, gain_db };
+        let request = LoadRequest {
+            key,
+            source: AudioSource::Stream(stream),
+            start_ms,
+            autoplay: self.want_play,
+            gain_db,
+            auto_gain,
+        };
         match self.audio.load(request) {
             Ok(()) => {
                 self.load = Some(ActiveLoad { key, item_id, video_id: video_id.clone() });
@@ -807,13 +819,14 @@ impl Runner {
 
     fn preload(&mut self, item_id: u64, stream: StreamInfo) {
         let key = self.alloc_key();
-        let gain_db = self.cfg.normalization_gain_db(stream.loudness_db);
+        let (gain_db, auto_gain) = self.cfg.normalization(stream.loudness_db);
         self.audio.preload(LoadRequest {
             key,
             source: AudioSource::Stream(stream),
             start_ms: 0,
             autoplay: true,
             gain_db,
+            auto_gain,
         });
         self.preloaded = Some(Preloaded { item_id, key });
     }
@@ -923,8 +936,18 @@ impl Runner {
             AudioEvent::Error { key, error, position_ms } if self.is_current_key(key) => {
                 self.on_audio_error(error, position_ms)
             }
+            AudioEvent::Tempo { key, tempo } if self.is_current_key(key) => self.set_tempo(tempo),
+            AudioEvent::Tempo { key, tempo } => self.early_tempo = Some((key, tempo)),
             AudioEvent::DeviceChanged { name } => self.notice(format!("Audio output: {name}")),
             _ => {} // stale key, preloads, unknown durations
+        }
+    }
+
+    fn set_tempo(&mut self, tempo: gengfi_model::Tempo) {
+        let Some(video_id) = self.load.as_ref().map(|l| l.video_id.clone()) else { return };
+        if self.snap.tempo != Some(tempo) {
+            self.snap.tempo = Some(tempo);
+            self.emit(Event::TempoChanged { video_id, tempo });
         }
     }
 
@@ -1007,9 +1030,13 @@ impl Runner {
         self.emit_position(true);
         self.request_segments(item.id, &item.track);
         self.load = Some(ActiveLoad { key, item_id: item.id, video_id: item.track.video_id.clone() });
+        self.snap.tempo = None;
+        if let Some((_, tempo)) = self.early_tempo.take().filter(|(k, _)| *k == key) {
+            self.set_tempo(tempo);
+        }
         match self.stream_cache.get(&item.track.video_id, now_secs()) {
             Some(stream) => {
-                let gain_db = self.cfg.normalization_gain_db(stream.loudness_db);
+                let (gain_db, _) = self.cfg.normalization(stream.loudness_db);
                 if stream.duration_ms.is_some() {
                     self.snap.duration_ms = stream.duration_ms;
                 }

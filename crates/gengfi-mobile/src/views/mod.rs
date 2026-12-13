@@ -736,14 +736,18 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
     let liked = app.liked(track);
     let heart = Rect::from_center_size(pos2(shown.max.x - 82.0, shown.center().y), vec2(44.0, 44.0));
     let play = Rect::from_center_size(pos2(shown.max.x - 32.0, shown.center().y), vec2(48.0, 48.0));
-    let hr = ui.interact(heart, egui::Id::unique("mini-like"), Sense::click());
+    // A file of the phone is not on YouTube Music: nothing to like.
+    let likable = !track.video_id.is_local();
+    let hr = ui.interact(heart, egui::Id::unique("mini-like"), if likable { Sense::click() } else { Sense::hover() });
     let pr = ui.interact(play, egui::Id::unique("mini-play"), Sense::click());
-    icons::paint(
-        ui.painter(),
-        heart.shrink(12.0),
-        if liked { Icon::HeartFilled } else { Icon::Heart },
-        if liked { accent() } else { TEXT },
-    );
+    if likable {
+        icons::paint(
+            ui.painter(),
+            heart.shrink(12.0),
+            if liked { Icon::HeartFilled } else { Icon::Heart },
+            if liked { accent() } else { TEXT },
+        );
+    }
     icons::paint(ui.painter(), play.shrink(13.0), if app.playing() { Icon::Pause } else { Icon::Play }, TEXT);
     if pr.clicked() {
         app.command(Command::TogglePlay);

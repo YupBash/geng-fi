@@ -263,23 +263,40 @@ struct SoundFx {
     reverb: Vec<(Vec<Line>, Vec<Line>)>,
     bass: Option<Biquad>,
     bass_gain: f64,
+    /// Reverb level (1: slowed + reverb's).
+    wet: f32,
+    /// 8D: where the sound is around the head, in turns.
+    turn: Option<f64>,
 }
+
+/// One turn of the 8D effect around the head, in seconds.
+const EIGHT_D_TURN_SECS: f64 = 9.0;
 
 impl SoundFx {
     fn new(effect: SoundEffect, rate: u32, channels: usize) -> Self {
         let mut fx = Self { effect, rate, channels, ..Default::default() };
         let scale = |n: usize| (n as f64 * f64::from(rate) / 44_100.0) as usize;
+        let reverb = |channels: usize| -> Vec<(Vec<Line>, Vec<Line>)> {
+            (0..channels)
+                .map(|c| {
+                    let extra = if c % 2 == 1 { SPREAD } else { 0 };
+                    (
+                        COMBS.iter().map(|&n| Line::new(scale(n + extra))).collect(),
+                        ALLPASSES.iter().map(|&n| Line::new(scale(n + extra))).collect(),
+                    )
+                })
+                .collect()
+        };
         match effect {
+            SoundEffect::EightD => {
+                // A little room, so the turning sound feels around the head.
+                fx.reverb = reverb(channels);
+                fx.wet = 0.35;
+                fx.turn = (channels == 2).then_some(0.0);
+            }
             SoundEffect::SlowedReverb => {
-                fx.reverb = (0..channels)
-                    .map(|c| {
-                        let extra = if c % 2 == 1 { SPREAD } else { 0 };
-                        (
-                            COMBS.iter().map(|&n| Line::new(scale(n + extra))).collect(),
-                            ALLPASSES.iter().map(|&n| Line::new(scale(n + extra))).collect(),
-                        )
-                    })
-                    .collect();
+                fx.wet = 1.0;
+                fx.reverb = reverb(channels);
             }
             SoundEffect::BassBoost => {
                 let c = Coefs::design(Shape::LowShelf, BASS_HZ, BASS_DB, f64::from(rate.max(1)));
@@ -313,8 +330,24 @@ impl SoundFx {
                     for p in passes.iter_mut() {
                         wet = p.allpass(wet);
                     }
-                    *s = *s * DRY + wet * WET * 4.0;
+                    *s = *s * (1.0 - (1.0 - DRY) * self.wet) + wet * WET * 4.0 * self.wet;
                 }
+            }
+        }
+        if let Some(turn) = self.turn.as_mut() {
+            let step = 1.0 / (EIGHT_D_TURN_SECS * f64::from(self.rate.max(1)));
+            for frame in samples.as_chunks_mut::<2>().0 {
+                let angle = *turn * std::f64::consts::TAU;
+                // Left-right position, and a softer sound behind the head.
+                let pan = angle.sin();
+                let behind = 0.85 + 0.15 * angle.cos();
+                let quarter = (1.0 + pan) * std::f64::consts::FRAC_PI_4;
+                let (l_gain, r_gain) = (quarter.cos(), quarter.sin());
+                let mid = f64::from(frame[0] + frame[1]) * 0.5;
+                let side = f64::from(frame[0] - frame[1]) * 0.5 * 0.3;
+                frame[0] = ((mid * l_gain * std::f64::consts::SQRT_2 + side) * behind) as f32;
+                frame[1] = ((mid * r_gain * std::f64::consts::SQRT_2 - side) * behind) as f32;
+                *turn = (*turn + step).fract();
             }
         }
     }
@@ -324,6 +357,121 @@ impl SoundFx {
 pub fn crossfade_gains(t: f32) -> (f32, f32) {
     let t = t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
     (t.sin(), t.cos())
+}
+
+/// Loudness normalization measured while playing, for streams whose loudness
+/// YouTube does not report. The gain starts at 0 dB, then glides toward the
+/// level that brings the song to [`AutoGain::TARGET_DB`] once a few seconds
+/// were heard, and stops moving after [`AutoGain::FREEZE_SECS`].
+#[derive(Debug, Clone)]
+pub struct AutoGain {
+    sum_sq: f64,
+    counted: u64,
+    seen: u64,
+    /// Current linear gain, and the one it glides to.
+    current: f32,
+    target: f32,
+}
+
+impl AutoGain {
+    /// Mean level aimed at (RMS, dBFS): close to YouTube's -14 LUFS for music.
+    pub const TARGET_DB: f64 = -15.0;
+    const MIN_DB: f64 = -12.0;
+    const MAX_DB: f64 = 6.0;
+    /// Seconds heard before the gain moves, and after which it stays put.
+    const START_SECS: f64 = 1.5;
+    pub const FREEZE_SECS: f64 = 30.0;
+    /// Blocks quieter than this (silence, fade-ins) are not counted.
+    const GATE_DB: f64 = -50.0;
+    /// Glide time constant.
+    const GLIDE_SECS: f32 = 2.0;
+
+    pub fn new() -> Self {
+        Self { sum_sq: 0.0, counted: 0, seen: 0, current: 1.0, target: 1.0 }
+    }
+
+    /// The gain reached so far (linear).
+    pub fn gain(&self) -> f32 {
+        self.current
+    }
+
+    /// Measures `samples` (interleaved, `channels` wide, at `rate`) and
+    /// applies the gain to them.
+    pub fn process(&mut self, samples: &mut [f32], channels: usize, rate: u32) {
+        let channels = channels.max(1);
+        let frames = (samples.len() / channels) as u64;
+        if frames == 0 {
+            return;
+        }
+        let rate_f = f64::from(rate.max(1));
+        if (self.seen as f64) < Self::FREEZE_SECS * rate_f {
+            self.seen += frames;
+            let block: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>() / samples.len() as f64;
+            if 10.0 * block.max(1e-12).log10() > Self::GATE_DB {
+                self.sum_sq += block * frames as f64;
+                self.counted += frames;
+            }
+            if self.counted as f64 >= Self::START_SECS * rate_f {
+                let rms_db = 10.0 * (self.sum_sq / self.counted as f64).max(1e-12).log10();
+                let db = (Self::TARGET_DB - rms_db).clamp(Self::MIN_DB, Self::MAX_DB);
+                self.target = 10f64.powf(db / 20.0) as f32;
+            }
+        }
+        let k = 1.0 - (-1.0 / (Self::GLIDE_SECS * rate as f32)).exp();
+        for frame in samples.chunks_mut(channels) {
+            self.current += (self.target - self.current) * k;
+            for s in frame {
+                *s *= self.current;
+            }
+        }
+    }
+}
+
+impl Default for AutoGain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Peak limiter at the end of the chain: boosts (normalization of quiet songs,
+/// equalizer) never clip. Instant attack, smooth release; silent below the
+/// ceiling.
+#[derive(Debug, Clone)]
+pub struct Limiter {
+    gain: f32,
+}
+
+impl Limiter {
+    const CEILING: f32 = 0.98;
+    const RELEASE_SECS: f32 = 0.25;
+
+    pub fn new() -> Self {
+        Self { gain: 1.0 }
+    }
+
+    pub fn reset(&mut self) {
+        self.gain = 1.0;
+    }
+
+    pub fn process(&mut self, samples: &mut [f32], channels: usize, rate: u32) {
+        let release = 1.0 - (-1.0 / (Self::RELEASE_SECS * rate.max(1) as f32)).exp();
+        for frame in samples.chunks_mut(channels.max(1)) {
+            let peak = frame.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            let wanted = if peak * self.gain > Self::CEILING { Self::CEILING / peak } else { 1.0 };
+            self.gain = if wanted < self.gain { wanted } else { self.gain + (wanted.min(1.0) - self.gain) * release };
+            if self.gain < 1.0 {
+                for s in frame.iter_mut() {
+                    *s = (*s * self.gain).clamp(-1.0, 1.0);
+                }
+            }
+        }
+    }
+}
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -407,6 +555,21 @@ mod tests {
     }
 
     #[test]
+    fn eight_d_moves_the_sound_from_one_ear_to_the_other() {
+        let mut fx = SoundFx::new(SoundEffect::EightD, 1_000, 2);
+        // A steady centered tone, over one full turn.
+        let mut samples = vec![0.5f32; 2 * 9_000];
+        fx.process(&mut samples);
+        let level = |from: usize, ch: usize| -> f32 {
+            samples[from * 2..(from + 300) * 2].as_chunks::<2>().0.iter().map(|f| f[ch].abs()).sum::<f32>() / 300.0
+        };
+        // A quarter turn: on the right; three quarters: on the left.
+        assert!(level(2_100, 1) > level(2_100, 0) * 3.0, "right ear first");
+        assert!(level(6_600, 0) > level(6_600, 1) * 3.0, "then the left");
+        assert!(samples.iter().all(|s| s.is_finite() && s.abs() < 1.5));
+    }
+
+    #[test]
     fn competitive_preset_cuts_mids_and_keeps_bass() {
         let mut eq = Equalizer::new();
         let comp = Settings::from_preset("competitive");
@@ -479,5 +642,44 @@ mod tests {
         }
         assert_eq!(crossfade_gains(0.0), (0.0, 1.0));
         assert!((crossfade_gains(1.0).0 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn auto_gain_brings_quiet_and_loud_songs_together() {
+        let tone = |amp: f32, secs: usize| -> Vec<f32> {
+            (0..48_000 * secs)
+                .flat_map(|i| {
+                    let v = amp * (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 48_000.0).sin();
+                    [v, v]
+                })
+                .collect()
+        };
+        let level = |s: &[f32]| 10.0 * (s.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / s.len() as f64).log10();
+        let mut out = Vec::new();
+        for amp in [0.15f32, 0.9] {
+            let mut g = AutoGain::new();
+            let mut all = tone(amp, 12);
+            for block in all.chunks_mut(2048) {
+                g.process(block, 2, 48_000);
+            }
+            out.push(level(&all[all.len() - 96_000..]));
+        }
+        assert!((out[0] - out[1]).abs() < 1.5, "quiet {} vs loud {}", out[0], out[1]);
+        // Silence is not boosted.
+        let mut g = AutoGain::new();
+        let mut silence = vec![0.0f32; 48_000 * 4];
+        g.process(&mut silence, 2, 48_000);
+        assert_eq!(g.gain(), 1.0);
+    }
+
+    #[test]
+    fn limiter_keeps_peaks_under_the_ceiling_and_leaves_quiet_audio_alone() {
+        let mut l = Limiter::new();
+        let mut quiet = vec![0.5f32, -0.5, 0.3, -0.3];
+        l.process(&mut quiet, 2, 48_000);
+        assert_eq!(quiet, vec![0.5, -0.5, 0.3, -0.3]);
+        let mut loud: Vec<f32> = (0..9600).map(|i| if i % 2 == 0 { 1.8 } else { -1.6 }).collect();
+        l.process(&mut loud, 2, 48_000);
+        assert!(loud.iter().all(|s| s.abs() <= 0.981), "max {:?}", loud.iter().fold(0.0f32, |m, s| m.max(s.abs())));
     }
 }

@@ -67,6 +67,10 @@ pub struct DaemonHost {
     room: parking_lot::Mutex<Option<crate::room::Room>>,
     /// Downloads of tracks kept offline (created on first use).
     offline_loader: OnceLock<gengfi_audio::LoaderContext>,
+    /// The user's own music files.
+    local: Arc<gengfi_core::local::LocalLibrary>,
+    /// YouTube Music with the local files.
+    catalog: Arc<dyn Catalog>,
 }
 
 /// Constructor arguments of [`DaemonHost`].
@@ -79,6 +83,9 @@ pub struct HostParts {
     pub shutdown: ShutdownSignal,
     pub paths: AppPaths,
     pub stats: StatsStore,
+    pub local: Arc<gengfi_core::local::LocalLibrary>,
+    /// The catalog the engine uses (YouTube Music with the local files).
+    pub catalog: Arc<dyn Catalog>,
 }
 
 impl DaemonHost {
@@ -93,11 +100,15 @@ impl DaemonHost {
             overlay: RwLock::new(None),
             shutdown: parts.shutdown,
             stats: parts.stats,
-            lyrics: LyricsService::new().with_choices_file(parts.paths.data_dir.join(lyrics::CHOICES_FILE)),
+            lyrics: LyricsService::new()
+                .with_choices_file(parts.paths.data_dir.join(lyrics::CHOICES_FILE))
+                .with_translations_dir(parts.paths.data_dir.clone()),
             paths: parts.paths,
             started: Instant::now(),
             offline_loader: OnceLock::new(),
             room: parking_lot::Mutex::new(None),
+            local: parts.local,
+            catalog: parts.catalog,
         })
     }
 
@@ -136,7 +147,7 @@ impl DaemonHost {
             .or_else(|| self.engine.queue().items.into_iter().find(|i| &i.track.video_id == id).map(|i| i.track));
         match known {
             Some(t) => Ok(t),
-            None => self.ytm.track(id),
+            None => self.catalog.track(id),
         }
     }
 
@@ -180,7 +191,7 @@ impl Host for DaemonHost {
     }
 
     fn catalog(&self) -> Arc<dyn Catalog> {
-        self.ytm.clone()
+        self.catalog.clone()
     }
 
     fn account(&self) -> Arc<dyn AccountService> {
@@ -246,7 +257,41 @@ impl Host for DaemonHost {
     }
 
     fn artwork(&self, url: &str, size: Option<u32>) -> Result<ArtworkBytes> {
+        if url.starts_with(gengfi_core::local::COVER_PREFIX) {
+            let (mime, bytes) =
+                self.local.cover(url).ok_or_else(|| gengfi_model::GengfiError::not_found("this file has no cover"))?;
+            let content_type = gengfi_core::artwork::sniff_image(&bytes).map_or(mime, str::to_owned);
+            return Ok(ArtworkBytes { bytes, content_type });
+        }
         self.artwork.get(url, size)
+    }
+
+    fn translation_settings(&self) -> Result<gengfi_model::LyricsTranslationSettings> {
+        Ok(self.lyrics.translator().settings())
+    }
+
+    fn set_translation_settings(
+        &self,
+        deepl_key: Option<String>,
+        email: Option<String>,
+    ) -> Result<gengfi_model::LyricsTranslationSettings> {
+        self.lyrics.translator().set_settings(deepl_key, email)
+    }
+
+    fn local_library(&self) -> Result<gengfi_model::LocalLibraryStatus> {
+        Ok(self.local.status())
+    }
+
+    fn local_tracks(&self) -> Result<Vec<gengfi_model::Track>> {
+        Ok(self.local.tracks())
+    }
+
+    fn set_local_folders(&self, folders: Vec<std::path::PathBuf>) -> Result<gengfi_model::LocalLibraryStatus> {
+        self.local.set_folders_in_background(folders)
+    }
+
+    fn rescan_local(&self) -> Result<gengfi_model::LocalLibraryStatus> {
+        Ok(self.local.rescan_in_background())
     }
 
     fn extensions(&self) -> Vec<ExtensionStatus> {
@@ -273,12 +318,17 @@ impl Host for DaemonHost {
 
     fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
         let track = self.lyrics_track(id)?;
-        self.lyrics.lyrics(&track, self.ytm.as_ref(), self.engine.snapshot().settings.synced_lyrics)
+        self.lyrics.lyrics(&track, self.catalog.as_ref(), self.engine.snapshot().settings.synced_lyrics)
     }
 
     fn lyrics_versions(&self, id: &gengfi_model::VideoId) -> Result<gengfi_model::LyricsVersions> {
         let track = self.lyrics_track(id)?;
-        self.lyrics.versions(&track, self.ytm.as_ref(), self.engine.snapshot().settings.synced_lyrics)
+        self.lyrics.versions(&track, self.catalog.as_ref(), self.engine.snapshot().settings.synced_lyrics)
+    }
+
+    fn lyrics_translation(&self, id: &gengfi_model::VideoId, lang: &str) -> Result<gengfi_model::LyricsTranslation> {
+        let lyrics = self.lyrics(id)?.ok_or_else(|| gengfi_model::GengfiError::not_found("no lyrics for this song"))?;
+        self.lyrics.translate(&lyrics, lang)
     }
 
     fn set_lyrics_choice(&self, id: &gengfi_model::VideoId, choice: gengfi_model::LyricsChoice) -> Result<()> {
@@ -325,6 +375,7 @@ mod tests {
         let ytm = YtMusic::new(cfg, &paths, Box::new(FileSecretStore::new(paths.credentials_file()))).unwrap();
         let (audio, _ctl) = MockAudio::new(true);
         let engine_cfg = EngineConfig { restore_session: false, ..Default::default() };
+        let ytm_catalog: Arc<dyn Catalog> = ytm.clone();
         let engine = Engine::spawn(engine_cfg, ytm.clone(), MockResolver::new(), Box::new(audio), paths.clone());
         let (shutdown, rx) = ShutdownSignal::new();
         let host = DaemonHost::new(HostParts {
@@ -336,6 +387,12 @@ mod tests {
             shutdown,
             paths: paths.clone(),
             stats: gengfi_core::StatsStore::new(paths.data_dir.join("stats")),
+            local: Arc::new(gengfi_core::local::LocalLibrary::new(
+                None,
+                Arc::new(|_: &std::path::Path| None),
+                Arc::new(|_: &std::path::Path| None),
+            )),
+            catalog: ytm_catalog,
         });
         (host, rx, paths)
     }

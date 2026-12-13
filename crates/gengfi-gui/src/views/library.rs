@@ -210,7 +210,9 @@ impl LibraryPages {
         match shelf {
             Shelf::Playlists => {
                 common::page_title(ui, tr("Playlists"), Some(tr("Your saved and created playlists")));
-                if buttons::pill_button(ui, Some(Icon::Add), tr("Import from Spotify or a list"), false).clicked() {
+                if buttons::pill_button(ui, Some(Icon::Add), tr("Import from Spotify, Deezer, Apple Music…"), false)
+                    .clicked()
+                {
                     cx.emit(Intent::ImportPlaylist);
                 }
                 ui.add_space(10.0);

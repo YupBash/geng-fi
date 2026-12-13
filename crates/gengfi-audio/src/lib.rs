@@ -20,6 +20,8 @@ pub mod loader;
 pub mod output;
 pub mod resample;
 pub mod spectrum;
+pub mod tags;
+pub mod tempo;
 
 pub use config::{AudioConfig, OutputKind, ResamplerQuality};
 pub use engine::AudioEngine;

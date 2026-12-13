@@ -25,6 +25,10 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# MPRIS media controls (accesskit already brings zbus on Linux).
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+
 [dev-dependencies]
 serde_json = { workspace = true }
 image = { workspace = true }

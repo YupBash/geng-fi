@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Publishes a Geng-fi release on GitHub from a Mac: the Windows executables
-# (cross-built for x86_64-pc-windows-gnu), the Android app, then the Scoop
-# manifest. Every installed copy picks it up (automatic
-# updates on Windows, the update card on Android).
+# (cross-built for x86_64-pc-windows-gnu), the Android app, the macOS app,
+# the Linux packages (x86_64 and aarch64, built in Docker) with install.sh,
+# then the Scoop manifest. Every installed copy picks it up (automatic
+# updates on Windows, the update card on Android, a notice on macOS and Linux).
 #
 #   1. Bump `version` in Cargo.toml (e.g. 0.2.15 -> 0.2.16), run
 #      `cargo update -w`, write what's new in release-notes/vX.Y.Z.md (the
@@ -15,8 +16,9 @@
 # APK-only release gets its .exe files, for instance.
 #
 # Needs the GitHub CLI signed in (`gh auth login`), the Rust targets
-# x86_64-pc-windows-gnu and aarch64-linux-android, mingw-w64 (Homebrew), and
-# the Android build tools (paths below, overridable from the environment).
+# x86_64-pc-windows-gnu, aarch64-linux-android, aarch64-apple-darwin and
+# x86_64-apple-darwin, mingw-w64 (Homebrew), Docker (OrbStack) and the
+# Android build tools (paths below, overridable from the environment).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -55,19 +57,23 @@ lacks() { ! grep -qx "$1" <<<"$have"; }
 
 want_exe=0
 want_apk=0
+want_mac=0
+want_linux=0
 { lacks geng-fi.exe || lacks geng-fi-cli.exe; } && want_exe=1
+lacks Geng-fi-mac.zip && want_mac=1
+{ lacks geng-fi-linux-x86_64.tar.gz || lacks geng-fi-linux-aarch64.tar.gz || lacks install.sh; } && want_linux=1
 lacks geng-fi.apk && want_apk=1
-[ $want_exe = 1 ] || [ $want_apk = 1 ] || die "$tag already has every file."
+[ $want_exe = 1 ] || [ $want_apk = 1 ] || [ $want_mac = 1 ] || [ $want_linux = 1 ] || die "$tag already has every file."
 
 mkdir -p dist
 files=()
+# Address of the anonymous usage count server (docs/USAGE-STATS.md), built
+# into the apps. Set GENGFI_STATS_URL to override it, or to '' for none.
+export GENGFI_STATS_URL="${GENGFI_STATS_URL-https://geng-fi.nasofbm.eu/ping}"
 
 # ---- Windows -------------------------------------------------------------------
 if [ $want_exe = 1 ]; then
     triple=x86_64-pc-windows-gnu
-    # Address of the anonymous usage count server (docs/USAGE-STATS.md), built
-    # into geng-fi.exe. Set GENGFI_STATS_URL to override it, or to '' for none.
-    export GENGFI_STATS_URL="${GENGFI_STATS_URL-https://geng-fi.nasofbm.eu/ping}"
     [ -n "$GENGFI_STATS_URL" ] || say 'GENGFI_STATS_URL is empty: this release will not report the usage count.'
     if [ -z "${GENGFI_LASTFM_KEY:-}" ] || [ -z "${GENGFI_LASTFM_SECRET:-}" ]; then
         say 'GENGFI_LASTFM_KEY / GENGFI_LASTFM_SECRET are not set: Last.fm scrobbling needs a key in config.toml.'
@@ -86,6 +92,23 @@ if [ $want_exe = 1 ]; then
         cp "$path" "dist/$exe"
         files+=("dist/$exe")
     done
+fi
+
+# ---- macOS ---------------------------------------------------------------------
+if [ $want_mac = 1 ]; then
+    scripts/build-mac.sh
+    files+=(dist/Geng-fi-mac.zip)
+fi
+
+# ---- Linux ---------------------------------------------------------------------
+if [ $want_linux = 1 ]; then
+    for arch in x86_64 aarch64; do
+        ARCH=$arch scripts/build-linux.sh
+        files+=("dist/geng-fi-linux-$arch.tar.gz")
+    done
+    # The one-line installer for macOS and Linux (README).
+    cp packaging/install.sh dist/install.sh
+    files+=(dist/install.sh)
 fi
 
 # ---- Android -------------------------------------------------------------------
@@ -122,6 +145,8 @@ if [ -z "$have" ]; then
 \`geng-fi-cli.exe\` is the optional command-line remote (put it next to geng-fi.exe).
 
 **Android:** download [geng-fi.apk](https://github.com/$repo_slug/releases/download/$tag/geng-fi.apk). Already installed? The app offers the update.
+
+**macOS and Linux:** in a terminal, \`curl -fsSL https://github.com/$repo_slug/releases/download/$tag/install.sh | sh\` (run it again to update). On a Mac you can also download [Geng-fi-mac.zip](https://github.com/$repo_slug/releases/download/$tag/Geng-fi-mac.zip) (Apple Silicon and Intel), open it and move Geng-fi to Applications.
 
 $(cat "$notes_file")"
     gh release create "$tag" "${files[@]}" --title "Geng-fi $version" --notes "$notes"

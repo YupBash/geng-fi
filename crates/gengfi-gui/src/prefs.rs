@@ -18,6 +18,12 @@ const MAX_FILE_BYTES: u64 = 64 * 1024;
 pub struct GuiPrefs {
     pub theme: ThemeKind,
     pub accent: AccentMode,
+    /// Dynamic theme: the whole interface takes the colors of the song's artwork.
+    pub dynamic_theme: bool,
+    /// The mascot at the top of the sidebar nods to the beat.
+    pub logo_nods: bool,
+    /// Japanese lyrics also shown in Latin letters (romaji).
+    pub lyrics_romaji: bool,
     /// Icons-only sidebar, whatever the window width.
     pub compact_sidebar: bool,
     /// Inner size of the full window, in points.
@@ -56,6 +62,15 @@ pub struct GuiPrefs {
     pub seek_shape: crate::custom::SeekShape,
     /// Tint the page with the colors of the song's cover.
     pub ambient: bool,
+    /// Lyrics also shown in the interface's language.
+    pub lyrics_translate: bool,
+    pub lyrics_size: crate::custom::LyricsSize,
+    /// Lyrics centered instead of left-aligned.
+    pub lyrics_center: bool,
+    /// Animation speed.
+    pub motion: crate::custom::Motion,
+    /// Room taken by lists and controls.
+    pub density: crate::custom::Density,
 }
 
 impl Default for GuiPrefs {
@@ -63,6 +78,9 @@ impl Default for GuiPrefs {
         Self {
             theme: ThemeKind::TrueBlack,
             accent: AccentMode::Ghost,
+            dynamic_theme: false,
+            logo_nods: true,
+            lyrics_romaji: true,
             compact_sidebar: false,
             window_size: None,
             mini_position: None,
@@ -85,6 +103,11 @@ impl Default for GuiPrefs {
             cover_style: Default::default(),
             seek_shape: Default::default(),
             ambient: false,
+            lyrics_translate: false,
+            lyrics_size: Default::default(),
+            lyrics_center: false,
+            motion: Default::default(),
+            density: Default::default(),
         }
     }
 }
@@ -94,6 +117,9 @@ impl Default for GuiPrefs {
 struct Loose {
     theme: Option<toml::Value>,
     accent: Option<toml::Value>,
+    dynamic_theme: Option<toml::Value>,
+    logo_nods: Option<toml::Value>,
+    lyrics_romaji: Option<toml::Value>,
     compact_sidebar: Option<toml::Value>,
     window_size: Option<toml::Value>,
     mini_position: Option<toml::Value>,
@@ -116,6 +142,11 @@ struct Loose {
     cover_style: Option<toml::Value>,
     seek_shape: Option<toml::Value>,
     ambient: Option<toml::Value>,
+    lyrics_translate: Option<toml::Value>,
+    lyrics_size: Option<toml::Value>,
+    lyrics_center: Option<toml::Value>,
+    motion: Option<toml::Value>,
+    density: Option<toml::Value>,
 }
 
 fn field<T: for<'de> Deserialize<'de>>(value: Option<toml::Value>) -> Option<T> {
@@ -152,6 +183,9 @@ impl GuiPrefs {
         Self {
             theme: field(loose.theme).unwrap_or(d.theme),
             accent: field(loose.accent).unwrap_or(d.accent),
+            dynamic_theme: field(loose.dynamic_theme).unwrap_or(d.dynamic_theme),
+            logo_nods: field(loose.logo_nods).unwrap_or(d.logo_nods),
+            lyrics_romaji: field(loose.lyrics_romaji).unwrap_or(d.lyrics_romaji),
             compact_sidebar: field(loose.compact_sidebar).unwrap_or(d.compact_sidebar),
             window_size: field(loose.window_size),
             mini_position: field(loose.mini_position),
@@ -174,6 +208,11 @@ impl GuiPrefs {
             cover_style: field(loose.cover_style).unwrap_or_default(),
             seek_shape: field(loose.seek_shape).unwrap_or_default(),
             ambient: field(loose.ambient).unwrap_or(false),
+            lyrics_translate: field(loose.lyrics_translate).unwrap_or(false),
+            lyrics_size: field(loose.lyrics_size).unwrap_or_default(),
+            lyrics_center: field(loose.lyrics_center).unwrap_or(false),
+            motion: field(loose.motion).unwrap_or_default(),
+            density: field(loose.density).unwrap_or_default(),
         }
         .sanitized()
     }
@@ -236,6 +275,9 @@ mod tests {
         let prefs = GuiPrefs {
             theme: ThemeKind::Dark,
             accent: AccentMode::Rose,
+            dynamic_theme: true,
+            logo_nods: false,
+            lyrics_romaji: false,
             compact_sidebar: true,
             window_size: Some([1400.0, 900.0]),
             mini_position: Some([-1200.0, 40.0]),
@@ -258,6 +300,11 @@ mod tests {
             cover_style: crate::custom::CoverStyle::Vinyl,
             seek_shape: crate::custom::SeekShape::Straight,
             ambient: true,
+            lyrics_translate: true,
+            lyrics_size: crate::custom::LyricsSize::Large,
+            lyrics_center: true,
+            motion: crate::custom::Motion::Fast,
+            density: crate::custom::Density::Compact,
         };
         prefs.save(&path).expect("save");
         assert_eq!(GuiPrefs::load(&path), prefs);

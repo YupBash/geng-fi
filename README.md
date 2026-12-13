@@ -11,6 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe"><img alt="Download geng-fi.exe" src="https://img.shields.io/badge/Download-geng--fi.exe-A78BFA?style=for-the-badge&logo=windows&logoColor=white&labelColor=120B22"></a>
+  <a href="https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.apk"><img alt="Download geng-fi.apk" src="https://img.shields.io/badge/Download-geng--fi.apk-A78BFA?style=for-the-badge&logo=android&logoColor=white&labelColor=120B22"></a>
+  <a href="#macos-and-linux"><img alt="macOS and Linux" src="https://img.shields.io/badge/macOS%20%26%20Linux-one%20line-A78BFA?style=for-the-badge&logo=apple&logoColor=white&labelColor=120B22"></a>
 </p>
 
 <p align="center">
@@ -69,6 +71,18 @@ Geng-fi updates itself. When a new version is out, it installs it as it starts (
 ### Android
 
 Download [`geng-fi.apk`](https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.apk) on your phone (Android 8 or newer, 64-bit) and open it. Android asks to allow installs from your browser the first time; Geng-fi isn't on the Play Store. From the player, the button at the top right sends the sound to the phone, headphones or a Bluetooth device such as your car. From 0.2.9 the app offers new versions itself (tap Update, then confirm Android's prompt). Step by step on [the website](https://yupbash.github.io/geng-fi/#android).
+
+### macOS and Linux
+
+Open a terminal (on a Mac: Terminal, in Applications → Utilities), paste this line and press Enter:
+
+```sh
+curl -fsSL https://github.com/YupBash/geng-fi/releases/latest/download/install.sh | sh
+```
+
+On a Mac it puts Geng-fi in Applications (Apple Silicon and Intel, macOS 11 or newer) and opens it. On Linux (x86_64 or ARM64) it adds Geng-fi to the app menu, without root. Run the same line again to update: Geng-fi tells you in **Settings → Updates** when a new version is out.
+
+Rather download it yourself? On a Mac, take [`Geng-fi-mac.zip`](https://github.com/YupBash/geng-fi/releases/latest/download/Geng-fi-mac.zip), open it and drag Geng-fi to Applications. The app isn't signed by Apple, so macOS refuses to open it the first time: go to **System Settings → Privacy & Security** and press **Open Anyway** (the line above avoids this step). On Linux, the `geng-fi-linux-*.tar.gz` files on the [release page](https://github.com/YupBash/geng-fi/releases/latest) hold an `install.sh` to run.
 
 The app speaks English, French, Spanish, German, Portuguese, Italian and Russian. It follows the Windows display language; pick another one in **Settings → Appearance**.
 
@@ -145,7 +159,7 @@ Details: [game companion](docs/GAME-COMPANION.md) · [extensions and API](docs/E
 
 **Does it scrobble to Last.fm?** Yes, and to ListenBrainz. Connect them in Settings → Scrobbling. A song counts once you've heard half of it or 4 minutes, like on Last.fm. If you're offline, the listens wait and are sent later.
 
-**Mac or Linux?** Not for now. Geng-fi runs on Windows 10 and 11.
+**Mac or Linux?** Yes, see [macOS and Linux](#macos-and-linux). On Linux, Geng-fi needs a desktop with OpenGL and sound (PipeWire or PulseAudio), which any usual install has.
 
 **Something doesn't work?** [Report a problem](https://github.com/YupBash/geng-fi/issues/new/choose): a short form asks what happened and which version (Settings → Updates). Any language is fine. On Windows, the logs in `%LOCALAPPDATA%\Geng-fi\data\logs` help a lot. Ideas go there too.
 

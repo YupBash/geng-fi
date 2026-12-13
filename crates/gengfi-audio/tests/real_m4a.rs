@@ -82,7 +82,14 @@ fn real_m4a() {
     let rx = engine.events();
     let t2 = Instant::now();
     engine
-        .load(LoadRequest { key: 1, source: AudioSource::Stream(info), start_ms: 0, autoplay: true, gain_db: -3.0 })
+        .load(LoadRequest {
+            key: 1,
+            source: AudioSource::Stream(info),
+            start_ms: 0,
+            autoplay: true,
+            gain_db: -3.0,
+            auto_gain: false,
+        })
         .unwrap();
     let mut loaded_after = None;
     loop {

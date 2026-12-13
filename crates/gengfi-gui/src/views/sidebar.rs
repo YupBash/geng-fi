@@ -30,7 +30,7 @@ pub fn animated_width(ctx: &egui::Context, compact: bool) -> (f32, bool) {
     let t = ctx.animate_bool_with_time_and_easing(
         egui::Id::unique("sidebar-fold"),
         compact,
-        FOLD_SECS,
+        crate::custom::anim(FOLD_SECS),
         egui::emath::easing::cubic_in_out,
     );
     folded_at(t)
@@ -112,7 +112,16 @@ pub fn show(
     } else {
         Rect::from_min_size(pos2(header.left() + 7.0, header.top()), vec2(30.0, 30.0))
     };
-    crate::widgets::logo::paint(ui, mark);
+    // The mascot nods to the beat while a song plays.
+    let snap = &cx.player.snapshot;
+    let beat = snap
+        .tempo
+        .filter(|_| cx.prefs.logo_nods && cx.player.is_playing())
+        .map(|t| t.phase_over(snap.position_at(cx.now_ms), crate::widgets::logo::BEATS_PER_BOB));
+    if beat.is_some() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
+    crate::widgets::logo::paint_nodding(ui, mark, beat);
     if !compact {
         let name_w = header.right() - 30.0 - (mark.right() + 9.0);
         common::paint_elided(
@@ -157,6 +166,7 @@ pub fn show(
             item(ui, cx, Icon::Album, tr("Albums"), Route::LibraryAlbums, current, compact);
             item(ui, cx, Icon::Artist, tr("Artists"), Route::LibraryArtists, current, compact);
             item(ui, cx, Icon::History, tr("History"), Route::History, current, compact);
+            item(ui, cx, Icon::Music, tr("Local files"), Route::LocalFiles, current, compact);
             group(ui, None, compact);
             item(ui, cx, Icon::Queue, tr("Queue"), Route::Queue, current, compact);
             item(ui, cx, Icon::Stats, tr("Stats"), Route::Stats, current, compact);

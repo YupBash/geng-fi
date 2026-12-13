@@ -41,6 +41,8 @@ pub const RADIUS_PILL: u8 = 255;
 /// Spacing unit used across views.
 pub const GAP: f32 = 16.0;
 pub const PAGE_MARGIN: i8 = 32;
+/// Duration of egui's own transitions at the normal animation speed.
+pub const ANIMATION_SECS: f32 = 0.14;
 
 /// Loads the fonts and applies text styles and the default palette. Call once at startup.
 pub fn install(ctx: &egui::Context, palette: &Palette) -> FontReport {
@@ -59,7 +61,7 @@ pub fn install(ctx: &egui::Context, palette: &Palette) -> FontReport {
         .into();
         style.interaction.selectable_labels = false;
         style.interaction.tooltip_delay = 0.35;
-        style.animation_time = 0.14;
+        style.animation_time = ANIMATION_SECS;
 
         let s = &mut style.spacing;
         s.item_spacing = egui::vec2(8.0, 6.0);

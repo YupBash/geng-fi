@@ -395,6 +395,45 @@ impl Client {
         self.get(&format!("/lyrics/{}/versions", encode_component(id.as_str())))
     }
 
+    /// How lyrics are translated (the DeepL key comes back hidden).
+    pub fn translation_settings(&self) -> Result<gengfi_model::LyricsTranslationSettings> {
+        self.get("/translation/settings")
+    }
+
+    /// Changes the translation settings: `None` keeps a value, empty clears it.
+    pub fn set_translation_settings(
+        &self,
+        deepl_key: Option<&str>,
+        email: Option<&str>,
+    ) -> Result<gengfi_model::LyricsTranslationSettings> {
+        self.put("/translation/settings", &serde_json::json!({ "deepl_key": deepl_key, "email": email }))
+    }
+
+    /// The local music library's folders and size.
+    pub fn local_library(&self) -> Result<gengfi_model::LocalLibraryStatus> {
+        self.get("/local")
+    }
+
+    /// The tracks of the local music library.
+    pub fn local_tracks(&self) -> Result<Vec<Track>> {
+        self.get("/local/tracks")
+    }
+
+    /// Sets the local library's folders and scans them (can take a while).
+    pub fn set_local_folders(&self, folders: &[std::path::PathBuf]) -> Result<gengfi_model::LocalLibraryStatus> {
+        self.put("/local/folders", &serde_json::json!({ "folders": folders }))
+    }
+
+    /// Scans the local library's folders again.
+    pub fn rescan_local(&self) -> Result<gengfi_model::LocalLibraryStatus> {
+        self.post("/local/rescan", &serde_json::json!({}))
+    }
+
+    /// The song's lyrics translated into `lang` (`fr`, `en`…).
+    pub fn lyrics_translation(&self, id: &VideoId, lang: &str) -> Result<gengfi_model::LyricsTranslation> {
+        self.get(&format!("/lyrics/{}/translation?lang={}", encode_component(id.as_str()), encode_component(lang)))
+    }
+
     /// Saves the lyrics version and timing offset used for a song.
     pub fn set_lyrics_choice(&self, id: &VideoId, choice: LyricsChoice) -> Result<()> {
         let ack: Ack = self.put(&format!("/lyrics/{}/choice", encode_component(id.as_str())), &choice)?;
