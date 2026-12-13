@@ -1,11 +1,17 @@
 //! Automatic updates from the project's GitHub releases.
 //!
 //! At start-up (unless turned off in Settings) a background thread asks GitHub
-//! for the latest release. When it is newer than this build, its `geng-fi.exe`
-//! is downloaded next to the running executable, checked (size, SHA-256 digest
-//! published by GitHub, Windows executable header), then swapped in: the
-//! running file is renamed to `geng-fi.exe.old` (Windows allows renaming a
-//! running executable) and the new one takes its name.
+//! for the latest release. When it is newer than this build, its file for this
+//! system ([`Layout::asset`]) is downloaded, checked (size, SHA-256 digest
+//! published by GitHub, file type), then swapped in:
+//!
+//! - Windows: `geng-fi.exe` is renamed to `geng-fi.exe.old` (Windows allows
+//!   renaming a running executable) and the new one takes its name.
+//! - macOS: `Geng-fi-mac.zip` is unpacked next to the app, `Geng-fi.app`
+//!   becomes `Geng-fi.app.old` and the new app takes its place.
+//! - Linux: the `.tar.gz` is unpacked next to the executable, `geng-fi`
+//!   becomes `geng-fi.old` and the new one takes its name (with
+//!   `geng-fi-cli` when it sits there too).
 //!
 //! The check runs before the window opens ([`check_latest`], a few seconds at
 //! most). When there is a newer version, a small "Updating" window downloads
@@ -20,8 +26,70 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Release asset holding the all-in-one executable.
+/// Release asset holding the Windows all-in-one executable.
 pub const ASSET_NAME: &str = "geng-fi.exe";
+/// Folder (next to the app) where a macOS or Linux update is unpacked.
+const WORK_DIR: &str = ".geng-fi-update";
+
+/// How Geng-fi is installed on a system: which release file updates it, and
+/// what is swapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// `geng-fi.exe`, anywhere.
+    Windows,
+    /// `Geng-fi.app` (Applications), from `Geng-fi-mac.zip`.
+    Mac,
+    /// `geng-fi` (`~/.local/bin`), from `geng-fi-linux-<arch>.tar.gz`.
+    Linux,
+}
+
+impl Layout {
+    /// This system's.
+    pub const HERE: Layout = if cfg!(windows) {
+        Layout::Windows
+    } else if cfg!(target_os = "macos") {
+        Layout::Mac
+    } else {
+        Layout::Linux
+    };
+
+    /// The release file that updates it.
+    pub fn asset(self) -> String {
+        match self {
+            Layout::Windows => ASSET_NAME.to_owned(),
+            Layout::Mac => "Geng-fi-mac.zip".to_owned(),
+            Layout::Linux => format!("geng-fi-linux-{}.tar.gz", std::env::consts::ARCH),
+        }
+    }
+
+    /// What an update replaces: the executable, or on macOS the `.app` that
+    /// holds it (`Geng-fi.app/Contents/MacOS/geng-fi`).
+    fn root(self, exe: &Path) -> PathBuf {
+        match self {
+            Layout::Mac => exe.ancestors().nth(3).map_or_else(|| exe.to_path_buf(), Path::to_path_buf),
+            _ => exe.to_path_buf(),
+        }
+    }
+
+    /// Where the previous version waits, in case the new one fails to start.
+    fn old(self, exe: &Path) -> PathBuf {
+        match self {
+            Layout::Windows => exe.with_extension("exe.old"),
+            Layout::Mac => self.root(exe).with_extension("app.old"),
+            Layout::Linux => exe.with_file_name("geng-fi.old"),
+        }
+    }
+
+    /// The download starts like this system's release file.
+    fn looks_right(self, bytes: &[u8]) -> bool {
+        match self {
+            Layout::Windows => bytes.starts_with(b"MZ"),
+            Layout::Mac => bytes.starts_with(b"PK\x03\x04"),
+            Layout::Linux => bytes.starts_with(&[0x1f, 0x8b]),
+        }
+    }
+}
+
 /// Largest download accepted.
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 
@@ -31,7 +99,7 @@ pub enum Outcome {
     UpToDate,
     /// Geng-fi was just updated to this version (and restarted into it).
     Installed(String),
-    /// Not checked (development build, or the executable is not named geng-fi.exe).
+    /// Not checked (development build, or a copy that is not an installed Geng-fi).
     Skipped,
     /// Installed with a package manager, which updates it (`scoop`).
     Managed(&'static str),
@@ -80,15 +148,16 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 }
 
 /// Reads the latest release document; `Ok(None)` when it is not newer.
-fn newer_release(doc: &serde_json::Value, current: &str) -> Result<Option<Release>, String> {
+fn newer_release(doc: &serde_json::Value, current: &str, asset: &str) -> Result<Option<Release>, String> {
     let tag = doc["tag_name"].as_str().ok_or(tr("the latest release has no version tag"))?;
     if !is_newer(tag, current) {
         return Ok(None);
     }
+    let name = asset;
     let asset = doc["assets"]
         .as_array()
-        .and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(ASSET_NAME)))
-        .ok_or_else(|| trf("release {tag} has no {ASSET_NAME}", &[("tag", tag), ("ASSET_NAME", ASSET_NAME)]))?;
+        .and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(name)))
+        .ok_or_else(|| trf("release {tag} has no {ASSET_NAME}", &[("tag", tag), ("ASSET_NAME", name)]))?;
     let url = asset["browser_download_url"].as_str().ok_or(tr("the download link is missing"))?;
     if !url.starts_with("https://github.com/") {
         return Err(tr("unexpected download address").into());
@@ -148,8 +217,8 @@ pub fn download_and_install(exe: &Path, release: &Release, progress: impl Fn(u64
         bytes.extend_from_slice(&chunk[..n]);
         progress(bytes.len() as u64, release.size);
     }
-    verify(&bytes, release)?;
-    install(exe, &bytes)
+    verify(Layout::HERE, &bytes, release)?;
+    install(Layout::HERE, exe, &bytes)
 }
 
 /// Starts `exe` (the freshly installed version). `note` goes to
@@ -178,18 +247,22 @@ fn latest_release(agent: &ureq::Agent) -> Result<Option<Release>, String> {
         .limit(4 * 1024 * 1024)
         .read_json()
         .map_err(|e| trf("unreadable answer from GitHub ({e})", &[("e", &e.to_string())]))?;
-    newer_release(&doc, env!("CARGO_PKG_VERSION"))
+    newer_release(&doc, env!("CARGO_PKG_VERSION"), &Layout::HERE.asset())
 }
 
-fn verify(bytes: &[u8], release: &Release) -> Result<(), String> {
+fn verify(layout: Layout, bytes: &[u8], release: &Release) -> Result<(), String> {
     if release.size > 0 && bytes.len() as u64 != release.size {
         return Err(trf(
             "incomplete download ({count} of {size} bytes)",
             &[("count", &bytes.len().to_string()), ("size", &release.size.to_string())],
         ));
     }
-    if !bytes.starts_with(b"MZ") {
-        return Err(tr("the download is not a Windows program").into());
+    if !layout.looks_right(bytes) {
+        return Err(match layout {
+            Layout::Windows => tr("the download is not a Windows program"),
+            _ => tr("the download isn't Geng-fi's package for this system"),
+        }
+        .into());
     }
     // GitHub publishes a SHA-256 digest for every release asset: without one,
     // nothing proves the file is the one that was uploaded.
@@ -203,13 +276,99 @@ fn verify(bytes: &[u8], release: &Release) -> Result<(), String> {
     Ok(())
 }
 
-fn old_path(exe: &Path) -> PathBuf {
-    exe.with_extension("exe.old")
+/// Swaps the downloaded `bytes` in for the running version, which is kept as
+/// `.old`.
+fn install(layout: Layout, exe: &Path, bytes: &[u8]) -> Result<(), String> {
+    match layout {
+        Layout::Windows => install_with(exe, bytes, |from, to| std::fs::rename(from, to)),
+        _ => install_unpacked(layout, exe, bytes),
+    }
 }
 
-/// Swaps `bytes` in as `exe`, keeping the running file as `.old`.
-fn install(exe: &Path, bytes: &[u8]) -> Result<(), String> {
-    install_with(exe, bytes, |from, to| std::fs::rename(from, to))
+/// macOS and Linux: unpacks the release file next to the app, then swaps the
+/// new app (or executable) in, the running one becoming `.old`. Both systems
+/// let a running program's files be renamed. When the second rename fails,
+/// the running version is put back.
+fn install_unpacked(layout: Layout, exe: &Path, bytes: &[u8]) -> Result<(), String> {
+    let root = layout.root(exe);
+    let dir = root.parent().ok_or_else(|| tr("no folder to update in").to_owned())?;
+    let work = dir.join(WORK_DIR);
+    let failed = |e: String| {
+        let _ = std::fs::remove_dir_all(&work);
+        e
+    };
+    let _ = std::fs::remove_dir_all(&work);
+    let shown = dir.display().to_string();
+    let cant_write =
+        |e: std::io::Error| trf("can't write next to {exe} ({e})", &[("exe", &shown), ("e", &e.to_string())]);
+    std::fs::create_dir_all(&work).map_err(cant_write)?;
+    let archive = work.join("update");
+    write_synced(&archive, bytes).map_err(cant_write).map_err(failed)?;
+    unpack(layout, &archive, &work).map_err(failed)?;
+    let (new_root, new_exe) = match layout {
+        Layout::Mac => {
+            let app = work.join("Geng-fi.app");
+            let exe = app.join("Contents/MacOS/geng-fi");
+            (app, exe)
+        }
+        _ => (work.join("geng-fi/geng-fi"), work.join("geng-fi/geng-fi")),
+    };
+    if !new_exe.is_file() {
+        return Err(failed(tr("the download doesn't hold Geng-fi").to_owned()));
+    }
+    let old = layout.old(exe);
+    remove_any(&old);
+    if let Err(e) = std::fs::rename(&root, &old) {
+        let shown = root.display().to_string();
+        return Err(failed(trf("can't replace {exe} ({e})", &[("exe", &shown), ("e", &e.to_string())])));
+    }
+    if let Err(e) = std::fs::rename(&new_root, &root) {
+        let _ = std::fs::rename(&old, &root);
+        return Err(failed(trf("can't install the new version ({e})", &[("e", &e.to_string())])));
+    }
+    // The command-line remote, when it sits next to the Linux executable.
+    if layout == Layout::Linux {
+        let cli = dir.join("geng-fi-cli");
+        let new_cli = work.join("geng-fi/geng-fi-cli");
+        if cli.is_file() && new_cli.is_file() {
+            let _ = std::fs::rename(&new_cli, &cli);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    Ok(())
+}
+
+/// Unpacks `archive` into `into` with the system's own tool (`ditto` keeps
+/// the app's signature and permissions; `tar` the executable bit).
+fn unpack(layout: Layout, archive: &Path, into: &Path) -> Result<(), String> {
+    let mut cmd = match layout {
+        Layout::Mac => {
+            let mut c = std::process::Command::new("/usr/bin/ditto");
+            c.arg("-x").arg("-k").arg(archive).arg(into);
+            c
+        }
+        _ => {
+            let mut c = std::process::Command::new("tar");
+            c.arg("-xzf").arg(archive).arg("-C").arg(into);
+            c
+        }
+    };
+    let out = cmd.output().map_err(|e| trf("couldn't unpack the update ({e})", &[("e", &e.to_string())]))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let e = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Err(trf("couldn't unpack the update ({e})", &[("e", &e)]))
+    }
+}
+
+/// Deletes a file or a folder (an `.app`), if there.
+fn remove_any(path: &Path) {
+    if path.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// [`install`] with the rename step injected, so tests can make it fail.
@@ -231,7 +390,7 @@ fn install_with(
         let _ = std::fs::remove_file(&new);
         trf("can't write next to {exe} ({e})", &[("exe", &exe.display().to_string()), ("e", &e.to_string())])
     })?;
-    let old = old_path(exe);
+    let old = Layout::Windows.old(exe);
     let _ = std::fs::remove_file(&old);
     if let Err(e) = rename(exe, &old) {
         let _ = std::fs::remove_file(&new);
@@ -267,7 +426,7 @@ const START_CHECK: Duration = Duration::from_secs(5);
 /// (`.old`) is put back and started instead, with a note for Settings saying
 /// why. Errors only when nothing could be started.
 pub fn launch_new_version(exe: &Path, version: &str) -> Result<(), String> {
-    launch_checked(exe, version, START_CHECK, Duration::from_millis(100), |exe, note| {
+    launch_checked(Layout::HERE, exe, version, START_CHECK, Duration::from_millis(100), |exe, note| {
         let mut child = spawn(exe, note)?;
         Ok(move || match child.try_wait() {
             Ok(Some(status)) if status.success() => Some(Ok(())),
@@ -280,6 +439,7 @@ pub fn launch_new_version(exe: &Path, version: &str) -> Result<(), String> {
 /// [`launch_new_version`] with the process start injected. `start` returns a
 /// poll: `None` while the process runs, then how it exited.
 fn launch_checked<P: FnMut() -> Option<Result<(), String>>>(
+    layout: Layout,
     exe: &Path,
     version: &str,
     within: Duration,
@@ -293,7 +453,8 @@ fn launch_checked<P: FnMut() -> Option<Result<(), String>>>(
         },
         Err(why) => why,
     };
-    restore_previous(exe).map_err(|e| trf("can't put the previous version back ({e})", &[("e", &e.to_string())]))?;
+    restore_previous(layout, exe)
+        .map_err(|e| trf("can't put the previous version back ({e})", &[("e", &e.to_string())]))?;
     let note = trf(
         "version {version} stopped right after starting ({e}), so the previous version was put back",
         &[("version", version), ("e", &why)],
@@ -321,13 +482,18 @@ fn wait_started(
     }
 }
 
-/// Puts `.old` back as `exe`. The failed version has just exited, but Windows
-/// may take a moment to release its file, so this retries briefly.
-fn restore_previous(exe: &Path) -> std::io::Result<()> {
-    let old = old_path(exe);
+/// Puts `.old` back in place of the version that failed. That one has just
+/// exited, but Windows may take a moment to release its file, so this retries
+/// briefly. A folder (an `.app`) can't be renamed over: the failed one goes first.
+fn restore_previous(layout: Layout, exe: &Path) -> std::io::Result<()> {
+    let old = layout.old(exe);
+    let root = layout.root(exe);
+    if old.exists() && root.is_dir() {
+        std::fs::remove_dir_all(&root)?;
+    }
     let mut tries = 0;
     loop {
-        match std::fs::rename(&old, exe) {
+        match std::fs::rename(&old, &root) {
             Ok(()) => return Ok(()),
             Err(e) if tries >= 20 || !old.exists() => return Err(e),
             Err(_) => {
@@ -338,16 +504,41 @@ fn restore_previous(exe: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The running executable, when it is an installed `geng-fi.exe` (not a
-/// development build from `target\`).
+/// The running executable, when it is an installed copy that can update
+/// itself (not a development build from `target`): `geng-fi.exe` on Windows,
+/// `Geng-fi.app` on macOS, `geng-fi` on Linux, in a folder it can write to.
 pub fn updatable_exe() -> Option<PathBuf> {
     if cfg!(debug_assertions) {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
-    let name = exe.file_name()?.to_str()?.to_ascii_lowercase();
+    updatable(Layout::HERE, &exe).then_some(exe)
+}
+
+fn updatable(layout: Layout, exe: &Path) -> bool {
     let in_target = exe.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
-    (name == ASSET_NAME && !in_target).then_some(exe)
+    let name = exe.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    match layout {
+        Layout::Windows => name == ASSET_NAME && !in_target,
+        Layout::Mac => {
+            let root = layout.root(exe);
+            name == "geng-fi"
+                && exe.parent().is_some_and(|p| p.ends_with("Contents/MacOS"))
+                && root.extension().is_some_and(|e| e == "app")
+                && !in_target
+                && root.parent().is_some_and(writable)
+        }
+        Layout::Linux => name == "geng-fi" && !in_target && exe.parent().is_some_and(writable),
+    }
+}
+
+/// `dir` takes new files (a system folder or a read-only copy doesn't, and
+/// macOS runs apps opened from Downloads from a read-only place).
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".geng-fi-write-{}", std::process::id()));
+    let ok = std::fs::File::create(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 /// The package manager that installed `exe`, from its folder: Scoop keeps
@@ -368,13 +559,22 @@ const KEEP_OLD_FOR: Duration = Duration::from_secs(30);
 /// back. Runs on a background thread.
 pub fn cleanup_previous() {
     if let Ok(exe) = std::env::current_exe() {
-        cleanup(exe, KEEP_OLD_FOR);
+        cleanup(Layout::HERE, exe, KEEP_OLD_FOR);
     }
 }
 
-fn cleanup(exe: PathBuf, keep_old_for: Duration) {
-    let _ = std::fs::remove_file(exe.with_extension("exe.new"));
-    let old = old_path(&exe);
+fn cleanup(layout: Layout, exe: PathBuf, keep_old_for: Duration) {
+    match layout {
+        Layout::Windows => {
+            let _ = std::fs::remove_file(exe.with_extension("exe.new"));
+        }
+        _ => {
+            if let Some(dir) = layout.root(&exe).parent() {
+                let _ = std::fs::remove_dir_all(dir.join(WORK_DIR));
+            }
+        }
+    }
+    let old = layout.old(&exe);
     if !old.exists() {
         return;
     }
@@ -386,7 +586,8 @@ fn cleanup(exe: PathBuf, keep_old_for: Duration) {
         std::thread::sleep(keep_old_for);
         // The previous process may still be closing: retry for a while.
         for _ in 0..30 {
-            if std::fs::remove_file(&old).is_ok() || !old.exists() {
+            remove_any(&old);
+            if !old.exists() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -398,6 +599,11 @@ fn cleanup(exe: PathBuf, keep_old_for: Duration) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The Windows `.old` (the swap tests below run the Windows layout on any system).
+    fn old_path(exe: &Path) -> PathBuf {
+        Layout::Windows.old(exe)
+    }
 
     #[test]
     fn package_managed_copies() {
@@ -430,12 +636,12 @@ mod tests {
     #[test]
     fn release_documents() {
         let url = "https://github.com/o/r/releases/download/v9.0.0/geng-fi.exe";
-        let r = newer_release(&doc("v9.0.0", url), "0.1.0").unwrap().expect("newer");
+        let r = newer_release(&doc("v9.0.0", url), "0.1.0", ASSET_NAME).unwrap().expect("newer");
         assert_eq!((r.version.as_str(), r.url.as_str(), r.size), ("9.0.0", url, 4));
         assert_eq!(r.sha256.as_deref(), Some("abcd"));
-        assert_eq!(newer_release(&doc("v0.1.0", url), "0.1.0").unwrap(), None);
-        assert!(newer_release(&doc("v9.0.0", "https://evil.example/x.exe"), "0.1.0").is_err());
-        assert!(newer_release(&json!({ "tag_name": "v9.0.0", "assets": [] }), "0.1.0").is_err());
+        assert_eq!(newer_release(&doc("v0.1.0", url), "0.1.0", ASSET_NAME).unwrap(), None);
+        assert!(newer_release(&doc("v9.0.0", "https://evil.example/x.exe"), "0.1.0", ASSET_NAME).is_err());
+        assert!(newer_release(&json!({ "tag_name": "v9.0.0", "assets": [] }), "0.1.0", ASSET_NAME).is_err());
     }
 
     #[test]
@@ -443,12 +649,15 @@ mod tests {
         let good = b"MZ..";
         let sum: String = Sha256::digest(good).iter().map(|b| format!("{b:02x}")).collect();
         let r = Release { version: "9".into(), url: String::new(), size: 4, sha256: Some(sum) };
-        assert!(verify(good, &r).is_ok());
-        assert!(verify(b"MZ.", &r).unwrap_err().contains("incomplete"));
-        assert!(verify(b"PK..", &r).unwrap_err().contains("not a Windows program"));
-        assert!(verify(b"MZ!!", &r).unwrap_err().contains("checksum"));
+        assert!(verify(Layout::Windows, good, &r).is_ok());
+        assert!(verify(Layout::Windows, b"MZ.", &r).unwrap_err().contains("incomplete"));
+        assert!(verify(Layout::Windows, b"PK..", &r).unwrap_err().contains("not a Windows program"));
+        assert!(verify(Layout::Windows, b"MZ!!", &r).unwrap_err().contains("checksum"));
         let unchecked = Release { version: "9".into(), url: String::new(), size: 4, sha256: None };
-        assert!(verify(good, &unchecked).unwrap_err().contains("no checksum"), "no digest, no install");
+        assert!(
+            verify(Layout::Windows, good, &unchecked).unwrap_err().contains("no checksum"),
+            "no digest, no install"
+        );
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -514,18 +723,24 @@ mod tests {
         let dir = temp_dir(name);
         let exe = dir.join(ASSET_NAME);
         std::fs::write(&exe, b"MZ old").unwrap();
-        install(&exe, b"MZ new").unwrap();
+        install(Layout::Windows, &exe, b"MZ new").unwrap();
         let mut starts = Vec::new();
         let mut first = Some(outcome);
-        let result =
-            launch_checked(&exe, "9.0.0", Duration::from_millis(30), Duration::from_millis(1), |path, note| {
+        let result = launch_checked(
+            Layout::Windows,
+            &exe,
+            "9.0.0",
+            Duration::from_millis(30),
+            Duration::from_millis(1),
+            |path, note| {
                 starts.push((std::fs::read(path).unwrap(), note.to_owned()));
                 match first.take() {
                     Some(Err(e)) if e == "spawn" => Err(e),
                     Some(outcome) => Ok(script(vec![Some(outcome)])),
                     None => Ok(script(vec![])),
                 }
-            });
+            },
+        );
         (dir, result, starts)
     }
 
@@ -571,7 +786,7 @@ mod tests {
         std::fs::write(&exe, b"MZ new").unwrap();
         std::fs::write(exe.with_extension("exe.new"), b"MZ half").unwrap();
         std::fs::write(old_path(&exe), b"MZ old").unwrap();
-        cleanup(exe.clone(), Duration::from_millis(300));
+        cleanup(Layout::Windows, exe.clone(), Duration::from_millis(300));
         assert!(!exe.with_extension("exe.new").exists(), "a half-written download goes at once");
         assert!(old_path(&exe).exists(), "the previous version stays while the new one may still fail");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -589,10 +804,121 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join(ASSET_NAME);
         std::fs::write(&exe, b"MZ old").unwrap();
-        install(&exe, b"MZ new").unwrap();
+        install(Layout::Windows, &exe, b"MZ new").unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ new");
         assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"MZ old");
         assert!(!exe.with_extension("exe.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_system_has_its_release_file_and_layout() {
+        assert_eq!(Layout::Windows.asset(), "geng-fi.exe");
+        assert_eq!(Layout::Mac.asset(), "Geng-fi-mac.zip");
+        assert_eq!(Layout::Linux.asset(), format!("geng-fi-linux-{}.tar.gz", std::env::consts::ARCH));
+        let mac = Path::new("/Applications/Geng-fi.app/Contents/MacOS/geng-fi");
+        assert_eq!(Layout::Mac.root(mac), Path::new("/Applications/Geng-fi.app"));
+        assert_eq!(Layout::Mac.old(mac), Path::new("/Applications/Geng-fi.app.old"));
+        let linux = Path::new("/home/me/.local/bin/geng-fi");
+        assert_eq!(Layout::Linux.old(linux), Path::new("/home/me/.local/bin/geng-fi.old"));
+        assert!(Layout::Mac.looks_right(b"PK\x03\x04..") && !Layout::Mac.looks_right(b"MZ"));
+        assert!(Layout::Linux.looks_right(&[0x1f, 0x8b, 8]) && !Layout::Linux.looks_right(b"PK"));
+        let sum = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let zip = b"PK\x03\x04";
+        let r = Release { version: "9".into(), url: String::new(), size: 4, sha256: Some(sum(zip)) };
+        assert!(verify(Layout::Mac, zip, &r).is_ok());
+        assert!(verify(Layout::Linux, zip, &r).unwrap_err().contains("package"));
+        // Development builds and copies elsewhere don't update themselves.
+        assert!(!updatable(Layout::Mac, Path::new("/x/target/release/geng-fi")));
+        assert!(!updatable(Layout::Linux, Path::new("/x/target/release/geng-fi")));
+        assert!(!updatable(Layout::Linux, Path::new("/usr/bin/geng-fi-cli")));
+    }
+
+    /// Packs `files` (path in the archive, content) as the release file of `layout`.
+    #[cfg(unix)]
+    fn release_file(layout: Layout, files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::os::unix::fs::PermissionsExt;
+        let src = temp_dir(&format!("pack-{layout:?}"));
+        for (path, bytes) in files {
+            let f = src.join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, bytes).unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let out = src.with_extension("pack");
+        let top = files[0].0.split('/').next().unwrap();
+        let status = match layout {
+            Layout::Mac => std::process::Command::new("/usr/bin/ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(src.join(top))
+                .arg(&out)
+                .status(),
+            _ => std::process::Command::new("tar").arg("-czf").arg(&out).arg("-C").arg(&src).arg(top).status(),
+        };
+        assert!(status.unwrap().success());
+        let bytes = std::fs::read(&out).unwrap();
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_file(&out);
+        bytes
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn linux_update_swaps_the_executable_and_the_cli() {
+        let dir = temp_dir("linux");
+        let exe = dir.join("geng-fi");
+        std::fs::write(&exe, b"old").unwrap();
+        std::fs::write(dir.join("geng-fi-cli"), b"old cli").unwrap();
+        let pack = release_file(Layout::Linux, &[("geng-fi/geng-fi", b"new"), ("geng-fi/geng-fi-cli", b"new cli")]);
+        install(Layout::Linux, &exe, &pack).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(dir.join("geng-fi-cli")).unwrap(), b"new cli");
+        assert_eq!(std::fs::read(Layout::Linux.old(&exe)).unwrap(), b"old", "kept for a rollback");
+        assert!(!dir.join(WORK_DIR).exists(), "the unpacked files are cleaned up");
+        use std::os::unix::fs::PermissionsExt;
+        assert!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o111 != 0, "still executable");
+        // The new version crashes on start: the previous one comes back.
+        restore_previous(Layout::Linux, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        // Not Geng-fi's package: nothing changes.
+        assert!(install(Layout::Linux, &exe, &release_file(Layout::Linux, &[("other/file", b"x")])).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(!dir.join(WORK_DIR).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn mac_update_swaps_the_app() {
+        let dir = temp_dir("mac");
+        let app = dir.join("Geng-fi.app");
+        let exe = app.join("Contents/MacOS/geng-fi");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"old").unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), b"old plist").unwrap();
+        assert!(updatable(Layout::Mac, &exe), "an app in a folder it can write to");
+        let pack = release_file(
+            Layout::Mac,
+            &[("Geng-fi.app/Contents/MacOS/geng-fi", b"new"), ("Geng-fi.app/Contents/Info.plist", b"new plist")],
+        );
+        install(Layout::Mac, &exe, &pack).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(app.join("Contents/Info.plist")).unwrap(), b"new plist", "the whole app is new");
+        assert_eq!(std::fs::read(dir.join("Geng-fi.app.old/Contents/MacOS/geng-fi")).unwrap(), b"old");
+        assert!(!dir.join(WORK_DIR).exists());
+        // Rolled back: the failed app goes, the previous one is back whole.
+        restore_previous(Layout::Mac, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read(app.join("Contents/Info.plist")).unwrap(), b"old plist");
+        assert!(!dir.join("Geng-fi.app.old").exists());
+        // The cleanup after a good start deletes the old app.
+        std::fs::create_dir_all(dir.join("Geng-fi.app.old")).unwrap();
+        cleanup(Layout::Mac, exe.clone(), Duration::from_millis(50));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while dir.join("Geng-fi.app.old").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!dir.join("Geng-fi.app.old").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -611,7 +937,8 @@ mod tests {
             .body_mut()
             .read_json()
             .expect("release JSON");
-        let release = newer_release(&doc, "0.0.0").expect("valid release").expect("newer than 0.0.0");
+        let release =
+            newer_release(&doc, "0.0.0", &Layout::HERE.asset()).expect("valid release").expect("newer than 0.0.0");
         assert!(release.sha256.is_some(), "GitHub publishes a digest");
         let bytes = agent()
             .get(&release.url)
@@ -622,7 +949,7 @@ mod tests {
             .limit(MAX_DOWNLOAD)
             .read_to_vec()
             .expect("body");
-        verify(&bytes, &release).expect("size, digest and MZ header match");
+        verify(Layout::HERE, &bytes, &release).expect("size, digest and file type match");
         eprintln!("v{} ({} bytes) checked in {:?}", release.version, bytes.len(), started.elapsed());
         assert!(started.elapsed() < Duration::from_secs(60), "the update should not take minutes");
     }
