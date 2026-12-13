@@ -115,9 +115,13 @@ fn ended_message(method: AuthMethod, cookies_cleared: bool, error: &GengfiError)
 
 /// Message of the sign-in step.
 fn sign_in_message(browser: &str) -> String {
-    format!(
-        "Sign in to Google in the {browser} window that opened. Geng-fi detects when YouTube Music has loaded and finishes on its own."
-    )
+    if cfg!(windows) {
+        format!(
+            "Sign in to Google in the {browser} window that opened. Geng-fi detects when YouTube Music has loaded and finishes on its own."
+        )
+    } else {
+        format!("Sign in to Google in the {browser} window that opened, then click Done once YouTube Music shows.")
+    }
 }
 
 /// State of a running flow after `event`.
@@ -577,8 +581,8 @@ impl AccountService for YtMusic {
         }
         let exe = browser_login::find_browser().ok_or_else(|| {
             GengfiError::unsupported(
-                "No supported browser found (Microsoft Edge, Google Chrome, Brave, Vivaldi, Opera or Chromium). \
-                 Use one of the manual sign-in methods instead.",
+                "No supported browser found (Google Chrome, Microsoft Edge, Brave, Vivaldi, Opera or Chromium; \
+                 Safari and Firefox can't be used). Install Google Chrome, or use one of the manual sign-in methods.",
             )
         })?;
         let profile = self.data_dir.join(browser_login::PROFILE_DIR_NAME);
