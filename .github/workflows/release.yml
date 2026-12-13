@@ -1,0 +1,186 @@
+# Builds the files of a Geng-fi release on GitHub's machines, so the Mac
+# that runs scripts/release.sh only checks and publishes them. Started by
+# release.sh (never on its own): each job uploads its files as an artifact,
+# which release.sh downloads, checks again and attaches to the release.
+#
+#   windows  geng-fi.exe, geng-fi-cli.exe  (x86_64-pc-windows-gnu, like CI)
+#   mac      Geng-fi-mac.zip               (scripts/build-mac.sh)
+#   linux    geng-fi-linux-x86_64.tar.gz, geng-fi-linux-aarch64.tar.gz
+#            (scripts/build-linux.sh, each on its own processor)
+#   apk      geng-fi.apk, only when the signing key is in the repository's
+#            secrets (GENGFI_KEYSTORE_B64, GENGFI_KEYSTORE_PASS); otherwise
+#            release.sh builds it on the Mac.
+name: Release builds
+run-name: Release builds ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Run name given by release.sh, to find this run
+        required: true
+      only:
+        description: "What to build: any of exe mac linux apk"
+        default: exe mac linux apk
+      stats_url:
+        description: Usage count address built into the apps ('' for none)
+        default: https://geng-fi.nasofbm.eu/ping
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  GENGFI_STATS_URL: ${{ inputs.stats_url }}
+
+jobs:
+  windows:
+    if: contains(inputs.only, 'exe')
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (windows-gnu, like CI)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc -vV
+
+      # Folder names of this machine stay out of the executables (source
+      # paths are kept for error messages).
+      - name: Build
+        run: |
+          cargo_home="${CARGO_HOME:-$USERPROFILE\\.cargo}"
+          cargo build --release --locked -p gengfi-gui -p gengfi-cli \
+            --config "build.rustflags=['--remap-path-prefix=$GITHUB_WORKSPACE=geng-fi','--remap-path-prefix=$cargo_home=cargo']"
+
+      - name: Check the executables
+        run: |
+          mkdir -p dist
+          for exe in geng-fi.exe geng-fi-cli.exe; do
+            path="target/release/$exe"
+            if LC_ALL=C grep -aqi 'runneradmin' "$path"; then echo "$exe contains this machine's user folder" >&2; exit 1; fi
+            # Every import must be bound by the Windows loader (gengfi-daemon's pecheck).
+            GENGFI_PECHECK_EXE="$(cygpath -w "$PWD/$path")" cargo test -q --locked -p gengfi-daemon --lib other_exe -- --ignored
+            # Not a crash on start: the CLI prints its version.
+            cp "$path" "dist/$exe"
+          done
+          ./dist/geng-fi-cli.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  mac:
+    if: contains(inputs.only, 'mac')
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build
+        run: scripts/build-mac.sh
+      - name: Check the app
+        run: |
+          cd "$RUNNER_TEMP" && ditto -x -k "$GITHUB_WORKSPACE/dist/Geng-fi-mac.zip" app
+          lipo -archs app/Geng-fi.app/Contents/MacOS/geng-fi
+          codesign --verify --deep app/Geng-fi.app
+          app/Geng-fi.app/Contents/MacOS/geng-fi-cli --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: dist/Geng-fi-mac.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    if: contains(inputs.only, 'linux')
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ARCH=${{ matrix.arch }} scripts/build-linux.sh
+      - name: Check the package
+        run: |
+          tar -tvzf dist/geng-fi-linux-${{ matrix.arch }}.tar.gz
+          mkdir -p "$RUNNER_TEMP/x" && tar -xzf dist/geng-fi-linux-${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/x"
+          if LC_ALL=C grep -aq '/home/runner' "$RUNNER_TEMP/x/geng-fi/geng-fi"; then
+            grep -ao '[^ ]*/home/runner[^ ]*' "$RUNNER_TEMP/x/geng-fi/geng-fi" | head -3
+            echo "the executable contains this machine's user folder" >&2; exit 1
+          fi
+          "$RUNNER_TEMP/x/geng-fi/geng-fi-cli" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/geng-fi-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  apk:
+    if: contains(inputs.only, 'apk')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      KEYSTORE_B64: ${{ secrets.GENGFI_KEYSTORE_B64 }}
+      GENGFI_KEYSTORE_PASS: ${{ secrets.GENGFI_KEYSTORE_PASS }}
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - name: Signing key
+        id: key
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$GENGFI_KEYSTORE_PASS" ]; then
+            echo "::notice::No signing key in the repository's secrets: release.sh builds the APK on the Mac."
+            echo "have=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "have=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.have == '1'
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.have == '1'
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android tools
+        if: steps.key.outputs.have == '1'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;35.0.1" >/dev/null
+          # Only this build-tools version: build-apk.sh takes the newest one there.
+          for d in "$ANDROID_HOME"/build-tools/*; do [ "$(basename "$d")" = 35.0.1 ] || rm -rf "$d"; done
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          cargo fetch --locked
+      - name: Build
+        if: steps.key.outputs.have == '1'
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" GENGFI_KEYSTORE="$RUNNER_TEMP/release.jks" \
+            bash crates/gengfi-mobile/build-apk.sh
+          mkdir -p dist && cp target/geng-fi.apk dist/geng-fi.apk
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.have == '1'
+        with:
+          name: apk
+          path: dist/geng-fi.apk
+          if-no-files-found: error
+          retention-days: 3

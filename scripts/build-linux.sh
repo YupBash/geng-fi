@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Linux release from any machine with Docker (the Mac included):
+# Builds the Linux release from any machine with Docker (the Mac, or GitHub's
+# Linux machines for releases):
 #   dist/geng-fi-linux-x86_64.tar.gz  (geng-fi, geng-fi-cli, install.sh,
 #   the app menu entry and its icon)
 #
@@ -35,5 +36,10 @@ cp packaging/linux/install.sh packaging/linux/geng-fi.desktop "$dir/"
 cp assets/logo.png "$dir/geng-fi.png"
 out="dist/geng-fi-linux-$arch.tar.gz"
 # Neutral owner, no macOS metadata: the local user name stays out of the archive.
-tar --uid 0 --gid 0 --uname root --gname root --no-mac-metadata -C "$stage" -czf "$out" geng-fi
+if tar --version | grep -q 'GNU tar'; then
+    owner=(--owner=root:0 --group=root:0)
+else
+    owner=(--uid 0 --gid 0 --uname root --gname root --no-mac-metadata)
+fi
+tar "${owner[@]}" -C "$stage" -czf "$out" geng-fi
 echo "$out ($(du -h "$out" | cut -f1))"

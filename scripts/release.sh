@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Publishes a Geng-fi release on GitHub from a Mac: the Windows executables
-# (cross-built for x86_64-pc-windows-gnu), the Android app, the macOS app,
-# the Linux packages (x86_64 and aarch64, built in Docker) with install.sh,
-# then the Scoop manifest. Every installed copy picks it up (automatic
-# updates on Windows, the update card on Android, a notice on macOS and Linux).
+# (x86_64-pc-windows-gnu), the Android app, the macOS app, the Linux packages
+# (x86_64 and aarch64) with install.sh, then the Scoop manifest. Every
+# installed copy picks it up (automatic updates on Windows, macOS and Linux,
+# the update card on Android).
+#
+# GitHub's machines build the files (.github/workflows/release.yml); the Mac
+# checks them and publishes. The APK is built there too once the signing key
+# is in the repository's secrets, on the Mac otherwise. GENGFI_BUILD_ON_MAC=1
+# builds everything on the Mac instead, as before (GitHub Actions down).
 #
 #   1. Bump `version` in Cargo.toml (e.g. 0.2.15 -> 0.2.16), run
 #      `cargo update -w`, write what's new in release-notes/vX.Y.Z.md (the
@@ -15,10 +20,12 @@
 # since its tag), it builds and adds only the files the release lacks: an
 # APK-only release gets its .exe files, for instance.
 #
-# Needs the GitHub CLI signed in (`gh auth login`), the Rust targets
-# x86_64-pc-windows-gnu, aarch64-linux-android, aarch64-apple-darwin and
-# x86_64-apple-darwin, mingw-w64 (Homebrew), Docker (OrbStack) and the
-# Android build tools (paths below, overridable from the environment).
+# Needs the GitHub CLI signed in (`gh auth login`) and the Android build
+# tools (paths below, overridable from the environment: they check the APK,
+# and build it while its key isn't on GitHub). Building on the Mac also needs
+# the Rust targets x86_64-pc-windows-gnu, aarch64-linux-android,
+# aarch64-apple-darwin and x86_64-apple-darwin, mingw-w64 (Homebrew) and
+# Docker (OrbStack).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -71,8 +78,71 @@ files=()
 # into the apps. Set GENGFI_STATS_URL to override it, or to '' for none.
 export GENGFI_STATS_URL="${GENGFI_STATS_URL-https://geng-fi.nasofbm.eu/ping}"
 
+on_mac=${GENGFI_BUILD_ON_MAC:-0}
+apk_here=$want_apk
+
+# ---- On GitHub -----------------------------------------------------------------
+if [ "$on_mac" != 1 ]; then
+    only=""
+    [ $want_exe = 1 ] && only="$only exe"
+    [ $want_mac = 1 ] && only="$only mac"
+    [ $want_linux = 1 ] && only="$only linux"
+    [ $want_apk = 1 ] && only="$only apk"
+    only=${only# }
+    # GitHub builds the pushed commit.
+    git push -q origin HEAD
+    head=$(git rev-parse HEAD)
+    id="$tag $(date +%s)"
+    say "Building on GitHub: $only"
+    gh workflow run release.yml --ref "$(git rev-parse --abbrev-ref HEAD)" \
+        -f id="$id" -f only="$only" -f stats_url="$GENGFI_STATS_URL"
+    run=""
+    for _ in $(seq 60); do
+        run=$(gh run list --workflow release.yml --event workflow_dispatch -L 20 --json databaseId,displayTitle \
+            -q ".[] | select(.displayTitle == \"Release builds $id\") | .databaseId" | head -1)
+        [ -n "$run" ] && break
+        sleep 3
+    done
+    [ -n "$run" ] || die "The build on GitHub didn't start (see the repository's Actions tab)."
+    run_url="https://github.com/$repo_slug/actions/runs/$run"
+    built=$(gh run view "$run" --json headSha -q .headSha)
+    [ "$built" = "$head" ] || die "GitHub builds $built, not $head: release stopped ($run_url)."
+    say "Waiting for $run_url"
+    gh run watch "$run" --exit-status --interval 30 >/dev/null || die "The build on GitHub failed: $run_url"
+    got=$(mktemp -d)
+    trap 'rm -rf "$got"' EXIT
+    gh run download "$run" -D "$got"
+    take() { # artifact file: the downloaded file, into dist/
+        [ -f "$got/$1/$2" ] || die "GitHub's build has no $2 ($run_url)."
+        cp "$got/$1/$2" "dist/$2"
+        files+=("dist/$2")
+    }
+    if [ $want_exe = 1 ]; then
+        for exe in geng-fi.exe geng-fi-cli.exe; do
+            take exe "$exe"
+            [ "$(head -c 2 "dist/$exe")" = MZ ] || die "$exe isn't a Windows program."
+        done
+    fi
+    if [ $want_mac = 1 ]; then
+        take mac Geng-fi-mac.zip
+        unzip -p dist/Geng-fi-mac.zip Geng-fi.app/Contents/Info.plist | grep -q "<string>$version</string>" ||
+            die "Geng-fi-mac.zip isn't version $version."
+    fi
+    if [ $want_linux = 1 ]; then
+        for arch in x86_64 aarch64; do take "linux-$arch" "geng-fi-linux-$arch.tar.gz"; done
+        cp packaging/install.sh dist/install.sh
+        files+=(dist/install.sh)
+    fi
+    if [ $want_apk = 1 ] && [ -f "$got/apk/geng-fi.apk" ]; then
+        cp "$got/apk/geng-fi.apk" target/geng-fi.apk
+        apk_here=0
+    elif [ $want_apk = 1 ]; then
+        say "The APK's signing key isn't on GitHub: building the APK on this Mac."
+    fi
+fi
+
 # ---- Windows -------------------------------------------------------------------
-if [ $want_exe = 1 ]; then
+if [ "$on_mac" = 1 ] && [ $want_exe = 1 ]; then
     triple=x86_64-pc-windows-gnu
     [ -n "$GENGFI_STATS_URL" ] || say 'GENGFI_STATS_URL is empty: this release will not report the usage count.'
     if [ -z "${GENGFI_LASTFM_KEY:-}" ] || [ -z "${GENGFI_LASTFM_SECRET:-}" ]; then
@@ -95,13 +165,13 @@ if [ $want_exe = 1 ]; then
 fi
 
 # ---- macOS ---------------------------------------------------------------------
-if [ $want_mac = 1 ]; then
+if [ "$on_mac" = 1 ] && [ $want_mac = 1 ]; then
     scripts/build-mac.sh
     files+=(dist/Geng-fi-mac.zip)
 fi
 
 # ---- Linux ---------------------------------------------------------------------
-if [ $want_linux = 1 ]; then
+if [ "$on_mac" = 1 ] && [ $want_linux = 1 ]; then
     for arch in x86_64 aarch64; do
         ARCH=$arch scripts/build-linux.sh
         files+=("dist/geng-fi-linux-$arch.tar.gz")
@@ -116,12 +186,14 @@ if [ $want_apk = 1 ]; then
     export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
     export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
     export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
-    export GENGFI_KEYSTORE="${GENGFI_KEYSTORE:-$HOME/.android/geng-fi-release.jks}"
-    if [ -z "${GENGFI_KEYSTORE_PASS:-}" ]; then
-        GENGFI_KEYSTORE_PASS=$(cat "$HOME/.android/geng-fi-release.pass")
-        export GENGFI_KEYSTORE_PASS
+    if [ $apk_here = 1 ]; then
+        export GENGFI_KEYSTORE="${GENGFI_KEYSTORE:-$HOME/.android/geng-fi-release.jks}"
+        if [ -z "${GENGFI_KEYSTORE_PASS:-}" ]; then
+            GENGFI_KEYSTORE_PASS=$(cat "$HOME/.android/geng-fi-release.pass")
+            export GENGFI_KEYSTORE_PASS
+        fi
+        bash crates/gengfi-mobile/build-apk.sh
     fi
-    bash crates/gengfi-mobile/build-apk.sh
     build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
     # In-app updates need the same signing certificate as before.
     cert=$("$build_tools/apksigner" verify --print-certs target/geng-fi.apk | sed -nE 's/.*SHA-256 digest: ([0-9a-f]+)/\1/p' | head -1)
