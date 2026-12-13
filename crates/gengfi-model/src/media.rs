@@ -149,6 +149,25 @@ fn default_true() -> bool {
 }
 
 impl Track {
+    /// Whether every word of `query` is in the title, an artist or the album
+    /// (case and accents ignored). An empty query matches everything.
+    pub fn matches(&self, query: &str) -> bool {
+        let words: Vec<String> = query.split_whitespace().map(fold).collect();
+        if words.is_empty() {
+            return true;
+        }
+        let mut hay = fold(&self.title);
+        for a in &self.artists {
+            hay.push(' ');
+            hay.push_str(&fold(&a.name));
+        }
+        if let Some(album) = &self.album {
+            hay.push(' ');
+            hay.push_str(&fold(&album.name));
+        }
+        words.iter().all(|w| hay.contains(w.as_str()))
+    }
+
     /// "Artist A, Artist B" (or empty).
     pub fn artist_line(&self) -> String {
         let mut out = String::new();
@@ -386,6 +405,37 @@ pub struct HistorySection {
 pub struct LyricLine {
     pub start_ms: u64,
     pub text: String,
+    /// Word-by-word timing, when the source has it (karaoke highlighting).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<LyricWord>,
+    /// The line in Latin letters (Japanese read as romaji), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub romaji: Option<String>,
+}
+
+/// One sung word (or syllable) of a line; `text` keeps its trailing space.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricWord {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+impl LyricLine {
+    /// How much of the line is sung at `position_ms`, word by word: for each
+    /// word, 0 (not yet) to 1 (sung). Empty without word timing.
+    pub fn word_progress(&self, position_ms: u64) -> impl Iterator<Item = (&LyricWord, f32)> {
+        self.words.iter().map(move |w| {
+            let p = if position_ms <= w.start_ms {
+                0.0
+            } else if position_ms >= w.end_ms {
+                1.0
+            } else {
+                (position_ms - w.start_ms) as f32 / (w.end_ms - w.start_ms).max(1) as f32
+            };
+            (w, p)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,6 +450,48 @@ pub struct Lyrics {
     /// [`LyricsChoice::offset_ms`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub offset_ms: i32,
+}
+
+/// How lyrics are translated (see the core's `translate` module).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsTranslationSettings {
+    /// The user's DeepL key (shown hidden but for its end); empty: none.
+    #[serde(default)]
+    pub deepl_key: String,
+    /// Given to MyMemory for a larger daily allowance; empty: none.
+    #[serde(default)]
+    pub email: String,
+}
+
+/// The local music library's state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalLibraryStatus {
+    /// The folders scanned for music.
+    pub folders: Vec<std::path::PathBuf>,
+    /// Music files found.
+    pub tracks: usize,
+    /// A scan is running.
+    pub scanning: bool,
+}
+
+/// Lyrics in another language, line by line: aligned with
+/// [`Lyrics::synced`] when the lyrics are synced, else with the text's lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsTranslation {
+    /// The language translated into (`fr`, `en`…).
+    pub lang: String,
+    /// The language the lyrics were read as, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_lang: Option<String>,
+    /// `None`: a blank line, or no translation for it.
+    pub lines: Vec<Option<String>>,
+}
+
+impl LyricsTranslation {
+    /// `true` when the lyrics already are in the target language.
+    pub fn same_language(&self) -> bool {
+        self.lines.iter().all(Option::is_none)
+    }
 }
 
 fn is_zero(n: &i32) -> bool {
@@ -420,6 +512,8 @@ pub enum LyricsPick {
     Ytm,
     /// One LRCLIB record.
     Lrclib(u64),
+    /// One NetEase Cloud Music song (often timed word by word).
+    Netease(u64),
 }
 
 impl std::fmt::Display for LyricsPick {
@@ -429,6 +523,7 @@ impl std::fmt::Display for LyricsPick {
             LyricsPick::Off => f.write_str("none"),
             LyricsPick::Ytm => f.write_str("ytm"),
             LyricsPick::Lrclib(id) => write!(f, "lrclib:{id}"),
+            LyricsPick::Netease(id) => write!(f, "netease:{id}"),
         }
     }
 }
@@ -445,7 +540,10 @@ impl std::str::FromStr for LyricsPick {
                 .strip_prefix("lrclib:")
                 .and_then(|id| id.parse().ok())
                 .map(LyricsPick::Lrclib)
-                .ok_or_else(|| format!("unknown lyrics version {other:?} (auto, none, ytm or lrclib:<id>)")),
+                .or_else(|| other.strip_prefix("netease:").and_then(|id| id.parse().ok()).map(LyricsPick::Netease))
+                .ok_or_else(|| {
+                    format!("unknown lyrics version {other:?} (auto, none, ytm, lrclib:<id> or netease:<id>)")
+                }),
         }
     }
 }
@@ -618,8 +716,41 @@ impl SortedTracks {
     }
 }
 
+/// Lower case without the common Latin accents, for loose text matching.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            c => c,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tracks_match_loose_queries() {
+        let t = Track {
+            title: "Trinity Encore".into(),
+            artists: vec![ArtistRef { name: "Beyoncé".into(), id: None }],
+            album: Some(AlbumRef { name: "Live".into(), id: None }),
+            ..Default::default()
+        };
+        assert!(t.matches(""));
+        assert!(t.matches("  trinity "));
+        assert!(t.matches("encore BEYONCE"));
+        assert!(t.matches("live"));
+        assert!(!t.matches("trinity daft"));
+    }
+
     #[test]
     fn track_sorts() {
         let t = |title: &str, artist: &str, ms: Option<u64>| Track {

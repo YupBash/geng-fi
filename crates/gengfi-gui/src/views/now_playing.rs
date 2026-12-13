@@ -15,7 +15,6 @@ use gengfi_model::{
 };
 
 /// Lyrics text size and line height (points).
-const LYRICS_SIZE: f32 = 17.0;
 const LYRICS_LINE: f32 = 27.0;
 /// One step of the timing control (ms).
 const OFFSET_STEP_MS: i32 = 500;
@@ -34,6 +33,9 @@ pub struct NowPlayingPage {
     choice: Option<LyricsChoice>,
     /// A choice is being saved.
     saving: bool,
+    /// The lyrics in the interface's language, and that language.
+    translation: Loadable<gengfi_model::LyricsTranslation>,
+    translation_lang: Option<String>,
 }
 
 /// `choice` with its timing moved by `delta_ms`, within the allowed range.
@@ -65,6 +67,12 @@ fn version_lines(v: &LyricsVersion) -> (String, String) {
     let mut meta = Vec::new();
     match v.version {
         LyricsPick::Ytm => meta.push("YouTube Music".to_owned()),
+        LyricsPick::Netease(_) => {
+            meta.push("NetEase".to_owned());
+            if let Some(album) = v.album.as_deref().filter(|a| !a.is_empty()) {
+                meta.push(album.to_owned());
+            }
+        }
         _ => {
             meta.push("LRCLIB".to_owned());
             if let Some(album) = v.album.as_deref().filter(|a| !a.is_empty()) {
@@ -103,6 +111,7 @@ impl NowPlayingPage {
         self.versions = Loadable::Idle;
         self.choice = None;
         self.saving = false;
+        self.clear_translation();
         let id = video.clone();
         net.fetch(move |c| {
             let result = c.lyrics(&id);
@@ -113,7 +122,47 @@ impl NowPlayingPage {
     pub fn apply(&mut self, video_id: &VideoId, result: gengfi_model::Result<Option<Lyrics>>) {
         if self.lyrics_for.as_ref() == Some(video_id) {
             self.lyrics = Loadable::from_result(result);
+            self.clear_translation();
         }
+    }
+
+    fn clear_translation(&mut self) {
+        self.translation = Loadable::Idle;
+        self.translation_lang = None;
+    }
+
+    /// Asks for the translation of the lyrics shown, once per song and language.
+    fn ensure_translation(&mut self, net: &Net, on: bool) {
+        let lang = crate::i18n::current().code();
+        if !on || !matches!(self.lyrics, Loadable::Ready(Some(_))) || self.translation_lang.as_deref() == Some(lang) {
+            return;
+        }
+        let Some(id) = self.lyrics_for.clone() else { return };
+        self.translation_lang = Some(lang.to_owned());
+        self.translation = Loadable::Loading;
+        net.fetch(move |c| {
+            let result = c.lyrics_translation(&id, lang);
+            Msg::LyricsTranslation { video_id: id, lang: lang.to_owned(), result }
+        });
+    }
+
+    pub fn apply_translation(
+        &mut self,
+        video_id: &VideoId,
+        lang: &str,
+        result: gengfi_model::Result<gengfi_model::LyricsTranslation>,
+    ) {
+        if self.lyrics_for.as_ref() == Some(video_id) && self.translation_lang.as_deref() == Some(lang) {
+            self.translation = Loadable::from_result(result);
+        }
+    }
+
+    /// The translation of line `i`, when shown.
+    fn translated(&self, on: bool, i: usize) -> Option<&str> {
+        if !on {
+            return None;
+        }
+        self.translation.ready()?.lines.get(i)?.as_deref()
     }
 
     pub fn apply_versions(&mut self, video_id: &VideoId, result: gengfi_model::Result<LyricsVersions>) {
@@ -146,6 +195,7 @@ impl NowPlayingPage {
                 }
                 self.lyrics = Loadable::Ready(lyrics);
                 self.last_line = None;
+                self.clear_translation();
                 None
             }
             Err(e) => Some(trf("Couldn't change the lyrics: {e}", &[("e", &e.message)])),
@@ -311,9 +361,10 @@ impl NowPlayingPage {
             _ => None,
         };
         let synced = shown.is_some_and(|l| !l.synced.is_empty());
+        let has_romaji = shown.is_some_and(|l| l.synced.iter().any(|line| line.romaji.is_some()));
         // The saved choice once known, otherwise the shift the lyrics carry.
         let offset = self.choice.map(|c| c.offset_ms).or(shown.map(|l| l.offset_ms)).unwrap_or(0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!self.saving, |ui| {
                 let font = theme::regular(theme::size::SECONDARY);
                 let wrong = buttons::text_link(ui, tr("Wrong lyrics?"), font, palette::text_dim());
@@ -347,6 +398,43 @@ impl NowPlayingPage {
                     };
                     if delta != 0 {
                         self.change_choice(cx.net, move |c| shifted(c, delta));
+                    }
+                }
+                ui.add_space(16.0);
+                let on = cx.prefs.lyrics_translate;
+                let label = if on && matches!(self.translation, Loadable::Loading) {
+                    tr("Translating…")
+                } else {
+                    tr("Translate")
+                };
+                if buttons::chip(ui, label, on)
+                    .on_hover_text(tr(
+                        "Also show the lyrics in the app's language (sent to MyMemory, or DeepL with your key)",
+                    ))
+                    .clicked()
+                {
+                    cx.emit(crate::views::Intent::SetLyricsTranslate(!on));
+                }
+                if on {
+                    let note = match &self.translation {
+                        Loadable::Ready(t) if t.same_language() => Some(tr("Already in your language")),
+                        Loadable::Failed(e) if e.contains("allowance") => {
+                            Some(tr("Free translations used up for today: add a DeepL key in Settings"))
+                        }
+                        Loadable::Failed(_) => Some(tr("Translation unavailable")),
+                        _ => None,
+                    };
+                    if let Some(note) = note {
+                        ui.label(
+                            RichText::new(note).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()),
+                        );
+                    }
+                }
+                if has_romaji {
+                    ui.add_space(16.0);
+                    let on = cx.prefs.lyrics_romaji;
+                    if buttons::chip(ui, "Romaji", on).on_hover_text(tr("Japanese also in Latin letters")).clicked() {
+                        cx.emit(crate::views::Intent::SetLyricsRomaji(!on));
                     }
                 }
             });
@@ -410,6 +498,20 @@ impl NowPlayingPage {
     }
 
     fn lyrics_ui(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let translate = cx.prefs.lyrics_translate;
+        self.ensure_translation(cx.net, translate);
+        if cx.prefs.lyrics_center {
+            ui.with_layout(egui::Layout::top_down(Align::Center), |ui| self.lyrics_lines(ui, cx, translate));
+        } else {
+            self.lyrics_lines(ui, cx, translate);
+        }
+    }
+
+    fn lyrics_lines(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, translate: bool) {
+        let size = cx.prefs.lyrics_size.points();
+        let line_h = (size * 1.6).round();
+        let halign = if cx.prefs.lyrics_center { Align::Center } else { Align::LEFT };
+        let sub_font = theme::regular((size * 0.78).max(theme::size::SECONDARY));
         match &self.lyrics {
             Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Looking for lyrics…")),
             Loadable::Failed(e) => {
@@ -425,15 +527,44 @@ impl NowPlayingPage {
                 let active = active_line(&lyrics.synced, position);
                 let changed = active != self.last_line;
                 self.last_line = active;
+                let romaji = cx.prefs.lyrics_romaji;
+                if active.is_some_and(|a| !lyrics.synced[a].words.is_empty()) {
+                    // Word by word: keep the highlight moving smoothly.
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+                }
                 for (i, line) in lyrics.synced.iter().enumerate() {
                     let (color, font) = match active {
-                        Some(a) if a == i => (palette::text(), theme::strong(LYRICS_SIZE)),
-                        Some(a) if i < a => (palette::text_faint(), theme::regular(LYRICS_SIZE)),
-                        _ => (palette::text_dim(), theme::regular(LYRICS_SIZE)),
+                        Some(a) if a == i => (palette::text(), theme::strong(size)),
+                        Some(a) if i < a => (palette::text_faint(), theme::regular(size)),
+                        _ => (palette::text_dim(), theme::regular(size)),
                     };
-                    let text = if line.text.trim().is_empty() { "♪" } else { line.text.as_str() };
-                    let rich = RichText::new(text).font(font).color(color).line_height(Some(LYRICS_LINE));
-                    let r = ui.add(egui::Label::new(rich).wrap().sense(Sense::click()));
+                    let r = if active == Some(i) && !line.words.is_empty() {
+                        // Karaoke: sung words lit, the one being sung filling up.
+                        let mut job = karaoke_job(
+                            line,
+                            position,
+                            font,
+                            palette::text(),
+                            palette::text_faint(),
+                            ui.available_width(),
+                        );
+                        job.halign = halign;
+                        for s in &mut job.sections {
+                            s.format.line_height = Some(line_h);
+                        }
+                        ui.add(egui::Label::new(job).sense(Sense::click()))
+                    } else {
+                        let text = if line.text.trim().is_empty() { "♪" } else { line.text.as_str() };
+                        let rich = RichText::new(text).font(font).color(color).line_height(Some(line_h));
+                        ui.add(egui::Label::new(rich).wrap().sense(Sense::click()))
+                    };
+                    let sub = if active == Some(i) { palette::text_dim() } else { palette::text_faint() };
+                    if romaji && let Some(latin) = line.romaji.as_deref() {
+                        ui.add(egui::Label::new(RichText::new(latin).font(sub_font.clone()).color(sub)).wrap());
+                    }
+                    if let Some(t) = self.translated(translate, i) {
+                        ui.add(egui::Label::new(RichText::new(t).font(sub_font.clone()).italics().color(sub)).wrap());
+                    }
                     if changed && active == Some(i) {
                         r.scroll_to_me(Some(Align::Center));
                     }
@@ -446,15 +577,51 @@ impl NowPlayingPage {
             }
             Loadable::Ready(Some(lyrics)) => {
                 ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
-                let rich = RichText::new(&lyrics.text)
-                    .font(theme::regular(LYRICS_SIZE))
-                    .color(palette::text())
-                    .line_height(Some(LYRICS_LINE));
-                ui.add(egui::Label::new(rich).wrap());
+                let translated = translate && self.translation.ready().is_some_and(|t| !t.same_language());
+                if translated {
+                    for (i, text) in lyrics.text.lines().enumerate() {
+                        let rich = RichText::new(text)
+                            .font(theme::regular(size))
+                            .color(palette::text())
+                            .line_height(Some(line_h));
+                        ui.add(egui::Label::new(rich).wrap());
+                        if let Some(t) = self.translated(translate, i) {
+                            let rich = RichText::new(t).font(sub_font.clone()).italics().color(palette::text_dim());
+                            ui.add(egui::Label::new(rich).wrap());
+                        }
+                    }
+                } else {
+                    let rich = RichText::new(&lyrics.text)
+                        .font(theme::regular(size))
+                        .color(palette::text())
+                        .line_height(Some(line_h));
+                    ui.add(egui::Label::new(rich).wrap());
+                }
                 source(ui, lyrics);
             }
         }
     }
+}
+
+/// The line being sung, word by word: sung words in `lit`, the current one
+/// fading from `dim` to `lit` as it is sung, the rest in `dim`.
+fn karaoke_job(
+    line: &LyricLine,
+    position_ms: u64,
+    font: egui::FontId,
+    lit: egui::Color32,
+    dim: egui::Color32,
+    width: f32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
+    for (word, progress) in line.word_progress(position_ms) {
+        let color = crate::color::lerp(dim, lit, progress);
+        let format =
+            egui::TextFormat { font_id: font.clone(), color, line_height: Some(LYRICS_LINE), ..Default::default() };
+        job.append(&word.text, 0.0, format);
+    }
+    job
 }
 
 fn source(ui: &mut Ui, lyrics: &Lyrics) {
@@ -471,12 +638,12 @@ mod tests {
     #[test]
     fn synced_line_lookup() {
         let lines: Vec<LyricLine> =
-            [0u64, 1000, 5000].iter().map(|&s| LyricLine { start_ms: s, text: String::new() }).collect();
+            [0u64, 1000, 5000].iter().map(|&s| LyricLine { start_ms: s, ..Default::default() }).collect();
         assert_eq!(active_line(&lines, 0), Some(0));
         assert_eq!(active_line(&lines, 999), Some(0));
         assert_eq!(active_line(&lines, 1000), Some(1));
         assert_eq!(active_line(&lines, 60_000), Some(2));
-        let late: Vec<LyricLine> = vec![LyricLine { start_ms: 2000, text: String::new() }];
+        let late: Vec<LyricLine> = vec![LyricLine { start_ms: 2000, ..Default::default() }];
         assert_eq!(active_line(&late, 1000), None);
         assert_eq!(active_line(&[], 1000), None);
     }

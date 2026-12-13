@@ -7,7 +7,6 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{Builder, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 
 /// Number of daily log files kept.
 pub const MAX_LOG_FILES: usize = 7;
@@ -44,8 +43,10 @@ pub fn init(log_dir: &Path, to_stderr: bool) -> LogGuard {
     };
     let stderr_layer = to_stderr
         .then(|| tracing_subscriber::fmt::layer().with_ansi(false).with_target(false).with_writer(std::io::stderr));
-    let installed = tracing_subscriber::registry().with(filter()).with(file_layer).with(stderr_layer).try_init();
-    if installed.is_err() {
+    // Not `try_init`: that also claims the `log` crate's logger, which the
+    // Android app already gave to logcat, and then installed nothing at all.
+    let subscriber = tracing_subscriber::registry().with(filter()).with(file_layer).with(stderr_layer);
+    if tracing::subscriber::set_global_default(subscriber).is_err() {
         eprintln!("geng-fi-service: a global logger was already installed");
     }
     if let Some(e) = file_error {

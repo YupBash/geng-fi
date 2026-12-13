@@ -35,7 +35,14 @@ pub enum Outcome {
     Skipped,
     /// Installed with a package manager, which updates it (`scoop`).
     Managed(&'static str),
+    /// macOS and Linux: this newer version is out (installed again with
+    /// [`INSTALL_COMMAND`]).
+    Available(String),
 }
+
+/// Installs or updates Geng-fi on macOS and Linux (packaging/install.sh).
+pub const INSTALL_COMMAND: &str =
+    "curl -fsSL https://github.com/YupBash/geng-fi/releases/latest/download/install.sh | sh";
 
 /// Update status shown in Settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

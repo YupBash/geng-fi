@@ -128,7 +128,7 @@ impl PlaybackCards {
                     cx,
                     s,
                     tr("Normalize volume"),
-                    tr("Turns down tracks that are much louder than others"),
+                    tr("Evens out loud and quiet songs"),
                     s.normalize,
                     |s, v| s.normalize = v,
                 );
@@ -476,6 +476,7 @@ pub(crate) fn sound_label(e: gengfi_model::settings::SoundEffect) -> &'static st
         S::SlowedReverb => tr("Slowed + Reverb"),
         S::Nightcore => tr("Nightcore"),
         S::BassBoost => tr("Bass Boosted"),
+        S::EightD => tr("8D audio"),
     }
 }
 
@@ -485,7 +486,7 @@ fn sound_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
         ui.set_width(ui.available_width());
         common::card_title(ui, tr("Sound effects"));
         ui.add_space(6.0);
-        hint(ui, tr("On everything you play, in game too. Slowed and Nightcore change the speed and the pitch."));
+        hint(ui, tr("On everything you play, in game too. Slowed and Nightcore change the speed and the pitch; 8D turns the song around your head (with headphones)."));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             for e in gengfi_model::settings::SoundEffect::ALL {

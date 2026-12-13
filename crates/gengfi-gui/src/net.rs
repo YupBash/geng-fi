@@ -123,6 +123,21 @@ pub enum Msg {
         video_id: VideoId,
         result: Result<gengfi_model::LyricsVersions>,
     },
+    /// The translation settings (`saved`: the answer to a change).
+    TranslationSettings {
+        result: Result<gengfi_model::LyricsTranslationSettings>,
+        saved: bool,
+    },
+    /// The local library's state.
+    LocalStatus(Result<gengfi_model::LocalLibraryStatus>),
+    /// The local library's tracks.
+    LocalTracks(Result<Vec<gengfi_model::Track>>),
+    /// The song's lyrics in the interface's language.
+    LyricsTranslation {
+        video_id: VideoId,
+        lang: String,
+        result: Result<gengfi_model::LyricsTranslation>,
+    },
     /// A saved lyrics choice and the song's lyrics that follow it.
     LyricsChoice {
         video_id: VideoId,

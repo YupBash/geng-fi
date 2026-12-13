@@ -14,9 +14,6 @@ use egui::{
 };
 use gengfi_model::{Command, EnqueuePosition, LikeStatus, Track};
 
-/// Row height in points.
-pub const ROW_HEIGHT: f32 = 44.0;
-
 /// Presentation options of a track table.
 #[derive(Clone, Copy, Debug)]
 pub struct TrackListOpts<'a> {
@@ -92,7 +89,9 @@ fn track_actions(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, context: PlayConte
     }
     // Opens on hover, like the desktop's own menus.
     ui.menu_button(tr("Add to playlist"), |ui| add_to_playlist_menu(ui, cx, track));
+    // Liked songs are not edited like a playlist (the like toggle below does it).
     if let PlayContext::Playlist(playlist) | PlayContext::Sorted(playlist, _) = context
+        && playlist.as_str() != gengfi_model::PlaylistId::LIKED_MUSIC
         && let Some(set_video_id) = &track.set_video_id
         && ui.button(tr("Remove from this playlist")).clicked()
     {
@@ -236,7 +235,8 @@ pub fn track_list(
     // Rows touch; hairlines separate them.
     ui.spacing_mut().item_spacing.y = 0.0;
     for (index, track) in tracks.iter().enumerate() {
-        let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(width, crate::custom::density().row_height()), Sense::click());
         let is_selected = *selected == Some(index);
         if is_selected && scroll_to_selection {
             response.scroll_to_me(None);

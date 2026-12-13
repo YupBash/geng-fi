@@ -53,13 +53,16 @@ impl Default for EngineConfig {
 }
 
 impl EngineConfig {
-    /// Normalization gain (dB) for a stream whose loudness is `loudness_db`
-    /// relative to the reference level. Only attenuates: quiet tracks are never
-    /// boosted (no clipping risk), loud ones are lowered by at most 15 dB.
-    pub fn normalization_gain_db(&self, loudness_db: Option<f32>) -> f32 {
+    /// Normalization for a stream whose loudness is `loudness_db` relative to
+    /// the reference level: the gain in dB, and whether to measure the loudness
+    /// while playing instead (YouTube did not report it). Loud songs are lowered
+    /// by up to 15 dB, quiet ones raised by up to 6 dB (a limiter keeps the
+    /// peaks from clipping).
+    pub fn normalization(&self, loudness_db: Option<f32>) -> (f32, bool) {
         match loudness_db {
-            Some(l) if self.normalize && l.is_finite() => (-l.max(0.0)).clamp(-15.0, 0.0),
-            _ => 0.0,
+            _ if !self.normalize => (0.0, false),
+            Some(l) if l.is_finite() => ((-l).clamp(-15.0, 6.0), false),
+            _ => (0.0, true),
         }
     }
 }
@@ -87,15 +90,17 @@ mod tests {
     }
 
     #[test]
-    fn normalization_is_attenuate_only() {
+    fn normalization_lowers_loud_songs_and_raises_quiet_ones() {
         let cfg = EngineConfig::default();
-        assert_eq!(cfg.normalization_gain_db(Some(-4.0)), 0.0);
-        assert_eq!(cfg.normalization_gain_db(Some(6.5)), -6.5);
-        assert_eq!(cfg.normalization_gain_db(Some(40.0)), -15.0);
-        assert_eq!(cfg.normalization_gain_db(None), 0.0);
-        assert_eq!(cfg.normalization_gain_db(Some(f32::NAN)), 0.0);
+        assert_eq!(cfg.normalization(Some(-4.0)), (4.0, false));
+        assert_eq!(cfg.normalization(Some(-20.0)), (6.0, false));
+        assert_eq!(cfg.normalization(Some(6.5)), (-6.5, false));
+        assert_eq!(cfg.normalization(Some(40.0)), (-15.0, false));
+        assert_eq!(cfg.normalization(None), (0.0, true), "unknown: measured");
+        assert_eq!(cfg.normalization(Some(f32::NAN)), (0.0, true));
         let off = EngineConfig { normalize: false, ..cfg };
-        assert_eq!(off.normalization_gain_db(Some(6.5)), 0.0);
+        assert_eq!(off.normalization(Some(6.5)), (0.0, false));
+        assert_eq!(off.normalization(None), (0.0, false));
     }
 
     #[test]

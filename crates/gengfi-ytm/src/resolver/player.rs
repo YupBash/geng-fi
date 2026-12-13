@@ -178,11 +178,7 @@ pub fn parse_player_response(
     let content_length = num_u64(f, "contentLength").or_else(|| query_param(&url, "clen").and_then(|v| v.parse().ok()));
     let duration_ms = num_u64(f, "approxDurationMs")
         .or_else(|| v.get("videoDetails").and_then(|d| num_u64(d, "lengthSeconds")).map(|secs| secs * 1000));
-    let loudness_db = f
-        .get("loudnessDb")
-        .and_then(Value::as_f64)
-        .or_else(|| v.pointer("/playerConfig/audioConfig/loudnessDb").and_then(Value::as_f64))
-        .map(|l| l as f32);
+    let loudness_db = loudness(f, v);
     let expires_at = query_param(&url, "expire")
         .and_then(|e| e.parse::<u64>().ok())
         .or_else(|| num_u64(sd, "expiresInSeconds").map(|s| ctx.now_secs + s));
@@ -204,6 +200,24 @@ pub fn parse_player_response(
         local_path: None,
         url,
     })
+}
+
+/// The song's loudness relative to YouTube's reference (dB, positive =
+/// louder). Clients report it in different places: per format, in the audio
+/// config, or only as an absolute level (LKFS) next to the target.
+fn loudness(format: &Value, v: &Value) -> Option<f32> {
+    let audio = v.pointer("/playerConfig/audioConfig");
+    let num = |key: &str| audio.and_then(|a| a.get(key)).and_then(Value::as_f64);
+    format
+        .get("loudnessDb")
+        .and_then(Value::as_f64)
+        .or_else(|| num("loudnessDb"))
+        .or_else(|| {
+            let absolute = num("trackAbsoluteLoudnessLkfs").or_else(|| num("perceptualLoudnessDb"))?;
+            Some(absolute - num("loudnessTargetLkfs").unwrap_or(-14.0))
+        })
+        .filter(|l| l.is_finite())
+        .map(|l| l as f32)
 }
 
 #[cfg(test)]
@@ -330,5 +344,19 @@ mod tests {
         });
         let err = parse_player_response(&v, &StreamPreferences::default(), ctx(&id)).unwrap_err().into_error();
         assert!(err.message.contains("cipher"));
+    }
+
+    #[test]
+    fn loudness_is_read_wherever_the_client_puts_it() {
+        use serde_json::json;
+        let f = json!({});
+        assert_eq!(loudness(&json!({"loudnessDb": 3.5}), &json!({})), Some(3.5));
+        assert_eq!(loudness(&f, &json!({"playerConfig": {"audioConfig": {"loudnessDb": -2.0}}})), Some(-2.0));
+        let absolute =
+            json!({"playerConfig": {"audioConfig": {"perceptualLoudnessDb": -6.71, "loudnessTargetLkfs": -14}}});
+        assert!((loudness(&f, &absolute).unwrap() - 7.29).abs() < 0.01);
+        let only = json!({"playerConfig": {"audioConfig": {"trackAbsoluteLoudnessLkfs": -20.0}}});
+        assert_eq!(loudness(&f, &only), Some(-6.0));
+        assert_eq!(loudness(&f, &json!({})), None);
     }
 }

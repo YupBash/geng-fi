@@ -13,6 +13,7 @@ pub mod extensions;
 pub mod home;
 pub mod import;
 pub mod library;
+pub mod local;
 pub mod now_playing;
 pub mod playback;
 pub mod player_bar;
@@ -26,6 +27,7 @@ pub mod sidebar;
 pub mod stats;
 pub mod stats_badges;
 pub mod together;
+pub mod translation;
 pub mod visualizer;
 pub mod welcome;
 pub mod whats_new;
@@ -95,6 +97,10 @@ pub enum Intent {
     SetTheme(ThemeKind),
     SetAccent(AccentMode),
     SetCompactSidebar(bool),
+    SetDynamicTheme(bool),
+    SetLogoNods(bool),
+    SetLyricsRomaji(bool),
+    SetLyricsTranslate(bool),
     SetBuddy(crate::widgets::buddy::Buddy),
     /// One of the imported companions walks (its folder).
     SetCustomBuddy(String),

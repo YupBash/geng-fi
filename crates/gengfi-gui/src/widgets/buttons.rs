@@ -90,7 +90,7 @@ pub fn play_pause_quads(c: Pos2, s: f32, t: f32) -> [[Pos2; 4]; 2] {
 /// between play and pause.
 pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(response.id.with("morph"), playing, 0.16);
+    let t = ui.ctx().animate_bool_with_time(response.id.with("morph"), playing, crate::custom::anim(0.16));
     if ui.is_rect_visible(rect) {
         let fill = if response.hovered() { palette::accent_hover() } else { palette::accent() };
         let scale = if response.is_pointer_button_down_on() { 0.95 } else { 1.0 };
@@ -165,6 +165,33 @@ fn pill_button_sized(
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Accent "+ label" button the height of a [`chip`], for the end of a row of
+/// chips: it lines up with them, and its icon and text are centred as one.
+pub fn chip_add(ui: &mut Ui, label: &str) -> Response {
+    let font = theme::strong(theme::size::SECONDARY + 0.5);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER);
+    let icon_size = font.size;
+    let gap = 6.0;
+    let content_w = icon_size + gap + galley.size().x;
+    let (rect, response) = ui.allocate_exact_size(vec2(content_w + 28.0, 30.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = palette::current();
+        let fill = if response.hovered() { p.accent_hover } else { p.accent };
+        ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_PILL), fill);
+        let left = rect.center().x - content_w / 2.0;
+        ui.painter().text(
+            pos2(left + icon_size / 2.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            Icon::Add.glyph(),
+            theme::icon_font(icon_size),
+            p.on_accent,
+        );
+        ui.painter().galley(pos2(left + icon_size + gap, rect.center().y - galley.size().y / 2.0), galley, p.on_accent);
+    }
+    speak(&response, Role::Button, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// Pill-shaped filter chip ("Songs", "Albums", ...). Selected = inverted.
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(
@@ -195,7 +222,7 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// next to it) is what screen readers read.
 pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(response.id, on, 0.14);
+    let t = ui.ctx().animate_bool_with_time(response.id, on, crate::custom::anim(0.14));
     if ui.is_rect_visible(rect) {
         let p = palette::current();
         let track = crate::color::lerp(Color32::TRANSPARENT, p.accent, t);

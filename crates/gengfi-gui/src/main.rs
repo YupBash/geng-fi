@@ -235,6 +235,14 @@ fn startup_update(prefs: &prefs::GuiPrefs) -> Startup {
     if !prefs.auto_update {
         return Startup::Open(UpdateState::Idle);
     }
+    // macOS and Linux: told about a new version, installed again by install.sh.
+    if !cfg!(windows) && !cfg!(debug_assertions) {
+        return Startup::Open(match updater::check_latest(UPDATE_CHECK_TIMEOUT) {
+            Ok(Some(release)) => UpdateState::Done(Outcome::Available(release.version)),
+            Ok(None) => UpdateState::Done(Outcome::UpToDate),
+            Err(e) => UpdateState::Failed(e),
+        });
+    }
     let Some(exe) = updater::updatable_exe() else { return Startup::Open(UpdateState::Done(Outcome::Skipped)) };
     if let Some(manager) = updater::package_manager(&exe) {
         return Startup::Open(UpdateState::Done(Outcome::Managed(manager)));

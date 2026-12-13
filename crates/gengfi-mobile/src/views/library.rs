@@ -24,31 +24,41 @@ fn sorted<T>(items: &[T], sort: LibSort, title: impl Fn(&T) -> &str) -> Vec<&T> 
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     glow(ui, accent(), 200.0);
     header(ui, app, tr("Library"), false);
-    if !app.signed_in() {
+    if !app.signed_in() && app.lib_tab != LibTab::Local {
         dim(ui, tr("Sign in to YouTube Music to see your playlists and liked songs."));
         ui.add_space(6.0);
         if super::pages::big_button(ui, tr("Sign in")).clicked() {
             app.sign_in();
         }
-        return;
-    }
-    // Which list, and in what order.
-    ui.horizontal(|ui| {
-        ui.add_space(PAD);
-        ui.spacing_mut().item_spacing.x = 8.0;
-        for (tab, label) in [
-            (LibTab::Playlists, tr("Playlists")),
-            (LibTab::Albums, tr("Albums")),
-            (LibTab::Artists, tr("Artists")),
-            (LibTab::History, tr("History")),
-        ] {
-            if chip(ui, label, app.lib_tab == tab).clicked() && app.lib_tab != tab {
-                app.lib_tab = tab;
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add_space(PAD);
+            if chip(ui, tr("On this phone"), false).clicked() {
+                app.lib_tab = LibTab::Local;
                 app.load_library(false);
             }
-        }
+        });
+        return;
+    }
+    // Which list, and in what order (on two lines when they don't fit).
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, 0)).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for (tab, label) in [
+                (LibTab::Playlists, tr("Playlists")),
+                (LibTab::Albums, tr("Albums")),
+                (LibTab::Artists, tr("Artists")),
+                (LibTab::History, tr("History")),
+                (LibTab::Local, tr("On this phone")),
+            ] {
+                if chip(ui, label, app.lib_tab == tab).clicked() && app.lib_tab != tab {
+                    app.lib_tab = tab;
+                    app.load_library(false);
+                }
+            }
+        })
     });
-    if app.lib_tab != LibTab::History {
+    if !matches!(app.lib_tab, LibTab::History | LibTab::Local) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(PAD - 4.0);
@@ -136,6 +146,56 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             }
             other => status(ui, app, other.is_failed()),
         },
+        LibTab::Local => local(ui, app),
+    }
+}
+
+/// The music files on the phone: asks for access first, then lists them.
+fn local(ui: &mut Ui, app: &mut MobileApp) {
+    if !crate::platform::has_music_access() {
+        ui.add_space(8.0);
+        dim(
+            ui,
+            tr(
+                "Play the music files on your phone (MP3, FLAC, M4A, OGG, Opus, WAV), with lyrics. Geng-fi needs your permission to read them.",
+            ),
+        );
+        ui.add_space(6.0);
+        if super::pages::big_button(ui, tr("Allow access to my music")).clicked() {
+            crate::platform::ask_music_access();
+        }
+        // Answered in Android's window: looked at again in a moment.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(700));
+        return;
+    }
+    app.load_local(false);
+    let ctx = ui.ctx().clone();
+    app.follow_local_scan(&ctx);
+    let scanning = app.local_status.as_ref().is_some_and(|s| s.scanning);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        let label = if scanning { tr("Looking for music files…") } else { tr("Scan again") };
+        if chip(ui, label, false).clicked() && !scanning {
+            app.rescan_local();
+        }
+    });
+    ui.add_space(4.0);
+    match app.local.clone() {
+        Loadable::Ready(list) if list.is_empty() => {
+            if !scanning {
+                dim(ui, tr("No music files in the Music and Download folders."));
+            }
+        }
+        Loadable::Ready(list) => {
+            let tracks: Vec<gengfi_model::Track> = list.to_vec();
+            super::tracks(ui, app, &list, |i| gengfi_model::Command::PlayTracks {
+                tracks: tracks.clone(),
+                start_index: i,
+                origin_title: Some(tr("On this phone").to_owned()),
+            });
+        }
+        other => status(ui, app, other.is_failed()),
     }
 }
 

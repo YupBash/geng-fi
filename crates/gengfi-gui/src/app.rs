@@ -13,7 +13,7 @@ use crate::prefs::GuiPrefs;
 use crate::shortcuts::{self, Action};
 use crate::state::{LikeOverrides, PlayerState};
 use crate::theme::transition::Transition;
-use crate::theme::{self, AccentMode, FontReport, Icon, Palette, palette};
+use crate::theme::{self, FontReport, Icon, Palette, palette};
 use crate::views::artist::ArtistPage;
 use crate::views::collection::{AlbumPage, PlaylistPage};
 use crate::views::connect::{self, Phase};
@@ -68,6 +68,7 @@ struct Pages {
     library: LibraryPages,
     queue: QueueView,
     now_playing: NowPlayingPage,
+    local: crate::views::local::LocalPage,
     settings: SettingsPage,
     extensions: ExtensionsPage,
     diagnostics: DiagnosticsPage,
@@ -147,13 +148,14 @@ impl GengfiApp {
         let screenshots = std::env::var_os("GENGFI_START_PAGE").is_some();
         let whats_new = (!screenshots
             && crate::views::whats_new::should_show(prefs.seen_version.as_deref(), prefs.welcome_done, version))
-        .then(|| crate::views::whats_new::WhatsNew::new(&cc.egui_ctx, version));
+        .then(|| crate::views::whats_new::WhatsNew::new(&cc.egui_ctx, version, prefs.seen_version.as_deref()));
         let record_version = prefs.seen_version.as_deref() != Some(version);
         prefs.seen_version = Some(version.to_owned());
         let ctx = cc.egui_ctx.clone();
         let initial = Palette::new(prefs.theme, prefs.accent.fixed().unwrap_or(palette::GHOST));
         let fonts = theme::install(&ctx, &initial);
         crate::custom::set_corners(prefs.corners);
+        crate::custom::set_motion_and_density(&ctx, prefs.motion, prefs.density);
         ctx.set_zoom_factor(f32::from(prefs.ui_scale) / 100.0);
         let net = Net::new(ctx.clone());
         let art = ArtworkCache::new(ctx.clone(), net.slot());
@@ -206,6 +208,10 @@ impl GengfiApp {
             shortcuts_open: false,
         };
         let mut app = app;
+        if let crate::updater::UpdateState::Done(crate::updater::Outcome::Available(v)) = &app.update {
+            let text = trf("Geng-fi {version} is out: see Settings, Updates", &[("version", v)]);
+            app.toast(ToastKind::Info, text);
+        }
         app.pages.whats_new = whats_new;
         if record_version {
             app.save_prefs();
@@ -323,7 +329,12 @@ impl GengfiApp {
                 }
             }
             Msg::Lyrics { video_id, result } => self.pages.now_playing.apply(&video_id, result),
+            Msg::LocalStatus(result) => self.pages.local.apply_status(result, &self.net),
+            Msg::LocalTracks(result) => self.pages.local.apply_tracks(result),
             Msg::LyricsVersions { video_id, result } => self.pages.now_playing.apply_versions(&video_id, result),
+            Msg::LyricsTranslation { video_id, lang, result } => {
+                self.pages.now_playing.apply_translation(&video_id, &lang, result)
+            }
             Msg::LyricsChoice { video_id, result } => {
                 if let Some(e) = self.pages.now_playing.apply_choice(&video_id, result) {
                     self.toast(ToastKind::Error, e);
@@ -400,6 +411,7 @@ impl GengfiApp {
                 None => {}
             },
             Msg::Scrobble(result) => self.pages.settings.scrobble.apply(result),
+            Msg::TranslationSettings { result, saved } => self.pages.settings.translation.apply(result, saved),
             Msg::UsagePing { saved, result } => match self.pages.extensions.apply_usage_ping(saved, result) {
                 Some(Ok(m)) => self.toast(ToastKind::Info, m),
                 Some(Err(e)) => self.toast(ToastKind::Error, e),
@@ -508,6 +520,7 @@ impl GengfiApp {
             Route::LibraryAlbums => p.library.ensure(Shelf::Albums, net),
             Route::LibraryArtists => p.library.ensure(Shelf::Artists, net),
             Route::History => p.library.reload(Shelf::History, net),
+            Route::LocalFiles => p.local.ensure(net),
             Route::Playlist(id) => p.playlist.open(id, net),
             Route::Album(id) => p.album.open(id, net),
             Route::Artist(id) => p.artist.open(id, net),
@@ -540,6 +553,7 @@ impl GengfiApp {
             Route::LibraryAlbums => p.library.reload(Shelf::Albums, net),
             Route::LibraryArtists => p.library.reload(Shelf::Artists, net),
             Route::History => p.library.reload(Shelf::History, net),
+            Route::LocalFiles => p.local.reload(net),
             Route::Playlist(_) => {
                 p.playlist.reload(net);
                 self.offline.reset();
@@ -650,6 +664,9 @@ impl GengfiApp {
                 Intent::Back => self.back(),
                 Intent::Forward => self.forward(),
                 Intent::Command(cmd) => self.command(cmd),
+                Intent::ToggleLike(track) if track.video_id.is_local() => {
+                    self.toast(ToastKind::Info, tr("A file of this computer can't be liked on YouTube Music"));
+                }
                 Intent::ToggleLike(track) => {
                     let rating = self.likes.toggled(&track);
                     self.likes.set(track.video_id.clone(), rating);
@@ -683,7 +700,7 @@ impl GengfiApp {
                 }
                 Intent::RemoveFromPlaylist { playlist, item } => {
                     self.net.fetch(move |c| {
-                        let result = c.remove_from_playlist(&playlist, std::slice::from_ref(&item));
+                        let result = remove_from_playlist(c, &playlist, &item);
                         Msg::RemovedFromPlaylist { playlist, set_video_id: item.set_video_id, result }
                     });
                 }
@@ -785,6 +802,23 @@ impl GengfiApp {
                     self.ctx.request_repaint();
                     self.save_prefs();
                 }
+                Intent::SetLyricsTranslate(on) => {
+                    self.prefs.lyrics_translate = on;
+                    self.save_prefs();
+                }
+                Intent::SetLyricsRomaji(on) => {
+                    self.prefs.lyrics_romaji = on;
+                    self.save_prefs();
+                }
+                Intent::SetLogoNods(on) => {
+                    self.prefs.logo_nods = on;
+                    self.save_prefs();
+                }
+                Intent::SetDynamicTheme(on) => {
+                    self.prefs.dynamic_theme = on;
+                    self.ctx.request_repaint();
+                    self.save_prefs();
+                }
                 Intent::SetAccent(accent) => {
                     self.prefs.accent = accent;
                     self.ctx.request_repaint();
@@ -811,6 +845,11 @@ impl GengfiApp {
                     self.prefs.cover_style = look.cover_style;
                     self.prefs.seek_shape = look.seek_shape;
                     self.prefs.ambient = look.ambient;
+                    self.prefs.lyrics_size = look.lyrics_size;
+                    self.prefs.lyrics_center = look.lyrics_center;
+                    self.prefs.motion = look.motion;
+                    self.prefs.density = look.density;
+                    crate::custom::set_motion_and_density(&self.ctx, look.motion, look.density);
                     self.ctx.request_repaint();
                     self.save_prefs();
                 }
@@ -901,10 +940,9 @@ impl GengfiApp {
 
     /// The accent the palette should fade to.
     fn target_accent(&mut self) -> egui::Color32 {
-        if let Some(fixed) = self.prefs.accent.fixed() {
+        if let Some(fixed) = self.prefs.accent.fixed().filter(|_| !self.prefs.dynamic_theme) {
             return fixed;
         }
-        debug_assert_eq!(self.prefs.accent, AccentMode::FromArtwork);
         let Some(track) = self.player.current_track() else {
             return palette::GHOST;
         };
@@ -922,7 +960,12 @@ impl GengfiApp {
     fn update_palette(&mut self) {
         let now = Instant::now();
         let accent = self.target_accent();
-        self.palette.retarget(Palette::new(self.prefs.theme, accent), now);
+        let mut target = Palette::new(self.prefs.theme, accent);
+        // The Ghost violet stands for "no artwork": no tint then.
+        if self.prefs.dynamic_theme && self.player.current_track().is_some() && accent != palette::GHOST {
+            target.tint(accent);
+        }
+        self.palette.retarget(target, now);
         let shown = self.palette.at(now);
         if shown != palette::current() {
             theme::apply_palette(&self.ctx, &shown);
@@ -1117,6 +1160,7 @@ impl GengfiApp {
                         Route::LibraryAlbums => pages.library.show(ui, &mut cx, Shelf::Albums),
                         Route::LibraryArtists => pages.library.show(ui, &mut cx, Shelf::Artists),
                         Route::History => pages.library.show(ui, &mut cx, Shelf::History),
+                        Route::LocalFiles => pages.local.show(ui, &mut cx),
                         Route::NowPlaying => pages.now_playing.show(ui, &mut cx),
                         Route::Playlist(_) => pages.playlist.show(ui, &mut cx),
                         Route::Album(_) => pages.album.show(ui, &mut cx),
@@ -1445,6 +1489,37 @@ impl eframe::App for GengfiApp {
         self.track_geometry();
         self.save_prefs();
     }
+}
+
+/// Takes a song out of a playlist. The entry id the song carries can be stale
+/// (a queue restored from a past session, a playlist edited elsewhere since it
+/// was loaded): when YouTube refuses it, the playlist is read again and the
+/// removal retried with the song's current entry id. A song no longer in the
+/// playlist counts as removed.
+fn remove_from_playlist(
+    c: &gengfi_client::Client,
+    playlist: &gengfi_model::PlaylistId,
+    item: &gengfi_model::service::PlaylistItemRef,
+) -> gengfi_model::Result<()> {
+    let first = c.remove_from_playlist(playlist, std::slice::from_ref(item));
+    let Err(error) = first else { return Ok(()) };
+    let mut continuation: Option<String> = None;
+    for _ in 0..50 {
+        let Ok(page) = c.playlist(playlist, continuation.as_deref()) else { return Err(error) };
+        let fresh = page.tracks.iter().find(|t| t.video_id == item.video_id).and_then(|t| t.set_video_id.clone());
+        if let Some(set_video_id) = fresh {
+            if set_video_id == item.set_video_id {
+                return Err(error);
+            }
+            let fresh = gengfi_model::service::PlaylistItemRef { video_id: item.video_id.clone(), set_video_id };
+            return c.remove_from_playlist(playlist, std::slice::from_ref(&fresh));
+        }
+        match page.continuation {
+            Some(next) => continuation = Some(next),
+            None => return Ok(()),
+        }
+    }
+    Err(error)
 }
 
 #[cfg(test)]

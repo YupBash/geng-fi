@@ -6,12 +6,12 @@ use crate::theme::{self, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::buttons;
 use egui::{Id, Modal, RichText};
-use gengfi_model::release_notes::{NoteLine, Platform, parse};
+use gengfi_model::release_notes::{self, NoteLine, Platform, parse};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Largest release document accepted.
-const MAX_NOTES: u64 = 256 * 1024;
+const MAX_NOTES: u64 = 2 * 1024 * 1024;
 
 /// Whether to show the window, and the version to remember as seen.
 /// `seen` is the last version that ran; `welcomed` is false on a first start
@@ -21,8 +21,8 @@ pub fn should_show(seen: Option<&str>, welcomed: bool, current: &str) -> bool {
     welcomed && seen.is_none_or(|s| crate::updater::is_newer(current, s))
 }
 
-/// The notes, loading or loaded.
-type Notes = Arc<Mutex<Option<Result<Vec<NoteLine>, String>>>>;
+/// The notes of each unread version (newest first), loading or loaded.
+type Notes = Arc<Mutex<Option<Result<Vec<(String, Vec<NoteLine>)>, String>>>>;
 
 #[derive(Debug)]
 pub struct WhatsNew {
@@ -31,15 +31,30 @@ pub struct WhatsNew {
 }
 
 impl WhatsNew {
-    /// Starts reading the notes of `version` from GitHub.
-    pub fn new(ctx: &egui::Context, version: &str) -> Self {
-        let notes: Notes = Arc::default();
-        let (slot, ctx, tag) = (notes.clone(), ctx.clone(), format!("v{version}"));
-        let _ = std::thread::Builder::new().name("gengfi-whats-new".into()).spawn(move || {
-            let result = fetch(&tag).map(|body| parse(&body, Platform::Windows));
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-            ctx.request_repaint();
-        });
+    /// Gathers the notes of every version since `seen` up to `version`: built
+    /// into the app, or read from GitHub for the ones that are not.
+    pub fn new(ctx: &egui::Context, version: &str, seen: Option<&str>) -> Self {
+        let versions = release_notes::unread(seen, version, &[]);
+        let missing = versions.iter().any(|v| release_notes::bundled(v).is_none());
+        let notes: Notes = Arc::new(Mutex::new((!missing).then(|| Ok(collect(&versions, &[])))));
+        if missing {
+            let (slot, ctx, seen, version) = (notes.clone(), ctx.clone(), seen.map(str::to_owned), version.to_owned());
+            let _ = std::thread::Builder::new().name("gengfi-whats-new".into()).spawn(move || {
+                let result = fetch().map(|online| {
+                    let known: Vec<String> = online.iter().map(|(v, _)| v.clone()).collect();
+                    collect(&release_notes::unread(seen.as_deref(), &version, &known), &online)
+                });
+                // Offline: still show what the app has.
+                let result = match result {
+                    Err(_) if versions.iter().any(|v| release_notes::bundled(v).is_some()) => {
+                        Ok(collect(&versions, &[]))
+                    }
+                    other => other,
+                };
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                ctx.request_repaint();
+            });
+        }
         Self { version: version.to_owned(), notes }
     }
 
@@ -62,7 +77,24 @@ impl WhatsNew {
                         ui.label(RichText::new(tr("Loading…")).color(palette::text_dim()));
                     });
                 }
-                Some(Ok(lines)) if !lines.is_empty() => draw_notes(ui, lines),
+                Some(Ok(versions)) if versions.iter().any(|(_, l)| !l.is_empty()) => {
+                    let several = versions.len() > 1;
+                    for (i, (version, lines)) in versions.iter().enumerate() {
+                        if several {
+                            if i > 0 {
+                                ui.add_space(10.0);
+                                ui.separator();
+                            }
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("Geng-fi {version}"))
+                                    .font(theme::display(theme::size::SECTION))
+                                    .color(palette::accent()),
+                            );
+                        }
+                        draw_notes(ui, lines);
+                    }
+                }
                 Some(_) => {
                     ui.label(
                         RichText::new(tr("The notes couldn't be loaded. They are on the release page."))
@@ -86,21 +118,35 @@ impl WhatsNew {
     }
 }
 
+/// The parsed notes of `versions`, from the app or else from `online`
+/// (version, body); versions with neither are left out.
+fn collect(versions: &[String], online: &[(String, String)]) -> Vec<(String, Vec<NoteLine>)> {
+    versions
+        .iter()
+        .filter_map(|v| {
+            let body =
+                release_notes::bundled(v).or_else(|| online.iter().find(|(o, _)| o == v).map(|(_, b)| b.as_str()))?;
+            Some((v.clone(), parse(body, Platform::Windows)))
+        })
+        .collect()
+}
+
 fn release_url(version: &str) -> String {
     format!("https://github.com/{}/releases/tag/v{version}", gengfi_model::GITHUB_REPO)
 }
 
-fn fetch(tag: &str) -> Result<String, String> {
+/// The recent releases on GitHub: (version, notes).
+fn fetch() -> Result<Vec<(String, String)>, String> {
     let agent = crate::updater::https_agent(
         Duration::from_secs(5),
         Duration::from_secs(15),
         &format!("Geng-fi/{}", env!("CARGO_PKG_VERSION")),
     );
-    let url = format!("https://api.github.com/repos/{}/releases/tags/{tag}", gengfi_model::GITHUB_REPO);
+    let url = format!("https://api.github.com/repos/{}/releases?per_page=30", gengfi_model::GITHUB_REPO);
     let mut resp = agent.get(&url).header("Accept", "application/vnd.github+json").call().map_err(|e| e.to_string())?;
     let doc: serde_json::Value =
         resp.body_mut().with_config().limit(MAX_NOTES).read_json().map_err(|e| e.to_string())?;
-    Ok(doc["body"].as_str().unwrap_or_default().to_owned())
+    Ok(release_notes::from_github(&doc))
 }
 
 fn draw_notes(ui: &mut egui::Ui, lines: &[NoteLine]) {

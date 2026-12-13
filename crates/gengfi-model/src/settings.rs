@@ -220,17 +220,20 @@ pub enum SoundEffect {
     Nightcore,
     /// Much more bass.
     BassBoost,
+    /// "8D": the song turns slowly around the listener's head (headphones).
+    #[serde(rename = "8d")]
+    EightD,
 }
 
 impl SoundEffect {
-    pub const ALL: [SoundEffect; 4] = [Self::None, Self::SlowedReverb, Self::Nightcore, Self::BassBoost];
+    pub const ALL: [SoundEffect; 5] = [Self::None, Self::SlowedReverb, Self::Nightcore, Self::BassBoost, Self::EightD];
 
     /// Playback speed in thousandths (the pitch follows, like a record).
     pub fn speed_permille(self) -> u32 {
         match self {
             Self::SlowedReverb => 850,
             Self::Nightcore => 1_250,
-            Self::None | Self::BassBoost => 1_000,
+            Self::None | Self::BassBoost | Self::EightD => 1_000,
         }
     }
 }

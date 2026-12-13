@@ -224,11 +224,11 @@ impl Desktop {
             let w = weak.clone();
             match MediaControls::start(move |button| dispatch_weak(&w, media_command(button))) {
                 Ok(controls) => {
-                    tracing::info!("Windows media controls registered");
+                    tracing::info!("system media controls registered");
                     Some(MediaFeed { controls, shown: None, sent_at: Instant::now() })
                 }
                 Err(e) => {
-                    tracing::warn!("Windows media controls unavailable: {e}");
+                    tracing::warn!("system media controls unavailable: {e}");
                     None
                 }
             }
@@ -539,7 +539,7 @@ mod tests {
     fn lyric_line_and_next_change() {
         let lines: Vec<LyricLine> = [(1_000, "made-up one"), (3_000, ""), (5_000, "made-up two")]
             .iter()
-            .map(|(s, t)| LyricLine { start_ms: *s, text: (*t).to_owned() })
+            .map(|(s, t)| LyricLine { start_ms: *s, text: (*t).to_owned(), ..Default::default() })
             .collect();
         assert_eq!(lyric_at(&lines, 500), (None, Some(Duration::from_millis(500))));
         assert_eq!(lyric_at(&lines, 1_200), (Some("made-up one".into()), Some(Duration::from_millis(1_800))));

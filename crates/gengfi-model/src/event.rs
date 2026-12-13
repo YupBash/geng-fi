@@ -6,7 +6,7 @@
 use crate::error::GengfiError;
 use crate::ids::VideoId;
 use crate::media::LikeStatus;
-use crate::player::{PlaybackStatus, PlayerSnapshot, QueueItem, RepeatMode, StreamSummary};
+use crate::player::{PlaybackStatus, PlayerSnapshot, QueueItem, RepeatMode, StreamSummary, Tempo};
 use crate::search::SearchFilter;
 use crate::service::AuthStatus;
 use crate::settings::{PlaybackSettings, SleepTimer};
@@ -65,6 +65,11 @@ pub enum Event {
     LikeChanged {
         video_id: VideoId,
         status: LikeStatus,
+    },
+    /// The tempo of the current song was found (or updated).
+    TempoChanged {
+        video_id: VideoId,
+        tempo: Tempo,
     },
     /// A search was executed through the daemon (for extensions/analytics hooks).
     SearchPerformed {
@@ -143,6 +148,7 @@ impl Event {
             Event::QueueChanged { .. } => "queue_changed",
             Event::ModeChanged { .. } => "mode_changed",
             Event::StreamResolved { .. } => "stream_resolved",
+            Event::TempoChanged { .. } => "tempo_changed",
             Event::LikeChanged { .. } => "like_changed",
             Event::SearchPerformed { .. } => "search_performed",
             Event::AuthChanged { .. } => "auth_changed",

@@ -108,6 +108,33 @@ public class MainActivity extends NativeActivity {
         startService(i);
     }
 
+    /** The permission that lets the app read the phone's music files. */
+    private static String musicPermission() {
+        return Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.READ_MEDIA_AUDIO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    public boolean hasMusicAccess() {
+        return checkSelfPermission(musicPermission()) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public void askMusicAccess() {
+        runOnUiThread(() -> requestPermissions(new String[] {musicPermission()}, 2));
+    }
+
+    /** The Music and Download folders, one path per line. */
+    public String musicDirs() {
+        StringBuilder out = new StringBuilder();
+        for (String type : new String[] {android.os.Environment.DIRECTORY_MUSIC, android.os.Environment.DIRECTORY_DOWNLOADS}) {
+            java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(type);
+            if (dir != null) {
+                out.append(dir.getAbsolutePath()).append('\n');
+            }
+        }
+        return out.toString();
+    }
+
     public void openUrl(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));

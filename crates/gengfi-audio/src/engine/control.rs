@@ -439,6 +439,8 @@ impl Control {
                 self.set_state(AudioState::Error);
             }
             DecEvent::Preloaded { key } => self.emit(AudioEvent::Preloaded { key }),
+            // Also for a source decoded ahead (gapless): the player keeps it for later.
+            DecEvent::Tempo { key, tempo } => self.emit(AudioEvent::Tempo { key, tempo }),
             _ => {}
         }
     }
@@ -534,7 +536,8 @@ fn decoder_event_key(ev: &DecEvent) -> Option<u64> {
         | DecEvent::Seeked { key, .. }
         | DecEvent::Ended { key }
         | DecEvent::Failed { key, .. }
-        | DecEvent::Preloaded { key } => Some(*key),
+        | DecEvent::Preloaded { key }
+        | DecEvent::Tempo { key, .. } => Some(*key),
         DecEvent::Advancing { .. } => None,
     }
 }

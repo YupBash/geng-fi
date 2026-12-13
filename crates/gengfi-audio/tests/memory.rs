@@ -79,7 +79,14 @@ fn steady_state_memory() {
     report("engine idle", base);
     let rx = engine.events();
     engine
-        .load(LoadRequest { key: 1, source: AudioSource::Stream(info), start_ms: 30_000, autoplay: true, gain_db: 0.0 })
+        .load(LoadRequest {
+            key: 1,
+            source: AudioSource::Stream(info),
+            start_ms: 30_000,
+            autoplay: true,
+            gain_db: 0.0,
+            auto_gain: false,
+        })
         .unwrap();
     while !matches!(
         rx.recv_timeout(Duration::from_secs(10)).expect("event"),

@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Bricolage Grotesque variable font (opsz, wdth, wght axes), SIL OFL 1.1
 /// (see `assets/fonts/OFL.txt`). Embedded once; every instance shares it.
 static BRICOLAGE: &[u8] = include_bytes!("../../assets/fonts/BricolageGrotesque.ttf");
+/// The icons where Segoe Fluent Icons is missing (macOS, Linux): Fluent
+/// System Icons (MIT, see `assets/fonts/FluentSystemIcons-LICENSE.txt`) at
+/// Segoe's code points, built by `scripts/gui-icons.py`.
+static ICONS_TTF: &[u8] = include_bytes!("../../assets/fonts/icons.ttf");
 
 const FONT_DIR: &str = "C:/Windows/Fonts";
 const SEMIBOLD: &str = "semibold";
@@ -28,7 +32,7 @@ pub struct FontReport {
     pub display_font: Option<String>,
 }
 
-/// `true` when Segoe Fluent Icons / MDL2 Assets were found.
+/// `true` once the icon font is loaded (Segoe's, or the embedded one).
 pub fn fluent_icons() -> bool {
     FLUENT_ICONS.load(Ordering::Relaxed)
 }
@@ -94,7 +98,12 @@ pub fn definitions() -> (FontDefinitions, FontReport) {
             break;
         }
     }
-    FLUENT_ICONS.store(!icons.is_empty(), Ordering::Relaxed);
+    if icons.is_empty() {
+        defs.font_data.insert("icons".into(), Arc::new(FontData::from_static(ICONS_TTF)));
+        icons.push("icons".into());
+        report.icon_font = Some("Fluent System Icons".into());
+    }
+    FLUENT_ICONS.store(true, Ordering::Relaxed);
 
     let with_defaults = |mut v: Vec<String>| {
         v.extend(defaults.iter().cloned());
@@ -159,6 +168,51 @@ pub fn fallback_font_file(c: char) -> Option<&'static str> {
     })
 }
 
+/// The system font standing for Windows' `file` (see [`fallback_font_file`]).
+#[cfg(windows)]
+fn system_font(file: &str) -> Option<Vec<u8>> {
+    read_font(file)
+}
+
+/// The system font standing for Windows' `file` (see [`fallback_font_file`]):
+/// macOS's own font for the script.
+#[cfg(target_os = "macos")]
+fn system_font(file: &str) -> Option<Vec<u8>> {
+    let candidates: &[&str] = match file {
+        "malgun.ttf" => &["AppleSDGothicNeo.ttc"],
+        "YuGothM.ttc" => &["ヒラギノ角ゴシック W3.ttc", "Hiragino Sans GB.ttc"],
+        "msyh.ttc" => &["Hiragino Sans GB.ttc", "STHeiti Light.ttc"],
+        "Nirmala.ttc" => &["Kohinoor.ttc"],
+        "LeelawUI.ttf" => &["ThonburiUI.ttc"],
+        "segoeui.ttf" => &["SFHebrew.ttf", "SFArabic.ttf"],
+        "seguisym.ttf" | "seguiemj.ttf" => &["Apple Symbols.ttf"],
+        _ => &[],
+    };
+    candidates.iter().find_map(|name| {
+        let path = Path::new("/System/Library/Fonts").join(name);
+        std::fs::read(path).ok().filter(|b| is_font(b))
+    })
+}
+
+/// The system font standing for Windows' `file` (see [`fallback_font_file`]):
+/// the one fontconfig picks for the script's language.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn system_font(file: &str) -> Option<Vec<u8>> {
+    let lang = match file {
+        "malgun.ttf" => "ko",
+        "YuGothM.ttc" => "ja",
+        "msyh.ttc" => "zh-cn",
+        "Nirmala.ttc" => "hi",
+        "LeelawUI.ttf" => "th",
+        "segoeui.ttf" => "he",
+        "seguisym.ttf" | "seguiemj.ttf" => "und-zsym",
+        _ => return None,
+    };
+    let out = std::process::Command::new("fc-match").args(["-f", "%{file}", &format!(":lang={lang}")]).output().ok()?;
+    let path = String::from_utf8(out.stdout).ok()?;
+    std::fs::read(path.trim()).ok().filter(|b| is_font(b))
+}
+
 /// Loads Windows fonts lazily, only when text needs a glyph that the
 /// installed fonts lack (a CJK font alone weighs 10-20 MB).
 #[derive(Default)]
@@ -173,7 +227,9 @@ impl egui::FontProvider for SystemFallback {
             .loaded
             .lock()
             .entry(file)
-            .or_insert_with(|| read_font(file).filter(|b| b.len() <= 32 * 1024 * 1024).map(|b| -> Blob { Arc::new(b) }))
+            .or_insert_with(|| {
+                system_font(file).filter(|b| b.len() <= 32 * 1024 * 1024).map(|b| -> Blob { Arc::new(b) })
+            })
             .clone()?;
         Some(egui::FontInsert {
             name: format!("system:{file}"),

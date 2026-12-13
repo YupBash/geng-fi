@@ -192,6 +192,7 @@ fn effect_name(sound: gengfi_model::settings::SoundEffect) -> Option<&'static st
         SoundEffect::SlowedReverb => Some("Slowed + reverb"),
         SoundEffect::Nightcore => Some("Nightcore"),
         SoundEffect::BassBoost => Some("Bass boost"),
+        SoundEffect::EightD => Some("8D audio"),
     }
 }
 

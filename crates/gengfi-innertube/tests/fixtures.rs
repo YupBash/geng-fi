@@ -98,6 +98,7 @@ fn search_all_has_top_result_and_typed_sections() {
         assert!(!section(&r, kind).items.is_empty(), "{kind:?}");
     }
     assert!(r.item_count() >= 30);
+    assert_eq!(r.sections[0].kind, Some(SearchFilter::Songs), "songs come first");
 
     let songs = tracks_of(&section(&r, SearchFilter::Songs).items);
     for t in &songs {

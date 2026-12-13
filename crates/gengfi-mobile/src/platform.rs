@@ -98,6 +98,26 @@ mod imp {
         call_void("installUpdate", "()V", &[]);
     }
 
+    /// Whether the app may read the phone's music files.
+    pub fn has_music_access() -> bool {
+        with_activity(|env, a| env.call_method(a, "hasMusicAccess", "()Z", &[])?.z()).unwrap_or(false)
+    }
+
+    /// Shows Android's question to read the phone's music files.
+    pub fn ask_music_access() {
+        call_void("askMusicAccess", "()V", &[]);
+    }
+
+    /// The phone's Music and Download folders (full paths).
+    pub fn music_dirs() -> Vec<std::path::PathBuf> {
+        with_activity(|env, a| {
+            let s = env.call_method(a, "musicDirs", "()Ljava/lang/String;", &[])?.l()?;
+            env.get_string(&JString::from(s)).map(String::from)
+        })
+        .map(|s| s.lines().filter(|l| !l.is_empty()).map(std::path::PathBuf::from).collect())
+        .unwrap_or_default()
+    }
+
     pub fn open_url(url: &str) {
         with_activity(|env, a| {
             let u = env.new_string(url)?;
@@ -124,6 +144,14 @@ mod imp {
     pub fn start_playback(_base: &str, _token: &str) {}
     pub fn install_update() {}
     pub fn open_url(_url: &str) {}
+    /// Desktop preview: the user's Music folder.
+    pub fn has_music_access() -> bool {
+        true
+    }
+    pub fn ask_music_access() {}
+    pub fn music_dirs() -> Vec<std::path::PathBuf> {
+        std::env::var_os("HOME").map(|h| vec![std::path::PathBuf::from(h).join("Music")]).unwrap_or_default()
+    }
 }
 
 pub use imp::*;

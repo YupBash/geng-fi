@@ -87,6 +87,10 @@ enum DecEvent {
     Preloaded {
         key: u64,
     },
+    Tempo {
+        key: u64,
+        tempo: gengfi_model::Tempo,
+    },
     /// The decoder moved on to the preloaded `to` (gapless or crossfade); the
     /// output reaches it at the ring boundary (`RenderShared::take_advanced`).
     Advancing {
@@ -197,6 +201,7 @@ impl AudioBackend for AudioEngine {
     fn load(&mut self, request: LoadRequest) -> Result<()> {
         if let gengfi_model::AudioSource::Stream(info) = &request.source
             && info.url.is_empty()
+            && info.local_path.is_none()
         {
             return Err(GengfiError::invalid("stream has no URL"));
         }

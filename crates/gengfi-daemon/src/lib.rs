@@ -117,7 +117,8 @@ where
             None
         }
     };
-    let _log = logging::init(&paths.log_dir, args.console || cfg!(debug_assertions));
+    // Android: stderr lands in logcat (the app's only readable log).
+    let _log = logging::init(&paths.log_dir, args.console || cfg!(debug_assertions) || cfg!(target_os = "android"));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), pid = std::process::id(), "geng-fi-service starting");
     let result = run(&args, &paths);
     signals::mark_done();
@@ -259,8 +260,26 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     tracing::info!(resolver = resolver.name(), "YouTube Music backend ready");
     // Tracks kept offline (offline extension) play from disk.
     let resolver = gengfi_core::OfflineResolver::new(resolver, paths.offline_dir());
+    // The user's own music files play from disk too.
+    let local = Arc::new(gengfi_core::local::LocalLibrary::new(
+        Some(&paths.data_dir),
+        Arc::new(|path: &std::path::Path| {
+            gengfi_audio::tags::read(path).map(|t| gengfi_core::local::FileInfo {
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                duration_ms: t.duration_ms,
+                has_cover: t.cover.is_some(),
+            })
+        }),
+        Arc::new(|path: &std::path::Path| gengfi_audio::tags::read(path).and_then(|t| t.cover)),
+    ));
+    let resolver: Arc<dyn gengfi_model::service::StreamResolver> =
+        Arc::new(gengfi_core::local::LocalResolver::new(resolver, local.clone()));
+    let catalog: Arc<dyn gengfi_model::service::Catalog> =
+        Arc::new(gengfi_core::local::LocalCatalog::new(ytm.clone(), local.clone()));
     let audio = SharedAudio::new(start_audio(&cfg)?);
-    let engine = Engine::spawn(cfg.playback.clone(), ytm.clone(), resolver, Box::new(audio.clone()), paths.clone());
+    let engine = Engine::spawn(cfg.playback.clone(), catalog.clone(), resolver, Box::new(audio.clone()), paths.clone());
     let stats = StatsStore::new(paths.data_dir.join("stats"));
     let stats_thread =
         StatsRecorder::new(stats.clone(), Arc::new(gengfi_win::utc_offset_minutes)).spawn(engine.subscribe());
@@ -278,6 +297,8 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
         shutdown,
         paths: paths.clone(),
         stats,
+        local,
+        catalog,
     });
     extensions.start_all(host.clone() as Arc<dyn Host>);
     refresh_account(&ytm, &host);

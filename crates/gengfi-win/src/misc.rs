@@ -250,34 +250,78 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use gengfi_model::Result;
+    use gengfi_model::{GengfiError, Result};
+    use std::fs::{File, OpenOptions, TryLockError};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
 
-    /// Portable stub: always acquires.
-    pub struct SingleInstance {
-        name: String,
+    /// The per-user file standing for `name` (a lock file or a socket), in
+    /// the session's runtime directory.
+    fn slot(name: &str, ext: &str) -> PathBuf {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let user = std::env::var("USER").unwrap_or_default();
+        let safe = |s: &str| -> String {
+            s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+        };
+        dir.join(format!("{}-{}.{ext}", safe(name), safe(&user)))
     }
 
-    /// Portable stub: never signalled.
-    pub struct ShowSignal;
-
-    impl ShowSignal {
-        pub fn create(_name: &str) -> Result<ShowSignal> {
-            Ok(ShowSignal)
-        }
-        pub fn wait(&self) -> bool {
-            false
-        }
-        pub fn send(_name: &str) -> bool {
-            false
-        }
+    /// Holds an exclusive lock on a per-user file for the lifetime of the
+    /// value; a second process asking for the same name gets `None` from
+    /// [`SingleInstance::acquire`]. The lock goes with the process.
+    pub struct SingleInstance {
+        _file: File,
+        name: String,
     }
 
     impl SingleInstance {
         pub fn acquire(name: &str) -> Result<Option<SingleInstance>> {
-            Ok(Some(SingleInstance { name: name.to_owned() }))
+            let path = slot(name, "lock");
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+                .map_err(|e| GengfiError::io(format!("{}: {e}", path.display())))?;
+            match file.try_lock() {
+                Ok(()) => Ok(Some(SingleInstance { _file: file, name: name.to_owned() })),
+                Err(TryLockError::WouldBlock) => Ok(None),
+                Err(TryLockError::Error(e)) => Err(GengfiError::io(format!("{}: {e}", path.display()))),
+            }
         }
         pub fn name(&self) -> &str {
             &self.name
+        }
+    }
+
+    /// "Show yourself": a Unix socket the running instance listens on; a
+    /// second launch connects to it before it exits.
+    pub struct ShowSignal {
+        listener: UnixListener,
+    }
+
+    impl ShowSignal {
+        /// Listens on the socket `name` (call it while holding the
+        /// [`SingleInstance`], which makes a socket left there stale).
+        pub fn create(name: &str) -> Result<ShowSignal> {
+            let path = slot(name, "sock");
+            let _ = std::fs::remove_file(&path);
+            let listener =
+                UnixListener::bind(&path).map_err(|e| GengfiError::io(format!("{}: {e}", path.display())))?;
+            Ok(ShowSignal { listener })
+        }
+
+        /// Blocks until another process calls [`ShowSignal::send`].
+        pub fn wait(&self) -> bool {
+            self.listener.accept().is_ok()
+        }
+
+        /// Asks the running instance to show itself.
+        pub fn send(name: &str) -> bool {
+            UnixStream::connect(slot(name, "sock")).is_ok()
         }
     }
 
@@ -317,6 +361,26 @@ mod imp {
             .spawn()
             .map(|_| ())
             .map_err(|e| gengfi_model::GengfiError::io(format!("cannot run {opener}: {e}")))
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn one_instance_at_a_time_and_the_second_can_wake_the_first() {
+        let name = format!("gengfi-test-{}", std::process::id());
+        let first = SingleInstance::acquire(&name).unwrap();
+        assert!(first.is_some());
+        assert!(SingleInstance::acquire(&name).unwrap().is_none(), "already held");
+        let signal = ShowSignal::create(&name).unwrap();
+        let waiter = std::thread::spawn(move || signal.wait());
+        assert!(ShowSignal::send(&name));
+        assert!(waiter.join().unwrap());
+        drop(first);
+        assert!(SingleInstance::acquire(&name).unwrap().is_some(), "free again");
+        assert!(!ShowSignal::send(&format!("{name}-nobody")));
     }
 }
 

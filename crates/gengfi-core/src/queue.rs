@@ -8,6 +8,10 @@ use gengfi_model::{EnqueuePosition, LikeStatus, QueueItem, QueueOrigin, QueueSna
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Shuffles keep two plays of the same song at least this many entries apart
+/// (or half the queue, when shorter).
+const REPEAT_GAP: usize = 15;
+
 /// Direction of a queue step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -312,6 +316,28 @@ impl Queue {
     /// Moves to [`Queue::target`]. Returns the new current id; on `None` the
     /// current entry is left unchanged (end of queue).
     pub fn advance(&mut self, step: Step, repeat: RepeatMode) -> Option<u64> {
+        // Shuffle + repeat all: wrapping around starts a fresh permutation
+        // instead of replaying the same one, spaced from the tail just heard.
+        if step == Step::Next
+            && repeat == RepeatMode::All
+            && self.shuffle()
+            && self.len() > 2
+            && self.current_index().is_some_and(|i| i + 1 == self.len())
+        {
+            let previous = self.order().to_vec();
+            let mut fresh = previous.clone();
+            self.rng.shuffle(&mut fresh);
+            if self.spread_artists {
+                let prev = self.current.map(|c| self.artist_key(c));
+                self.spread(&mut fresh, prev);
+            }
+            self.space_repeats(&mut fresh, &previous);
+            let first = fresh[0];
+            self.shuffled = Some(fresh);
+            self.current = Some(first);
+            self.bump();
+            return Some(first);
+        }
         let target = self.target(step, repeat)?;
         if self.current != Some(target) {
             self.current = Some(target);
@@ -365,6 +391,70 @@ impl Queue {
         }
     }
 
+    /// Identity of the song behind an entry: the same track often sits twice in a
+    /// playlist under two ids (audio and music video), so the normalised title and
+    /// main artist count as well as the video id.
+    fn song_keys(&self, id: u64) -> [String; 2] {
+        let Some(item) = self.items.get(&id) else { return [String::new(), String::new()] };
+        let t = &item.track;
+        let title: String = t
+            .title
+            .split(['(', '['])
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let artist = t.artists.first().map(|a| a.name.trim().to_lowercase()).unwrap_or_default();
+        [t.video_id.as_str().to_owned(), if title.is_empty() { String::new() } else { format!("{title}\u{1}{artist}") }]
+    }
+
+    /// Reorders `ids` (already shuffled) so that the same song does not come back
+    /// within a short window: half the queue, at most [`REPEAT_GAP`] entries.
+    /// `before` is what plays right before `ids[0]` (oldest first).
+    fn space_repeats(&self, ids: &mut [u64], before: &[u64]) {
+        let gap = REPEAT_GAP.min(ids.len() / 2);
+        if gap == 0 {
+            return;
+        }
+        let keys: Vec<[String; 2]> = ids.iter().map(|&id| self.song_keys(id)).collect();
+        let mut recent: Vec<[String; 2]> =
+            before[before.len().saturating_sub(gap)..].iter().map(|&id| self.song_keys(id)).collect();
+        let same = |a: &[String; 2], b: &[String; 2]| (0..2).any(|k| !a[k].is_empty() && a[k] == b[k]);
+        let clashes = |k: &[String; 2], recent: &[[String; 2]]| recent.iter().rev().take(gap).any(|r| same(k, r));
+        let ctx = recent.len();
+        let mut pool: Vec<usize> = (0..ids.len()).collect();
+        let mut out: Vec<usize> = Vec::with_capacity(ids.len());
+        let mut stuck: Vec<usize> = Vec::new();
+        while !pool.is_empty() {
+            match pool.iter().position(|&i| !clashes(&keys[i], &recent)) {
+                Some(p) => {
+                    let i = pool.remove(p);
+                    recent.push(keys[i].clone());
+                    out.push(i);
+                }
+                // Nothing fits right now: park the first one for later.
+                None => stuck.push(pool.remove(0)),
+            }
+        }
+        // Parked entries go to the first slot with no copy within `gap` on either side.
+        for i in stuck {
+            let fits = |at: usize| {
+                let lo = at.saturating_sub(gap);
+                let hi = (at + gap).min(out.len());
+                out[lo..hi].iter().all(|&o| !same(&keys[i], &keys[o]))
+                    && (at >= gap || !clashes(&keys[i], &recent[..ctx]))
+            };
+            let at = (0..=out.len()).find(|&at| fits(at)).unwrap_or(out.len());
+            out.insert(at, i);
+        }
+        let original: Vec<u64> = ids.to_vec();
+        for (slot, idx) in ids.iter_mut().zip(out) {
+            *slot = original[idx];
+        }
+    }
+
     /// Shuffles the entries after the current one in the playback order, once
     /// (shuffle mode is unchanged). Returns `true` if anything moved.
     pub fn shuffle_upcoming(&mut self) -> bool {
@@ -378,6 +468,8 @@ impl Queue {
             let prev = self.current.map(|c| self.artist_key(c));
             self.spread(&mut tail, prev);
         }
+        let before = self.order()[..start].to_vec();
+        self.space_repeats(&mut tail, &before);
         let active = match self.shuffled.as_mut() {
             Some(v) => v,
             None => &mut self.original,
@@ -395,6 +487,8 @@ impl Queue {
             let prev = self.current.map(|c| self.artist_key(c));
             self.spread(&mut rest, prev);
         }
+        let before: Vec<u64> = self.current.into_iter().collect();
+        self.space_repeats(&mut rest, &before);
         let mut out = Vec::with_capacity(self.original.len());
         if let Some(cur) = self.current.filter(|c| self.items.contains_key(c)) {
             out.push(cur);
@@ -498,6 +592,43 @@ mod tests {
 
     fn current_title(q: &Queue) -> Option<String> {
         q.current().map(|i| i.track.title.clone())
+    }
+
+    #[test]
+    fn shuffle_spaces_out_the_same_song() {
+        for seed in 0..50 {
+            let mut list = tracks(40);
+            // The same song twice under another id, plus an exact duplicate.
+            list.push(sample_track("dupaudio01", "T3 (Official Video)", "A"));
+            list.push(sample_track("vid00000005", "T5", "A"));
+            let mut q = Queue::with_seed(100, seed);
+            q.replace(list, None, 0);
+            q.set_shuffle(true);
+            let order: Vec<String> = q.iter().map(|i| i.track.title.split(' ').next().unwrap().to_owned()).collect();
+            for (i, t) in order.iter().enumerate() {
+                let near = &order[i + 1..(i + 1 + REPEAT_GAP).min(order.len())];
+                assert!(!near.contains(t), "seed {seed}: {t} repeats too soon in {order:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn repeat_all_reshuffles_on_wrap() {
+        let mut q = Queue::with_seed(100, 7);
+        q.replace(tracks(30), None, 0);
+        q.set_shuffle(true);
+        let first_pass: Vec<u64> = q.order().to_vec();
+        for _ in 0..29 {
+            q.advance(Step::Next, RepeatMode::All);
+        }
+        let last = q.current_id();
+        let next = q.advance(Step::Next, RepeatMode::All).unwrap();
+        assert_ne!(Some(next), last);
+        assert_eq!(q.len(), 30);
+        assert_ne!(q.order(), &first_pass[..]);
+        assert_eq!(q.current_index(), Some(0));
+        let tail: Vec<u64> = first_pass[30 - REPEAT_GAP..].to_vec();
+        assert!(!tail.contains(&next), "wrap restarted with a song just heard");
     }
 
     #[test]
@@ -686,8 +817,17 @@ mod tests {
             seen.push(q.advance(Step::Next, RepeatMode::All).unwrap());
         }
         assert_eq!(seen, order);
-        assert_eq!(q.advance(Step::Next, RepeatMode::All), Some(order[0]));
-        assert_eq!(q.advance(Step::Previous, RepeatMode::All), Some(order[3]));
+        // Wrapping starts a fresh permutation of the same entries.
+        let first = q.advance(Step::Next, RepeatMode::All).unwrap();
+        assert_ne!(first, order[3]);
+        assert_eq!(q.current_index(), Some(0));
+        let mut again = q.order().to_vec();
+        again.sort_unstable();
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(again, sorted);
+        let last = *q.order().last().unwrap();
+        assert_eq!(q.advance(Step::Previous, RepeatMode::All), Some(last));
         // Enqueue while shuffled appends to the playback order too.
         let added = q.enqueue(tracks(1), None, EnqueuePosition::End);
         assert_eq!(q.order().last(), added.last());

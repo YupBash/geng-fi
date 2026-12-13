@@ -327,6 +327,36 @@ impl Palette {
         self.accent_soft = accent.gamma_multiply(0.16);
     }
 
+    /// Dynamic theme: the backgrounds take the hue of `color` (the artwork's),
+    /// keeping their lightness so text stays readable. Dark themes are lifted
+    /// a little off black, or the hue would not show.
+    pub fn tint(&mut self, color: Color32) {
+        let (h, s, _) = color::to_hsl(color);
+        if s < 0.08 {
+            return;
+        }
+        let light = self.kind.is_light();
+        let sat = s.min(1.0) * if light { 0.45 } else { 0.42 };
+        let recolor = |c: Color32, min_l: f32| {
+            let (_, _, l) = color::to_hsl(c);
+            let l = if light { l.min(0.97) } else { l.max(min_l) };
+            color::from_hsl(h, sat, l)
+        };
+        self.bg = recolor(self.bg, 0.05);
+        self.panel = recolor(self.panel, 0.07);
+        self.raised = recolor(self.raised, 0.11);
+        self.surface = recolor(self.surface, 0.075);
+        self.field = recolor(self.field, 0.04);
+        if !light && !self.is_true_black() {
+            self.hover = recolor(self.hover, 0.12);
+            self.active = recolor(self.active, 0.16);
+        }
+        // Accent and text still readable on the tinted surfaces.
+        self.text = color::ensure_contrast(self.text, self.panel, 7.0);
+        let accent = self.accent;
+        self.set_accent(accent);
+    }
+
     /// Component-wise interpolation (theme and accent cross-fades).
     pub fn lerp(&self, to: &Palette, t: f32) -> Palette {
         let t = t.clamp(0.0, 1.0);
@@ -538,5 +568,25 @@ mod tests {
         }
         let s = toml::to_string(&W { t: ThemeKind::TrueBlack, a: AccentMode::FromArtwork }).expect("ser");
         assert!(s.contains("true-black") && s.contains("from-artwork"), "{s}");
+    }
+
+    #[test]
+    fn dynamic_tint_keeps_text_readable() {
+        let red = Color32::from_rgb(0xD0, 0x30, 0x30);
+        for kind in [ThemeKind::TrueBlack, ThemeKind::Dark, ThemeKind::Light] {
+            let plain = Palette::new(kind, red);
+            let mut p = plain;
+            p.tint(red);
+            assert_ne!(p.bg, plain.bg, "{kind:?} tinted");
+            let (h, _, _) = color::to_hsl(p.bg);
+            assert!(!(0.05..=0.95).contains(&h), "{kind:?}: red hue, got {h}");
+            assert!(color::contrast(p.text, p.bg) >= 7.0, "{kind:?}");
+            assert!(color::contrast(p.text, p.panel) >= 7.0, "{kind:?}");
+        }
+        // Grey artwork: nothing to tint with.
+        let mut p = Palette::new(ThemeKind::Dark, GHOST);
+        let before = p;
+        p.tint(Color32::from_rgb(0x80, 0x80, 0x80));
+        assert_eq!(p, before);
     }
 }

@@ -44,6 +44,21 @@ const ARTWORK_MAX_AGE_SECS: u32 = 86_400;
 
 type RouteResult = Result<Routed, ApiError>;
 
+/// Body of `PUT /translation/settings` (a missing field is kept).
+#[derive(serde::Deserialize)]
+struct TranslationSettingsBody {
+    #[serde(default)]
+    deepl_key: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+/// Body of `PUT /local/folders`.
+#[derive(serde::Deserialize)]
+struct LocalFolders {
+    folders: Vec<std::path::PathBuf>,
+}
+
 fn ok<T: serde::Serialize>(value: &T) -> RouteResult {
     Reply::json(value).map(Routed::Reply)
 }
@@ -162,6 +177,30 @@ pub(crate) fn route(
         ["radio", id] => need(req, Get).and_then(|_| ok(&catalog().radio(&VideoId::new(*id), None)?)),
         ["lyrics", id] => need(req, Get).and_then(|_| ok(&host.lyrics(&VideoId::new(*id))?)),
         ["lyrics", id, "versions"] => need(req, Get).and_then(|_| ok(&host.lyrics_versions(&VideoId::new(*id))?)),
+        ["translation", "settings"] => match req.method() {
+            Get => ok(&host.translation_settings()?),
+            Put => {
+                let body: TranslationSettingsBody = req.json()?;
+                ok(&host.set_translation_settings(body.deepl_key, body.email)?)
+            }
+            m => Err(ApiError::method_not_allowed(m)),
+        },
+        ["local"] => need(req, Get).and_then(|_| ok(&host.local_library()?)),
+        ["local", "tracks"] => need(req, Get).and_then(|_| ok(&host.local_tracks()?)),
+        ["local", "folders"] => {
+            need(req, Put)?;
+            let body: LocalFolders = req.json()?;
+            ok(&host.set_local_folders(body.folders)?)
+        }
+        ["local", "rescan"] => need(req, Post).and_then(|_| ok(&host.rescan_local()?)),
+        ["lyrics", id, "translation"] => {
+            need(req, Get)?;
+            let lang = req.query_nonempty("lang").ok_or_else(|| ApiError::bad_request("lang is required"))?;
+            if lang.len() > 12 || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(ApiError::bad_request("bad lang"));
+            }
+            ok(&host.lyrics_translation(&VideoId::new(*id), lang)?)
+        }
         ["lyrics", id, "choice"] => {
             need(req, Put)?;
             let choice: gengfi_model::LyricsChoice = req.json()?;

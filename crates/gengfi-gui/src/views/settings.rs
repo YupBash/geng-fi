@@ -134,6 +134,7 @@ impl BrowserFlow {
 pub struct SettingsPage {
     pub auth: Loadable<AuthStatus>,
     pub scrobble: super::scrobble::ScrobbleCard,
+    pub translation: super::translation::TranslationCard,
     headers_open: bool,
     headers_text: String,
     cookies_path: String,
@@ -431,6 +432,8 @@ impl SettingsPage {
             appearance_card(ui, cx);
             ui.add_space(theme::GAP);
             look_card(ui, cx);
+            ui.add_space(theme::GAP);
+            self.translation.show(ui, cx);
         });
         ui.add_space(theme::GAP);
         anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
@@ -939,6 +942,27 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 ),
                 palette::text_faint(),
             ),
+            UpdateState::Done(Outcome::Available(v)) => {
+                caption(
+                    ui,
+                    &trf(
+                        "Version {version} is out. To update, paste this command in a terminal (the one that installed Geng-fi):",
+                        &[("version", v)],
+                    ),
+                    palette::accent(),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(crate::updater::INSTALL_COMMAND)
+                            .font(egui::FontId::monospace(12.0))
+                            .color(palette::text_dim()),
+                    );
+                    if buttons::pill_button(ui, Some(Icon::Copy), tr("Copy"), false).clicked() {
+                        cx.emit(Intent::Copy(crate::updater::INSTALL_COMMAND.to_owned()));
+                    }
+                });
+                return;
+            }
             UpdateState::Done(Outcome::Skipped) => (
                 trf(
                     "Development build ({version}): updates only apply to geng-fi.exe from GitHub.",
@@ -1345,7 +1369,7 @@ fn dashed_border(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32
 
 /// App-wide look: interface size, corners, cover, seek bar, ambient glow.
 fn look_card(ui: &mut Ui, cx: &mut Cx<'_>) {
-    use crate::custom::{Corners, CoverStyle, SCALES, SeekShape};
+    use crate::custom::{Corners, CoverStyle, Density, LyricsSize, Motion, SCALES, SeekShape};
     let prefs = cx.prefs.clone();
     let mut look = prefs.clone();
     common::card_frame().show(ui, |ui| {
@@ -1359,6 +1383,37 @@ fn look_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                     if buttons::chip(ui, &format!("{s} %"), prefs.ui_scale == s).clicked() {
                         look.ui_scale = s;
                     }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Density")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for d in Density::ALL {
+                    if buttons::chip(ui, d.label(), prefs.density == d).clicked() {
+                        look.density = d;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Animations")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for m in Motion::ALL {
+                    if buttons::chip(ui, m.label(), prefs.motion == m).clicked() {
+                        look.motion = m;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new(tr("Lyrics")).color(palette::text_dim()));
+            ui.horizontal_wrapped(|ui| {
+                for s in LyricsSize::ALL {
+                    if buttons::chip(ui, s.label(), prefs.lyrics_size == s).clicked() {
+                        look.lyrics_size = s;
+                    }
+                }
+                ui.add_space(8.0);
+                if buttons::chip(ui, tr("Centered"), prefs.lyrics_center).clicked() {
+                    look.lyrics_center = !prefs.lyrics_center;
                 }
             });
             ui.end_row();
@@ -1520,6 +1575,34 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
             });
             ui.end_row();
 
+            ui.label(RichText::new(tr("Dynamic theme")).color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                if buttons::switch(ui, prefs.dynamic_theme, tr("Dynamic theme")).clicked() {
+                    cx.emit(Intent::SetDynamicTheme(!prefs.dynamic_theme));
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(tr("The whole interface takes the colors of the song's artwork."))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
+
+            ui.label(RichText::new(tr("Nodding mascot")).color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                if buttons::switch(ui, prefs.logo_nods, tr("Nodding mascot")).clicked() {
+                    cx.emit(Intent::SetLogoNods(!prefs.logo_nods));
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(tr("The ghost at the top of the sidebar nods to the beat of the song."))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
+
             ui.label(RichText::new(tr("Background")).color(palette::text_dim()));
             background_row(ui, cx, prefs.background_image.as_deref());
             ui.end_row();
@@ -1537,7 +1620,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                         }
                     }
                     imported_companions(ui, cx, &prefs);
-                    if buttons::pill_button(ui, Some(Icon::Add), tr("Shimeji"), true).clicked() {
+                    if buttons::chip_add(ui, tr("Shimeji")).clicked() {
                         ui.data_mut(|d| d.insert_temp(companion_import_id(), true));
                     }
                 });
@@ -1725,7 +1808,7 @@ mod tests {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.horizontal_wrapped(|ui| {
-                            let r = buttons::pill_button(ui, Some(Icon::Add), "Shimeji", true);
+                            let r = buttons::chip_add(ui, "Shimeji");
                             *button = r.rect;
                             if r.clicked() {
                                 ui.data_mut(|d| d.insert_temp(companion_import_id(), true));

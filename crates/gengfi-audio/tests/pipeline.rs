@@ -69,6 +69,7 @@ fn request_id(key: u64, id: &str, url: String, len: usize, autoplay: bool) -> Lo
         start_ms: 0,
         autoplay,
         gain_db: 0.0,
+        auto_gain: false,
     }
 }
 
@@ -315,6 +316,7 @@ fn local_file_source_and_cache_hit() {
             start_ms: 0,
             autoplay: true,
             gain_db: -6.0,
+            auto_gain: false,
         })
         .unwrap();
     ev.wait(T, |e| matches!(e, AudioEvent::EndOfTrack { key: 1 }));

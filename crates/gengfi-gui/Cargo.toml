@@ -29,3 +29,7 @@ rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# File dialogs through the desktop portal (GNOME, KDE…), no GTK needed.
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }

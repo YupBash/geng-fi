@@ -159,6 +159,38 @@ pub trait Host: Send + Sync {
     fn lyrics_versions(&self, _id: &gengfi_model::VideoId) -> Result<gengfi_model::LyricsVersions> {
         Err(gengfi_model::GengfiError::unsupported("lyrics versions are not available"))
     }
+    /// How lyrics are translated (the DeepL key comes back hidden).
+    fn translation_settings(&self) -> Result<gengfi_model::LyricsTranslationSettings> {
+        Err(gengfi_model::GengfiError::unsupported("translation settings are not available"))
+    }
+    /// Changes the translation settings: `None` keeps a value, empty clears it.
+    fn set_translation_settings(
+        &self,
+        _deepl_key: Option<String>,
+        _email: Option<String>,
+    ) -> Result<gengfi_model::LyricsTranslationSettings> {
+        Err(gengfi_model::GengfiError::unsupported("translation settings are not available"))
+    }
+    /// The local music library: its folders and size.
+    fn local_library(&self) -> Result<gengfi_model::LocalLibraryStatus> {
+        Err(gengfi_model::GengfiError::unsupported("the local library is not available"))
+    }
+    /// The tracks of the local music library.
+    fn local_tracks(&self) -> Result<Vec<gengfi_model::Track>> {
+        Err(gengfi_model::GengfiError::unsupported("the local library is not available"))
+    }
+    /// Sets the folders of the local library and scans them.
+    fn set_local_folders(&self, _folders: Vec<std::path::PathBuf>) -> Result<gengfi_model::LocalLibraryStatus> {
+        Err(gengfi_model::GengfiError::unsupported("the local library is not available"))
+    }
+    /// Scans the local library's folders again.
+    fn rescan_local(&self) -> Result<gengfi_model::LocalLibraryStatus> {
+        Err(gengfi_model::GengfiError::unsupported("the local library is not available"))
+    }
+    /// The track's lyrics translated into `lang` (`fr`, `en`…).
+    fn lyrics_translation(&self, _id: &gengfi_model::VideoId, _lang: &str) -> Result<gengfi_model::LyricsTranslation> {
+        Err(gengfi_model::GengfiError::unsupported("lyrics translation is not available"))
+    }
     /// Saves the user's lyrics choice for a track (version and timing).
     fn set_lyrics_choice(&self, _id: &gengfi_model::VideoId, _choice: gengfi_model::LyricsChoice) -> Result<()> {
         Err(gengfi_model::GengfiError::unsupported("lyrics choices are not available"))

@@ -87,6 +87,14 @@ impl PlaylistId {
 }
 
 impl VideoId {
+    /// Prefix of the ids of the user's own music files.
+    pub const LOCAL_PREFIX: &'static str = "local:";
+
+    /// `true` for a music file of the user's (not on YouTube Music).
+    pub fn is_local(&self) -> bool {
+        self.0.starts_with(Self::LOCAL_PREFIX)
+    }
+
     /// Cheap structural validation (11 chars of `[A-Za-z0-9_-]`).
     pub fn looks_valid(&self) -> bool {
         self.0.len() == 11 && self.0.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

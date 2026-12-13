@@ -152,6 +152,41 @@ pub struct PlaylistPage {
 pub struct PlaylistSort {
     pub sort: TrackSort,
     view: SortedTracks,
+    /// Search inside the playlist (empty: every song).
+    pub query: String,
+    /// The songs of `view` matching `query`, and what they were filtered from.
+    filtered: Vec<gengfi_model::Track>,
+    filter_key: Option<FilterKey>,
+}
+
+/// What a filtered list was made from: query, order, length, first and last songs.
+type FilterKey = (String, TrackSort, usize, Option<gengfi_model::VideoId>, Option<gengfi_model::VideoId>);
+
+impl PlaylistSort {
+    /// The songs shown: in the chosen order, then filtered by the search.
+    fn shown<'a>(&'a mut self, tracks: &'a [gengfi_model::Track]) -> &'a [gengfi_model::Track] {
+        let query = self.query.trim();
+        if query.is_empty() {
+            return self.view.get(self.sort, tracks);
+        }
+        let key = Some((
+            query.to_owned(),
+            self.sort,
+            tracks.len(),
+            tracks.first().map(|t| t.video_id.clone()),
+            tracks.last().map(|t| t.video_id.clone()),
+        ));
+        if self.filter_key != key {
+            let query = query.to_owned();
+            self.filtered = self.view.get(self.sort, tracks).iter().filter(|t| t.matches(&query)).cloned().collect();
+            self.filter_key = key;
+        }
+        &self.filtered
+    }
+
+    fn filtering(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
 }
 
 impl PlaylistPage {
@@ -284,9 +319,8 @@ pub fn playlist_body(
     }
     let author = playlist.author.as_slice();
     let title = if playlist.title.is_empty() { kind } else { &playlist.title };
-    let order = sort.sort;
-    let shown = sort.view.get(order, &playlist.tracks);
-    let sorted = order != TrackSort::Playlist;
+    let sorted = sort.sort != TrackSort::Playlist || sort.filtering();
+    let shown = sort.shown(&playlist.tracks);
     let cover = playlist_cover(cx, playlist);
     let action = header(
         ui,
@@ -346,19 +380,33 @@ pub fn playlist_body(
         return false;
     }
     let more = playlist.continuation.is_some() && playlist.tracks.len() < MAX_PLAYLIST_TRACKS;
-    if sort_row(ui, &mut sort.sort) {
+    if sort_row(ui, &mut sort.sort, &mut sort.query) {
         *selected = None;
     }
-    // Sorting needs every song: the rest loads by itself.
-    if sorted && more {
-        common::caption(ui, tr("Loading the whole playlist to sort it…"));
+    let filtering = sort.filtering();
+    let sorted = sort.sort != TrackSort::Playlist;
+    // Sorting and searching need every song: the rest loads by itself.
+    if (sorted || filtering) && more {
+        let what = if filtering {
+            tr("Loading the whole playlist to search it…")
+        } else {
+            tr("Loading the whole playlist to sort it…")
+        };
+        common::caption(ui, what);
         ui.add_space(6.0);
     }
-    let context =
-        if sorted { PlayContext::Sorted(&playlist.id, Some(title)) } else { PlayContext::Playlist(&playlist.id) };
-    let shown = sort.view.get(order, &playlist.tracks);
+    // A search shows some songs only: playing plays those, in this order.
+    let context = if sorted || filtering {
+        PlayContext::Sorted(&playlist.id, Some(title))
+    } else {
+        PlayContext::Playlist(&playlist.id)
+    };
+    let shown = sort.shown(&playlist.tracks);
+    if filtering && shown.is_empty() && !more {
+        common::caption(ui, tr("No song of this playlist matches."));
+    }
     track_list(ui, cx, shown, TrackListOpts::new(context), selected);
-    if sorted {
+    if sorted || filtering {
         return more && !loading_more;
     }
     more && common::load_more(ui, loading_more)
@@ -392,8 +440,9 @@ pub fn sort_label(s: TrackSort) -> &'static str {
     }
 }
 
-/// "Sort by" and the orders, one chip each. True when the order changed.
-fn sort_row(ui: &mut Ui, sort: &mut TrackSort) -> bool {
+/// "Sort by" and the orders, one chip each, then the search field. True when
+/// the order or the search changed.
+fn sort_row(ui: &mut Ui, sort: &mut TrackSort, query: &mut String) -> bool {
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -404,8 +453,52 @@ fn sort_row(ui: &mut Ui, sort: &mut TrackSort) -> bool {
                 changed = true;
             }
         }
+        ui.add_space(10.0);
+        changed |= playlist_search(ui, query);
     });
     ui.add_space(8.0);
+    changed
+}
+
+/// The search field of a playlist page. True when it changed.
+pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
+    use egui::{CornerRadius, Frame, Key, Margin, Stroke};
+    let id = egui::Id::unique("playlist-search");
+    let focused = ui.memory(|m| m.has_focus(id));
+    let mut changed = false;
+    let stroke =
+        if focused { Stroke::new(1.0, palette::accent()) } else { Stroke::new(1.0, palette::hairline_strong()) };
+    Frame::new()
+        .fill(palette::field())
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
+        .inner_margin(Margin::symmetric(12, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(Icon::Search.glyph()).font(theme::icon_font(12.0)).color(palette::text_dim()));
+                let response = ui.add(
+                    egui::TextEdit::singleline(query)
+                        .id(id)
+                        .hint_text(tr("Search in the playlist"))
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .min_size(egui::vec2(0.0, 20.0))
+                        .font(theme::regular(theme::size::SECONDARY))
+                        .char_limit(100)
+                        .desired_width(170.0),
+                );
+                changed |= response.changed();
+                if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) && !query.is_empty() {
+                    query.clear();
+                    changed = true;
+                }
+                if !query.is_empty() && buttons::icon_button(ui, Icon::Close, 9.0, tr("Clear (Esc)")).clicked() {
+                    query.clear();
+                    changed = true;
+                }
+            });
+        });
     changed
 }
 

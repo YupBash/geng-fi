@@ -23,6 +23,14 @@
   "it": "7 giorni",
   "ru": "7 дней"
  },
+ "8D audio": {
+  "fr": "Audio 8D",
+  "es": "Audio 8D",
+  "de": "8D-Audio",
+  "pt": "Áudio 8D",
+  "it": "Audio 8D",
+  "ru": "8D-звук"
+ },
  "A to Z": {
   "fr": "De A à Z",
   "es": "De la A a la Z",
@@ -86,6 +94,22 @@
   "pt": "Desde sempre",
   "it": "Da sempre",
   "ru": "За всё время"
+ },
+ "Allow access to my music": {
+  "fr": "Autoriser l'accès à ma musique",
+  "es": "Permitir el acceso a mi música",
+  "de": "Zugriff auf meine Musik erlauben",
+  "pt": "Permitir acesso às minhas músicas",
+  "it": "Consenti l'accesso alla mia musica",
+  "ru": "Разрешить доступ к моей музыке"
+ },
+ "Already in your language": {
+  "fr": "Déjà dans votre langue",
+  "es": "Ya está en tu idioma",
+  "de": "Schon in deiner Sprache",
+  "pt": "Já está no seu idioma",
+  "it": "Già nella tua lingua",
+  "ru": "Уже на вашем языке"
  },
  "Artist": {
   "fr": "Artiste",
@@ -207,6 +231,14 @@
   "it": "Gatto",
   "ru": "Кот"
  },
+ "Centered": {
+  "fr": "Centrées",
+  "es": "Centrada",
+  "de": "Zentriert",
+  "pt": "Centralizada",
+  "it": "Centrato",
+  "ru": "По центру"
+ },
  "Clear": {
   "fr": "Vider",
   "es": "Vaciar",
@@ -271,6 +303,14 @@
   "it": "Chicche nascoste",
   "ru": "Редкие треки"
  },
+ "DeepL key": {
+  "fr": "Clé DeepL",
+  "es": "Clave de DeepL",
+  "de": "DeepL-Schlüssel",
+  "pt": "Chave do DeepL",
+  "it": "Chiave DeepL",
+  "ru": "Ключ DeepL"
+ },
  "Dino": {
   "fr": "Dino",
   "es": "Dino",
@@ -318,6 +358,14 @@
   "pt": "Duração",
   "it": "Durata",
   "ru": "Длительность"
+ },
+ "E-mail for MyMemory": {
+  "fr": "E-mail pour MyMemory",
+  "es": "Correo para MyMemory",
+  "de": "E-Mail für MyMemory",
+  "pt": "E-mail para o MyMemory",
+  "it": "E-mail per MyMemory",
+  "ru": "E-mail для MyMemory"
  },
  "Economy mode": {
   "fr": "Mode économie",
@@ -391,6 +439,14 @@
   "it": "Volpe",
   "ru": "Лиса"
  },
+ "Free and without an account, MyMemory translates a few songs a day. For many more, add a free DeepL key (500,000 characters a month) or your e-mail address (10 times more on MyMemory). A song already translated never counts again.": {
+  "fr": "Gratuitement et sans compte, MyMemory traduit quelques chansons par jour. Pour beaucoup plus, ajoutez une clé DeepL gratuite (500 000 caractères par mois) ou votre adresse e-mail (10 fois plus chez MyMemory). Une chanson déjà traduite ne compte plus jamais.",
+  "es": "Gratis y sin cuenta, MyMemory traduce unas pocas canciones al día. Para muchas más, añade una clave gratuita de DeepL (500 000 caracteres al mes) o tu correo (10 veces más en MyMemory). Una canción ya traducida no vuelve a contar.",
+  "de": "Kostenlos und ohne Konto übersetzt MyMemory ein paar Songs am Tag. Für viel mehr füge einen kostenlosen DeepL-Schlüssel (500.000 Zeichen im Monat) oder deine E-Mail-Adresse hinzu (10-mal mehr bei MyMemory). Ein bereits übersetzter Song zählt nie wieder.",
+  "pt": "De graça e sem conta, o MyMemory traduz algumas músicas por dia. Para muito mais, adicione uma chave gratuita do DeepL (500.000 caracteres por mês) ou seu e-mail (10 vezes mais no MyMemory). Uma música já traduzida nunca conta de novo.",
+  "it": "Gratis e senza account, MyMemory traduce qualche canzone al giorno. Per molte di più, aggiungi una chiave DeepL gratuita (500.000 caratteri al mese) o la tua e-mail (10 volte di più su MyMemory). Una canzone già tradotta non conta più.",
+  "ru": "Бесплатно и без аккаунта MyMemory переводит несколько песен в день. Чтобы переводить намного больше, добавьте бесплатный ключ DeepL (500 000 символов в месяц) или свой e-mail (в 10 раз больше в MyMemory). Уже переведённая песня больше не учитывается."
+ },
  "Free music player for YouTube Music.": {
   "fr": "Lecteur de musique gratuit pour YouTube Music.",
   "es": "Reproductor de música gratuito para YouTube Music.",
@@ -398,6 +454,14 @@
   "pt": "Player de música gratuito para o YouTube Music.",
   "it": "Lettore musicale gratuito per YouTube Music.",
   "ru": "Бесплатный плеер для YouTube Music."
+ },
+ "Free translations used up for today": {
+  "fr": "Traductions gratuites épuisées pour aujourd'hui",
+  "es": "Traducciones gratuitas agotadas por hoy",
+  "de": "Kostenlose Übersetzungen für heute aufgebraucht",
+  "pt": "Traduções gratuitas esgotadas por hoje",
+  "it": "Traduzioni gratuite esaurite per oggi",
+  "ru": "Бесплатные переводы на сегодня закончились"
  },
  "Frog": {
   "fr": "Grenouille",
@@ -414,6 +478,14 @@
   "pt": "Sem pausas",
   "it": "Senza pause",
   "ru": "Без пауз"
+ },
+ "Get a free DeepL key": {
+  "fr": "Obtenir une clé DeepL gratuite",
+  "es": "Obtener una clave gratuita de DeepL",
+  "de": "Kostenlosen DeepL-Schlüssel holen",
+  "pt": "Obter uma chave gratuita do DeepL",
+  "it": "Ottieni una chiave DeepL gratuita",
+  "ru": "Получить бесплатный ключ DeepL"
  },
  "Ghost": {
   "fr": "Fantôme",
@@ -455,6 +527,14 @@
   "it": "Home",
   "ru": "Главная"
  },
+ "Huge": {
+  "fr": "Très grandes",
+  "es": "Muy grande",
+  "de": "Sehr groß",
+  "pt": "Muito grande",
+  "it": "Molto grande",
+  "ru": "Очень крупно"
+ },
  "Imported": {
   "fr": "Importé",
   "es": "Importado",
@@ -470,6 +550,14 @@
   "pt": "Instalar",
   "it": "Installa",
   "ru": "Установить"
+ },
+ "Large": {
+  "fr": "Grandes",
+  "es": "Grande",
+  "de": "Groß",
+  "pt": "Grande",
+  "it": "Grande",
+  "ru": "Крупно"
  },
  "Library": {
   "fr": "Bibliothèque",
@@ -510,6 +598,38 @@
   "pt": "Carregando…",
   "it": "Caricamento…",
   "ru": "Загрузка…"
+ },
+ "Looking for music files…": {
+  "fr": "Recherche des fichiers de musique…",
+  "es": "Buscando archivos de música…",
+  "de": "Musikdateien werden gesucht…",
+  "pt": "Procurando arquivos de música…",
+  "it": "Ricerca dei file musicali…",
+  "ru": "Поиск музыкальных файлов…"
+ },
+ "Lyrics": {
+  "fr": "Paroles",
+  "es": "Letras",
+  "de": "Songtexte",
+  "pt": "Letras",
+  "it": "Testi",
+  "ru": "Тексты"
+ },
+ "Lyrics translation": {
+  "fr": "Traduction des paroles",
+  "es": "Traducción de letras",
+  "de": "Übersetzung der Songtexte",
+  "pt": "Tradução das letras",
+  "it": "Traduzione dei testi",
+  "ru": "Перевод текстов"
+ },
+ "Medium": {
+  "fr": "Moyennes",
+  "es": "Mediana",
+  "de": "Mittel",
+  "pt": "Média",
+  "it": "Media",
+  "ru": "Средне"
  },
  "More": {
   "fr": "Plus",
@@ -566,6 +686,14 @@
   "pt": "Sem letra para esta música",
   "it": "Nessun testo per questo brano",
   "ru": "Нет текста для этого трека"
+ },
+ "No music files in the Music and Download folders.": {
+  "fr": "Aucun fichier de musique dans les dossiers Musique et Téléchargements.",
+  "es": "No hay archivos de música en las carpetas Música y Descargas.",
+  "de": "Keine Musikdateien in den Ordnern Musik und Downloads.",
+  "pt": "Nenhum arquivo de música nas pastas Música e Downloads.",
+  "it": "Nessun file musicale nelle cartelle Musica e Download.",
+  "ru": "В папках «Музыка» и «Загрузки» нет музыкальных файлов."
  },
  "No music videos in autoplay": {
   "fr": "Pas de clips en lecture automatique",
@@ -679,6 +807,14 @@
   "it": "Attivo di default su questo telefono",
   "ru": "Включён автоматически на этом телефоне"
  },
+ "On this phone": {
+  "fr": "Sur le téléphone",
+  "es": "En el teléfono",
+  "de": "Auf dem Handy",
+  "pt": "No celular",
+  "it": "Sul telefono",
+  "ru": "На телефоне"
+ },
  "Panda": {
   "fr": "Panda",
   "es": "Panda",
@@ -735,6 +871,14 @@
   "it": "Ascolta su",
   "ru": "Воспроизводить на"
  },
+ "Play the music files on your phone (MP3, FLAC, M4A, OGG, Opus, WAV), with lyrics. Geng-fi needs your permission to read them.": {
+  "fr": "Écoutez les fichiers de musique de votre téléphone (MP3, FLAC, M4A, OGG, Opus, WAV), avec les paroles. Geng-fi a besoin de votre autorisation pour les lire.",
+  "es": "Escucha los archivos de música de tu teléfono (MP3, FLAC, M4A, OGG, Opus, WAV), con letras. Geng-fi necesita tu permiso para leerlos.",
+  "de": "Hör die Musikdateien auf deinem Handy (MP3, FLAC, M4A, OGG, Opus, WAV), mit Songtexten. Geng-fi braucht deine Erlaubnis, um sie zu lesen.",
+  "pt": "Ouça os arquivos de música do seu celular (MP3, FLAC, M4A, OGG, Opus, WAV), com letras. O Geng-fi precisa da sua permissão para lê-los.",
+  "it": "Ascolta i file musicali del tuo telefono (MP3, FLAC, M4A, OGG, Opus, WAV), con i testi. Geng-fi ha bisogno del tuo permesso per leggerli.",
+  "ru": "Слушайте музыкальные файлы телефона (MP3, FLAC, M4A, OGG, Opus, WAV) с текстами. Geng-fi нужно ваше разрешение, чтобы их читать."
+ },
  "Playback": {
   "fr": "Lecture",
   "es": "Reproducción",
@@ -783,6 +927,14 @@
   "it": "Aggiunti di recente",
   "ru": "Недавно добавленные"
  },
+ "Remove the key": {
+  "fr": "Retirer la clé",
+  "es": "Quitar la clave",
+  "de": "Schlüssel entfernen",
+  "pt": "Remover a chave",
+  "it": "Rimuovi la chiave",
+  "ru": "Удалить ключ"
+ },
  "Removed from liked songs": {
   "fr": "Retiré des titres likés",
   "es": "Quitada de canciones que te gustan",
@@ -822,6 +974,30 @@
   "pt": "Mesmo volume para cada música",
   "it": "Stesso volume per ogni brano",
   "ru": "Одинаковая громкость"
+ },
+ "Save": {
+  "fr": "Enregistrer",
+  "es": "Guardar",
+  "de": "Speichern",
+  "pt": "Salvar",
+  "it": "Salva",
+  "ru": "Сохранить"
+ },
+ "Saved.": {
+  "fr": "Enregistré.",
+  "es": "Guardado.",
+  "de": "Gespeichert.",
+  "pt": "Salvo.",
+  "it": "Salvato.",
+  "ru": "Сохранено."
+ },
+ "Scan again": {
+  "fr": "Analyser à nouveau",
+  "es": "Volver a analizar",
+  "de": "Erneut durchsuchen",
+  "pt": "Analisar de novo",
+  "it": "Analizza di nuovo",
+  "ru": "Сканировать снова"
  },
  "Search": {
   "fr": "Rechercher",
@@ -983,6 +1159,14 @@
   "it": "Slowed + Reverb",
   "ru": "Slowed + Reverb"
  },
+ "Small": {
+  "fr": "Petites",
+  "es": "Pequeña",
+  "de": "Klein",
+  "pt": "Pequena",
+  "it": "Piccola",
+  "ru": "Мелко"
+ },
  "Snail": {
   "fr": "Escargot",
   "es": "Caracol",
@@ -1127,6 +1311,22 @@
   "it": "Aggiornamento non riuscito",
   "ru": "Обновление не удалось"
  },
+ "This DeepL key is not valid": {
+  "fr": "Cette clé DeepL n'est pas valide",
+  "es": "Esta clave de DeepL no es válida",
+  "de": "Dieser DeepL-Schlüssel ist ungültig",
+  "pt": "Esta chave do DeepL não é válida",
+  "it": "Questa chiave DeepL non è valida",
+  "ru": "Этот ключ DeepL недействителен"
+ },
+ "This e-mail address is not valid": {
+  "fr": "Cette adresse e-mail n'est pas valide",
+  "es": "Esta dirección de correo no es válida",
+  "de": "Diese E-Mail-Adresse ist ungültig",
+  "pt": "Este endereço de e-mail não é válido",
+  "it": "Questo indirizzo e-mail non è valido",
+  "ru": "Этот адрес e-mail недействителен"
+ },
  "This phone": {
   "fr": "Ce téléphone",
   "es": "Este teléfono",
@@ -1166,6 +1366,30 @@
   "pt": "Músicas populares",
   "it": "Brani popolari",
   "ru": "Популярные песни"
+ },
+ "Translate": {
+  "fr": "Traduire",
+  "es": "Traducir",
+  "de": "Übersetzen",
+  "pt": "Traduzir",
+  "it": "Traduci",
+  "ru": "Перевести"
+ },
+ "Translating…": {
+  "fr": "Traduction…",
+  "es": "Traduciendo…",
+  "de": "Übersetze…",
+  "pt": "Traduzindo…",
+  "it": "Traduzione…",
+  "ru": "Перевод…"
+ },
+ "Translation unavailable": {
+  "fr": "Traduction indisponible",
+  "es": "Traducción no disponible",
+  "de": "Übersetzung nicht verfügbar",
+  "pt": "Tradução indisponível",
+  "it": "Traduzione non disponibile",
+  "ru": "Перевод недоступен"
  },
  "Treble boost": {
   "fr": "Aigus renforcés",

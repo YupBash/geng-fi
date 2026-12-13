@@ -310,6 +310,11 @@ pub enum AudioEvent {
         error: GengfiError,
         position_ms: u64,
     },
+    /// Tempo heard in the source `key` (sent again as it firms up).
+    Tempo {
+        key: u64,
+        tempo: crate::player::Tempo,
+    },
     /// The output device changed (default device switch, unplugged headset).
     DeviceChanged {
         name: String,

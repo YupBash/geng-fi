@@ -6,11 +6,12 @@ use super::source::Prepared;
 use super::{DecCmd, DecEvent};
 use crate::config::{AudioConfig, ResamplerQuality};
 use crate::decode::{DecodeError, frames_to_ms, ms_to_frames};
-use crate::dsp::{Equalizer, crossfade_gains};
+use crate::dsp::{AutoGain, Equalizer, Limiter, crossfade_gains};
 use crate::loader::LoaderContext;
 use crate::output::OutputFormat;
 use crate::output::render::{RenderShared, push_frames};
 use crate::resample::{Resampler, map_channels, render_channels};
+use crate::tempo::TempoTracker;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use gengfi_model::{AudioEffects, AudioSource, GengfiError, LoadRequest};
 use rtrb::Producer;
@@ -121,6 +122,10 @@ struct Active {
     duration_ms: Option<u64>,
     /// Loudness normalization of this source (linear).
     gain: f32,
+    /// Loudness measured while playing (when the stream had none).
+    auto: Option<AutoGain>,
+    /// Tempo of the song, heard as it is decoded.
+    tempo: Option<TempoTracker>,
 }
 
 /// dB to a linear gain, clamped to +-24 dB.
@@ -133,9 +138,12 @@ impl Active {
     fn new(request: LoadRequest, opening: Opening) -> Self {
         let want_seek = (request.start_ms > 0).then_some(request.start_ms);
         let gain = db_to_gain(request.gain_db);
+        let auto = request.auto_gain.then(AutoGain::new);
         Self {
             duration_ms: None,
             gain,
+            auto,
+            tempo: None,
             request,
             source: None,
             opening: Some(opening),
@@ -253,9 +261,9 @@ fn speed_rate(out_rate: u32, speed: u32) -> u32 {
 #[allow(clippy::too_many_arguments)]
 fn post_process(
     samples: &mut [f32],
-    gain: f32,
+    (gain, auto): (f32, Option<&mut AutoGain>),
     tail: &mut Option<Tail>,
-    eq: &mut Equalizer,
+    (eq, limiter): (&mut Equalizer, &mut Limiter),
     rch: usize,
     out_rate: u32,
     quality: ResamplerQuality,
@@ -263,8 +271,12 @@ fn post_process(
     if (gain - 1.0).abs() > 1e-6 {
         samples.iter_mut().for_each(|s| *s *= gain);
     }
+    if let Some(auto) = auto {
+        auto.process(samples, rch, out_rate);
+    }
     mix_tail(tail, samples, rch, out_rate, quality);
     eq.process(samples);
+    limiter.process(samples, rch, out_rate);
 }
 
 /// `true` when a probed preload for another key than `current` is waiting.
@@ -285,6 +297,7 @@ pub(crate) struct DecoderThread {
     preload: Option<Preload>,
     effects: AudioEffects,
     eq: Equalizer,
+    limiter: Limiter,
     /// Frames pushed into the ring since the last flush or source switch: the
     /// output counts its frames from the same point (`RenderShared::set_boundary`).
     pushed: u64,
@@ -316,6 +329,7 @@ impl DecoderThread {
             preload: None,
             effects: AudioEffects::default(),
             eq: Equalizer::new(),
+            limiter: Limiter::new(),
             pushed: 0,
             tail: None,
         };
@@ -334,6 +348,7 @@ impl DecoderThread {
         self.pushed = 0;
         self.tail = None;
         self.eq.reset();
+        self.limiter.reset();
     }
 
     fn take_ready_preload(&mut self, current: u64) -> Option<Box<Prepared>> {
@@ -380,7 +395,7 @@ impl DecoderThread {
                 mapped: Vec::new(),
                 buf: Vec::new(),
                 pos: 0,
-                gain: old.gain,
+                gain: old.gain * old.auto.as_ref().map_or(1.0, AutoGain::gain),
                 eof: false,
                 len_frames: ms_to_frames(remaining_ms, self.format.sample_rate).max(1),
                 done_frames: 0,
@@ -569,7 +584,9 @@ impl DecoderThread {
         // Resampling to a lower rate than the output's plays faster (and higher).
         let out_rate = speed_rate(self.format.sample_rate, self.render.speed_permille());
         let quality = self.config.resampler;
-        let Self { active, events, render, producer, ctx, interrupt, preload, pushed, tail, eq, effects, .. } = self;
+        let Self {
+            active, events, render, producer, ctx, interrupt, preload, pushed, tail, eq, limiter, effects, ..
+        } = self;
         let Some(a) = active.as_mut() else {
             return Step::Wait(if preload.is_some() { PRELOAD_POLL } else { IDLE_WAIT });
         };
@@ -646,6 +663,7 @@ impl DecoderThread {
                     *pushed = 0;
                     *tail = None;
                     eq.reset();
+                    a.tempo = None;
                     let _ = events.send(DecEvent::Seeked { key: a.request.key, position_ms: actual });
                     Step::Busy
                 }
@@ -703,7 +721,7 @@ impl DecoderThread {
         }
 
         // 4. Decode one packet into `pending`, then gain, crossfade and equalizer.
-        let Active { mapped, pending, resampler, eof, dirty, gain, .. } = a;
+        let Active { mapped, pending, resampler, eof, dirty, gain, auto, .. } = a;
         let start = pending.len();
         let outcome = match src.decoder.next_chunk() {
             Ok(Some(chunk)) => {
@@ -753,7 +771,21 @@ impl DecoderThread {
             Err(e) => Step::Fail(e.into_gengfi()),
         };
         if matches!(step, Step::Busy) && pending.len() > start {
-            post_process(&mut pending[start..], *gain, tail, eq, rch, out_rate, quality);
+            // Track time of these samples: frames at `out_rate` are track time
+            // (a sound effect's speed is in the rate).
+            let tempo = match a.tempo.take() {
+                Some(t) if t.rate() == out_rate => a.tempo.insert(t),
+                _ => {
+                    let at = frames_to_ms(src.decoder.position_frames(), src.decoder.sample_rate());
+                    let decoded_ms = ((pending.len() - start) / rch.max(1)) as u64 * 1000 / u64::from(out_rate.max(1));
+                    a.tempo.insert(TempoTracker::new(out_rate, at.saturating_sub(decoded_ms)))
+                }
+            };
+            if let Some(found) = tempo.feed(&pending[start..], rch) {
+                let tempo = gengfi_model::Tempo { bpm: found.bpm, beat_ms: found.beat_ms };
+                let _ = events.send(DecEvent::Tempo { key: a.request.key, tempo });
+            }
+            post_process(&mut pending[start..], (*gain, auto.as_mut()), tail, (eq, limiter), rch, out_rate, quality);
         }
         step
     }
@@ -793,7 +825,14 @@ mod tests {
     }
 
     fn file_request(key: u64, path: PathBuf) -> LoadRequest {
-        LoadRequest { key, source: AudioSource::File { path }, start_ms: 0, autoplay: true, gain_db: 0.0 }
+        LoadRequest {
+            key,
+            source: AudioSource::File { path },
+            start_ms: 0,
+            autoplay: true,
+            gain_db: 0.0,
+            auto_gain: false,
+        }
     }
 
     struct Run {

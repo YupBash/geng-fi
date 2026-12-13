@@ -473,6 +473,8 @@ struct UsagePingUi {
 #[derive(Debug, Default)]
 pub struct ExtensionsPage {
     pub list: Loadable<Vec<ExtensionStatus>>,
+    /// The extension opened from the list (its id), shown alone.
+    open: Option<String>,
     companion: CompanionUi,
     now_playing: NowPlayingUi,
     discord: DiscordUi,
@@ -939,33 +941,27 @@ impl ExtensionsPage {
             return;
         }
         self.ensure_details(cx.net, &list);
-        for ext in &list {
+        // One extension open: it alone, full size, with a way back to the list.
+        if let Some(ext) = self.open.as_ref().and_then(|id| list.iter().find(|e| &e.id == id)) {
+            let back = ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1))
+                || buttons::pill_button(ui, Some(Icon::Back), tr("All extensions"), false).clicked();
+            ui.add_space(10.0);
             common::card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                extension_header(ui, ext);
-                if ext.state == ExtensionState::Running {
-                    match ext.id.as_str() {
-                        COMPANION_ID => self.companion_section(ui, cx),
-                        NOW_PLAYING_ID => self.now_playing_section(ui, cx, overlay_url),
-                        DISCORD_ID => self.discord_section(ui, cx),
-                        crate::offline::OFFLINE_ID => offline_section(ui, cx),
-                        USAGE_PING_ID => self.usage_ping_section(ui, cx),
-                        _ => {}
-                    }
-                } else if matches!(
-                    ext.id.as_str(),
-                    COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID | USAGE_PING_ID | crate::offline::OFFLINE_ID
-                )
-                    && ext.state != ExtensionState::Failed
-                {
-                    ui.add_space(6.0);
-                    caption_wrapped(
-                        ui,
-                        &trf("Not running. Add \"{id}\" to [extensions] enabled in the config file, then restart the player service.", &[("id", &ext.id.to_string())]),
-                    );
-                }
+                self.extension_details(ui, cx, ext, overlay_url);
             });
-            ui.add_space(10.0);
+            if back {
+                self.open = None;
+            }
+            return;
+        }
+        self.open = None;
+        for ext in &list {
+            if extension_row(ui, ext).clicked() {
+                self.open = Some(ext.id.clone());
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
+            ui.add_space(8.0);
         }
         ui.add_space(4.0);
         if buttons::pill_button(ui, Some(Icon::Refresh), tr("Refresh"), false).clicked() {
@@ -976,6 +972,34 @@ impl ExtensionsPage {
             self.discord.doc = Loadable::Idle;
             self.usage_ping.doc = Loadable::Idle;
             cx.emit(Intent::Reload);
+        }
+    }
+
+    /// Everything about one extension: its header, then its settings.
+    fn extension_details(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, ext: &ExtensionStatus, overlay_url: &str) {
+        extension_header(ui, ext);
+        if ext.state == ExtensionState::Running {
+            match ext.id.as_str() {
+                COMPANION_ID => self.companion_section(ui, cx),
+                NOW_PLAYING_ID => self.now_playing_section(ui, cx, overlay_url),
+                DISCORD_ID => self.discord_section(ui, cx),
+                crate::offline::OFFLINE_ID => offline_section(ui, cx),
+                USAGE_PING_ID => self.usage_ping_section(ui, cx),
+                _ => {}
+            }
+        } else if matches!(
+            ext.id.as_str(),
+            COMPANION_ID | NOW_PLAYING_ID | DISCORD_ID | USAGE_PING_ID | crate::offline::OFFLINE_ID
+        ) && ext.state != ExtensionState::Failed
+        {
+            ui.add_space(6.0);
+            caption_wrapped(
+                ui,
+                &trf(
+                    "Not running. Add \"{id}\" to [extensions] enabled in the config file, then restart the player service.",
+                    &[("id", &ext.id.to_string())],
+                ),
+            );
         }
     }
 
@@ -1829,6 +1853,71 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
             ),
         );
     }
+}
+
+/// One extension in the list: name, state and a line of description; a click
+/// opens it.
+fn extension_row(ui: &mut Ui, ext: &ExtensionStatus) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 64.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = palette::current();
+        let hovered = response.hovered();
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(theme::radius_card()),
+            if hovered { p.hover } else { p.surface },
+            egui::Stroke::new(1.0, if hovered { p.hairline_strong } else { p.hairline }),
+            egui::StrokeKind::Inside,
+        );
+        let (label, color) = state_badge(ext.state);
+        let badge = painter.layout_no_wrap(label.to_owned(), theme::strong(12.0), color);
+        let badge_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 44.0 - badge.size().x / 2.0, rect.center().y),
+            badge.size() + egui::vec2(20.0, 6.0),
+        );
+        painter.rect_filled(badge_rect, CornerRadius::same(theme::RADIUS_PILL), color.gamma_multiply(0.18));
+        painter.galley(badge_rect.center() - badge.size() / 2.0, badge, color);
+        painter.text(
+            egui::pos2(rect.right() - 20.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            Icon::Forward.glyph(),
+            theme::icon_font(12.0),
+            if hovered { p.text } else { p.text_faint },
+        );
+        let left = rect.left() + 20.0;
+        let text_w = (badge_rect.left() - 16.0 - left).max(20.0);
+        let name = tr(&ext.name);
+        let title =
+            common::paint_elided(ui, egui::pos2(left, rect.top() + 22.0), name, theme::display(15.0), p.text, text_w);
+        let version_w = text_w - title.width() - 8.0;
+        if version_w > 20.0 {
+            common::paint_elided(
+                ui,
+                egui::pos2(title.right() + 8.0, rect.top() + 23.0),
+                &format!("v{}", ext.version),
+                theme::regular(theme::size::CAPTION),
+                p.text_faint,
+                version_w,
+            );
+        }
+        let (line, line_color) = match &ext.last_error {
+            Some(err) => (err.as_str(), p.danger),
+            None if !ext.description.is_empty() => (tr(&ext.description), p.text_dim),
+            None => (ext.id.as_str(), p.text_faint),
+        };
+        common::paint_elided(
+            ui,
+            egui::pos2(left, rect.top() + 44.0),
+            line,
+            theme::regular(theme::size::SECONDARY),
+            line_color,
+            text_w,
+        );
+    }
+    buttons::speak(&response, egui::Role::Button, &ext.name);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {

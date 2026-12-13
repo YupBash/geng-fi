@@ -2,7 +2,7 @@
 //! equalizer, sleep timer, look, updates.
 
 use super::{card, chip, glow, header, section, toggle_row};
-use crate::app::{DIM, MobileApp, TEXT, accent};
+use crate::app::{DIM, Loadable, MobileApp, TEXT, accent};
 use crate::i18n::tr;
 use crate::platform;
 use egui::{FontId, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -22,6 +22,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         card(ui, |ui| sleep_timer(ui, app));
     }
     personalization(ui, app);
+    translation(ui, app);
     section(ui, tr("Performance"));
     ui.add_space(4.0);
     card(ui, |ui| {
@@ -156,6 +157,7 @@ pub fn sound_modes(ui: &mut Ui, app: &mut MobileApp) {
                 SoundEffect::SlowedReverb => tr("Slowed + Reverb"),
                 SoundEffect::Nightcore => tr("Nightcore"),
                 SoundEffect::BassBoost => tr("Bass Boosted"),
+                SoundEffect::EightD => tr("8D audio"),
             };
             if chip(ui, label, current == e).clicked() {
                 app.set_settings(|x| x.sound = e);
@@ -294,6 +296,65 @@ pub fn sleep_timer(ui: &mut Ui, app: &mut MobileApp) {
 }
 
 /// Accent color, background, cover style, companion, text size.
+/// Where a free DeepL key is made.
+const DEEPL_SIGN_UP: &str = "https://www.deepl.com/pro-api";
+
+/// A DeepL key or an e-mail address, when the free translations run out.
+fn translation(ui: &mut Ui, app: &mut MobileApp) {
+    if app.state.is_none() {
+        return;
+    }
+    app.want_translation_settings();
+    section(ui, tr("Lyrics translation"));
+    ui.add_space(4.0);
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+        ui.label(
+            RichText::new(tr("Free and without an account, MyMemory translates a few songs a day. For many more, add a free DeepL key (500,000 characters a month) or your e-mail address (10 times more on MyMemory). A song already translated never counts again."))
+                .color(DIM)
+                .size(13.5),
+        );
+        let current = match app.tr_settings.clone() {
+            Loadable::Ready(s) => s,
+            Loadable::Failed(e) => {
+                ui.label(RichText::new(e).color(DIM));
+                return;
+            }
+            _ => return,
+        };
+        let field = |ui: &mut Ui, value: &mut String, hint: &str, secret: bool| {
+            let edit = egui::TextEdit::singleline(value)
+                .hint_text(RichText::new(hint).color(DIM))
+                .password(secret)
+                .font(egui::FontId::proportional(16.0))
+                .desired_width(ui.available_width());
+            ui.add(edit);
+        };
+        ui.label(RichText::new(tr("DeepL key")).size(15.0));
+        let hint = if current.deepl_key.is_empty() { tr("None").to_owned() } else { current.deepl_key.clone() };
+        field(ui, &mut app.tr_key, &hint, true);
+        ui.label(RichText::new(tr("E-mail for MyMemory")).size(15.0));
+        field(ui, &mut app.tr_email, tr("None"), false);
+        ui.horizontal_wrapped(|ui| {
+            let changed = !app.tr_key.trim().is_empty() || app.tr_email.trim() != current.email;
+            if changed && chip(ui, tr("Save"), true).clicked() {
+                let key = Some(app.tr_key.trim().to_owned()).filter(|k| !k.is_empty());
+                let email = Some(app.tr_email.trim().to_owned()).filter(|e| *e != current.email);
+                app.save_translation_settings(key, email);
+            }
+            if !current.deepl_key.is_empty() && chip(ui, tr("Remove the key"), false).clicked() {
+                app.save_translation_settings(Some(String::new()), None);
+            }
+            if chip(ui, tr("Get a free DeepL key"), false).clicked() {
+                crate::platform::open_url(DEEPL_SIGN_UP);
+            }
+        });
+        if let Some((note, error)) = &app.tr_note {
+            ui.label(RichText::new(note).color(if *error { egui::Color32::from_rgb(0xFF, 0x7A, 0x7A) } else { DIM }));
+        }
+    });
+}
+
 fn personalization(ui: &mut Ui, app: &mut MobileApp) {
     use crate::look::{ACCENTS, Buddy, Cover, SIZES, rgb};
     section(ui, tr("Personalization"));
@@ -349,6 +410,22 @@ fn personalization(ui: &mut Ui, app: &mut MobileApp) {
                 if chip(ui, &format!("{s} %"), look.text_size == s).clicked() {
                     look.text_size = s;
                 }
+            }
+        });
+        label(ui, tr("Lyrics"));
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in [tr("Small"), tr("Medium"), tr("Large"), tr("Huge")].into_iter().enumerate() {
+                if chip(ui, name, usize::from(look.lyrics_size) == i).clicked() {
+                    look.lyrics_size = i as u8;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if chip(ui, tr("Centered"), look.lyrics_center).clicked() {
+                look.lyrics_center = !look.lyrics_center;
+            }
+            if chip(ui, tr("Translate"), look.lyrics_translate).clicked() {
+                look.lyrics_translate = !look.lyrics_translate;
             }
         });
     });

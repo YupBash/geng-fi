@@ -155,7 +155,19 @@ pub fn search(v: &Value, query: &str, filter: SearchFilter) -> Result<SearchResu
         }
     }
     out.sections = builder.finish();
+    if filter == SearchFilter::All {
+        songs_first(&mut out.sections);
+    }
     Ok(out)
+}
+
+/// YouTube Music often ranks videos, episodes and the top-result card's extras
+/// above the songs shelf, so the actual track sits far down the page: lift the
+/// songs section to the top (the top result tile is shown separately above it).
+fn songs_first(sections: &mut [SearchSection]) {
+    if let Some(i) = sections.iter().position(|s| s.kind == Some(SearchFilter::Songs)) {
+        sections[..=i].rotate_right(1);
+    }
 }
 
 /// Regular YouTube search (WEB client): `videoRenderer` / video `lockupViewModel`

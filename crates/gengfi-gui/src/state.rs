@@ -144,6 +144,7 @@ impl PlayerState {
                 s.captured_at_ms = now_ms;
                 s.duration_ms = item.as_ref().and_then(|i| i.track.duration_ms);
                 s.stream = None;
+                s.tempo = None;
                 s.error = None;
             }
             Event::StatusChanged { status } => {
@@ -175,6 +176,11 @@ impl PlayerState {
                 s.shuffle = *shuffle;
                 s.repeat = *repeat;
                 s.autoplay = *autoplay;
+            }
+            Event::TempoChanged { video_id, tempo } => {
+                if self.current_video().is_some_and(|v| v == video_id) {
+                    self.snapshot.tempo = Some(*tempo);
+                }
             }
             Event::StreamResolved { video_id, stream } => {
                 if self.current_video().is_some_and(|v| v == video_id) {
