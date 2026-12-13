@@ -79,6 +79,12 @@ pub fn run(
                         Ok(()) => updater::launch_new_version(&target, &release.version),
                         Err(e) => updater::relaunch(&target, &format!("!{e}")),
                     };
+                    // A version is running: this one is done. Quit from here
+                    // rather than on the next frame: macOS doesn't redraw a
+                    // window the new one covers, so that frame may never come.
+                    if started.is_ok() {
+                        std::process::exit(0);
+                    }
                     *worker.result.lock() = Some(started);
                     ctx.request_repaint();
                 })

@@ -80,7 +80,7 @@ Open a terminal (on a Mac: Terminal, in Applications → Utilities), paste this 
 curl -fsSL https://github.com/YupBash/geng-fi/releases/latest/download/install.sh | sh
 ```
 
-On a Mac it puts Geng-fi in Applications (Apple Silicon and Intel, macOS 11 or newer) and opens it. On Linux (x86_64 or ARM64) it adds Geng-fi to the app menu, without root. Run the same line again to update: Geng-fi tells you in **Settings → Updates** when a new version is out.
+On a Mac it puts Geng-fi in Applications (Apple Silicon and Intel, macOS 11 or newer) and opens it. On Linux (x86_64 or ARM64) it adds Geng-fi to the app menu, without root. After that, Geng-fi updates itself like on Windows: when a new version is out, it installs it as it starts and opens it. (A copy it can't replace, such as the app opened straight from Downloads, tells you in **Settings → Updates** instead: run the same line again.)
 
 Rather download it yourself? On a Mac, take [`Geng-fi-mac.zip`](https://github.com/YupBash/geng-fi/releases/latest/download/Geng-fi-mac.zip), open it and drag Geng-fi to Applications. The app isn't signed by Apple, so macOS refuses to open it the first time: go to **System Settings → Privacy & Security** and press **Open Anyway** (the line above avoids this step). On Linux, the `geng-fi-linux-*.tar.gz` files on the [release page](https://github.com/YupBash/geng-fi/releases/latest) hold an `install.sh` to run.
 
