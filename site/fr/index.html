@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
-<title>Geng-fi : YouTube Music pour Windows, pensé pour le jeu</title>
-<meta name="description" content="Application YouTube Music gratuite et open source pour Windows 10 et 11. Sans pub, même sans Premium, paroles synchronisées, environ 25 Mo de RAM, et la musique baisse quand un jeu se lance.">
+<title>Geng-fi : YouTube Music pour Windows, Mac, Linux et Android, pensé pour le jeu</title>
+<meta name="description" content="Application YouTube Music gratuite et open source pour Windows, Mac, Linux et Android. Sans pub, même sans Premium, paroles synchronisées et traduites, playlists hors ligne, environ 25 Mo de RAM, et la musique baisse quand un jeu se lance.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://yupbash.github.io/geng-fi/fr/">
@@ -19,8 +19,8 @@
 <script src="../app.js" defer></script>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Geng-fi">
-<meta property="og:title" content="Geng-fi : YouTube Music pour Windows, pensé pour le jeu">
-<meta property="og:description" content="Sans pub, même sans Premium. Paroles synchronisées, overlay en jeu, statut Discord. Environ 25 Mo de RAM. Gratuit et open source.">
+<meta property="og:title" content="Geng-fi : YouTube Music pour Windows, Mac, Linux et Android, pensé pour le jeu">
+<meta property="og:description" content="Sans pub, même sans Premium. Paroles synchronisées, overlay en jeu, statut Discord. Windows, Mac, Linux et Android. Gratuit et open source.">
 <meta property="og:url" content="https://yupbash.github.io/geng-fi/fr/">
 <meta property="og:image" content="https://yupbash.github.io/geng-fi/og.png">
 <meta property="og:image:width" content="1200">
@@ -29,8 +29,8 @@
 <meta property="og:locale" content="fr_FR">
 <meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Geng-fi : YouTube Music pour Windows, pensé pour le jeu">
-<meta name="twitter:description" content="Sans pub, même sans Premium. Paroles synchronisées, overlay en jeu, statut Discord. Gratuit et open source.">
+<meta name="twitter:title" content="Geng-fi : YouTube Music pour Windows, Mac, Linux et Android, pensé pour le jeu">
+<meta name="twitter:description" content="Sans pub, même sans Premium. Paroles synchronisées, overlay en jeu, statut Discord. Windows, Mac, Linux et Android. Gratuit et open source.">
 <meta name="twitter:image" content="https://yupbash.github.io/geng-fi/og.png">
 <meta name="twitter:image:alt" content="Le logo de Geng-fi, une tête en pixel art avec un casque, à côté du nom Geng-fi et des mots en anglais : YouTube Music for Windows, made for gaming. No ads, synced lyrics, game mode, free.">
 <script type="application/ld+json">
@@ -38,10 +38,10 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Geng-fi",
-  "description": "Application YouTube Music gratuite et open source pour Windows, pensée pour le jeu.",
+  "description": "Application YouTube Music gratuite et open source pour Windows, Mac, Linux et Android, pensée pour le jeu.",
   "inLanguage": "fr",
   "applicationCategory": "MultimediaApplication",
-  "operatingSystem": "Windows 10, Windows 11",
+  "operatingSystem": "Windows 10, Windows 11, macOS 11, Linux, Android 8",
   "downloadUrl": "https://github.com/YupBash/geng-fi/releases/latest/download/geng-fi.exe",
   "license": "https://opensource.org/licenses/MIT",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
@@ -58,6 +58,7 @@
       <li class="sections"><a href="#game">Mode jeu</a></li>
       <li class="sections"><a href="#features">Fonctions</a></li>
       <li class="sections"><a href="#install">Installer</a></li>
+      <li class="sections"><a href="#mac-linux">Mac et Linux</a></li>
       <li class="sections"><a href="#android">Android</a></li>
       <li class="sections"><a href="#faq">FAQ</a></li>
       <li><a class="lang" href="../" hreflang="en" lang="en">English</a></li>
@@ -71,7 +72,7 @@
       <div class="hero-text">
         <img class="hero-logo" src="../img/logo.webp" alt="" width="148" height="148">
         <h1>Geng-fi</h1>
-        <p class="lead">YouTube Music pour Windows, pensé pour le jeu.</p>
+        <p class="lead">YouTube Music pour votre PC et votre téléphone, pensé pour le jeu.</p>
         <p class="pitch">Sans pub, même sans Premium. Environ 25&nbsp;Mo de RAM. Votre musique baisse quand un jeu se lance et revient quand il se ferme.</p>
         <div class="get">
           <div class="downloads">
@@ -83,9 +84,13 @@
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17zM5 19h14v2H5z"/></svg>
             Télécharger pour Android
           </a>
+          <a class="download" href="#mac-linux">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M4 5h16v14H4zm2 2v10h12V7zm1.5 1.5L11 12l-3.5 3.5-1.06-1.06L8.88 12 6.44 9.56zM12 14h5v1.5h-5z"/></svg>
+            Mac et Linux
+          </a>
         </div>
-          <p class="release"><span id="version" data-label="Version">Dernière version</span> · Windows 10 et 11 · Android 8+ · Gratuit · <a href="https://github.com/YupBash/geng-fi/releases/latest">Nouveautés</a></p>
-          <p class="other-ways">Ou installez-le avec <a href="#install">Scoop</a>. <a href="#android">Installer sur Android</a>.</p>
+          <p class="release"><span id="version" data-label="Version">Dernière version</span> · Windows 10 et 11 · macOS 11+ · Linux · Android 8+ · Gratuit · <a href="https://github.com/YupBash/geng-fi/releases/latest">Nouveautés</a></p>
+          <p class="other-ways">Ou installez-le avec <a href="#install">Scoop</a>. Sur Mac ou Linux, <a href="#mac-linux">une ligne dans un terminal</a>. <a href="#android">Installer sur Android</a>.</p>
         </div>
       </div>
       <figure class="shot">
@@ -98,7 +103,7 @@
     <div class="wrap">
       <div class="intro">
         <h2 id="game-title">Votre musique laisse la place au jeu</h2>
-        <p>Quand un jeu se lance, Geng-fi baisse la musique. Quand il se ferme, votre volume revient. Il reconnaît <strong>40 jeux</strong> d’emblée, de CS2, Valorant et League of Legends à Fortnite, Rocket League et Minecraft, et vous pouvez en ajouter d’autres.</p>
+        <p>Quand un jeu se lance sous Windows, Geng-fi baisse la musique. Quand il se ferme, votre volume revient. Il reconnaît <strong>40 jeux</strong> d’emblée, de CS2, Valorant et League of Legends à Fortnite, Rocket League et Minecraft, et vous pouvez en ajouter d’autres.</p>
         <p>Dans <strong>CS2, Dota 2 et League of Legends</strong>, il suit la partie elle-même, grâce aux données officielles que chaque jeu partage. League fonctionne tout seul. CS2 se configure en un clic, et Dota 2 demande en plus l’option de lancement <code>-gamestateintegration</code>.</p>
       </div>
       <figure class="match">
@@ -147,7 +152,7 @@
     <div class="wrap">
       <div class="intro">
         <h2 id="features-title">Tout dans une petite fenêtre</h2>
-        <p>Geng-fi est une application Windows native écrite en Rust. Il n’y a pas de navigateur dedans, donc elle reste légère pendant que vous jouez.</p>
+        <p>Geng-fi est une application native écrite en Rust, pour Windows, Mac et Linux. Il n’y a pas de navigateur dedans, donc elle reste légère pendant que vous jouez. Le mode jeu, l’overlay et la baisse pendant le chat vocal sont pour Windows&#8239;; tout le reste marche sur les trois.</p>
       </div>
       <ul class="features">
         <li>
@@ -156,7 +161,7 @@
         </li>
         <li>
           <h3>Paroles synchronisées</h3>
-          <p>Les paroles défilent avec le morceau, ligne par ligne, dans l’application et dans l’overlay. Elles viennent de LRCLIB, une base de paroles gratuite.</p>
+          <p>Les paroles défilent avec le morceau, ligne par ligne, dans l’application et dans l’overlay. Elles viennent de LRCLIB, une base de paroles gratuite. Choisissez leur taille, centrez-les, et touchez <strong>Traduire</strong> pour lire chaque ligne dans votre langue juste en dessous.</p>
         </li>
         <li>
           <h3>Statut Discord</h3>
@@ -168,7 +173,19 @@
         </li>
         <li>
           <h3>Votre bibliothèque</h3>
-          <p>Connectez-vous pour retrouver vos playlists, vos titres likés et votre historique, ou pas&#8239;: la recherche et la lecture marchent sans compte. Importez vos playlists Spotify, scrobblez sur Last.fm et ListenBrainz.</p>
+          <p>Connectez-vous pour retrouver vos playlists, vos titres likés et votre historique, ou pas&#8239;: la recherche et la lecture marchent sans compte. Collez un lien Spotify, Deezer ou Apple Music pour importer une playlist, cherchez dans les longues playlists, scrobblez sur Last.fm et ListenBrainz.</p>
+        </li>
+        <li>
+          <h3>Votre musique aussi</h3>
+          <p>Les fichiers MP3, FLAC, M4A, OGG, Opus et WAV de votre ordinateur se jouent comme le reste, avec les paroles. Sur Android, l’onglet <strong>Sur ce téléphone</strong> joue vos dossiers Musique et Téléchargements.</p>
+        </li>
+        <li>
+          <h3>Mini lecteur</h3>
+          <p>Appuyez sur <kbd>Ctrl</kbd>+<kbd>M</kbd> pour une petite fenêtre avec la pochette, un bouton like et un vrai curseur de volume. Clic droit sur le titre en bas à gauche pour le liker, lancer une radio, l’ajouter à une playlist ou aller à l’artiste.</p>
+        </li>
+        <li>
+          <h3>À votre goût</h3>
+          <p>Thème noir pur, sombre ou clair, une couleur d’accent ou celle de la pochette, une image derrière les pages, un visualiseur plein écran, les effets Nightcore et Slowed + reverb, et un Shimeji de votre choix qui se promène sur la barre de lecture.</p>
         </li>
         <li>
           <h3>Open source</h3>
@@ -221,11 +238,48 @@ scoop install geng-fi/geng-fi</code></pre></dd>
     </div>
   </section>
 
+  <section id="mac-linux" aria-labelledby="mac-linux-title">
+    <div class="wrap">
+      <div class="intro">
+        <h2 id="mac-linux-title">Mac et Linux</h2>
+        <p>Une seule ligne installe Geng-fi sur un Mac (Apple Silicon et Intel, macOS 11 ou plus récent) ou sous Linux (x86_64 et ARM64), sans droits administrateur.</p>
+      </div>
+      <ol class="steps">
+        <li>
+          <div>
+            <p><strong>Ouvrez un terminal</strong></p>
+            <p>Sur Mac&#8239;: <strong>Terminal</strong>, dans <strong>Applications → Utilitaires</strong>.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <p><strong>Collez cette ligne et appuyez sur Entrée</strong></p>
+            <dl class="commands">
+              <div class="command">
+                <dt>Mac et Linux</dt>
+                <dd><pre><code id="cmd-unix">curl -fsSL https://github.com/YupBash/<span class="nowrap">geng-fi</span>/<wbr>releases/latest/download/install.sh | sh</code></pre></dd>
+                <dd><button class="copy" type="button" data-copy="cmd-unix" aria-label="Copier la commande d’installation" hidden>Copier</button></dd>
+              </div>
+            </dl>
+          </div>
+        </li>
+        <li>
+          <div>
+            <p><strong>Écoutez</strong></p>
+            <p>Sur Mac, Geng-fi arrive dans Applications et s’ouvre. Sous Linux, il est dans le menu des applications. Ensuite, il se met à jour tout seul, comme sur Windows.</p>
+          </div>
+        </li>
+      </ol>
+      <p>Vous préférez le télécharger vous-même&#8239;? Sur Mac, prenez <a href="https://github.com/YupBash/geng-fi/releases/latest/download/Geng-fi-mac.zip">Geng-fi-mac.zip</a>, ouvrez-le et glissez Geng-fi dans Applications. L’app n’est pas signée par Apple, donc la première fois macOS refuse de l’ouvrir&#8239;: allez dans <strong>Réglages Système → Confidentialité et sécurité</strong> et cliquez sur <strong>Ouvrir quand même</strong>. La ligne ci-dessus évite cette étape.</p>
+    </div>
+  </section>
+
   <section id="android" aria-labelledby="android-title">
     <div class="wrap">
       <div class="intro">
         <h2 id="android-title">Android</h2>
         <p>Geng-fi sur votre téléphone : sans pub, et vous choisissez où sort le son (téléphone, écouteurs, voiture ou enceinte Bluetooth). Android 8 ou plus récent, téléphones 64 bits (presque tous depuis 2017).</p>
+        <p>Gardez des playlists hors ligne pour le métro ou l’avion (<strong>Garder hors ligne</strong> sur une playlist), pilotez la musique depuis le widget de l’écran d’accueil, et écoutez les titres déjà sur votre téléphone.</p>
       </div>
       <ol class="steps">
         <li>
@@ -294,7 +348,7 @@ scoop install geng-fi/geng-fi</code></pre></dd>
           <summary>Est-ce que c’est sûr&#8239;?</summary>
           <div>
             <p>Tout le code de Geng-fi est public sur GitHub, sous licence MIT&#8239;: tout le monde peut lire ce qu’il fait. Vous pouvez aussi analyser l’exe sur VirusTotal, ou le compiler vous-même à partir du code.</p>
-            <p>Il ne demande pas les droits administrateur et n’installe aucun pilote. Votre compte YouTube reste sur votre PC, chiffré par Windows. Pour compter combien de personnes l’utilisent, Geng-fi envoie un identifiant aléatoire, sa version et si de la musique joue, jamais votre compte ni ce que vous écoutez. Vous pouvez le couper dans <strong>Extensions → Comptage anonyme d’utilisation</strong>.</p>
+            <p>Il ne demande pas les droits administrateur et n’installe aucun pilote. Votre compte YouTube reste sur votre ordinateur (sous Windows, chiffré par Windows). Pour compter combien de personnes l’utilisent, Geng-fi envoie un identifiant aléatoire, sa version et si de la musique joue, jamais votre compte ni ce que vous écoutez. Vous pouvez le couper dans <strong>Extensions → Comptage anonyme d’utilisation</strong>.</p>
           </div>
         </details>
         <details>
@@ -325,19 +379,20 @@ scoop install geng-fi/geng-fi</code></pre></dd>
         <details>
           <summary>Comment le mettre à jour&#8239;?</summary>
           <div>
-            <p>Vous n’avez rien à faire. Quand une nouvelle version sort, Geng-fi l’installe au démarrage et ouvre la nouvelle version, même si vous l’avez installé avec Scoop. Pour passer plutôt par Scoop, ou ne pas mettre à jour, désactivez <strong>Mises à jour automatiques</strong> dans <strong>Paramètres → Mises à jour</strong>.</p>
+            <p>Vous n’avez rien à faire. Quand une nouvelle version sort, Geng-fi l’installe au démarrage et ouvre la nouvelle version, sur Windows, Mac et Linux, même si vous l’avez installé avec Scoop. Pour passer plutôt par Scoop, ou ne pas mettre à jour, désactivez <strong>Mises à jour automatiques</strong> dans <strong>Paramètres → Mises à jour</strong>.</p>
+            <p>Sur Android, l’application vous prévient et l’installe quand vous touchez <strong>Mettre à jour</strong>.</p>
           </div>
         </details>
         <details>
-          <summary>Mac ou Linux&#8239;?</summary>
+          <summary>Ça marche sur Mac ou Linux&#8239;?</summary>
           <div>
-            <p>Pas pour l’instant. Geng-fi fonctionne sous Windows 10 et 11.</p>
+            <p>Oui&#8239;: <a href="#mac-linux">une ligne dans un terminal</a> l’installe. La musique, les paroles, votre bibliothèque, Discord et le scrobbling marchent comme sous Windows. Le mode jeu, l’overlay en jeu et la baisse pendant le chat vocal sont réservés à Windows pour l’instant.</p>
           </div>
         </details>
         <details id="bug">
           <summary>Quelque chose ne marche pas. Où vous le dire&#8239;?</summary>
           <div>
-            <p>Sur GitHub&#8239;: <a href="https://github.com/YupBash/geng-fi/issues/new/choose"><strong>signaler un problème</strong></a>. Il faut un compte GitHub (gratuit). Un petit formulaire demande ce qui s’est passé, sur Windows ou Android, et la version (elle est dans <strong>Paramètres → Mises à jour</strong>). Vous pouvez écrire en français.</p>
+            <p>Sur GitHub&#8239;: <a href="https://github.com/YupBash/geng-fi/issues/new/choose"><strong>signaler un problème</strong></a>. Il faut un compte GitHub (gratuit). Un petit formulaire demande ce qui s’est passé, sur quel système, et la version (elle est dans <strong>Paramètres → Mises à jour</strong>). Vous pouvez écrire en français.</p>
             <p>Sur Windows, les logs aident beaucoup&#8239;: collez <code>%LOCALAPPDATA%\Geng-fi\data\logs</code> dans la barre d’adresse de l’Explorateur et glissez le dernier fichier dans le formulaire. Les idées et les jeux à ajouter, c’est au même endroit.</p>
           </div>
         </details>
