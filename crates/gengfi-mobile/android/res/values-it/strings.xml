@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Il brano in riproduzione, con play, precedente e successivo</string>
+</resources>

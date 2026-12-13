@@ -45,6 +45,35 @@ public class PlaybackService extends Service {
     private static final int NOTIFICATION = 1;
     private static final long POLL_MS = 1000;
 
+    /** The running service, for the home screen widget. */
+    private static volatile PlaybackService current;
+
+    static boolean isRunning() {
+        return current != null;
+    }
+
+    /** A widget button (prev, toggle, next); false when no engine runs to obey it. */
+    static boolean command(String action) {
+        PlaybackService s = current;
+        if (s == null || s.base == null || action == null) {
+            return false;
+        }
+        switch (action) {
+            case "prev": s.command("player/previous", null); return true;
+            case "toggle": s.command("player/toggle", null); return true;
+            case "next": s.command("player/next", null); return true;
+            default: return false;
+        }
+    }
+
+    /** Redraws the widgets from the last state (a widget was just added). */
+    static void refreshWidgets() {
+        PlaybackService s = current;
+        if (s != null) {
+            s.handler.post(s::updateWidget);
+        }
+    }
+
     private String base;
     private String token;
     private HandlerThread thread;
@@ -120,6 +149,7 @@ public class PlaybackService extends Service {
                 .setOnAudioFocusChangeListener(this::onFocus, handler)
                 .build();
         registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        current = this;
         handler.post(this::poll);
     }
 
@@ -221,6 +251,17 @@ public class PlaybackService extends Service {
         updateSession();
         if (changed && track != null && !dismissed) {
             show();
+        }
+        if (changed) {
+            updateWidget();
+        }
+    }
+
+    private void updateWidget() {
+        if (title.isEmpty()) {
+            PlayerWidget.idle(this);
+        } else {
+            PlayerWidget.show(this, title, artist, art, playing);
         }
     }
 
@@ -356,6 +397,8 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        current = null;
+        PlayerWidget.idle(this);
         unregisterReceiver(noisy);
         stopped();
         audio.abandonAudioFocusRequest(focus);
