@@ -117,6 +117,8 @@ pub enum LibTab {
     History,
     /// The music files on the phone.
     Local,
+    /// Playlists kept offline.
+    Offline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,6 +189,8 @@ pub struct MobileApp {
     /// The phone's music files.
     pub local: Loadable<Vec<Track>>,
     pub local_status: Option<gengfi_model::LocalLibraryStatus>,
+    /// Playlists kept offline.
+    pub offline: crate::offline::Offline,
     local_polled: Option<Instant>,
     /// Likes known for sure (asked, or just changed here).
     likes: std::collections::HashMap<VideoId, gengfi_model::LikeStatus>,
@@ -305,6 +309,7 @@ impl MobileApp {
             tr_note: None,
             local: Loadable::Idle,
             local_status: None,
+            offline: Default::default(),
             local_polled: None,
             likes: Default::default(),
             spectrum: Default::default(),
@@ -378,6 +383,12 @@ impl MobileApp {
         if self.lib_tab == LibTab::Local {
             return self.load_local(force);
         }
+        if self.lib_tab == LibTab::Offline {
+            if force {
+                self.offline = Default::default();
+            }
+            return;
+        }
         if !self.signed_in() {
             return;
         }
@@ -387,7 +398,7 @@ impl MobileApp {
             LibTab::Albums => self.albums.is_settled(),
             LibTab::Artists => self.artists.is_settled(),
             LibTab::History => self.history.is_settled(),
-            LibTab::Local => return,
+            LibTab::Local | LibTab::Offline => return,
         };
         if slot_ready && !force {
             return;
@@ -424,7 +435,7 @@ impl MobileApp {
                 self.history = Loadable::Loading;
                 self.net.fetch(|c| Msg::History(c.history()));
             }
-            LibTab::Local => {}
+            LibTab::Local | LibTab::Offline => {}
         }
     }
 
@@ -774,6 +785,11 @@ impl MobileApp {
                     Err(e) if saved => self.tr_note = Some((saving_error(&e.message).to_owned(), true)),
                     Err(e) => self.tr_settings = Loadable::from(Err(e)),
                 },
+                Msg::Offline { done, result } => {
+                    if let Some(text) = self.offline.apply(done, result) {
+                        self.toast(text);
+                    }
+                }
                 Msg::LocalStatus(Ok(s)) => self.apply_local_status(s),
                 Msg::LocalStatus(Err(e)) => self.local = Loadable::from(Err(e)),
                 Msg::LocalTracks(r) => self.local = Loadable::from(r),

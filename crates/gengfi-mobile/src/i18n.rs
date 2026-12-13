@@ -41,6 +41,7 @@ mod tests {
         let src = [
             "app.rs",
             "look.rs",
+            "offline.rs",
             "update.rs",
             "views/mod.rs",
             "views/library.rs",
