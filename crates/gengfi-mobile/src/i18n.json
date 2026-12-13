@@ -1,4 +1,12 @@
 {
+ " · {pending} songs waiting": {
+  "fr": " · {pending} titres en attente",
+  "es": " · {pending} canciones en espera",
+  "de": " · {pending} Titel warten",
+  "pt": " · {pending} músicas aguardando",
+  "it": " · {pending} brani in attesa",
+  "ru": " · ждут: {pending}"
+ },
  "12 months": {
   "fr": "12 mois",
   "es": "12 meses",
@@ -239,6 +247,22 @@
   "it": "Centrato",
   "ru": "По центру"
  },
+ "Check for new songs": {
+  "fr": "Chercher de nouveaux titres",
+  "es": "Buscar canciones nuevas",
+  "de": "Nach neuen Titeln suchen",
+  "pt": "Procurar músicas novas",
+  "it": "Cerca nuovi brani",
+  "ru": "Проверить новые треки"
+ },
+ "Checking the playlists for new songs": {
+  "fr": "Recherche de nouveaux titres dans les playlists",
+  "es": "Buscando canciones nuevas en las playlists",
+  "de": "Playlists werden nach neuen Titeln durchsucht",
+  "pt": "Procurando músicas novas nas playlists",
+  "it": "Ricerca di nuovi brani nelle playlist",
+  "ru": "Поиск новых треков в плейлистах"
+ },
  "Clear": {
   "fr": "Vider",
   "es": "Vaciar",
@@ -334,6 +358,14 @@
   "pt": "Falha no download",
   "it": "Download non riuscito",
   "ru": "Ошибка загрузки"
+ },
+ "Downloading in the background": {
+  "fr": "Téléchargement en arrière-plan",
+  "es": "Descargando en segundo plano",
+  "de": "Wird im Hintergrund geladen",
+  "pt": "Baixando em segundo plano",
+  "it": "Download in background",
+  "ru": "Загрузка в фоне"
  },
  "Downloading the update…": {
   "fr": "Téléchargement de la mise à jour…",
@@ -551,6 +583,22 @@
   "it": "Installa",
   "ru": "Установить"
  },
+ "Keep offline": {
+  "fr": "Garder hors ligne",
+  "es": "Guardar sin conexión",
+  "de": "Offline behalten",
+  "pt": "Manter offline",
+  "it": "Tieni offline",
+  "ru": "Сохранить офлайн"
+ },
+ "Kept offline": {
+  "fr": "Gardée hors ligne",
+  "es": "Guardada sin conexión",
+  "de": "Offline behalten",
+  "pt": "Mantida offline",
+  "it": "Tenuta offline",
+  "ru": "Сохранено офлайн"
+ },
  "Large": {
   "fr": "Grandes",
   "es": "Grande",
@@ -703,6 +751,14 @@
   "it": "Niente videoclip nella riproduzione automatica",
   "ru": "Без клипов в автовоспроизведении"
  },
+ "No network: the downloads go on when you're back online.": {
+  "fr": "Pas de réseau : les téléchargements reprendront quand tu seras en ligne.",
+  "es": "Sin conexión: las descargas seguirán cuando vuelvas a estar en línea.",
+  "de": "Kein Netz: Die Downloads gehen weiter, sobald du wieder online bist.",
+  "pt": "Sem rede: os downloads continuam quando você voltar a ficar online.",
+  "it": "Nessuna rete: i download riprendono quando torni online.",
+  "ru": "Нет сети: загрузка продолжится, когда вы снова будете онлайн."
+ },
  "No other output connected": {
   "fr": "Aucune autre sortie connectée",
   "es": "No hay otra salida conectada",
@@ -751,6 +807,14 @@
   "it": "Normale",
   "ru": "Обычный"
  },
+ "Nothing downloaded yet": {
+  "fr": "Rien de téléchargé pour l'instant",
+  "es": "Aún no se ha descargado nada",
+  "de": "Noch nichts heruntergeladen",
+  "pt": "Nada baixado ainda",
+  "it": "Ancora niente scaricato",
+  "ru": "Пока ничего не загружено"
+ },
  "Nothing listened to in this period yet. Play some music and come back!": {
   "fr": "Rien d'écouté sur cette période. Lancez de la musique et revenez !",
   "es": "Nada escuchado en este periodo. ¡Pon música y vuelve!",
@@ -798,6 +862,14 @@
   "pt": "Desativado automaticamente neste telefone",
   "it": "Disattivato di default su questo telefono",
   "ru": "Выключен автоматически на этом телефоне"
+ },
+ "Offline": {
+  "fr": "Hors ligne",
+  "es": "Sin conexión",
+  "de": "Offline",
+  "pt": "Offline",
+  "it": "Offline",
+  "ru": "Офлайн"
  },
  "On by itself on this phone": {
   "fr": "Activé d'office sur ce téléphone",
@@ -887,6 +959,14 @@
   "it": "Riproduzione",
   "ru": "Воспроизведение"
  },
+ "Playing the offline copy": {
+  "fr": "Lecture de la copie hors ligne",
+  "es": "Reproduciendo la copia sin conexión",
+  "de": "Offline-Kopie wird abgespielt",
+  "pt": "Tocando a cópia offline",
+  "it": "Riproduzione della copia offline",
+  "ru": "Воспроизводится офлайн-копия"
+ },
  "Playlist order": {
   "fr": "Ordre de la playlist",
   "es": "Orden de la lista",
@@ -919,6 +999,14 @@
   "it": "Coda",
   "ru": "Очередь"
  },
+ "Reading the playlist…": {
+  "fr": "Lecture de la playlist…",
+  "es": "Leyendo la playlist…",
+  "de": "Playlist wird gelesen…",
+  "pt": "Lendo a playlist…",
+  "it": "Lettura della playlist…",
+  "ru": "Чтение плейлиста…"
+ },
  "Recently added": {
   "fr": "Ajouts récents",
   "es": "Añadidos recientemente",
@@ -942,6 +1030,14 @@
   "pt": "Removida das músicas curtidas",
   "it": "Rimosso dai brani che ti piacciono",
   "ru": "Удалено из понравившихся"
+ },
+ "Removed from offline": {
+  "fr": "Retirée du hors ligne",
+  "es": "Quitada de sin conexión",
+  "de": "Nicht mehr offline",
+  "pt": "Removida do offline",
+  "it": "Rimossa dall'offline",
+  "ru": "Убрано из офлайна"
  },
  "Reverse order": {
   "fr": "Ordre inverse",
@@ -1518,5 +1614,29 @@
   "pt": "músicas",
   "it": "brani",
   "ru": "треков"
+ },
+ "{downloaded} of {tracks} songs offline": {
+  "fr": "{downloaded} titres sur {tracks} hors ligne",
+  "es": "{downloaded} de {tracks} canciones sin conexión",
+  "de": "{downloaded} von {tracks} Titeln offline",
+  "pt": "{downloaded} de {tracks} músicas offline",
+  "it": "{downloaded} di {tracks} brani offline",
+  "ru": "Офлайн {downloaded} из {tracks} треков"
+ },
+ "{total_bytes} used of {max_bytes}": {
+  "fr": "{total_bytes} utilisés sur {max_bytes}",
+  "es": "{total_bytes} usados de {max_bytes}",
+  "de": "{total_bytes} von {max_bytes} belegt",
+  "pt": "{total_bytes} usados de {max_bytes}",
+  "it": "{total_bytes} usati su {max_bytes}",
+  "ru": "Занято {total_bytes} из {max_bytes}"
+ },
+ "{tracks} songs, all offline": {
+  "fr": "{tracks} titres, tous hors ligne",
+  "es": "{tracks} canciones, todas sin conexión",
+  "de": "{tracks} Titel, alle offline",
+  "pt": "{tracks} músicas, todas offline",
+  "it": "{tracks} brani, tutti offline",
+  "ru": "{tracks} треков, все офлайн"
  }
 }

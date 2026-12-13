@@ -62,6 +62,11 @@ pub enum Msg {
     },
     /// The music files of the phone.
     LocalStatus(Result<gengfi_model::LocalLibraryStatus>),
+    /// Offline playlists status (`done` = message of a finished action).
+    Offline {
+        done: Option<String>,
+        result: Result<crate::offline::OfflineDoc>,
+    },
     LocalTracks(Result<Vec<gengfi_model::Track>>),
 }
 

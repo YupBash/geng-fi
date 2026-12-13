@@ -12,6 +12,7 @@ mod i18n;
 mod icons;
 mod look;
 mod net;
+mod offline;
 mod perf;
 pub mod platform;
 mod spectrum;

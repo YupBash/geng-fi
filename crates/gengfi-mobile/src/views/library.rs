@@ -24,7 +24,7 @@ fn sorted<T>(items: &[T], sort: LibSort, title: impl Fn(&T) -> &str) -> Vec<&T> 
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     glow(ui, accent(), 200.0);
     header(ui, app, tr("Library"), false);
-    if !app.signed_in() && app.lib_tab != LibTab::Local {
+    if !app.signed_in() && !matches!(app.lib_tab, LibTab::Local | LibTab::Offline) {
         dim(ui, tr("Sign in to YouTube Music to see your playlists and liked songs."));
         ui.add_space(6.0);
         if super::pages::big_button(ui, tr("Sign in")).clicked() {
@@ -36,6 +36,10 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             if chip(ui, tr("On this phone"), false).clicked() {
                 app.lib_tab = LibTab::Local;
                 app.load_library(false);
+            }
+            ui.add_space(8.0);
+            if chip(ui, tr("Offline"), false).clicked() {
+                app.lib_tab = LibTab::Offline;
             }
         });
         return;
@@ -50,6 +54,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                 (LibTab::Artists, tr("Artists")),
                 (LibTab::History, tr("History")),
                 (LibTab::Local, tr("On this phone")),
+                (LibTab::Offline, tr("Offline")),
             ] {
                 if chip(ui, label, app.lib_tab == tab).clicked() && app.lib_tab != tab {
                     app.lib_tab = tab;
@@ -58,7 +63,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             }
         })
     });
-    if !matches!(app.lib_tab, LibTab::History | LibTab::Local) {
+    if !matches!(app.lib_tab, LibTab::History | LibTab::Local | LibTab::Offline) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(PAD - 4.0);
@@ -147,6 +152,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             other => status(ui, app, other.is_failed()),
         },
         LibTab::Local => local(ui, app),
+        LibTab::Offline => offline(ui, app),
     }
 }
 
@@ -197,6 +203,63 @@ fn local(ui: &mut Ui, app: &mut MobileApp) {
         }
         other => status(ui, app, other.is_failed()),
     }
+}
+
+/// Playlists kept offline: their progress, and play / remove.
+fn offline(ui: &mut Ui, app: &mut MobileApp) {
+    use crate::offline::{OfflineAction, progress_text, size_text};
+    let ctx = ui.ctx().clone();
+    app.offline.ensure(&app.net, &ctx);
+    ui.add_space(6.0);
+    let Some(doc) = app.offline.doc.clone() else {
+        match app.offline.unavailable.clone() {
+            Some(e) => dim(ui, &e),
+            None => super::loading(ui),
+        }
+        return;
+    };
+    if doc.playlists.is_empty() {
+        dim(
+            ui,
+            tr(
+                "Open a playlist and press Keep offline: its songs are downloaded in the background, then play even without network.",
+            ),
+        );
+        return;
+    }
+    let busy = app.offline.busy;
+    for p in &doc.playlists {
+        let thumbs: Vec<gengfi_model::Thumbnail> =
+            p.thumbnail.iter().map(|url| gengfi_model::Thumbnail { url: url.clone(), width: 0, height: 0 }).collect();
+        let title = if p.title.is_empty() { p.id.as_str() } else { p.title.as_str() };
+        if super::row(ui, app, &thumbs, title, &progress_text(p), false, false).clicked() && !busy {
+            if p.downloaded > 0 {
+                app.offline.send(&app.net, OfflineAction::Play(p.id.clone()));
+            } else {
+                app.toast(tr("Nothing downloaded yet"));
+            }
+        }
+    }
+    ui.add_space(8.0);
+    let mut line = tr("{total_bytes} used of {max_bytes}")
+        .replace("{total_bytes}", &size_text(doc.total_bytes))
+        .replace("{max_bytes}", &size_text(doc.max_bytes));
+    if let Some(current) = &doc.current {
+        line.push_str(&format!(" · {current}"));
+    } else if doc.pending > 0 {
+        line.push_str(&tr(" · {pending} songs waiting").replace("{pending}", &doc.pending.to_string()));
+    }
+    dim(ui, &line);
+    if let Some(e) = &doc.error {
+        dim(ui, crate::offline::error_text(e));
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        if chip(ui, tr("Check for new songs"), false).clicked() && !busy {
+            app.offline.send(&app.net, OfflineAction::Sync);
+        }
+    });
 }
 
 /// "Liked songs" first, on a tile in the accent color.

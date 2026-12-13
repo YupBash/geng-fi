@@ -280,6 +280,14 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
         });
     });
     ui.add_space(4.0);
+    let offline_id = match &key {
+        Some(DetailKey::Playlist(id)) => Some(id.clone()),
+        Some(DetailKey::Liked) => Some(PlaylistId::new("LM")),
+        _ => None,
+    };
+    if let Some(id) = offline_id {
+        offline_button(ui, app, &id, &detail);
+    }
     if sortable && detail.tracks.len() > 1 {
         sort_button(ui, app);
     }
@@ -339,6 +347,39 @@ fn sort_button(ui: &mut Ui, app: &mut MobileApp) {
 
 /// "A new version is out": one tap downloads it and opens Android's
 /// installer. Hidden when up to date.
+/// "Keep offline" on a playlist, and how far its download is.
+fn offline_button(ui: &mut Ui, app: &mut MobileApp, id: &PlaylistId, detail: &crate::app::Detail) {
+    use crate::offline::{OfflineAction, progress_text};
+    let ctx = ui.ctx().clone();
+    app.offline.ensure(&app.net, &ctx);
+    if app.offline.doc.is_none() {
+        return;
+    }
+    let pinned = app.offline.pinned(id);
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        let label = if pinned { tr("Kept offline") } else { tr("Keep offline") };
+        if pill(ui, label, pinned).clicked() && !app.offline.busy {
+            let action = if pinned {
+                OfflineAction::Unpin(id.clone())
+            } else {
+                OfflineAction::Pin {
+                    id: id.clone(),
+                    title: detail.title.clone(),
+                    thumbnail: detail.thumbnails.last().map(|t| t.url.clone()),
+                }
+            };
+            app.offline.send(&app.net, action);
+        }
+    });
+    if let Some(p) = app.offline.doc.as_ref().and_then(|d| d.playlist(id)) {
+        let text = progress_text(p);
+        ui.add_space(2.0);
+        dim(ui, &text);
+    }
+    ui.add_space(4.0);
+}
+
 pub fn update_card(ui: &mut Ui, app: &mut MobileApp) {
     use crate::update::Update;
     let state = app.update.lock().clone();
