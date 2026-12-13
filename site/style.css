@@ -648,6 +648,11 @@ section + section {
   overflow-wrap: anywhere;
 }
 
+/* A name the long command must not be cut in (geng-fi). */
+.command .nowrap {
+  white-space: nowrap;
+}
+
 .copy {
   padding: 8px 14px;
   background: transparent;
