@@ -46,22 +46,86 @@ pub fn headbop_frame(phase: f32) -> usize {
     (f.floor() as usize) % HEADBOP_FRAMES
 }
 
-/// The loop's frames as `px`×`px` alpha masks (the lines opaque).
+/// How much more the head moves than in the GIF, where it dips by 3% of the
+/// picture: too little to see at sidebar size.
+const HEADBOP_AMPLIFY: f32 = 3.0;
+/// The head is everything above this height (fraction of the picture); from
+/// there to [`HEADBOP_BODY`] the extra move fades out (the neck), and the
+/// shoulders below stay put.
+const HEADBOP_NECK: f32 = 0.59;
+const HEADBOP_BODY: f32 = 0.94;
+
+/// Where the head is in a frame: its topmost line and its middle (x), in
+/// pixels, or `None` for a blank frame.
+fn head_position(ink: &image::GrayImage) -> Option<(f32, f32)> {
+    let neck = ink.height() as f32 * HEADBOP_NECK;
+    let (mut top, mut sum_x, mut count) = (None::<u32>, 0.0f64, 0.0f64);
+    for (x, y, p) in ink.enumerate_pixels() {
+        if p[0] > 128 {
+            top = Some(top.map_or(y, |t| t.min(y)));
+            if (y as f32) < neck {
+                sum_x += f64::from(x);
+                count += 1.0;
+            }
+        }
+    }
+    Some((top? as f32, (count > 0.0).then(|| (sum_x / count) as f32)?))
+}
+
+/// `ink` with the head moved by `(dx, dy)` pixels, the move fading out down
+/// the neck so the shoulders stay where they are (bilinear sampling).
+fn move_head(ink: &image::GrayImage, dx: f32, dy: f32) -> image::GrayImage {
+    let (w, h) = (ink.width(), ink.height());
+    let (neck, body) = (h as f32 * HEADBOP_NECK, h as f32 * HEADBOP_BODY);
+    let at = |x: f32, y: f32| {
+        if x < 0.0 || y < 0.0 || x > (w - 1) as f32 || y > (h - 1) as f32 {
+            0.0
+        } else {
+            f32::from(ink.get_pixel(x as u32, y as u32)[0])
+        }
+    };
+    image::GrayImage::from_fn(w, h, |x, y| {
+        let share = ((body - y as f32) / (body - neck)).clamp(0.0, 1.0);
+        let (sx, sy) = (x as f32 - share * dx, y as f32 - share * dy);
+        let (x0, y0) = (sx.floor(), sy.floor());
+        let (fx, fy) = (sx - x0, sy - y0);
+        let v = at(x0, y0) * (1.0 - fx) * (1.0 - fy)
+            + at(x0 + 1.0, y0) * fx * (1.0 - fy)
+            + at(x0, y0 + 1.0) * (1.0 - fx) * fy
+            + at(x0 + 1.0, y0 + 1.0) * fx * fy;
+        image::Luma([v.round() as u8])
+    })
+}
+
+/// The loop's frames as `px`×`px` alpha masks (the lines opaque), the head's
+/// moves made [`HEADBOP_AMPLIFY`] times larger.
 fn decode_headbop(px: u32) -> Option<Vec<Vec<u8>>> {
     use image::AnimationDecoder;
     let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(HEADBOP_GIF)).ok()?;
-    let mut out = Vec::with_capacity(HEADBOP_FRAMES);
+    let mut inks = Vec::with_capacity(HEADBOP_FRAMES);
     for frame in decoder.into_frames() {
         let frame = frame.ok()?;
         let rgba = frame.buffer();
-        let ink = image::GrayImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        inks.push(image::GrayImage::from_fn(rgba.width(), rgba.height(), |x, y| {
             let p = rgba.get_pixel(x, y).0;
             let luma = (u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])) / 3;
             image::Luma([((255 - luma) * u32::from(p[3]) / 255) as u8])
-        });
-        let small = image::imageops::resize(&ink, px, px, image::imageops::FilterType::Triangle);
-        out.push(small.into_raw().into_iter().map(|a| (f32::from(a) * HEADBOP_GAIN).min(255.0) as u8).collect());
+        }));
     }
+    // The head's moves, from where it is highest and from its average side.
+    let heads: Vec<(f32, f32)> = inks.iter().map(head_position).collect::<Option<_>>()?;
+    let highest = heads.iter().map(|h| h.0).fold(f32::MAX, f32::min);
+    let middle = heads.iter().map(|h| h.1).sum::<f32>() / heads.len().max(1) as f32;
+    let extra = HEADBOP_AMPLIFY - 1.0;
+    let out = inks
+        .iter()
+        .zip(&heads)
+        .map(|(ink, &(top, x))| {
+            let moved = move_head(ink, (x - middle) * extra, (top - highest) * extra);
+            let small = image::imageops::resize(&moved, px, px, image::imageops::FilterType::Triangle);
+            small.into_raw().into_iter().map(|a| (f32::from(a) * HEADBOP_GAIN).min(255.0) as u8).collect()
+        })
+        .collect();
     Some(out)
 }
 
@@ -136,6 +200,19 @@ mod tests {
             // Lines on a clear background: not blank, not a filled square.
             assert!((64 * 64 / 20..64 * 64 / 2).contains(&inked), "{inked} inked pixels");
         }
+    }
+
+    #[test]
+    fn the_head_moves_enough_to_be_seen() {
+        let masks = decode_headbop(64).expect("the GIF decodes");
+        let top = |mask: &Vec<u8>| mask.iter().position(|&a| a > 128).map(|i| i / 64).unwrap();
+        // In the GIF the head dips 14 px out of 512 (under 2 px at 64);
+        // amplified, about three times that. The shoulders stay put (one
+        // pixel at most, where the neck's move fades out).
+        let dip = top(&masks[13]) as i32 - top(&masks[0]) as i32;
+        assert!((4..=7).contains(&dip), "the head dips {dip} px");
+        let bottom = |mask: &Vec<u8>| mask.iter().rposition(|&a| a > 128).map(|i| i / 64).unwrap();
+        assert!(bottom(&masks[13]).abs_diff(bottom(&masks[0])) <= 1);
     }
 
     #[test]
