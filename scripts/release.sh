@@ -80,6 +80,8 @@ export GENGFI_STATS_URL="${GENGFI_STATS_URL-https://geng-fi.nasofbm.eu/ping}"
 
 on_mac=${GENGFI_BUILD_ON_MAC:-0}
 apk_here=$want_apk
+# The Mac app is built here when GitHub's Mac job was cancelled.
+mac_here=0
 
 # ---- On GitHub -----------------------------------------------------------------
 if [ "$on_mac" != 1 ]; then
@@ -122,7 +124,18 @@ if [ "$on_mac" != 1 ]; then
         fi
         sleep 30
     done
-    [ "$state" = "completed success" ] || die "The build on GitHub failed ($state): $run_url"
+    if [ "$state" != "completed success" ]; then
+        # GitHub sometimes finds no macOS machine for a while and cancels that
+        # job: this Mac then builds the app itself. Anything else stops here.
+        jobs=$(gh run view "$run" --json jobs -q '.jobs[] | .name + "=" + .conclusion') ||
+            die "The build on GitHub failed ($state): $run_url"
+        if [ $want_mac = 1 ] && grep -qx 'mac=cancelled' <<<"$jobs" && ! grep -v '^mac=' <<<"$jobs" | grep -qv '=success$'; then
+            say "GitHub's Mac build was cancelled (no macOS machine): building the Mac app on this Mac."
+            mac_here=1
+        else
+            die "The build on GitHub failed ($state): $run_url"
+        fi
+    fi
     got=$(mktemp -d)
     trap 'rm -rf "$got"' EXIT
     gh run download "$run" -D "$got"
@@ -137,7 +150,7 @@ if [ "$on_mac" != 1 ]; then
             [ "$(head -c 2 "dist/$exe")" = MZ ] || die "$exe isn't a Windows program."
         done
     fi
-    if [ $want_mac = 1 ]; then
+    if [ $want_mac = 1 ] && [ $mac_here = 0 ]; then
         take mac Geng-fi-mac.zip
         unzip -p dist/Geng-fi-mac.zip Geng-fi.app/Contents/Info.plist | grep -q "<string>$version</string>" ||
             die "Geng-fi-mac.zip isn't version $version."
@@ -179,8 +192,10 @@ if [ "$on_mac" = 1 ] && [ $want_exe = 1 ]; then
 fi
 
 # ---- macOS ---------------------------------------------------------------------
-if [ "$on_mac" = 1 ] && [ $want_mac = 1 ]; then
+if { [ "$on_mac" = 1 ] || [ $mac_here = 1 ]; } && [ $want_mac = 1 ]; then
     scripts/build-mac.sh
+    unzip -p dist/Geng-fi-mac.zip Geng-fi.app/Contents/Info.plist | grep -q "<string>$version</string>" ||
+        die "Geng-fi-mac.zip isn't version $version."
     files+=(dist/Geng-fi-mac.zip)
 fi
 
