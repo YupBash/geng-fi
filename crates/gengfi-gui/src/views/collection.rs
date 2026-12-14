@@ -460,6 +460,9 @@ fn sort_row(ui: &mut Ui, sort: &mut TrackSort, query: &mut String) -> bool {
     changed
 }
 
+/// Inside height of the playlist search field (30 with its stroke, like a chip).
+const FIELD_HEIGHT: f32 = 28.0;
+
 /// The search field of a playlist page. True when it changed.
 pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
     use egui::{CornerRadius, Frame, Key, Margin, Stroke};
@@ -472,9 +475,13 @@ pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
         .fill(palette::field())
         .stroke(stroke)
         .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-        .inner_margin(Margin::symmetric(12, 4))
+        .inner_margin(Margin::symmetric(12, 0))
         .show(ui, |ui| {
+            // As tall as the chips next to it (30 with the stroke): the
+            // theme's floor for a text field is 30 on its own.
+            ui.spacing_mut().interact_size.y = FIELD_HEIGHT;
             ui.horizontal(|ui| {
+                ui.set_min_height(FIELD_HEIGHT);
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(RichText::new(Icon::Search.glyph()).font(theme::icon_font(12.0)).color(palette::text_dim()));
                 let response = ui.add(
@@ -483,7 +490,8 @@ pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
                         .hint_text(tr("Search in the playlist"))
                         .frame(Frame::NONE)
                         .margin(Margin::ZERO)
-                        .min_size(egui::vec2(0.0, 20.0))
+                        .min_size(egui::vec2(0.0, FIELD_HEIGHT))
+                        .align(egui::Align2::LEFT_CENTER)
                         .font(theme::regular(theme::size::SECONDARY))
                         .char_limit(100)
                         .desired_width(170.0),
