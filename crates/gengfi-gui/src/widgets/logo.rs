@@ -144,7 +144,7 @@ mod tests {
         assert!((13..=14).contains(&headbop_frame(0.0)));
         assert!((40..=41).contains(&headbop_frame(0.5)));
         // Every frame shows up over a loop, in order, wrapping around.
-        let mut seen = vec![false; HEADBOP_FRAMES];
+        let mut seen = [false; HEADBOP_FRAMES];
         for i in 0..HEADBOP_FRAMES * 4 {
             seen[headbop_frame(i as f32 / (HEADBOP_FRAMES * 4) as f32)] = true;
         }
