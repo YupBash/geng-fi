@@ -311,8 +311,11 @@ impl Host for DaemonHost {
     }
 
     fn download_stream(&self, stream: &gengfi_model::StreamInfo, dest: &std::path::Path) -> Result<u64> {
-        let loader =
-            self.offline_loader.get_or_init(|| gengfi_audio::LoaderContext::new(&gengfi_audio::AudioConfig::default()));
+        let loader = self.offline_loader.get_or_init(|| {
+            // Through YouTube's proxy, like playback (the URL is tied to it).
+            let proxy = self.ytm.config().proxy.clone();
+            gengfi_audio::LoaderContext::new(&gengfi_audio::AudioConfig { proxy, ..Default::default() })
+        });
         loader.download_to(stream, dest, OFFLINE_DOWNLOAD_TIMEOUT)
     }
 

@@ -63,7 +63,7 @@ impl LoaderContext {
             tracing::warn!(dir = %temp_dir.display(), error = %e, "cannot create audio temp dir");
         }
         clean_stale_partials(&temp_dir);
-        Self { agent: download::make_agent(), cache, temp_dir, chunk: config.chunk_bytes() }
+        Self { agent: download::make_agent(config.proxy.as_deref()), cache, temp_dir, chunk: config.chunk_bytes() }
     }
 
     /// Downloads `info` completely into `dest` (through a `.part` file next

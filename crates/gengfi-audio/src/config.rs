@@ -46,6 +46,12 @@ pub struct AudioConfig {
     pub close_device_after_idle_secs: u64,
     /// Resampler quality.
     pub resampler: ResamplerQuality,
+    /// Proxy of the YouTube requests (the daemon copies `[youtube] proxy`):
+    /// a stream URL only works from the address that asked for it, so the
+    /// audio goes the same way. `None`: the system's proxy variables, as for
+    /// YouTube. Never serialized.
+    #[serde(skip)]
+    pub proxy: Option<String>,
     /// Test-only: the null output consumes samples as fast as possible instead
     /// of in real time. Never serialized.
     #[serde(skip)]
@@ -64,6 +70,7 @@ impl Default for AudioConfig {
             cache_max_mb: 512,
             close_device_after_idle_secs: 30,
             resampler: ResamplerQuality::Fast,
+            proxy: None,
             null_fast: false,
         }
     }

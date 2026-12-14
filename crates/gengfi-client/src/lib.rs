@@ -61,7 +61,11 @@ fn transport_error(e: ureq::Error) -> GengfiError {
 impl Client {
     /// `base_url` like `http://127.0.0.1:38411` (no trailing slash needed).
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
+        // Never through a proxy: the daemon is on this machine, and the
+        // system's proxy variables (ureq's default) would send its own
+        // traffic to a remote proxy that can't reach it.
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
             .http_status_as_error(false)
             .timeout_global(Some(REQUEST_TIMEOUT))
             .timeout_connect(Some(Duration::from_secs(3)))
@@ -609,5 +613,17 @@ impl Client {
                 .unwrap_or_else(|| GengfiError::http(status, "events")));
         }
         Ok(EventStream::new(resp.into_body().into_reader()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The daemon is local: its client never goes through a proxy, even when
+    /// the system's proxy variables name one.
+    #[test]
+    fn the_local_api_skips_proxies() {
+        let client = super::Client::new("http://127.0.0.1:38411/", "t");
+        assert!(client.agent.config().proxy().is_none());
+        assert_eq!(client.base, "http://127.0.0.1:38411");
     }
 }

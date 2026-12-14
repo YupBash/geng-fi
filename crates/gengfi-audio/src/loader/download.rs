@@ -26,9 +26,27 @@ pub(crate) struct Job {
     pub cache: Option<(Arc<AudioCache>, String, String)>,
 }
 
+/// The proxy for a download: `configured` (`[youtube] proxy`) when set, else
+/// the system's proxy variables. The YouTube client picks the same way
+/// (gengfi-ytm's transport): a stream URL is tied to the address that asked
+/// for it, and a download from another one gets HTTP 403.
+pub(crate) fn pick_proxy(configured: Option<&str>) -> Option<ureq::Proxy> {
+    match configured.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => match ureq::Proxy::new(p) {
+            Ok(proxy) => Some(proxy),
+            Err(e) => {
+                tracing::warn!("invalid proxy {p:?} ({e}): audio downloads go direct");
+                None
+            }
+        },
+        None => ureq::Proxy::try_from_env(),
+    }
+}
+
 /// HTTP agent for media downloads: native TLS (SChannel), status codes as
-/// values, and an idle-read timeout so a stalled CDN connection is retried.
-pub(crate) fn make_agent() -> ureq::Agent {
+/// values, an idle-read timeout so a stalled CDN connection is retried, and
+/// the YouTube requests' proxy (see [`pick_proxy`]).
+pub(crate) fn make_agent(proxy: Option<&str>) -> ureq::Agent {
     // Windows certificate store: ureq defaults to the bundled WebPki roots, which are
     // not compiled in (SChannel then rejects every chain).
     let tls = ureq::tls::TlsConfig::builder()
@@ -37,6 +55,7 @@ pub(crate) fn make_agent() -> ureq::Agent {
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
+        .proxy(pick_proxy(proxy))
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(15)))
@@ -302,6 +321,21 @@ fn finish(job: &Job) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The downloads take `[youtube] proxy` when set, else the system's
+    /// variables, like the YouTube client: a URL fetched from another
+    /// address than the one that asked for it gets HTTP 403.
+    #[test]
+    fn downloads_take_youtubes_proxy() {
+        let agent = make_agent(Some("http://127.0.0.1:8899"));
+        let proxy = agent.config().proxy().expect("the configured proxy");
+        assert_eq!((proxy.host(), proxy.port()), ("127.0.0.1", 8899));
+        let from_env = |p: Option<ureq::Proxy>| p.map(|p| (p.host().to_owned(), p.port()));
+        let system = from_env(ureq::Proxy::try_from_env());
+        assert_eq!(from_env(pick_proxy(None)), system);
+        assert_eq!(from_env(pick_proxy(Some("  "))), system);
+        assert!(pick_proxy(Some("::not a proxy::")).is_none());
+    }
 
     #[test]
     fn content_range() {
