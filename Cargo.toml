@@ -78,7 +78,7 @@ rtrb = "0.4.1"
 # gui
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "accesskit"] }
 egui = "0.37.0"
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 # scripting
 rhai = { version = "1.27.0", features = ["sync", "serde"] }

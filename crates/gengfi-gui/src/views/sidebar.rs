@@ -112,12 +112,12 @@ pub fn show(
     } else {
         Rect::from_min_size(pos2(header.left() + 7.0, header.top()), vec2(30.0, 30.0))
     };
-    // The mascot nods to the beat while a song plays.
+    // The mascot bobs its head to the beat while a song plays.
     let snap = &cx.player.snapshot;
     let beat = snap
         .tempo
         .filter(|_| cx.prefs.logo_nods && cx.player.is_playing())
-        .map(|t| t.phase_over(snap.position_at(cx.now_ms), crate::widgets::logo::BEATS_PER_BOB));
+        .map(|t| t.phase_over(snap.position_at(cx.now_ms), crate::widgets::logo::BEATS_PER_LOOP));
     if beat.is_some() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
