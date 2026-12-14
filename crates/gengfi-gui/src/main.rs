@@ -100,6 +100,42 @@ fn run() -> eframe::Result {
     }
 }
 
+/// Opens a window with eframe. macOS draws it with Metal (wgpu): with
+/// OpenGL, macOS keeps three more copies of the window, about 35 MB more on a
+/// Retina screen, 50 MB with the window hidden. Should Metal fail to start,
+/// it opens with OpenGL instead; `GENGFI_RENDERER=glow` forces OpenGL.
+pub fn run_native<'app>(options: eframe::NativeOptions, app: eframe::AppCreator<'app>) -> eframe::Result {
+    let app = std::rc::Rc::new(std::cell::RefCell::new(Some(app)));
+    let run = |renderer| {
+        let app = app.clone();
+        eframe::run_native(
+            gengfi_model::DISPLAY_NAME,
+            eframe::NativeOptions { renderer, ..options.clone() },
+            Box::new(move |cc| match app.borrow_mut().take() {
+                Some(create) => create(cc),
+                None => Err("the app was already created".into()),
+            }),
+        )
+    };
+    let first = preferred_renderer();
+    match run(first) {
+        // The renderer failed before the app was created: try OpenGL.
+        Err(e) if first != eframe::Renderer::Glow && app.borrow().is_some() => {
+            eprintln!("geng-fi: {e}; opening with OpenGL");
+            run(eframe::Renderer::Glow)
+        }
+        result => result,
+    }
+}
+
+fn preferred_renderer() -> eframe::Renderer {
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("GENGFI_RENDERER").is_none_or(|v| v != "glow") {
+        return eframe::Renderer::Wgpu;
+    }
+    eframe::Renderer::Glow
+}
+
 /// What the app waits for while its window is closed.
 enum Wake {
     Show,
@@ -272,12 +308,10 @@ fn run_window(
             .with_app_id("gengfi")
             .with_inner_size(size)
             .with_min_inner_size(app::MIN_SIZE),
-        renderer: eframe::Renderer::Glow,
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(
-        gengfi_model::DISPLAY_NAME,
+    run_native(
         options,
         Box::new(move |cc| {
             if let Ok(mut w) = window.lock() {
