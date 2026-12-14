@@ -161,6 +161,9 @@ fn load_config(args: &Args, paths: &AppPaths) -> Config {
     if cfg.audio.cache_dir.is_none() {
         cfg.audio.cache_dir = Some(paths.audio_cache_dir());
     }
+    // The audio leaves through YouTube's proxy: stream URLs only work from
+    // the address that asked for them.
+    cfg.audio.proxy = cfg.youtube.proxy.clone();
     cfg
 }
 
@@ -359,6 +362,10 @@ mod tests {
         assert_eq!(cfg.api.port, 0);
         assert_eq!(cfg.audio.output, OutputKind::Null);
         assert_eq!(cfg.audio.cache_dir, Some(paths.audio_cache_dir()));
+        assert_eq!(cfg.audio.proxy, cfg.youtube.proxy, "the audio goes through YouTube's proxy");
+        std::fs::write(paths.config_file(), "[youtube]\nproxy = \"http://127.0.0.1:8899\"\n").unwrap();
+        let cfg = load_config(&args, &paths);
+        assert_eq!(cfg.audio.proxy.as_deref(), Some("http://127.0.0.1:8899"));
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -236,11 +236,15 @@ impl InnerTubeClient {
             .provider(ureq::tls::TlsProvider::NativeTls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
+        // No proxy configured: the system's proxy variables, as ureq does by
+        // default and as the audio downloads do (gengfi-audio's pick_proxy).
+        // Both must leave from the same address: a stream URL is tied to the
+        // one that asked for it, and YouTube answers 403 to any other.
         let proxy = match config.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
             Some(p) => {
                 Some(ureq::Proxy::new(p).map_err(|e| GengfiError::invalid(format!("invalid proxy {p:?}: {e}")))?)
             }
-            None => None,
+            None => ureq::Proxy::try_from_env(),
         };
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .tls_config(tls)
