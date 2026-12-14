@@ -44,13 +44,11 @@ pub fn run(
             .with_title(gengfi_model::DISPLAY_NAME)
             .with_inner_size([440.0, 250.0])
             .with_resizable(false),
-        renderer: eframe::Renderer::Glow,
         centered: true,
         ..Default::default()
     };
     let version = release.version.clone();
-    eframe::run_native(
-        gengfi_model::DISPLAY_NAME,
+    crate::run_native(
         options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx, &palette);
