@@ -101,13 +101,19 @@ if [ "$on_mac" != 1 ]; then
     run=""
     for _ in $(seq 60); do
         run=$(gh run list --workflow release.yml --event workflow_dispatch -L 20 --json databaseId,displayTitle \
-            -q ".[] | select(.displayTitle == \"Release builds $id\") | .databaseId" | head -1)
+            -q ".[] | select(.displayTitle == \"Release builds $id\") | .databaseId" | head -1) || run=""
         [ -n "$run" ] && break
         sleep 3
     done
     [ -n "$run" ] || die "The build on GitHub didn't start (see the repository's Actions tab)."
     run_url="https://github.com/$repo_slug/actions/runs/$run"
-    built=$(gh run view "$run" --json headSha -q .headSha)
+    # A read that fails (network hiccup) is retried, like the wait below.
+    built=""
+    for _ in $(seq 20); do
+        built=$(gh run view "$run" --json headSha -q .headSha 2>/dev/null) && break
+        sleep 15
+    done
+    [ -n "$built" ] || die "Can't reach GitHub to check the build: $run_url"
     [ "$built" = "$head" ] || die "GitHub builds $built, not $head: release stopped ($run_url)."
     say "Waiting for $run_url"
     # Polled rather than `gh run watch`, which gives up on the first network
