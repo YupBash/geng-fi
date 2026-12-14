@@ -155,6 +155,7 @@ fn show(window: &Window, wake: &std::sync::mpsc::Sender<Wake>) {
     match window.lock().ok().and_then(|w| w.clone()) {
         Some(ctx) => {
             HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
+            gengfi_win::mac_app::show();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -177,6 +178,8 @@ fn run_app(
     let (wake_tx, wake_rx) = std::sync::mpsc::channel();
     let window = Window::default();
     start_service(&window, &wake_tx);
+    // macOS ends the process right after Cmd+Q (or the Dock's Quit): save first.
+    gengfi_win::mac_app::on_terminate(stop_service);
     if let Ok(signal) = gengfi_win::ShowSignal::create(SHOW_SIGNAL) {
         let (window, wake_tx) = (window.clone(), wake_tx.clone());
         std::thread::spawn(move || {

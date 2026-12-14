@@ -398,7 +398,311 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// The macOS virtual key code (`kVK_*`) of a Windows virtual-key code, when
+/// the Mac keyboard has that key. Media keys have none: they go through Now
+/// Playing on macOS.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_keycode(vk: u16) -> Option<u32> {
+    const LETTERS: [u32; 26] = [
+        0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F,
+        0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
+    ];
+    const DIGITS: [u32; 10] = [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
+    const NUMPAD: [u32; 10] = [0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5B, 0x5C];
+    const FKEYS: [u32; 20] = [
+        0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F,
+        0x50, 0x5A,
+    ];
+    let vk = u32::from(vk);
+    Some(match vk {
+        0x41..=0x5A => LETTERS[(vk - 0x41) as usize],
+        0x30..=0x39 => DIGITS[(vk - 0x30) as usize],
+        0x60..=0x69 => NUMPAD[(vk - 0x60) as usize],
+        0x70..=0x83 => FKEYS[(vk - 0x70) as usize],
+        0x25 => 0x7B, // Left
+        0x26 => 0x7E, // Up
+        0x27 => 0x7C, // Right
+        0x28 => 0x7D, // Down
+        0x20 => 0x31, // Space
+        0x0D => 0x24, // Return
+        0x09 => 0x30, // Tab
+        0x1B => 0x35, // Escape
+        0x08 => 0x33, // Delete (backspace)
+        0x2D => 0x72, // Insert = Help
+        0x2E => 0x75, // Forward delete
+        0x24 => 0x73, // Home
+        0x23 => 0x77, // End
+        0x21 => 0x74, // Page up
+        0x22 => 0x79, // Page down
+        0x6B => 0x45, // Numpad +
+        0x6D => 0x4E, // Numpad -
+        0x6A => 0x43, // Numpad *
+        0x6F => 0x4B, // Numpad /
+        0x6E => 0x41, // Numpad .
+        0xBB => 0x18, // =
+        0xBD => 0x1B, // -
+        0xBC => 0x2B, // ,
+        0xBE => 0x2F, // .
+        0xBA => 0x29, // ;
+        0xBF => 0x2C, // /
+        0xC0 => 0x32, // `
+        0xDB => 0x21, // [
+        0xDC => 0x2A, // backslash
+        0xDD => 0x1E, // ]
+        0xDE => 0x27, // '
+        _ => return None,
+    })
+}
+
+/// Carbon modifier flags for `m`: Ctrl = Control, Alt = Option, Win = Command.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_modifiers(m: Modifiers) -> u32 {
+    let mut out = 0;
+    for (flag, carbon) in
+        [(Modifiers::WIN, 0x0100), (Modifiers::SHIFT, 0x0200), (Modifiers::ALT, 0x0800), (Modifiers::CTRL, 0x1000)]
+    {
+        if m.contains(flag) {
+            out |= carbon;
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    //! macOS: Carbon's `RegisterEventHotKey`, the documented way to get a
+    //! system-wide shortcut. It needs no Accessibility permission and never
+    //! sees other keys. Registered on the main thread, whose event loop
+    //! delivers the presses.
+    use super::{Hotkey, HotkeyFailure, mac_keycode, mac_modifiers, validate_bindings};
+    use crate::mac_app::on_main;
+    use gengfi_model::Result;
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::time::Duration;
+
+    #[repr(C)]
+    struct EventTypeSpec {
+        class: u32,
+        kind: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct EventHotKeyId {
+        signature: u32,
+        id: u32,
+    }
+
+    type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn GetApplicationEventTarget() -> *mut c_void;
+        fn InstallEventHandler(
+            target: *mut c_void,
+            handler: Handler,
+            count: u32,
+            types: *const EventTypeSpec,
+            user_data: *mut c_void,
+            out: *mut *mut c_void,
+        ) -> i32;
+        fn RegisterEventHotKey(
+            key_code: u32,
+            modifiers: u32,
+            id: EventHotKeyId,
+            target: *mut c_void,
+            options: u32,
+            out: *mut *mut c_void,
+        ) -> i32;
+        fn UnregisterEventHotKey(hot_key: *mut c_void) -> i32;
+        fn GetEventParameter(
+            event: *mut c_void,
+            name: u32,
+            desired_type: u32,
+            actual_type: *mut u32,
+            size: usize,
+            actual_size: *mut usize,
+            data: *mut c_void,
+        ) -> i32;
+    }
+
+    const fn four(c: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*c)
+    }
+    const SIGNATURE: u32 = four(b"GgFi");
+    const CLASS_KEYBOARD: u32 = four(b"keyb");
+    const HOT_KEY_PRESSED: u32 = 5;
+    const PARAM_DIRECT_OBJECT: u32 = four(b"----");
+    const TYPE_HOT_KEY_ID: u32 = four(b"hkid");
+    /// How long `start` waits for the main thread to say what registered.
+    const READY_WAIT: Duration = Duration::from_secs(2);
+
+    type OnAction = Arc<Mutex<Box<dyn Fn(String) + Send>>>;
+
+    /// Hotkey id -> (action, callback), read by the event handler.
+    static ACTIONS: Mutex<Option<HashMap<u32, (String, OnAction)>>> = Mutex::new(None);
+    /// Ids are unique across services (a config reload starts a new one).
+    static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+    fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    thread_local! {
+        /// Installed the keyboard event handler (main thread).
+        static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Registered hotkey refs by id (main thread).
+        static REFS: std::cell::RefCell<HashMap<u32, usize>> = std::cell::RefCell::new(HashMap::new());
+    }
+
+    extern "C" fn on_hot_key(_next: *mut c_void, event: *mut c_void, _user: *mut c_void) -> i32 {
+        let mut id = EventHotKeyId { signature: 0, id: 0 };
+        // SAFETY: reads the hotkey id Carbon attached to the event.
+        let status = unsafe {
+            GetEventParameter(
+                event,
+                PARAM_DIRECT_OBJECT,
+                TYPE_HOT_KEY_ID,
+                std::ptr::null_mut(),
+                std::mem::size_of::<EventHotKeyId>(),
+                std::ptr::null_mut(),
+                (&raw mut id).cast(),
+            )
+        };
+        if status != 0 || id.signature != SIGNATURE {
+            return -9874; // eventNotHandledErr
+        }
+        let found = lock(&ACTIONS).as_ref().and_then(|m| m.get(&id.id).cloned());
+        if let Some((action, on_action)) = found {
+            (lock(&on_action))(action);
+        }
+        0
+    }
+
+    /// Registered shortcuts; dropping the value unregisters them.
+    pub struct HotkeyService {
+        ids: Vec<u32>,
+        failures: Vec<HotkeyFailure>,
+        registered: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl HotkeyService {
+        pub fn start(
+            bindings: Vec<(String, String)>,
+            on_action: impl Fn(String) + Send + 'static,
+        ) -> Result<HotkeyService> {
+            let (valid, mut failures) = validate_bindings(&bindings);
+            let on_action: OnAction = Arc::new(Mutex::new(Box::new(on_action)));
+            let mut wanted: Vec<(u32, String, Hotkey, u32)> = Vec::new();
+            for (action, hk) in valid {
+                match mac_keycode(hk.vk) {
+                    Some(code) => wanted.push((NEXT_ID.fetch_add(1, Ordering::Relaxed), action, hk, code)),
+                    None => failures.push(HotkeyFailure {
+                        action,
+                        combo: hk.to_string(),
+                        reason: "this key isn't on Mac keyboards (media keys go through Now Playing)".into(),
+                    }),
+                }
+            }
+            {
+                let mut actions = lock(&ACTIONS);
+                let map = actions.get_or_insert_with(HashMap::new);
+                for (id, action, ..) in &wanted {
+                    map.insert(*id, (action.clone(), on_action.clone()));
+                }
+            }
+            let ids: Vec<u32> = wanted.iter().map(|(id, ..)| *id).collect();
+            let registered = Arc::new(Mutex::new(Vec::new()));
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            let jobs: Vec<(u32, String, String, u32, u32)> = wanted
+                .into_iter()
+                .map(|(id, action, hk, code)| (id, action, hk.to_string(), code, mac_modifiers(hk.modifiers)))
+                .collect();
+            let reg = registered.clone();
+            on_main(move || {
+                let failed = register(jobs, &reg);
+                let _ = tx.send(failed);
+            });
+            // The main thread may be busy (or waiting for us): don't wait long.
+            if let Ok(failed) = rx.recv_timeout(READY_WAIT) {
+                failures.extend(failed);
+            }
+            Ok(HotkeyService { ids, failures, registered })
+        }
+
+        pub fn failures(&self) -> Vec<HotkeyFailure> {
+            self.failures.clone()
+        }
+
+        pub fn registered(&self) -> Vec<(String, String)> {
+            lock(&self.registered).clone()
+        }
+
+        pub fn stop(self) {}
+    }
+
+    impl Drop for HotkeyService {
+        fn drop(&mut self) {
+            let ids = std::mem::take(&mut self.ids);
+            if let Some(map) = lock(&ACTIONS).as_mut() {
+                for id in &ids {
+                    map.remove(id);
+                }
+            }
+            on_main(move || {
+                REFS.with_borrow_mut(|refs| {
+                    for id in ids {
+                        if let Some(r) = refs.remove(&id) {
+                            // SAFETY: a ref RegisterEventHotKey returned, unregistered once.
+                            unsafe { UnregisterEventHotKey(r as *mut c_void) };
+                        }
+                    }
+                });
+            });
+        }
+    }
+
+    /// Registers `jobs` (main thread); returns the ones that failed.
+    fn register(
+        jobs: Vec<(u32, String, String, u32, u32)>,
+        registered: &Mutex<Vec<(String, String)>>,
+    ) -> Vec<HotkeyFailure> {
+        let mut failed = Vec::new();
+        // SAFETY: Carbon calls on the main thread with valid out-pointers.
+        unsafe {
+            let target = GetApplicationEventTarget();
+            if !INSTALLED.get() {
+                let spec = EventTypeSpec { class: CLASS_KEYBOARD, kind: HOT_KEY_PRESSED };
+                let mut handler = std::ptr::null_mut();
+                if InstallEventHandler(target, on_hot_key, 1, &spec, std::ptr::null_mut(), &mut handler) == 0 {
+                    INSTALLED.set(true);
+                }
+            }
+            for (id, action, combo, code, modifiers) in jobs {
+                let mut out = std::ptr::null_mut();
+                let status =
+                    RegisterEventHotKey(code, modifiers, EventHotKeyId { signature: SIGNATURE, id }, target, 0, &mut out);
+                if status == 0 && !out.is_null() {
+                    REFS.with_borrow_mut(|refs| refs.insert(id, out as usize));
+                    lock(registered).push((action, combo));
+                } else {
+                    tracing::warn!("hotkey {combo} for {action} unavailable (Carbon status {status})");
+                    failed.push(HotkeyFailure {
+                        action,
+                        combo,
+                        reason: "already used by another application".into(),
+                    });
+                }
+            }
+        }
+        failed
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use super::{HotkeyFailure, validate_bindings};
     use gengfi_model::Result;
@@ -435,6 +739,27 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_key_codes() {
+        let code = |combo: &str| mac_keycode(parse_hotkey(combo).unwrap().vk);
+        assert_eq!(code("Ctrl+A"), Some(0x00));
+        assert_eq!(code("Ctrl+Z"), Some(0x06));
+        assert_eq!(code("Ctrl+L"), Some(0x25));
+        assert_eq!(code("Ctrl+O"), Some(0x1F));
+        assert_eq!(code("Ctrl+I"), Some(0x22));
+        assert_eq!(code("Ctrl+0"), Some(0x1D));
+        assert_eq!(code("Ctrl+5"), Some(0x17));
+        assert_eq!(code("Ctrl+Up"), Some(0x7E));
+        assert_eq!(code("Ctrl+Down"), Some(0x7D));
+        assert_eq!(code("F1"), Some(0x7A));
+        assert_eq!(code("F12"), Some(0x6F));
+        assert_eq!(code("F20"), Some(0x5A));
+        assert_eq!(code("F21"), None);
+        assert_eq!(code("MediaPlayPause"), None);
+        assert_eq!(mac_modifiers(parse_hotkey("Ctrl+Shift+Alt+Up").unwrap().modifiers), 0x1000 | 0x0200 | 0x0800);
+        assert_eq!(mac_modifiers(parse_hotkey("Cmd+P").unwrap().modifiers), 0x0100);
+    }
 
     #[test]
     fn parses_common_bindings() {

@@ -22,6 +22,7 @@ pub mod dpapi;
 #[cfg(windows)]
 mod ffi;
 pub mod hotkey;
+pub mod mac_app;
 pub mod media_controls;
 pub mod misc;
 pub mod overlay;
