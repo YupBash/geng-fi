@@ -1430,14 +1430,23 @@ impl eframe::App for GengfiApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // On Windows closing hides the window (the music and the tray icon
-        // stay): building a new window later is what could hang.
+        // stay): building a new window later is what could hang. On macOS it
+        // hides the app, as Cmd+H does: the music and the menu bar icon stay,
+        // and the Dock icon brings the window back.
         use std::sync::atomic::Ordering::Relaxed;
-        if cfg!(windows) && !crate::QUITTING.load(Relaxed) && ctx.input(|i| i.viewport().close_requested()) {
+        if (cfg!(windows) || cfg!(target_os = "macos"))
+            && !crate::QUITTING.load(Relaxed)
+            && ctx.input(|i| i.viewport().close_requested())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.track_geometry();
             self.save_prefs();
-            crate::HIDDEN.store(true, Relaxed);
+            if cfg!(windows) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                crate::HIDDEN.store(true, Relaxed);
+            } else {
+                gengfi_win::mac_app::hide();
+            }
         }
         if crate::HIDDEN.load(Relaxed) {
             return;

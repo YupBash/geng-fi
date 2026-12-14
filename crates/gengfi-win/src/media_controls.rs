@@ -637,7 +637,252 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod imp {
+    //! macOS: Now Playing (Control Center, the lock screen) and the media keys,
+    //! AirPods and Touch Bar buttons (`MPNowPlayingInfoCenter`,
+    //! `MPRemoteCommandCenter`). Everything is done on the main thread; the
+    //! artwork is downloaded on a short-lived thread.
+    use super::{MediaButton, MediaInfo, MediaStatus};
+    use crate::mac_app::on_main;
+    use block2::RcBlock;
+    use gengfi_model::Result;
+    use objc2::AnyThread;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSImage;
+    use objc2_core_foundation::CGSize;
+    use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, NSURL};
+    use objc2_media_player::{
+        MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
+        MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
+        MPMediaItemPropertyTitle, MPNowPlayingInfoCenter, MPNowPlayingInfoPropertyElapsedPlaybackTime,
+        MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingPlaybackState, MPRemoteCommand, MPRemoteCommandCenter,
+        MPRemoteCommandEvent, MPRemoteCommandHandlerStatus,
+    };
+    use std::ptr::NonNull;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    type OnButton = Arc<dyn Fn(MediaButton) + Send + Sync>;
+
+    /// What macOS is shown, and the artwork of `art_url` once downloaded.
+    #[derive(Default)]
+    struct Shown {
+        info: MediaInfo,
+        art_url: Option<String>,
+        art: Option<Arc<Vec<u8>>>,
+        stopped: bool,
+    }
+
+    fn lock(shown: &Mutex<Shown>) -> MutexGuard<'_, Shown> {
+        shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The Now Playing session, for as long as the value lives.
+    pub struct MediaControls {
+        shown: Arc<Mutex<Shown>>,
+    }
+
+    impl MediaControls {
+        pub fn start(on_button: impl Fn(MediaButton) + Send + Sync + 'static) -> Result<MediaControls> {
+            let shown = Arc::new(Mutex::new(Shown::default()));
+            let on_button: OnButton = Arc::new(on_button);
+            let state = shown.clone();
+            on_main(move || register(on_button, state));
+            Ok(MediaControls { shown })
+        }
+
+        pub fn update(&self, info: MediaInfo) {
+            let fetch = {
+                let mut s = lock(&self.shown);
+                let fetch = (s.art_url != info.thumbnail_url).then(|| info.thumbnail_url.clone()).flatten();
+                if s.art_url != info.thumbnail_url {
+                    s.art_url = info.thumbnail_url.clone();
+                    s.art = None;
+                }
+                s.info = info;
+                fetch
+            };
+            show(&self.shown);
+            if let Some(url) = fetch {
+                fetch_art(self.shown.clone(), url);
+            }
+        }
+
+        pub fn stop(self) {}
+    }
+
+    impl Drop for MediaControls {
+        fn drop(&mut self) {
+            lock(&self.shown).stopped = true;
+            on_main(|| {
+                // SAFETY: main thread; removes every handler this app added.
+                unsafe {
+                    let center = MPRemoteCommandCenter::sharedCommandCenter();
+                    for command in commands(&center) {
+                        command.removeTarget(None);
+                    }
+                    center.changePlaybackPositionCommand().removeTarget(None);
+                    let info = MPNowPlayingInfoCenter::defaultCenter();
+                    info.setNowPlayingInfo(None);
+                    info.setPlaybackState(MPNowPlayingPlaybackState::Stopped);
+                }
+            });
+        }
+    }
+
+    /// Play, pause, toggle, stop, next, previous.
+    unsafe fn commands(center: &MPRemoteCommandCenter) -> [Retained<MPRemoteCommand>; 6] {
+        unsafe {
+            [
+                center.playCommand(),
+                center.pauseCommand(),
+                center.togglePlayPauseCommand(),
+                center.stopCommand(),
+                center.nextTrackCommand(),
+                center.previousTrackCommand(),
+            ]
+        }
+    }
+
+    fn register(on_button: OnButton, shown: Arc<Mutex<Shown>>) {
+        // SAFETY: main thread; the blocks only call `on_button`.
+        unsafe {
+            let center = MPRemoteCommandCenter::sharedCommandCenter();
+            let [play, pause, toggle, stop, next, previous] = commands(&center);
+            let add = |command: &MPRemoteCommand, button: Box<dyn Fn() -> MediaButton>| {
+                let on_button = on_button.clone();
+                let block = RcBlock::new(move |_: NonNull<MPRemoteCommandEvent>| {
+                    on_button(button());
+                    MPRemoteCommandHandlerStatus::Success
+                });
+                command.addTargetWithHandler(&block);
+                command.setEnabled(true);
+            };
+            add(&play, Box::new(|| MediaButton::Play));
+            add(&pause, Box::new(|| MediaButton::Pause));
+            add(&stop, Box::new(|| MediaButton::Stop));
+            add(&next, Box::new(|| MediaButton::Next));
+            add(&previous, Box::new(|| MediaButton::Previous));
+            let state = shown.clone();
+            add(
+                &toggle,
+                Box::new(move || match lock(&state).info.status {
+                    MediaStatus::Playing | MediaStatus::Changing => MediaButton::Pause,
+                    _ => MediaButton::Play,
+                }),
+            );
+            let seek = center.changePlaybackPositionCommand();
+            let on_seek = on_button.clone();
+            let block = RcBlock::new(move |event: NonNull<MPRemoteCommandEvent>| {
+                let event = event.cast::<MPChangePlaybackPositionCommandEvent>();
+                let seconds = event.as_ref().positionTime();
+                on_seek(MediaButton::Seek((seconds.max(0.0) * 1000.0) as u64));
+                MPRemoteCommandHandlerStatus::Success
+            });
+            seek.addTargetWithHandler(&block);
+            seek.setEnabled(true);
+        }
+    }
+
+    /// Tells macOS what `shown` holds now (on the main thread).
+    fn show(shown: &Arc<Mutex<Shown>>) {
+        let shown = shown.clone();
+        on_main(move || {
+            let s = lock(&shown);
+            if s.stopped {
+                return;
+            }
+            // SAFETY: main thread; plain Foundation objects.
+            unsafe {
+                let center = MPNowPlayingInfoCenter::defaultCenter();
+                let commands = MPRemoteCommandCenter::sharedCommandCenter();
+                commands.nextTrackCommand().setEnabled(s.info.can_next);
+                commands.previousTrackCommand().setEnabled(s.info.can_previous);
+                commands.changePlaybackPositionCommand().setEnabled(s.info.duration_ms.is_some());
+                if s.info.status == MediaStatus::Closed {
+                    center.setNowPlayingInfo(None);
+                    center.setPlaybackState(MPNowPlayingPlaybackState::Stopped);
+                    return;
+                }
+                center.setNowPlayingInfo(Some(&now_playing(&s)));
+                center.setPlaybackState(match s.info.status {
+                    MediaStatus::Playing | MediaStatus::Changing => MPNowPlayingPlaybackState::Playing,
+                    MediaStatus::Paused => MPNowPlayingPlaybackState::Paused,
+                    MediaStatus::Stopped | MediaStatus::Closed => MPNowPlayingPlaybackState::Stopped,
+                });
+            }
+        });
+    }
+
+    /// The Now Playing dictionary of `s`.
+    unsafe fn now_playing(s: &Shown) -> Retained<NSDictionary<NSString, AnyObject>> {
+        let info = &s.info;
+        let rate = if info.status == MediaStatus::Playing { 1.0 } else { 0.0 };
+        let mut keys: Vec<&NSString> = Vec::new();
+        let mut values: Vec<Retained<AnyObject>> = Vec::new();
+        // SAFETY: the keys are MediaPlayer's constants.
+        unsafe {
+            keys.push(MPMediaItemPropertyTitle);
+            values.push(NSString::from_str(&info.title).into());
+            keys.push(MPMediaItemPropertyArtist);
+            values.push(NSString::from_str(&info.artist).into());
+            if !info.album.is_empty() {
+                keys.push(MPMediaItemPropertyAlbumTitle);
+                values.push(NSString::from_str(&info.album).into());
+            }
+            if let Some(ms) = info.duration_ms {
+                keys.push(MPMediaItemPropertyPlaybackDuration);
+                values.push(NSNumber::new_f64(ms as f64 / 1000.0).into());
+            }
+            keys.push(MPNowPlayingInfoPropertyElapsedPlaybackTime);
+            values.push(NSNumber::new_f64(info.position_ms as f64 / 1000.0).into());
+            keys.push(MPNowPlayingInfoPropertyPlaybackRate);
+            values.push(NSNumber::new_f64(rate).into());
+            if let Some(artwork) = s.art.as_deref().and_then(|bytes| artwork(bytes)) {
+                keys.push(MPMediaItemPropertyArtwork);
+                values.push(artwork.into());
+            }
+        }
+        let values: Vec<&AnyObject> = values.iter().map(|v| &**v).collect();
+        NSDictionary::from_slices(&keys, &values)
+    }
+
+    /// The artwork object for an image file's bytes.
+    fn artwork(bytes: &[u8]) -> Option<Retained<MPMediaItemArtwork>> {
+        let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
+        let size = image.size();
+        let handler = RcBlock::new(move |_: CGSize| -> NonNull<NSImage> { NonNull::from(&*image) });
+        // SAFETY: the block keeps the image alive and hands it out at any size.
+        Some(unsafe {
+            MPMediaItemArtwork::initWithBoundsSize_requestHandler(
+                MPMediaItemArtwork::alloc(),
+                CGSize { width: size.width, height: size.height },
+                &handler,
+            )
+        })
+    }
+
+    /// Downloads the artwork at `url`, then shows it if it's still current.
+    fn fetch_art(shown: Arc<Mutex<Shown>>, url: String) {
+        let _ = std::thread::Builder::new().name("gengfi-nowplaying-art".into()).spawn(move || {
+            let bytes = NSURL::URLWithString(&NSString::from_str(&url))
+                .and_then(|u| NSData::dataWithContentsOfURL(&u))
+                .map(|d| d.to_vec());
+            let Some(bytes) = bytes.filter(|b| !b.is_empty()) else { return };
+            {
+                let mut s = lock(&shown);
+                if s.art_url.as_deref() != Some(url.as_str()) {
+                    return;
+                }
+                s.art = Some(Arc::new(bytes));
+            }
+            show(&shown);
+        });
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     use super::{MediaButton, MediaInfo};
     use gengfi_model::{GengfiError, Result};
