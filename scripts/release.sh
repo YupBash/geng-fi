@@ -108,7 +108,21 @@ if [ "$on_mac" != 1 ]; then
     built=$(gh run view "$run" --json headSha -q .headSha)
     [ "$built" = "$head" ] || die "GitHub builds $built, not $head: release stopped ($run_url)."
     say "Waiting for $run_url"
-    gh run watch "$run" --exit-status --interval 30 >/dev/null || die "The build on GitHub failed: $run_url"
+    # Polled rather than `gh run watch`, which gives up on the first network
+    # hiccup and then looks like a failed build: a read that fails is retried.
+    state=""
+    misses=0
+    while :; do
+        if state=$(gh run view "$run" --json status,conclusion -q '.status + " " + .conclusion' 2>/dev/null); then
+            misses=0
+            [[ $state == completed* ]] && break
+        else
+            misses=$((misses + 1))
+            [ $misses -lt 20 ] || die "Can't reach GitHub to follow the build: $run_url"
+        fi
+        sleep 30
+    done
+    [ "$state" = "completed success" ] || die "The build on GitHub failed ($state): $run_url"
     got=$(mktemp -d)
     trap 'rm -rf "$got"' EXIT
     gh run download "$run" -D "$got"
