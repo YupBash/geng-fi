@@ -683,18 +683,20 @@ mod imp {
             }
             for (id, action, combo, code, modifiers) in jobs {
                 let mut out = std::ptr::null_mut();
-                let status =
-                    RegisterEventHotKey(code, modifiers, EventHotKeyId { signature: SIGNATURE, id }, target, 0, &mut out);
+                let status = RegisterEventHotKey(
+                    code,
+                    modifiers,
+                    EventHotKeyId { signature: SIGNATURE, id },
+                    target,
+                    0,
+                    &mut out,
+                );
                 if status == 0 && !out.is_null() {
                     REFS.with_borrow_mut(|refs| refs.insert(id, out as usize));
                     lock(registered).push((action, combo));
                 } else {
                     tracing::warn!("hotkey {combo} for {action} unavailable (Carbon status {status})");
-                    failed.push(HotkeyFailure {
-                        action,
-                        combo,
-                        reason: "already used by another application".into(),
-                    });
+                    failed.push(HotkeyFailure { action, combo, reason: "already used by another application".into() });
                 }
             }
         }
