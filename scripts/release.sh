@@ -144,7 +144,14 @@ if [ "$on_mac" != 1 ]; then
     fi
     got=$(mktemp -d)
     trap 'rm -rf "$got"' EXIT
-    gh run download "$run" -D "$got"
+    # A download cut by the network is tried again from scratch.
+    for attempt in 1 2 3 4 5; do
+        rm -rf "${got:?}"/*
+        gh run download "$run" -D "$got" && break
+        [ $attempt -lt 5 ] || die "Can't download the build's files from GitHub: $run_url"
+        say "Download failed: trying again in 30 s."
+        sleep 30
+    done
     take() { # artifact file: the downloaded file, into dist/
         [ -f "$got/$1/$2" ] || die "GitHub's build has no $2 ($run_url)."
         cp "$got/$1/$2" "dist/$2"
