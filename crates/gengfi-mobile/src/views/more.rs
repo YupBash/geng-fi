@@ -317,7 +317,7 @@ fn translation(ui: &mut Ui, app: &mut MobileApp) {
         let current = match app.tr_settings.clone() {
             Loadable::Ready(s) => s,
             Loadable::Failed(e) => {
-                ui.label(RichText::new(e).color(DIM));
+                ui.label(RichText::new(crate::messages::error(&e)).color(DIM));
                 return;
             }
             _ => return,
@@ -331,10 +331,10 @@ fn translation(ui: &mut Ui, app: &mut MobileApp) {
             ui.add(edit);
         };
         ui.label(RichText::new(tr("DeepL key")).size(15.0));
-        let hint = if current.deepl_key.is_empty() { tr("None").to_owned() } else { current.deepl_key.clone() };
+        let hint = if current.deepl_key.is_empty() { tr("Optional").to_owned() } else { current.deepl_key.clone() };
         field(ui, &mut app.tr_key, &hint, true);
         ui.label(RichText::new(tr("E-mail for MyMemory")).size(15.0));
-        field(ui, &mut app.tr_email, tr("None"), false);
+        field(ui, &mut app.tr_email, tr("Optional"), false);
         ui.horizontal_wrapped(|ui| {
             let changed = !app.tr_key.trim().is_empty() || app.tr_email.trim() != current.email;
             if changed && chip(ui, tr("Save"), true).clicked() {

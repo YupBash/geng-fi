@@ -238,9 +238,16 @@ fn pick(thumbs: &[Thumbnail], px: u32) -> Option<String> {
 }
 
 /// Decodes a cover no larger than `size` pixels, with its average color.
+/// Every cover is shown in a square: a clip's or an artist's wide picture
+/// keeps its middle.
 fn decode(bytes: &[u8], size: u32) -> Option<(egui::ColorImage, Color32)> {
     let mut img = image::load_from_memory(bytes).ok()?;
-    if img.width().max(img.height()) > size {
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h);
+    if w != h {
+        img = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    }
+    if side > size {
         img = img.resize(size, size, image::imageops::FilterType::CatmullRom);
     }
     let img = img.to_rgba8();
@@ -253,7 +260,25 @@ fn decode(bytes: &[u8], size: u32) -> Option<(egui::ColorImage, Color32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::bucket;
+    use super::{bucket, decode};
+
+    #[test]
+    fn a_wide_picture_is_cropped_not_squashed() {
+        // Red, then green in the middle, then blue: a clip's 16:9 picture.
+        let stripe = |x: u32| match x {
+            0..14 => [255, 0, 0, 255],
+            14..50 => [0, 255, 0, 255],
+            _ => [0, 0, 255, 255],
+        };
+        let wide = image::RgbaImage::from_fn(64, 36, |x, _| image::Rgba(stripe(x)));
+        let mut png = std::io::Cursor::new(Vec::new());
+        wide.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let (picture, _) = decode(png.get_ref(), 128).unwrap();
+        assert_eq!(picture.size, [36, 36]);
+        assert!(picture.pixels.iter().all(|p| *p == egui::Color32::GREEN));
+        let (small, _) = decode(png.get_ref(), 18).unwrap();
+        assert_eq!(small.size, [18, 18]);
+    }
 
     #[test]
     fn sizes_round_up() {

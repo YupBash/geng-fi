@@ -1,11 +1,11 @@
 //! Home, search, and a playlist / album / artist.
 
 use super::{PAD, TEXT, deepen, dim, glow, gradient, header, loading, open_item, row, section, text_line};
-use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, accent};
+use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, Sheet, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
-use gengfi_model::{Command, MediaItem, PlaylistId, TrackSort};
+use gengfi_model::{Command, MediaItem, PlaylistId, SearchFilter, SearchSection, TrackSort};
 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     glow(ui, accent(), 260.0);
@@ -14,8 +14,7 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     let shelves = match app.shelves.clone() {
         Loadable::Idle | Loadable::Loading => return loading(ui),
         Loadable::Failed(e) => {
-            dim(ui, &e);
-            if big_button(ui, tr("Try again")).clicked() {
+            if super::failure(ui, &e) {
                 app.load_home();
             }
             return;
@@ -58,6 +57,16 @@ fn quick_grid(ui: &mut Ui, app: &mut MobileApp, items: &[MediaItem]) {
         if r.clicked() {
             open_item(app, item);
         }
+        held(app, item, &r);
+    }
+}
+
+/// A long press on a song's card opens its menu.
+fn held(app: &mut MobileApp, item: &MediaItem, r: &egui::Response) {
+    if let MediaItem::Track(track) = item
+        && r.secondary_clicked()
+    {
+        app.open_sheet(Sheet::Song(Box::new(track.clone())));
     }
 }
 
@@ -76,7 +85,7 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
         .horizontal_scroll_offset(x)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add_space(PAD - 10.0);
+                ui.add_space(PAD);
                 for item in items {
                     let round = matches!(item, MediaItem::Artist(_));
                     let (rect, r) = ui.allocate_exact_size(vec2(150.0, 204.0), Sense::click());
@@ -92,8 +101,10 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
                     if r.clicked() {
                         open_item(app, item);
                     }
+                    held(app, item, &r);
                 }
-                ui.add_space(PAD);
+                // The last card has its gap already.
+                ui.add_space(PAD - 10.0);
             });
         });
     let area = out.inner_rect;
@@ -101,7 +112,7 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
     let dx = ui.input(|i| {
         let p = &i.pointer;
         match (p.press_origin(), p.interact_pos()) {
-            (Some(from), Some(now)) if p.primary_down() && area.contains(from) => {
+            (Some(from), Some(now)) if p.primary_down() && area.contains(from) && app.reach.contains(from) => {
                 let moved = now - from;
                 (moved.x.abs() > moved.y.abs() && moved.x.abs() > 10.0).then(|| p.delta().x)
             }
@@ -164,44 +175,123 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         }
     });
     ui.add_space(6.0);
-    match app.search.clone() {
-        Loadable::Idle => dim(ui, tr("Find any song on YouTube Music.")),
-        Loadable::Loading => loading(ui),
-        Loadable::Failed(e) => dim(ui, &e),
-        Loadable::Ready(results) => {
-            let results = &*results;
-            if let Some(top) = &results.top_result {
-                section(ui, tr("Top result"));
-                let round = matches!(top, gengfi_model::MediaItem::Artist(_));
-                if row(ui, app, top.thumbnails(), top.title(), &super::item_subtitle(top), round, false).clicked() {
-                    open_item(app, top);
-                }
+    if !app.search_query.is_empty() {
+        search_filters(ui, app);
+    }
+    let results = match app.search.clone() {
+        Loadable::Idle => return dim(ui, tr("Find any song on YouTube Music.")),
+        Loadable::Loading => return loading(ui),
+        Loadable::Failed(e) => {
+            if super::failure(ui, &e) {
+                app.filter_search(app.search_filter);
             }
-            for s in &results.sections {
-                if s.items.is_empty() {
-                    continue;
-                }
-                section(ui, &s.title);
-                for item in s.items.iter().take(8) {
-                    let round = matches!(item, gengfi_model::MediaItem::Artist(_));
-                    if row(ui, app, item.thumbnails(), item.title(), &super::item_subtitle(item), round, false)
-                        .clicked()
-                    {
-                        open_item(app, item);
-                    }
-                }
+            return;
+        }
+        Loadable::Ready(results) => results,
+    };
+    if results.item_count() == 0 {
+        return dim(ui, tr("No results"));
+    }
+    let all = app.search_filter == SearchFilter::All;
+    if let Some(top) = &results.top_result {
+        section(ui, tr("Top result"));
+        found(ui, app, top);
+    }
+    for s in results.sections.iter().filter(|s| !s.items.is_empty()) {
+        // One kind only: its button is lit above.
+        if all {
+            let filter = s.kind.filter(|kind| filters().iter().any(|(f, _)| f == kind));
+            match filter {
+                Some(filter) if super::section_with_all(ui, section_title(s)) => app.filter_search(filter),
+                Some(_) => {}
+                None => section(ui, section_title(s)),
             }
+        }
+        for item in s.items.iter().take(if all { 8 } else { usize::MAX }) {
+            found(ui, app, item);
+        }
+    }
+    if results.continuation.is_some() {
+        let (end, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        // A screen ahead, so that the next ones are there in time.
+        if end.top() < ui.clip_rect().bottom() + 600.0 {
+            app.more_results();
+        }
+        if !app.search_stuck {
+            loading(ui);
+        } else if big_button(ui, tr("Try again")).clicked() {
+            app.search_stuck = false;
         }
     }
 }
 
-pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
-    let key = app.detail_key.clone();
-    let detail = match app.detail.clone() {
+/// The kinds of results that can be shown alone.
+fn filters() -> [(SearchFilter, &'static str); 6] {
+    [
+        (SearchFilter::All, tr("All")),
+        (SearchFilter::Songs, tr("Songs")),
+        (SearchFilter::Videos, tr("Videos")),
+        (SearchFilter::Albums, tr("Albums")),
+        (SearchFilter::Artists, tr("Artists")),
+        (SearchFilter::CommunityPlaylists, tr("Playlists")),
+    ]
+}
+
+fn search_filters(ui: &mut Ui, app: &mut MobileApp) {
+    super::padded(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for (filter, label) in filters() {
+                let on = app.search_filter == filter;
+                if super::chip(ui, label, on).clicked() && !on {
+                    app.filter_search(filter);
+                }
+            }
+        });
+    });
+}
+
+/// A section's title, in the phone's language when its kind is known.
+fn section_title(s: &SearchSection) -> &str {
+    match s.kind {
+        Some(SearchFilter::Songs) => tr("Songs"),
+        Some(SearchFilter::Videos) => tr("Videos"),
+        Some(SearchFilter::Albums) => tr("Albums"),
+        Some(SearchFilter::Artists) => tr("Artists"),
+        Some(SearchFilter::CommunityPlaylists) => tr("Community playlists"),
+        Some(SearchFilter::FeaturedPlaylists) => tr("Featured playlists"),
+        Some(SearchFilter::Podcasts) => tr("Podcasts"),
+        Some(SearchFilter::Episodes) => tr("Episodes"),
+        Some(SearchFilter::Profiles) => tr("Profiles"),
+        Some(SearchFilter::All | SearchFilter::YoutubeVideos) | None => &s.title,
+    }
+}
+
+/// The line of a search result.
+fn found(ui: &mut Ui, app: &mut MobileApp, item: &MediaItem) {
+    let tapped = match item {
+        MediaItem::Track(track) => {
+            super::song_row(ui, app, track, app.current().is_some_and(|t| t.video_id == track.video_id))
+        }
+        _ => {
+            let round = matches!(item, MediaItem::Artist(_));
+            row(ui, app, item.thumbnails(), item.title(), &super::item_subtitle(item), round, false).clicked()
+        }
+    };
+    if tapped {
+        open_item(app, item);
+    }
+}
+
+pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
+    let detail = match app.detail(key) {
         Loadable::Ready(d) => d,
         Loadable::Failed(e) => {
             header(ui, app, "", true);
-            return dim(ui, &e);
+            if super::failure(ui, &e) {
+                app.load_detail(key.clone());
+            }
+            return;
         }
         _ => {
             header(ui, app, "", true);
@@ -213,7 +303,7 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
     let top = ui.max_rect();
     gradient(ui, Rect::from_min_size(top.min, vec2(top.width(), 420.0)), deepen(tint, 120.0), Color32::TRANSPARENT);
     header(ui, app, "", true);
-    let round = matches!(key, Some(DetailKey::Artist(_)));
+    let round = matches!(key, DetailKey::Artist(_));
     ui.vertical_centered(|ui| {
         let side = (ui.available_width() * 0.62).min(250.0);
         let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
@@ -228,21 +318,19 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
     });
     // Play and shuffle.
     let play = |shuffle: bool, start: usize| -> Option<Command> {
-        match &key {
-            Some(DetailKey::Playlist(id)) => {
+        match key {
+            DetailKey::Playlist(id) => {
                 Some(Command::PlayPlaylist { playlist_id: id.clone(), start_index: start, shuffle })
             }
-            Some(DetailKey::Liked) => {
+            DetailKey::Liked => {
                 Some(Command::PlayPlaylist { playlist_id: PlaylistId::new("LM"), start_index: start, shuffle })
             }
-            Some(DetailKey::Album(id)) => {
-                Some(Command::PlayAlbum { album_id: id.clone(), start_index: start, shuffle })
-            }
-            _ => None,
+            DetailKey::Album(id) => Some(Command::PlayAlbum { album_id: id.clone(), start_index: start, shuffle }),
+            DetailKey::Artist(_) => None,
         }
     };
     // A playlist's songs can be shown in another order, then played in it.
-    let sortable = matches!(key, Some(DetailKey::Playlist(_) | DetailKey::Liked));
+    let sortable = matches!(key, DetailKey::Playlist(_) | DetailKey::Liked);
     let order = if sortable { app.track_sort } else { TrackSort::Playlist };
     let mut view = std::mem::take(&mut app.sorted);
     let shown = view.get(order, &detail.tracks);
@@ -260,7 +348,8 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
         ui.add_space(PAD);
         let count = detail.tracks.len();
         if count > 0 {
-            ui.label(RichText::new(format!("{count} {}", tr("songs"))).color(DIM).size(14.0));
+            let songs = if count == 1 { tr("song") } else { tr("songs") };
+            ui.label(RichText::new(format!("{count} {songs}")).color(DIM).size(14.0));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(PAD);
@@ -280,9 +369,9 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
         });
     });
     ui.add_space(4.0);
-    let offline_id = match &key {
-        Some(DetailKey::Playlist(id)) => Some(id.clone()),
-        Some(DetailKey::Liked) => Some(PlaylistId::new("LM")),
+    let offline_id = match key {
+        DetailKey::Playlist(id) => Some(id.clone()),
+        DetailKey::Liked => Some(PlaylistId::new("LM")),
         _ => None,
     };
     if let Some(id) = offline_id {
@@ -291,7 +380,7 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp) {
     if sortable && detail.tracks.len() > 1 {
         sort_button(ui, app);
     }
-    if matches!(key, Some(DetailKey::Artist(_))) && !detail.tracks.is_empty() {
+    if matches!(key, DetailKey::Artist(_)) && !detail.tracks.is_empty() {
         section(ui, tr("Top songs"));
     }
     super::tracks(ui, app, shown, |i| play(false, i).unwrap_or_else(|| list_play(i, false)));
@@ -392,7 +481,7 @@ pub fn update_card(ui: &mut Ui, app: &mut MobileApp) {
         ),
         Update::Downloading(done, total) => (
             tr("Downloading the update…").to_owned(),
-            if *total > 0 { format!("{} %", done * 100 / total) } else { format!("{} Mo", done >> 20) },
+            if *total > 0 { format!("{} %", done * 100 / total) } else { crate::offline::size_text(*done) },
             None,
         ),
         Update::Ready(r) => (
@@ -461,5 +550,158 @@ fn shuffle<T>(v: &mut [T]) {
         seed ^= seed >> 7;
         seed ^= seed << 17;
         v.swap(i, (seed % (i as u64 + 1)) as usize);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::Msg;
+    use crate::testing::{Phone, song};
+    use gengfi_model::{
+        AlbumRef, ArtistRef, EnqueuePosition, SearchFilter, SearchResults, SearchSection, Shelf, Track,
+    };
+    use std::sync::Arc;
+
+    fn named(id: &str, title: &str) -> Track {
+        Track {
+            artists: vec![ArtistRef { name: "Ada".into(), id: Some("UC1".into()) }],
+            album: Some(AlbumRef { name: "Toxicity".into(), id: Some("MPRE1".into()) }),
+            ..song(id, title)
+        }
+    }
+
+    /// A playlist of three songs on screen.
+    fn playlist() -> Phone {
+        let key = DetailKey::Playlist("PL1".into());
+        let mut phone = Phone::new();
+        phone.app.go(Screen::Detail(key.clone()));
+        let tracks = vec![named("v1", "Aerials"), named("v2", "Toxicity"), named("v3", "Chop Suey!")];
+        let detail = crate::app::Detail { title: "Mix".into(), tracks, ..Default::default() };
+        phone.app.net.answer(Msg::Detail { key, result: Ok(detail) });
+        phone.frame(vec![]);
+        phone
+    }
+
+    #[test]
+    fn cards_line_up_with_the_title_above_them() {
+        let mut phone = Phone::new();
+        let cards = |name: &str| Shelf {
+            title: format!("Shelf {name}"),
+            items: (0..5).map(|i| MediaItem::Track(song(&format!("{name}{i}"), &format!("Song {name}{i}")))).collect(),
+            ..Default::default()
+        };
+        phone.app.shelves = Loadable::Ready(Arc::new(vec![cards("a"), cards("b")]));
+        phone.frame(vec![]);
+        let (title, card) = (phone.place("Shelf b").left(), phone.place("Song b0").left());
+        assert!((title - card).abs() < 3.0, "the title at {title}, the first card at {card}");
+    }
+
+    #[test]
+    fn a_long_press_on_a_song_opens_its_menu() {
+        let mut phone = playlist();
+        phone.hold(phone.place("Toxicity").center());
+        phone.frame(vec![]);
+        assert_eq!(phone.sent(), vec![], "holding a song doesn't play it");
+        phone.tap_text("Add to queue");
+        let end = Command::Enqueue { tracks: vec![named("v2", "Toxicity")], position: EnqueuePosition::End };
+        assert_eq!(phone.sent(), vec![end]);
+        assert!(phone.app.sheet.is_none(), "done: the menu closes");
+    }
+
+    #[test]
+    fn a_song_s_dots_open_its_menu() {
+        let mut phone = playlist();
+        let at = pos2(crate::testing::SIZE.x - 26.0, phone.place("Aerials").bottom());
+        phone.tap(at);
+        phone.frame(vec![]);
+        phone.tap_text("Play next");
+        let next = Command::Enqueue { tracks: vec![named("v1", "Aerials")], position: EnqueuePosition::Next };
+        assert_eq!(phone.sent(), vec![next]);
+        phone.tap(at);
+        phone.frame(vec![]);
+        phone.tap_text("Go to artist: Ada");
+        assert_eq!(phone.app.screen(), &Screen::Detail(DetailKey::Artist("UC1".into())));
+    }
+
+    #[test]
+    fn a_file_of_the_phone_has_a_short_menu() {
+        let mut phone = playlist();
+        let mut file = named("local:1", "Demo");
+        file.album = None;
+        file.artists.clear();
+        assert!(file.video_id.is_local());
+        phone.app.open_sheet(crate::app::Sheet::Song(Box::new(file)));
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        assert!(phone.reads("Play next") && phone.reads("Add to queue"));
+        assert!(!phone.reads("Start radio") && !phone.reads("Add to liked songs"), "{:?}", phone.texts());
+    }
+
+    fn section(kind: Option<SearchFilter>, title: &str, ids: std::ops::Range<usize>) -> SearchSection {
+        let items = ids.map(|i| MediaItem::Track(song(&format!("v{i}"), &format!("Song {i}")))).collect();
+        SearchSection { title: title.into(), kind, items }
+    }
+
+    fn results(filter: SearchFilter, next: Option<&str>, result: SearchResults) -> Msg {
+        Msg::Search { query: "ada".into(), filter, next: next.map(str::to_owned), result: Ok(Box::new(result)) }
+    }
+
+    fn searching() -> Phone {
+        let mut phone = Phone::new();
+        phone.app.go(Screen::Search);
+        phone.app.search_draft = "ada".into();
+        phone.app.run_search("ada".into());
+        let sections = vec![section(Some(SearchFilter::Songs), "Titres", 0..3), section(None, "Ada", 3..5)];
+        phone.app.net.answer(results(SearchFilter::All, None, SearchResults { sections, ..Default::default() }));
+        phone.frame(vec![]);
+        phone
+    }
+
+    #[test]
+    fn sections_are_named_in_the_language_of_the_phone() {
+        let phone = searching();
+        assert!(phone.reads("Song 0") && phone.reads("Ada"));
+        assert!(!phone.reads("Titres"), "a kind the app knows has the app's name");
+    }
+
+    #[test]
+    fn a_filter_shows_every_result_of_its_kind() {
+        let songs = SearchFilter::Songs;
+        let mut phone = searching();
+        phone.tap_text("Show all");
+        assert_eq!(phone.app.search_filter, songs);
+        assert!(!phone.reads("Song 0"), "loading");
+        // An answer to the search before: too late.
+        let old = SearchResults { sections: vec![section(None, "Old", 90..92)], ..Default::default() };
+        phone.app.net.answer(results(SearchFilter::All, None, old));
+        phone.frame(vec![]);
+        assert!(!phone.reads("Song 90"));
+        let page = |ids, next: Option<&str>| SearchResults {
+            sections: vec![section(Some(songs), "Songs", ids)],
+            continuation: next.map(str::to_owned),
+            ..Default::default()
+        };
+        phone.app.net.answer(results(songs, None, page(0..20, Some("p2"))));
+        phone.frame(vec![]);
+        assert!(phone.reads("Song 0"));
+        // At the end, the next page comes by itself, once.
+        for _ in 0..6 {
+            phone.swipe(pos2(200.0, 700.0), vec2(0.0, -400.0));
+        }
+        assert!(phone.reads("Song 19"), "{:?}", phone.texts());
+        phone.app.net.answer(results(songs, Some("p2"), page(20..40, None)));
+        phone.app.net.answer(results(songs, Some("p2"), page(20..40, None)));
+        phone.frame(vec![]);
+        let Loadable::Ready(all) = phone.app.search.clone() else { panic!("no results") };
+        assert_eq!(all.sections.iter().map(|s| s.items.len()).sum::<usize>(), 40);
+    }
+
+    #[test]
+    fn a_new_search_starts_with_every_kind() {
+        let mut phone = searching();
+        phone.tap_text("Show all");
+        phone.app.run_search("bob".into());
+        assert_eq!(phone.app.search_filter, SearchFilter::All);
     }
 }

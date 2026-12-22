@@ -1,12 +1,13 @@
 //! Talks to the engine: each request runs on its own thread and comes back as
 //! a [`Msg`] read by the interface on its next frame.
 
+use crate::app::{Detail, DetailKey};
 use gengfi_client::Client;
 use gengfi_model::PlaybackStatus;
 use gengfi_model::service::AuthStatus;
 use gengfi_model::{
-    Album, AlbumSummary, Artist, ArtistSummary, HistorySection, Lyrics, Page, PlayerSnapshot, Playlist,
-    PlaylistSummary, QueueSnapshot, Result, SearchResults, Shelf, StatsReport, VideoId,
+    AlbumSummary, ArtistSummary, HistorySection, Lyrics, Page, PlayerSnapshot, PlaylistSummary, QueueSnapshot, Result,
+    SearchFilter, SearchResults, Shelf, StatsRange, StatsReport, VideoId,
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,22 +19,26 @@ pub enum Msg {
     Home(Result<Vec<Shelf>>),
     Search {
         query: String,
-        result: Result<SearchResults>,
+        filter: SearchFilter,
+        /// The page asked for, after the first one.
+        next: Option<String>,
+        result: Result<Box<SearchResults>>,
     },
     Playlists(Result<Page<PlaylistSummary>>),
     Albums(Result<Page<AlbumSummary>>),
     Artists(Result<Page<ArtistSummary>>),
     History(Result<Vec<HistorySection>>),
-    Stats(Result<StatsReport>),
+    Stats(StatsRange, Result<StatsReport>),
     Queue(Result<QueueSnapshot>),
     Lyrics {
         id: VideoId,
         result: Result<Option<Lyrics>>,
     },
-    Liked(Result<Playlist>),
-    Playlist(Result<Playlist>),
-    Album(Result<Album>),
-    Artist(Result<Artist>),
+    /// A playlist, an album or an artist.
+    Detail {
+        key: DetailKey,
+        result: Result<Detail>,
+    },
     Auth(Result<AuthStatus>),
     Art {
         url: String,
@@ -80,6 +85,9 @@ pub struct Net {
     /// When the screen was last drawn (ms since 1970): no polling unseen.
     drawn: Arc<AtomicU64>,
     polling: bool,
+    /// For tests: the commands sent to the player.
+    #[cfg(test)]
+    pub sent: std::cell::RefCell<Vec<gengfi_model::Command>>,
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -122,6 +130,8 @@ impl Net {
             poke: Arc::new(AtomicBool::new(true)),
             drawn: Arc::new(AtomicU64::new(now_ms())),
             polling: false,
+            #[cfg(test)]
+            sent: Default::default(),
         }
     }
 
@@ -197,7 +207,15 @@ impl Net {
         Some((self.client.clone()?, self.tx.clone(), self.ctx.clone()))
     }
 
+    /// For tests: an answer of the engine.
+    #[cfg(test)]
+    pub fn answer(&self, msg: Msg) {
+        let _ = self.tx.send(msg);
+    }
+
     pub fn command(&self, command: gengfi_model::Command) {
+        #[cfg(test)]
+        self.sent.borrow_mut().push(command.clone());
         let poke = self.poke.clone();
         self.fetch(move |c| {
             let done = c.command(&command);
