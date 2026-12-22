@@ -2,6 +2,7 @@
 //! refreshed while downloads are in progress, and the actions sent to it.
 
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::net::{Msg, Net};
 use gengfi_model::PlaylistId;
 use serde::{Deserialize, Serialize};
@@ -151,9 +152,9 @@ impl OfflineState {
                 self.unavailable = None;
                 done.map(Ok)
             }
-            Err(e) if acted => Some(Err(e.message)),
+            Err(e) if acted => Some(Err(messages::error(&e))),
             Err(e) => {
-                self.unavailable = Some(e.message);
+                self.unavailable = Some(messages::error(&e));
                 None
             }
         }
@@ -179,12 +180,12 @@ pub fn progress_text(p: &OfflinePlaylist) -> String {
     format!("{songs} · {}", size_text(p.bytes))
 }
 
-/// Human size in MB / GB.
+/// Human size in megabytes or gigabytes.
 pub fn size_text(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
-        format!("{:.1} GB", bytes as f64 / 1e9)
+        format!("{} {}", crate::format::decimal(bytes as f64 / 1e9), crate::format::byte_unit("GB"))
     } else {
-        format!("{} MB", (bytes + 500_000) / 1_000_000)
+        format!("{} {}", (bytes + 500_000) / 1_000_000, crate::format::byte_unit("MB"))
     }
 }
 
@@ -217,7 +218,7 @@ mod tests {
         assert!(state.pinned(&"PLx".into()) && state.next_refresh.is_some());
         assert_eq!(
             state.apply(Some("ok".into()), Err(gengfi_model::GengfiError::network("down"))),
-            Some(Err("down".into()))
+            Some(Err(messages::error(&gengfi_model::GengfiError::network("down"))))
         );
         assert!(state.doc.is_some(), "a failed action keeps the last status");
         state.apply(None, Err(gengfi_model::GengfiError::not_found("no such extension")));

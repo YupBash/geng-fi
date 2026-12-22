@@ -39,6 +39,8 @@ pub struct GuiPrefs {
     pub welcome_done: bool,
     /// Playlists hidden from the library (ids).
     pub hidden_playlists: Vec<String>,
+    /// The last searches, newest first (kept on this computer only).
+    pub recent_searches: Vec<String>,
     /// Custom playlist covers: playlist id -> image file.
     pub playlist_images: std::collections::BTreeMap<String, String>,
     /// Image drawn behind the pages.
@@ -89,6 +91,7 @@ impl Default for GuiPrefs {
             language: None,
             welcome_done: false,
             hidden_playlists: Vec::new(),
+            recent_searches: Vec::new(),
             playlist_images: std::collections::BTreeMap::new(),
             background_image: None,
             seen_version: None,
@@ -128,6 +131,7 @@ struct Loose {
     language: Option<toml::Value>,
     welcome_done: Option<toml::Value>,
     hidden_playlists: Option<toml::Value>,
+    recent_searches: Option<toml::Value>,
     playlist_images: Option<toml::Value>,
     background_image: Option<toml::Value>,
     seen_version: Option<toml::Value>,
@@ -194,6 +198,7 @@ impl GuiPrefs {
             language: field(loose.language),
             welcome_done: field(loose.welcome_done).unwrap_or(d.welcome_done),
             hidden_playlists: field(loose.hidden_playlists).unwrap_or_default(),
+            recent_searches: field(loose.recent_searches).unwrap_or_default(),
             playlist_images: field(loose.playlist_images).unwrap_or_default(),
             background_image: field(loose.background_image),
             seen_version: field(loose.seen_version),
@@ -286,6 +291,7 @@ mod tests {
             language: Some(crate::i18n::Lang::Fr),
             welcome_done: true,
             hidden_playlists: vec!["PLhidden".into()],
+            recent_searches: vec!["daft punk".into(), "l'été \"indien\"".into()],
             playlist_images: [("PLx".to_owned(), r"C:\covers\PLx-1.png".to_owned())].into(),
             background_image: Some("/covers/background-1.jpg".to_owned()),
             seen_version: Some("0.2.0".to_owned()),

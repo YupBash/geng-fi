@@ -5,6 +5,7 @@
 //! Both read and write through the extensions' own HTTP routes.
 
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
@@ -538,7 +539,7 @@ fn rocket_row(
             }
         }
         Loadable::Failed(e) => {
-            caption_wrapped(ui, &trf("Couldn't check Rocket League: {e}", &[("e", &e.to_string())]));
+            caption_wrapped(ui, &trf("Couldn't check Rocket League: {e}", &[("e", &messages::error(e))]));
         }
         Loadable::Idle | Loadable::Loading => {}
     }
@@ -606,10 +607,10 @@ impl ExtensionsPage {
             }
             Err(e) if saved => Some(Err(trf(
                 "Couldn't save the Game companion settings: {message}",
-                &[("message", &e.message.to_string())],
+                &[("message", &messages::error(&e))],
             ))),
             Err(e) => {
-                c.doc = Loadable::Failed(e.message);
+                c.doc = Loadable::Failed(e);
                 None
             }
         }
@@ -630,10 +631,10 @@ impl ExtensionsPage {
                 saved.then(|| Ok(tr("Now playing text saved").to_owned()))
             }
             Err(e) if saved => {
-                Some(Err(trf("Couldn't save the text: {message}", &[("message", &e.message.to_string())])))
+                Some(Err(trf("Couldn't save the text: {message}", &[("message", &messages::error(&e))])))
             }
             Err(e) => {
-                n.doc = Loadable::Failed(e.message);
+                n.doc = Loadable::Failed(e);
                 None
             }
         }
@@ -663,9 +664,9 @@ impl ExtensionsPage {
                 c.gsi = Loadable::Ready(doc);
                 done.map(Ok)
             }
-            Err(e) if done.is_some() => Some(Err(e.message)),
+            Err(e) if done.is_some() => Some(Err(messages::error(&e))),
             Err(e) => {
-                c.gsi = Loadable::Failed(e.message);
+                c.gsi = Loadable::Failed(e);
                 None
             }
         }
@@ -686,9 +687,9 @@ impl ExtensionsPage {
                 c.rocket = Loadable::Ready(doc);
                 done.map(Ok)
             }
-            Err(e) if done.is_some() => Some(Err(e.message)),
+            Err(e) if done.is_some() => Some(Err(messages::error(&e))),
             Err(e) => {
-                c.rocket = Loadable::Failed(e.message);
+                c.rocket = Loadable::Failed(e);
                 None
             }
         }
@@ -720,10 +721,10 @@ impl ExtensionsPage {
                 saved.then(|| Ok(tr("Discord settings saved").to_owned()))
             }
             Err(e) if saved => {
-                Some(Err(trf("Couldn't save the Discord settings: {message}", &[("message", &e.message.to_string())])))
+                Some(Err(trf("Couldn't save the Discord settings: {message}", &[("message", &messages::error(&e))])))
             }
             Err(e) => {
-                d.doc = Loadable::Failed(e.message);
+                d.doc = Loadable::Failed(e);
                 None
             }
         }
@@ -747,10 +748,10 @@ impl ExtensionsPage {
                 })
             }
             Err(e) if saved => {
-                Some(Err(trf("Couldn't change the setting: {message}", &[("message", &e.message.to_string())])))
+                Some(Err(trf("Couldn't change the setting: {message}", &[("message", &messages::error(&e))])))
             }
             Err(e) => {
-                u.doc = Loadable::Failed(e.message);
+                u.doc = Loadable::Failed(e);
                 None
             }
         }
@@ -919,7 +920,7 @@ impl ExtensionsPage {
                 return;
             }
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
+                if common::error_state(ui, cx, e) {
                     cx.emit(Intent::Reload);
                 }
                 return;
@@ -932,7 +933,7 @@ impl ExtensionsPage {
                 Icon::Extensions,
                 tr("No extensions"),
                 tr(
-                    "Turn extensions on in the config file ([extensions] enabled = [...]) and restart the player service. The path is in Settings → Player service.",
+                    "Turn extensions on in the config file ([extensions] enabled = [...]) and restart Geng-fi. The path is in Settings → Player service.",
                 ),
             );
             if buttons::pill_button(ui, Some(Icon::Refresh), tr("Refresh"), false).clicked() {
@@ -996,7 +997,7 @@ impl ExtensionsPage {
             caption_wrapped(
                 ui,
                 &trf(
-                    "Not running. Add \"{id}\" to [extensions] enabled in the config file, then restart the player service.",
+                    "Not running. Add \"{id}\" to [extensions] enabled in the config file, then restart Geng-fi.",
                     &[("id", &ext.id.to_string())],
                 ),
             );
@@ -1018,7 +1019,7 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(trf("Couldn't load the settings: {e}", &[("e", &e.to_string())]))
+                        RichText::new(trf("Couldn't load the settings: {e}", &[("e", &messages::error(e))]))
                             .color(palette::danger()),
                     )
                     .wrap(),
@@ -1309,7 +1310,9 @@ impl ExtensionsPage {
                     ui.ctx().request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
                 }
             }
-            Loadable::Failed(e) => caption_wrapped(ui, &trf("Couldn't check the games: {e}", &[("e", &e.to_string())])),
+            Loadable::Failed(e) => {
+                caption_wrapped(ui, &trf("Couldn't check the games: {e}", &[("e", &messages::error(e))]))
+            }
             Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Looking for the games…")),
         }
         caption_wrapped(
@@ -1436,7 +1439,7 @@ impl ExtensionsPage {
                     egui::Label::new(
                         RichText::new(trf(
                             "Couldn't ask the player service for the folder: {e}",
-                            &[("e", &e.to_string())],
+                            &[("e", &messages::error(e))],
                         ))
                         .color(palette::danger()),
                     )
@@ -1582,7 +1585,7 @@ impl ExtensionsPage {
                     egui::Label::new(
                         RichText::new(trf(
                             "Couldn't ask the player service about Discord: {e}",
-                            &[("e", &e.to_string())],
+                            &[("e", &messages::error(e))],
                         ))
                         .color(palette::danger()),
                     )
@@ -1728,8 +1731,11 @@ impl ExtensionsPage {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(trf("Couldn't ask the player service about this: {e}", &[("e", &e.to_string())]))
-                            .color(palette::danger()),
+                        RichText::new(trf(
+                            "Couldn't ask the player service about this: {e}",
+                            &[("e", &messages::error(e))],
+                        ))
+                        .color(palette::danger()),
                     )
                     .wrap(),
                 );
@@ -1790,7 +1796,7 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
     let Some(doc) = cx.offline.doc.clone() else {
         ui.add_space(6.0);
         match &cx.offline.unavailable {
-            Some(e) => caption_wrapped(ui, &trf("Couldn't read the offline playlists: {e}", &[("e", &e.to_string())])),
+            Some(e) => caption_wrapped(ui, &trf("Couldn't read the offline playlists: {e}", &[("e", e)])),
             None => caption_wrapped(ui, tr("Loading…")),
         }
         return;
@@ -1922,7 +1928,7 @@ fn extension_row(ui: &mut Ui, ext: &ExtensionStatus) -> egui::Response {
 
 fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr(&ext.name)).font(theme::display(16.0)));
+        ui.label(theme::title(tr(&ext.name), 16.0));
         ui.label(
             RichText::new(format!("v{}", ext.version))
                 .font(theme::regular(theme::size::SECONDARY))
@@ -1955,11 +1961,8 @@ fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
     if let Some(err) = &ext.last_error {
         ui.add(
             egui::Label::new(
-                RichText::new(trf(
-                    "{err}. Check the config file, then restart the player service.",
-                    &[("err", &err.to_string())],
-                ))
-                .color(palette::danger()),
+                RichText::new(trf("{err}. Check the config file, then restart Geng-fi.", &[("err", &err.to_string())]))
+                    .color(palette::danger()),
             )
             .wrap(),
         );

@@ -2,6 +2,7 @@
 //! compact), a small slur under the active item, and the account chip.
 
 use crate::i18n::tr;
+use crate::n_;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
@@ -15,6 +16,60 @@ pub const COMPACT_WIDTH: f32 = 64.0;
 /// Below this window width the sidebar collapses to icons.
 pub const AUTO_COMPACT_BELOW: f32 = 900.0;
 const ITEM_HEIGHT: f32 = 34.0;
+/// Rows close up to this height before the list scrolls.
+const LOW_ITEM_HEIGHT: f32 = 28.0;
+
+/// One page of the list.
+type Item = (Icon, &'static str, Route);
+
+/// The list: groups of pages, some with a label.
+const GROUPS: [(Option<&str>, &[Item]); 4] = [
+    (
+        None,
+        &[
+            (Icon::Home, n_!("Home"), Route::Home),
+            (Icon::Search, n_!("Search"), Route::Search),
+            (Icon::Music, n_!("Now playing"), Route::NowPlaying),
+        ],
+    ),
+    (
+        Some(n_!("Library")),
+        &[
+            (Icon::Playlist, n_!("Playlists"), Route::LibraryPlaylists),
+            (Icon::Heart, n_!("Liked songs"), Route::LikedSongs),
+            (Icon::Album, n_!("Albums"), Route::LibraryAlbums),
+            (Icon::Artist, n_!("Artists"), Route::LibraryArtists),
+            (Icon::History, n_!("History"), Route::History),
+            (Icon::Music, n_!("Local files"), Route::LocalFiles),
+        ],
+    ),
+    (
+        None,
+        &[
+            (Icon::Queue, n_!("Queue"), Route::Queue),
+            (Icon::Stats, n_!("Stats"), Route::Stats),
+            (Icon::Radio, n_!("Listen together"), Route::Together),
+        ],
+    ),
+    (
+        None,
+        &[
+            (Icon::Settings, n_!("Settings"), Route::Settings),
+            (Icon::Extensions, n_!("Extensions"), Route::Extensions),
+            (Icon::Diagnostics, n_!("Diagnostics"), Route::Diagnostics),
+        ],
+    ),
+];
+
+fn items() -> usize {
+    GROUPS.iter().map(|(_, items)| items.len()).sum()
+}
+
+/// Height of a row when the list has `room` points and its groups take `rest`:
+/// a little less than usual when that shows every page without scrolling.
+fn row_height(room: f32, rest: f32) -> f32 {
+    ((room - rest) / items() as f32).floor().clamp(LOW_ITEM_HEIGHT, ITEM_HEIGHT)
+}
 
 /// `true` when the sidebar shows icons only.
 pub fn is_compact(window_width: f32, user_compact: bool) -> bool {
@@ -43,9 +98,10 @@ fn folded_at(t: f32) -> (f32, bool) {
     (w, w < (WIDTH + COMPACT_WIDTH) / 2.0 + 30.0)
 }
 
-fn item(ui: &mut Ui, cx: &mut Cx<'_>, icon: Icon, label: &str, route: Route, current: &Route, compact: bool) {
-    let selected = &route == current;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ITEM_HEIGHT), Sense::click());
+fn item(ui: &mut Ui, cx: &mut Cx<'_>, item: &Item, current: &Route, compact: bool, height: f32) {
+    let (icon, label, route) = (item.0, tr(item.1), &item.2);
+    let selected = route == current;
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
         let fg = if selected || hovered { palette::text() } else { palette::text_dim() };
@@ -65,7 +121,7 @@ fn item(ui: &mut Ui, cx: &mut Cx<'_>, icon: Icon, label: &str, route: Route, cur
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let response = if compact { response.on_hover_text(label) } else { response };
     if response.clicked() {
-        cx.navigate(route);
+        cx.navigate(route.clone());
     }
 }
 
@@ -153,30 +209,23 @@ pub fn show(
 
     let bottom_height = 60.0 + HINT_HEIGHT;
     let scroll_height = (ui.available_height() - bottom_height).max(60.0);
-    egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]).show(
-        ui,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            item(ui, cx, Icon::Home, tr("Home"), Route::Home, current, compact);
-            item(ui, cx, Icon::Search, tr("Search"), Route::Search, current, compact);
-            item(ui, cx, Icon::Music, tr("Now playing"), Route::NowPlaying, current, compact);
-            group(ui, Some(tr("Library")), compact);
-            item(ui, cx, Icon::Playlist, tr("Playlists"), Route::LibraryPlaylists, current, compact);
-            item(ui, cx, Icon::Heart, tr("Liked songs"), Route::LikedSongs, current, compact);
-            item(ui, cx, Icon::Album, tr("Albums"), Route::LibraryAlbums, current, compact);
-            item(ui, cx, Icon::Artist, tr("Artists"), Route::LibraryArtists, current, compact);
-            item(ui, cx, Icon::History, tr("History"), Route::History, current, compact);
-            item(ui, cx, Icon::Music, tr("Local files"), Route::LocalFiles, current, compact);
-            group(ui, None, compact);
-            item(ui, cx, Icon::Queue, tr("Queue"), Route::Queue, current, compact);
-            item(ui, cx, Icon::Stats, tr("Stats"), Route::Stats, current, compact);
-            item(ui, cx, Icon::Radio, tr("Listen together"), Route::Together, current, compact);
-            group(ui, None, compact);
-            item(ui, cx, Icon::Settings, tr("Settings"), Route::Settings, current, compact);
-            item(ui, cx, Icon::Extensions, tr("Extensions"), Route::Extensions, current, compact);
-            item(ui, cx, Icon::Diagnostics, tr("Diagnostics"), Route::Diagnostics, current, compact);
-        },
-    );
+    // What the groups took last time: their label follows the font.
+    let rest_id = ui.scope_id().with(("sidebar-rest", compact));
+    let rest = ui.data(|d| d.get_temp(rest_id)).unwrap_or(74.0);
+    let row = row_height(scroll_height, rest);
+    let list = egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]);
+    let shown = list.show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, (label, items)) in GROUPS.iter().enumerate() {
+            if i > 0 {
+                group(ui, label.map(tr), compact);
+            }
+            for entry in *items {
+                item(ui, cx, entry, current, compact, row);
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(rest_id, shown.content_size.y - row * items() as f32));
 
     shortcuts_hint(ui, cx, compact, bottom_height);
     account_chip(ui, cx, account, photo, compact, bottom_height - HINT_HEIGHT);
@@ -259,7 +308,7 @@ fn account_chip(
                     palette::text_dim(),
                 );
             }
-            (tr("Not signed in").to_owned(), tr("Sign in from Settings"))
+            (tr("Not signed in").to_owned(), tr("Sign in"))
         }
     };
     if !compact {
@@ -302,5 +351,14 @@ mod tests {
         assert_eq!(folded_at(0.0), (WIDTH, false));
         assert_eq!(folded_at(1.0), (COMPACT_WIDTH, true));
         assert!(folded_at(0.5).0 < WIDTH && folded_at(0.5).0 > COMPACT_WIDTH);
+    }
+
+    #[test]
+    fn every_page_shows_in_the_default_window() {
+        // The list has 524 points there, 74 of them for the groups.
+        let row = row_height(524.0, 74.0);
+        assert!(74.0 + row * items() as f32 <= 524.0, "{row}");
+        assert_eq!(row_height(900.0, 74.0), ITEM_HEIGHT, "a tall window keeps the usual rows");
+        assert_eq!(row_height(300.0, 74.0), LOW_ITEM_HEIGHT, "a low one scrolls");
     }
 }

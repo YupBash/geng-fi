@@ -35,7 +35,7 @@ impl HomePage {
         match &self.shelves {
             Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading your home page…")),
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
+                if common::error_state(ui, cx, e) {
                     cx.emit(Intent::Reload);
                 }
             }

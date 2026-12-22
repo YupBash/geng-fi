@@ -5,6 +5,7 @@
 //! the top scrolls to each card.
 
 use crate::i18n::{Lang, tr, trf};
+use crate::messages;
 use crate::net::{Msg, Net};
 use crate::shortcuts;
 use crate::state::Loadable;
@@ -12,7 +13,7 @@ use crate::theme::palette::CustomTheme;
 use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
-use egui::{Align, Id, Modal, Rect, RichText, Ui, vec2};
+use egui::{Align, Rect, RichText, Ui, vec2};
 use gengfi_model::service::{
     AuthMethod, AuthStatus, BrowserLoginPhase, BrowserLoginState, BrowserLoginStep, DeviceCode, OAuthPoll,
 };
@@ -54,6 +55,12 @@ impl Section {
         Section::Service,
         Section::Shortcuts,
     ];
+
+    /// The sections of this computer, in page order.
+    pub fn here() -> impl Iterator<Item = Section> {
+        // The overlay is drawn by Windows only.
+        Self::ALL.into_iter().filter(|s| *s != Section::Overlay || cfg!(windows))
+    }
 
     /// The title of the card (also the chip's label).
     pub fn label(self) -> &'static str {
@@ -236,11 +243,14 @@ impl SettingsPage {
                             self.set_auth(status);
                         }
                         self.browser.fallback = false;
-                        Some(Ok(st.message.clone().unwrap_or_else(|| "Signed in".into())))
+                        Some(Ok(st.message.as_deref().map_or_else(|| tr("Signed in").to_owned(), messages::sign_in)))
                     }
                     BrowserLoginPhase::Failed if was_active => {
                         self.browser.fallback = true;
-                        Some(Err(st.message.clone().unwrap_or_else(|| "Browser sign-in failed".into())))
+                        Some(Err(st
+                            .message
+                            .as_deref()
+                            .map_or_else(|| tr("Browser sign-in failed").to_owned(), messages::sign_in)))
                     }
                     _ => None,
                 };
@@ -250,7 +260,7 @@ impl SettingsPage {
             // Status polls retry quietly; a failed start is reported and reveals the manual method.
             Err(e) if was_starting => {
                 self.browser.fallback = true;
-                Some(Err(e.message))
+                Some(Err(messages::sign_in_error(&e)))
             }
             Err(_) => {
                 if self.browser.waiting() {
@@ -291,9 +301,9 @@ impl SettingsPage {
             }
             Err(e) => {
                 if self.auth.ready().is_none() {
-                    self.auth = Loadable::Failed(e.message.clone());
+                    self.auth = Loadable::Failed(e.clone());
                 }
-                Some(e.message)
+                Some(messages::sign_in_error(&e))
             }
         }
     }
@@ -318,7 +328,7 @@ impl SettingsPage {
                 self.oauth.device = Some(code);
                 None
             }
-            Err(e) => Some(e.message),
+            Err(e) => Some(messages::sign_in_error(&e)),
         }
     }
 
@@ -348,19 +358,9 @@ impl SettingsPage {
             }
             Err(e) => {
                 self.oauth.next_poll = Some(Instant::now() + Duration::from_secs(interval * 2));
-                Some(e.message)
+                Some(messages::sign_in_error(&e))
             }
         }
-    }
-
-    /// Esc closes the headers dialog. Returns `true` if handled.
-    pub fn escape(&mut self) -> bool {
-        std::mem::replace(&mut self.headers_open, false)
-    }
-
-    /// `true` while a modal dialog is open (page shortcuts are suspended).
-    pub fn dialog_open(&self) -> bool {
-        self.headers_open
     }
 
     /// Photo of the signed-in account (empty when signed out).
@@ -412,7 +412,7 @@ impl SettingsPage {
         let mut reveal = self.reveal.take();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for section in Section::ALL {
+            for section in Section::here() {
                 if buttons::chip(ui, section.label(), false).clicked() {
                     reveal = Some(section);
                 }
@@ -436,8 +436,10 @@ impl SettingsPage {
             self.translation.show(ui, cx);
         });
         ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
-        ui.add_space(theme::GAP);
+        if Section::here().any(|s| s == Section::Overlay) {
+            anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
+            ui.add_space(theme::GAP);
+        }
         anchored(ui, r, Section::Updates, |ui| updates_card(ui, cx));
         ui.add_space(theme::GAP);
         anchored(ui, r, Section::Service, |ui| daemon_card(ui, cx, daemon));
@@ -489,7 +491,9 @@ impl SettingsPage {
                             RichText::new(trf("Signed in as {name} {handle}", &[("name", name), ("handle", handle)]))
                                 .color(palette::text()),
                         );
-                        ui.label(RichText::new(format!("Method: {method}")).color(palette::text_dim()));
+                        ui.label(
+                            RichText::new(trf("Method: {method}", &[("method", method)])).color(palette::text_dim()),
+                        );
                     } else {
                         ui.label(
                             RichText::new(tr("Not signed in: only the public catalog is available."))
@@ -497,7 +501,7 @@ impl SettingsPage {
                         );
                     }
                     if let Some(err) = status.error.as_ref().filter(|_| !status.expired) {
-                        ui.label(RichText::new(err).color(palette::danger()));
+                        ui.label(RichText::new(messages::account_error(err)).color(palette::danger()));
                     }
                     let signed_in = status.signed_in;
                     // An ended session is kept until a new sign-in: it can be checked again or removed.
@@ -506,23 +510,25 @@ impl SettingsPage {
                     if !signed_in || self.browser.waiting() {
                         self.browser_sign_in(ui, cx);
                     }
-                    ui.horizontal(|ui| {
-                        ui.add_enabled_ui(!self.busy, |ui| {
-                            let check = if signed_in { tr("Check") } else { tr("Check again") };
-                            if stored && buttons::pill_button(ui, Some(Icon::Refresh), check, false).clicked() {
-                                self.busy = true;
-                                cx.net.fetch(|c| Msg::Auth(c.auth_refresh()));
-                            }
-                            if stored && buttons::pill_button(ui, Some(Icon::Close), tr("Log out"), false).clicked() {
-                                self.busy = true;
-                                cx.net.fetch(|c| Msg::Auth(c.logout().and_then(|()| c.auth_status())));
-                            }
+                    if stored {
+                        ui.horizontal(|ui| {
+                            ui.add_enabled_ui(!self.busy, |ui| {
+                                let check = if signed_in { tr("Check") } else { tr("Check again") };
+                                if buttons::pill_button(ui, Some(Icon::Refresh), check, false).clicked() {
+                                    self.busy = true;
+                                    cx.net.fetch(|c| Msg::Auth(c.auth_refresh()));
+                                }
+                                if buttons::pill_button(ui, Some(Icon::Close), tr("Log out"), false).clicked() {
+                                    self.busy = true;
+                                    cx.net.fetch(|c| Msg::Auth(c.logout().and_then(|()| c.auth_status())));
+                                }
+                            });
                         });
-                    });
+                    }
                 }
                 Loadable::Failed(e) => {
                     ui.label(
-                        RichText::new(trf("Cannot read the account status: {e}", &[("e", &e.to_string())]))
+                        RichText::new(trf("Cannot read the account status: {e}", &[("e", &messages::error(e))]))
                             .color(palette::danger()),
                     );
                     if buttons::pill_button(ui, Some(Icon::Refresh), tr("Retry"), false).clicked() {
@@ -659,7 +665,7 @@ impl SettingsPage {
                     ui.label(RichText::new(tr("Reading your session…")).font(theme::strong(theme::size::BODY)));
                 });
                 if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Reading your session")) {
-                    ui.label(RichText::new(m).color(palette::text_dim()));
+                    ui.label(RichText::new(messages::sign_in(m)).color(palette::text_dim()));
                 }
             } else {
                 ui.horizontal(|ui| {
@@ -686,10 +692,10 @@ impl SettingsPage {
                     )
                     .color(palette::text_dim()),
                 );
-                // Progress notes of the daemon ("Close the … window to continue."), in
-                // English: its first message repeats the line above.
+                // Progress notes of the daemon ("Close the … window to continue."): its
+                // first message repeats the line above.
                 if let Some(m) = state.message.as_deref().filter(|m| !m.starts_with("Sign in to Google")) {
-                    ui.label(RichText::new(m).color(palette::text_dim()));
+                    ui.label(RichText::new(messages::sign_in(m)).color(palette::text_dim()));
                 }
             }
             ui.add_space(8.0);
@@ -776,7 +782,7 @@ impl SettingsPage {
                     _ => None,
                 };
                 if let (Some(color), Some(m)) = (color, st.message.as_deref()) {
-                    ui.label(RichText::new(m).color(color));
+                    ui.label(RichText::new(messages::sign_in(m)).color(color));
                 }
             }
         }
@@ -792,7 +798,7 @@ impl SettingsPage {
                 for (i, step) in steps.iter().enumerate() {
                     ui.horizontal_top(|ui| {
                         ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(theme::size::SECONDARY)));
-                        ui.add(egui::Label::new(*step).wrap());
+                        ui.add(egui::Label::new(shortcuts::keys(step)).wrap());
                     });
                 }
                 ui.add(
@@ -814,9 +820,9 @@ impl SettingsPage {
 
     fn headers_dialog(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let mut close = false;
-        let modal = Modal::new(Id::unique("headers-dialog")).show(ui.ctx(), |ui| {
+        let modal = common::dialog(ui.ctx(), "headers-dialog").show(ui.ctx(), |ui| {
             ui.set_width(620.0);
-            ui.label(RichText::new(tr("Sign in with browser headers")).font(theme::display(theme::size::SECTION + 2.0)));
+            ui.label(theme::title(tr("Sign in with browser headers"), theme::size::SECTION + 2.0));
             ui.add_space(6.0);
             let steps = [
                 tr(PRIVATE_WINDOW_STEP),
@@ -829,7 +835,7 @@ impl SettingsPage {
             for (i, step) in steps.iter().enumerate() {
                 ui.horizontal_top(|ui| {
                     ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(14.0)));
-                    ui.add(egui::Label::new(*step).wrap());
+                    ui.add(egui::Label::new(shortcuts::keys(step)).wrap());
                 });
             }
             ui.add(
@@ -1006,7 +1012,7 @@ fn custom_accent(ui: &mut Ui, cx: &mut Cx<'_>, accent: AccentMode) {
     // The field keeps what is typed until it parses; it shows the color otherwise.
     let id = ui.make_persistent_id("accent-hex");
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| palette::to_hex(color));
-    let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(78.0).char_limit(7).hint_text("#FFFFFF"));
+    let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(104.0).char_limit(7).hint_text("#FFFFFF"));
     if edit.changed()
         && let Some(rgb) = palette::parse_hex(&text)
         && text.trim().trim_start_matches('#').len() == 6
@@ -1098,9 +1104,9 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
             ImageKind::Background => tr("Background image"),
             ImageKind::Profile => tr("Profile picture"),
         };
-        let modal = egui::Modal::new(id.with("modal")).show(ui.ctx(), |ui| {
+        let modal = common::dialog(ui.ctx(), id.with("modal")).show(ui.ctx(), |ui| {
             ui.set_width(460.0);
-            ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)));
+            ui.label(theme::title(title, theme::size::SECTION));
             ui.add_space(12.0);
             let (rect, zone) = ui.allocate_exact_size(egui::vec2(460.0, 210.0), egui::Sense::click());
             let lit = hovering || zone.hovered();
@@ -1204,9 +1210,9 @@ fn rename_companion(ui: &mut Ui) {
     let id = companion_rename_id();
     let Some((slot, mut name)) = ui.data(|d| d.get_temp::<Option<(String, String)>>(id)).flatten() else { return };
     let mut open = true;
-    let modal = egui::Modal::new(id.with("modal")).show(ui.ctx(), |ui| {
+    let modal = common::dialog(ui.ctx(), id.with("modal")).show(ui.ctx(), |ui| {
         ui.set_width(360.0);
-        ui.label(RichText::new(tr("Rename the companion")).font(theme::display(theme::size::SECTION)));
+        ui.label(theme::title(tr("Rename the companion"), theme::size::SECTION));
         ui.add_space(12.0);
         let field = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY).char_limit(40));
         if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
@@ -1263,9 +1269,9 @@ fn import_companion(ui: &mut Ui, cx: &mut Cx<'_>) {
     }
     if open {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
-        let modal = egui::Modal::new(id.with("modal")).show(ui.ctx(), |ui| {
+        let modal = common::dialog(ui.ctx(), id.with("modal")).show(ui.ctx(), |ui| {
             ui.set_width(460.0);
-            ui.label(RichText::new(tr("Shimeji companion")).font(theme::display(theme::size::SECTION)));
+            ui.label(theme::title(tr("Shimeji companion"), theme::size::SECTION));
             ui.add_space(12.0);
             let (rect, zone) = ui.allocate_exact_size(egui::vec2(460.0, 210.0), egui::Sense::click());
             let lit = hovering || zone.hovered();
@@ -1459,10 +1465,17 @@ fn look_card(ui: &mut Ui, cx: &mut Cx<'_>) {
             ui.end_row();
             ui.label(RichText::new(tr("Ambient background")).color(palette::text_dim()));
             ui.vertical(|ui| {
-                let mut on = prefs.ambient;
-                if ui.checkbox(&mut on, tr("Tint the page with the colors of the song's cover")).changed() {
-                    look.ambient = on;
-                }
+                ui.horizontal(|ui| {
+                    if buttons::switch(ui, prefs.ambient, tr("Ambient background")).clicked() {
+                        look.ambient = !prefs.ambient;
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(tr("Tint the page with the colors of the song's cover"))
+                            .font(theme::regular(theme::size::CAPTION))
+                            .color(palette::text_faint()),
+                    );
+                });
                 ui.label(
                     RichText::new(tr("Not shown while a background image is set."))
                         .font(theme::regular(theme::size::CAPTION))
@@ -1489,7 +1502,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 language_picker(ui, cx);
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new(tr("Automatic follows the Windows display language."))
+                    RichText::new(tr("Automatic follows the language of your computer."))
                         .font(theme::regular(theme::size::CAPTION))
                         .color(palette::text_faint()),
                 );
@@ -1648,19 +1661,21 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
             });
             ui.end_row();
 
-            ui.label(RichText::new(tr("Desktop shortcut")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                if buttons::pill_button(ui, None, tr("Create"), false).clicked() {
-                    cx.emit(Intent::CreateDesktopShortcut);
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(tr("A Geng-fi icon on the Windows desktop."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
+            if cfg!(windows) {
+                ui.label(RichText::new(tr("Desktop shortcut")).color(palette::text_dim()));
+                ui.horizontal(|ui| {
+                    if buttons::pill_button(ui, None, tr("Create"), false).clicked() {
+                        cx.emit(Intent::CreateDesktopShortcut);
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(tr("A Geng-fi icon on the Windows desktop."))
+                            .font(theme::regular(theme::size::CAPTION))
+                            .color(palette::text_faint()),
+                    );
+                });
+                ui.end_row();
+            }
 
             ui.label(RichText::new(tr("Compact sidebar")).color(palette::text_dim()));
             ui.horizontal(|ui| {
@@ -1679,7 +1694,7 @@ fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     });
 }
 
-/// The interface language drop-down ("Automatic" follows Windows).
+/// The interface language drop-down ("Automatic" follows the system).
 pub fn language_picker(ui: &mut Ui, cx: &mut Cx<'_>) {
     let current = cx.prefs.language;
     let name = |choice: Option<Lang>| match choice {
@@ -1699,8 +1714,14 @@ pub fn language_picker(ui: &mut Ui, cx: &mut Cx<'_>) {
 
 fn copy_row(ui: &mut Ui, cx: &mut Cx<'_>, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(130.0, 22.0), egui::Label::new(RichText::new(label).color(palette::text_dim())));
-        ui.add(egui::Label::new(RichText::new(value).font(egui::TextStyle::Monospace.resolve(ui.style()))).truncate());
+        common::row_label(ui, label);
+        // However long the address is, its button stays in the card.
+        let room = ui.available_width() - 48.0;
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            let value = RichText::new(value).font(egui::TextStyle::Monospace.resolve(ui.style()));
+            ui.add(egui::Label::new(value).truncate());
+        });
         if !value.is_empty() && buttons::icon_button(ui, Icon::Copy, 12.0, tr("Copy")).clicked() {
             cx.emit(Intent::Copy(value.to_owned()));
         }
@@ -1713,7 +1734,7 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         common::card_title(ui, tr("Player service"));
         ui.label(
             RichText::new(tr(
-                "Geng-fi plays through a background service (geng-fi-service); this window is only a remote control.",
+                "Addresses for other tools: the overlay for OBS, the remote control page and the API for your scripts.",
             ))
             .color(palette::text_dim()),
         );
@@ -1721,7 +1742,9 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
         copy_row(ui, cx, tr("API base URL"), &daemon.base_url);
         copy_row(ui, cx, tr("Overlay URL"), &daemon.overlay_url);
         copy_row(ui, cx, tr("Remote URL"), &daemon.remote_url);
-        copy_row(ui, cx, tr("Config file"), daemon.config_file.as_deref().unwrap_or("unknown"));
+        if let Some(file) = &daemon.config_file {
+            copy_row(ui, cx, tr("Config file"), file);
+        }
         ui.add_space(4.0);
         ui.label(
             RichText::new(tr(
@@ -1753,6 +1776,41 @@ fn shortcuts_card(ui: &mut Ui, cx: &mut Cx<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_works_on_this_computer_is_listed() {
+        let overlay = Section::here().any(|s| s == Section::Overlay);
+        assert_eq!(overlay, cfg!(windows), "the overlay is drawn by Windows");
+        assert_eq!(Section::here().count(), Section::ALL.len() - usize::from(!cfg!(windows)));
+    }
+
+    #[test]
+    fn a_long_address_leaves_its_copy_button_in_the_card() {
+        let url = format!("http://127.0.0.1:54838/overlay?token={}", "e598f5c4".repeat(8));
+        let mut stage = crate::testing::Stage::new(vec2(520.0, 200.0));
+        stage.frame(vec![], &mut |ui, cx| {
+            copy_row(ui, cx, "API", "http://127.0.0.1:54838");
+            copy_row(ui, cx, "Overlay address", &url);
+        });
+        let copies: Vec<_> = stage.items.iter().filter(|i| i.label == "Copy").collect();
+        assert_eq!(copies.len(), 2);
+        assert!(copies.iter().all(|c| c.rect.right() <= 520.0), "{copies:?}");
+        assert!((stage.place("API").left() - stage.place("Overlay address").left()).abs() < 3.0);
+    }
+
+    #[test]
+    fn a_whole_color_code_fits_in_its_field() {
+        let mut stage = crate::testing::Stage::new(vec2(600.0, 200.0));
+        let mut needed = 0.0;
+        stage.frame(vec![], &mut |ui, cx| {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            needed = ui.painter().layout_no_wrap("#DDDDDD".into(), font, egui::Color32::WHITE).size().x;
+            custom_accent(ui, cx, AccentMode::Custom(0x00DD_DDDD));
+        });
+        let field = stage.items.iter().find(|i| i.role == egui::Role::TextInput).expect("the field");
+        let margins = 2.0 * 14.0;
+        assert!(field.rect.width() >= needed + margins, "{} for {needed}", field.rect.width());
+    }
 
     #[test]
     fn sections_start_with_the_account() {

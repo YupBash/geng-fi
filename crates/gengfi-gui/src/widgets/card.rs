@@ -3,8 +3,9 @@
 use crate::format;
 use crate::i18n::tr;
 use crate::nav::Route;
+use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
-use crate::views::{Cx, PlayContext, enqueue_command, play_command};
+use crate::views::{Collection, Cx, Intent, PlayContext, enqueue_command, play_command};
 use crate::widgets::{art, buttons, common};
 use egui::{CornerRadius, CursorIcon, Rect, RichText, Sense, Ui, vec2};
 use gengfi_model::{
@@ -126,10 +127,24 @@ fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &st
             }
             let liked = cx.likes.status_of(t) == gengfi_model::LikeStatus::Like;
             if ui.button(if liked { tr("Remove from liked songs") } else { tr("Like") }).clicked() {
-                cx.emit(crate::views::Intent::ToggleLike(Box::new((*t).clone())));
+                cx.emit(Intent::ToggleLike(Box::new((*t).clone())));
             }
         }
         _ => {
+            let whole = match target {
+                CardTarget::Album(id) => Some(Collection::Album(id.clone())),
+                CardTarget::Playlist(id) => Some(Collection::Playlist(id.clone())),
+                CardTarget::Artist(_) | CardTarget::Track(_) => None,
+            };
+            if let Some(what) = whole {
+                for (label, position) in
+                    [(tr("Play next"), EnqueuePosition::Next), (tr("Add to queue"), EnqueuePosition::End)]
+                {
+                    if ui.button(label).clicked() {
+                        cx.emit(Intent::Enqueue { what: what.clone(), position });
+                    }
+                }
+            }
             if ui.button(tr("Shuffle play")).clicked() {
                 play(cx, target, true);
             }
@@ -143,26 +158,33 @@ fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &st
     }
 }
 
-/// Rename, cover, hide and delete, for a playlist card.
-pub fn playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, id: &PlaylistId, title: &str) {
+/// The entries of a playlist card: a blindtest, and for the user's playlists
+/// rename, cover, hide and delete.
+fn playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, id: &PlaylistId, title: &str) {
     use crate::views::playlist_edit::{EditKind, EditRequest};
     ui.separator();
     let request = |kind| EditRequest { kind, id: id.clone(), title: title.to_owned() };
     if ui.button(tr("Blindtest with this playlist")).clicked() {
-        cx.emit(crate::views::Intent::StartBlindtest(id.clone(), title.to_owned()));
+        cx.emit(Intent::StartBlindtest(id.clone(), title.to_owned()));
+    }
+    if matches!(cx.my_playlists, Loadable::Idle) {
+        cx.emit(Intent::LoadMyPlaylists);
+    }
+    if !cx.my_playlists.ready().is_some_and(|mine| mine.iter().any(|p| p.id == *id)) {
+        return;
     }
     if ui.button(tr("Rename…")).clicked() {
-        cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Rename)));
+        cx.emit(Intent::EditPlaylist(request(EditKind::Rename)));
     }
     if ui.button(tr("Custom cover…")).clicked() {
-        cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Image)));
+        cx.emit(Intent::EditPlaylist(request(EditKind::Image)));
     }
     let hidden = cx.prefs.hidden_playlists.iter().any(|h| h == id.as_str());
     if ui.button(if hidden { tr("Show in the library") } else { tr("Hide from the library") }).clicked() {
-        cx.emit(crate::views::Intent::HidePlaylist { id: id.as_str().to_owned(), hidden: !hidden });
+        cx.emit(Intent::HidePlaylist { id: id.as_str().to_owned(), hidden: !hidden });
     }
     if ui.button(RichText::new(tr("Delete…")).color(palette::danger())).clicked() {
-        cx.emit(crate::views::Intent::EditPlaylist(request(EditKind::Delete)));
+        cx.emit(Intent::EditPlaylist(request(EditKind::Delete)));
     }
 }
 
@@ -360,6 +382,62 @@ pub fn grid<'a, T>(ui: &mut Ui, cx: &mut Cx<'_>, items: &'a [T], to_card: impl F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the menu of a card asks for when `entry` is clicked.
+    fn asked_from_the_menu(data: &CardData<'_>, entry: &str) -> Intent {
+        let mut stage = crate::testing::Stage::new(vec2(500.0, 500.0));
+        stage.my_playlists = Loadable::Ready(Vec::new());
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| card(ui, cx, data, 164.0);
+        stage.frame(vec![], &mut draw);
+        stage.right_click(data.title, &mut draw);
+        stage.click(entry, &mut draw);
+        assert_eq!(stage.intents.len(), 1);
+        stage.intents.remove(0)
+    }
+
+    #[test]
+    fn a_whole_album_or_playlist_can_be_queued() {
+        let album = AlbumSummary { id: "MPREb_1".into(), title: "Discovery".into(), ..Default::default() };
+        match asked_from_the_menu(&CardData::from_album(&album), "Play next") {
+            Intent::Enqueue { what, position: EnqueuePosition::Next } => {
+                assert_eq!(what, Collection::Album("MPREb_1".into()));
+            }
+            other => panic!("{other:?}"),
+        }
+        let playlist = PlaylistSummary { id: "PL1".into(), title: "Road trip".into(), ..Default::default() };
+        match asked_from_the_menu(&CardData::from_playlist(&playlist), "Add to queue") {
+            Intent::Enqueue { what, position: EnqueuePosition::End } => {
+                assert_eq!(what, Collection::Playlist("PL1".into()));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_the_user_s_playlists_can_be_renamed_or_deleted() {
+        let playlist = |id: &str| PlaylistSummary { id: id.into(), title: "Mix".into(), ..Default::default() };
+        let menu = |id: &str, mine: Loadable<Vec<PlaylistSummary>>| {
+            let playlist = playlist(id);
+            let mut stage = crate::testing::Stage::new(vec2(500.0, 700.0));
+            stage.my_playlists = mine;
+            let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| card(ui, cx, &CardData::from_playlist(&playlist), 164.0);
+            stage.frame(vec![], &mut draw);
+            stage.right_click("Mix", &mut draw);
+            stage
+        };
+        let mine = menu("PLmine", Loadable::Ready(vec![playlist("PLmine")]));
+        assert!(mine.shows("Rename…") && mine.shows("Delete…") && mine.shows("Hide from the library"));
+        let other = menu("RDother", Loadable::Ready(vec![playlist("PLmine")]));
+        assert!(other.shows("Play next") && other.shows("Blindtest with this playlist"));
+        for entry in ["Rename…", "Custom cover…", "Hide from the library", "Delete…"] {
+            assert!(!other.shows(entry), "{entry} on a playlist of YouTube Music");
+        }
+        // Not known yet: asked for, once.
+        let unknown = menu("PLmine", Loadable::Idle);
+        assert!(!unknown.shows("Delete…"));
+        assert!(unknown.intents.iter().any(|i| matches!(i, Intent::LoadMyPlaylists)));
+        assert!(menu("PLmine", Loadable::Loading).intents.is_empty());
+    }
 
     #[test]
     fn shelf_glide_eases_to_its_target() {

@@ -60,7 +60,7 @@ impl DiagnosticsPage {
             Ok(d) => self.data = Loadable::Ready(d),
             Err(e) => {
                 if self.data.ready().is_none() {
-                    self.data = Loadable::Failed(e.message);
+                    self.data = Loadable::Failed(e);
                 }
             }
         }
@@ -81,7 +81,7 @@ impl DiagnosticsPage {
         let d = match &self.data {
             Loadable::Idle | Loadable::Loading => return common::loading(ui, tr("Collecting diagnostics…")),
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
+                if common::error_state(ui, cx, e) {
                     cx.emit(Intent::Reload);
                 }
                 return;
@@ -113,6 +113,15 @@ impl DiagnosticsPage {
     }
 }
 
+/// `figure` as a text, or an en dash when the system doesn't give it.
+fn known(figure: u64, text: impl FnOnce(u64) -> String) -> String {
+    if figure == 0 { "–".to_owned() } else { text(figure) }
+}
+
+fn yes_no(yes: bool) -> &'static str {
+    if yes { tr("Yes") } else { tr("No") }
+}
+
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     common::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -128,10 +137,10 @@ fn daemon_card(ui: &mut Ui, d: &Diagnostics) {
         common::kv_row(ui, tr("Version"), &d.version);
         common::kv_row(ui, "PID", &p.pid.to_string());
         common::kv_row(ui, tr("Uptime"), &format::uptime(d.uptime_secs));
-        common::kv_row(ui, tr("Working set"), &format::bytes(p.working_set_bytes));
-        common::kv_row(ui, tr("Peak working set"), &format::bytes(p.peak_working_set_bytes));
-        common::kv_row(ui, tr("Private bytes"), &format::bytes(p.private_bytes));
-        common::kv_row(ui, tr("Threads"), &p.thread_count.to_string());
+        common::kv_row(ui, tr("Working set"), &known(p.working_set_bytes, format::bytes));
+        common::kv_row(ui, tr("Peak working set"), &known(p.peak_working_set_bytes, format::bytes));
+        common::kv_row(ui, tr("Private bytes"), &known(p.private_bytes, format::bytes));
+        common::kv_row(ui, tr("Threads"), &known(p.thread_count.into(), |n| n.to_string()));
         common::kv_row(ui, tr("Event clients"), &d.api_clients.to_string());
     });
 }
@@ -140,7 +149,7 @@ fn audio_card(ui: &mut Ui, d: &Diagnostics) {
     card(ui, tr("Audio"), |ui| {
         let a = &d.audio;
         common::kv_row(ui, tr("Device"), a.device.as_deref().unwrap_or("–"));
-        common::kv_row(ui, tr("Device open"), if a.device_open { "yes" } else { "no" });
+        common::kv_row(ui, tr("Device open"), yes_no(a.device_open));
         common::kv_row(
             ui,
             tr("Output format"),
@@ -154,11 +163,11 @@ fn audio_card(ui: &mut Ui, d: &Diagnostics) {
         );
         let source = a.source_sample_rate.map_or("–".to_owned(), |r| format!("{r} Hz"));
         common::kv_row(ui, tr("Source rate"), &source);
-        common::kv_row(ui, tr("Resampling"), if a.resampling { "yes" } else { "no" });
+        common::kv_row(ui, tr("Resampling"), yes_no(a.resampling));
         common::kv_row(ui, tr("Codec"), a.codec.as_deref().unwrap_or("–"));
         let fill = if a.buffer_capacity_ms > 0 { a.buffer_ms as f32 / a.buffer_capacity_ms as f32 } else { 0.0 };
         ui.horizontal(|ui| {
-            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(tr("Buffer")).color(palette::text_dim())));
+            common::row_label(ui, tr("Buffer"));
             ui.add(
                 egui::ProgressBar::new(fill.clamp(0.0, 1.0))
                     .desired_width(160.0)
@@ -172,10 +181,7 @@ fn audio_card(ui: &mut Ui, d: &Diagnostics) {
             palette::text()
         });
         ui.horizontal(|ui| {
-            ui.add_sized(
-                vec2(170.0, 20.0),
-                egui::Label::new(RichText::new(tr("Underruns")).color(palette::text_dim())),
-            );
+            common::row_label(ui, tr("Underruns"));
             ui.label(underruns);
         });
         let downloaded = match a.stream_total_bytes {
@@ -195,7 +201,7 @@ fn stream_card(ui: &mut Ui, cx: &Cx<'_>) {
             common::kv_row(ui, tr("Channels"), &s.channels.map_or("–".to_owned(), |c| c.to_string()));
             common::kv_row(ui, tr("Resolver"), &s.resolver);
             common::kv_row(ui, tr("Normalization"), &format!("{:+.1} dB", s.gain_db));
-            common::kv_row(ui, tr("From cache"), if s.cached { "yes" } else { "no" });
+            common::kv_row(ui, tr("From cache"), yes_no(s.cached));
         }
         None => {
             ui.label(RichText::new(tr("No stream loaded.")).color(palette::text_dim()));
@@ -206,13 +212,13 @@ fn stream_card(ui: &mut Ui, cx: &Cx<'_>) {
 fn network_card(ui: &mut Ui, d: &Diagnostics) {
     card(ui, tr("Network"), |ui| {
         let n = &d.network;
-        let status = RichText::new(if n.online { "online" } else { "offline" }).color(if n.online {
+        let status = RichText::new(if n.online { tr("Online") } else { tr("Offline") }).color(if n.online {
             palette::success()
         } else {
             palette::danger()
         });
         ui.horizontal(|ui| {
-            ui.add_sized(vec2(170.0, 20.0), egui::Label::new(RichText::new(tr("Status")).color(palette::text_dim())));
+            common::row_label(ui, tr("Status"));
             ui.label(status);
         });
         common::kv_row(ui, tr("Requests"), &n.requests.to_string());
@@ -268,7 +274,7 @@ fn gui_card(ui: &mut Ui, gui: &GuiStats) {
                 common::kv_row(ui, tr("Working set"), &format::bytes(m.working_set_bytes));
                 common::kv_row(ui, tr("Private bytes"), &format::bytes(m.private_bytes));
             }
-            None => common::kv_row(ui, tr("Memory"), "unavailable"),
+            None => common::kv_row(ui, tr("Memory"), "–"),
         }
         common::kv_row(ui, tr("Artwork textures"), &format!("{} ({})", gui.textures, format::bytes(gui.texture_bytes)));
         common::kv_row(ui, tr("Text font"), gui.fonts.text_font.as_deref().unwrap_or(tr("egui default")));
@@ -282,10 +288,7 @@ fn extensions_card(ui: &mut Ui, d: &Diagnostics) {
         for ext in &d.extensions {
             ui.horizontal(|ui| {
                 let (label, color) = state_badge(ext.state);
-                ui.add_sized(
-                    vec2(170.0, 20.0),
-                    egui::Label::new(RichText::new(&ext.name).color(palette::text_dim())).truncate(),
-                );
+                common::row_label(ui, &ext.name);
                 ui.label(RichText::new(label).color(color));
                 if ext.events_dropped > 0 {
                     ui.label(
@@ -304,6 +307,31 @@ fn extensions_card(ui: &mut Ui, d: &Diagnostics) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_speaks_the_user_s_language() {
+        let mut d = Diagnostics::default();
+        d.audio.device_open = true;
+        d.network.online = true;
+        let mut page = DiagnosticsPage { data: Loadable::Ready(d), ..Default::default() };
+        let mut stage = crate::testing::Stage::new(vec2(1_400.0, 1_800.0));
+        stage.frame(vec![], &mut |ui, cx| page.show(ui, cx, &GuiStats::default()));
+        for word in ["Yes", "No", "Online"] {
+            assert!(stage.reads(word), "{word}: {:?}", stage.texts);
+        }
+        // Left column, then right column: every label starts at the same place.
+        for column in [["Version", "Buffer", "Underruns"], ["Status", "Requests", "Text font"]] {
+            let lefts = column.map(|label| stage.place(label).left());
+            assert!(lefts.iter().all(|l| (l - lefts[0]).abs() < 3.0), "{column:?}: {lefts:?}");
+        }
+    }
+
+    #[test]
+    fn a_figure_the_system_does_not_give_is_a_dash() {
+        assert_eq!(known(0, format::bytes), "–");
+        assert_eq!(known(1536, format::bytes), "1.5 KB");
+        assert_eq!(known(12, |n| n.to_string()), "12");
+    }
 
     #[test]
     fn refresh_schedule() {

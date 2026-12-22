@@ -1,6 +1,6 @@
 //! Pure text formatting helpers for the UI.
 
-use crate::i18n::tr;
+use crate::i18n::{Lang, current, tr};
 use gengfi_model::diagnostics::format_bytes;
 use gengfi_model::time::format_duration_ms;
 use gengfi_model::{AlbumKind, AlbumSummary, ArtistRef, Track};
@@ -15,9 +15,61 @@ pub fn progress(position_ms: u64, duration_ms: Option<u64>) -> (String, String) 
     (format_duration_ms(position_ms), duration(duration_ms))
 }
 
+/// A number with one decimal at most, as the user's language writes it:
+/// `44.1` or `44,1`, `48`.
+pub fn decimal(n: f64) -> String {
+    decimal_in(current(), n)
+}
+
+fn decimal_in(lang: Lang, n: f64) -> String {
+    let text = format!("{n:.1}");
+    let text = text.strip_suffix(".0").unwrap_or(&text);
+    if lang == Lang::En { text.to_owned() } else { text.replace('.', ",") }
+}
+
 /// Human byte count (`12.3 MB`).
 pub fn bytes(n: u64) -> String {
-    format_bytes(n)
+    bytes_in(current(), n)
+}
+
+fn bytes_in(lang: Lang, n: u64) -> String {
+    let text = format_bytes(n);
+    let (number, unit) = text.split_once(' ').unwrap_or((&text, ""));
+    let number = if lang == Lang::En { number.to_owned() } else { number.replace('.', ",") };
+    format!("{number} {}", byte_unit_in(lang, unit))
+}
+
+/// `MB` the way the user's language writes it (`Mo`).
+pub fn byte_unit(unit: &str) -> String {
+    byte_unit_in(current(), unit)
+}
+
+fn byte_unit_in(lang: Lang, unit: &str) -> String {
+    match lang {
+        Lang::Fr => unit.replace('B', "o"),
+        Lang::Ru => {
+            let cyrillic = |c| match c {
+                'B' => 'Б',
+                'K' => 'К',
+                'M' => 'М',
+                'G' => 'Г',
+                'T' => 'Т',
+                c => c,
+            };
+            unit.chars().map(cyrillic).collect()
+        }
+        _ => unit.to_owned(),
+    }
+}
+
+/// How long music played, in few characters: `42 min`, `3 h 05`, `127 h`.
+pub fn listening_time(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, m) if h < 10 => format!("{h} h {m:02}"),
+        (h, _) => format!("{h} h"),
+    }
 }
 
 /// `1 track` / `12 tracks`.
@@ -97,6 +149,15 @@ mod tests {
     use gengfi_model::ArtistRef;
 
     #[test]
+    fn bytes_as_each_language_writes_them() {
+        assert_eq!(bytes_in(Lang::En, 1536), "1.5 KB");
+        assert_eq!(bytes_in(Lang::De, 25 * 1024 * 1024), "25,0 MB");
+        assert_eq!(bytes_in(Lang::Fr, 25 * 1024 * 1024), "25,0 Mo");
+        assert_eq!(bytes_in(Lang::Fr, 12), "12 o");
+        assert_eq!(bytes_in(Lang::Ru, 3 << 30), "3,0 ГБ");
+    }
+
+    #[test]
     fn durations_and_counts() {
         assert_eq!(duration(Some(65_000)), "1:05");
         assert_eq!(duration(Some(3_723_000)), "1:02:03");
@@ -104,6 +165,22 @@ mod tests {
         assert_eq!(progress(5_000, Some(200_000)), ("0:05".to_owned(), "3:20".to_owned()));
         assert_eq!(count(1, "track", "tracks"), "1 track");
         assert_eq!(count(12, "track", "tracks"), "12 tracks");
+    }
+
+    #[test]
+    fn numbers_follow_the_language() {
+        assert_eq!(decimal_in(Lang::En, 44.1), "44.1");
+        assert_eq!(decimal_in(Lang::Fr, 44.1), "44,1");
+        assert_eq!(decimal_in(Lang::Fr, 48.0), "48", "no useless zero");
+    }
+
+    #[test]
+    fn listening_times_are_short() {
+        const MIN: u64 = 60_000;
+        assert_eq!(listening_time(20_000), "0 min");
+        assert_eq!(listening_time(42 * MIN), "42 min");
+        assert_eq!(listening_time(185 * MIN), "3 h 05");
+        assert_eq!(listening_time(127 * 60 * MIN + 40 * MIN), "127 h");
     }
 
     #[test]

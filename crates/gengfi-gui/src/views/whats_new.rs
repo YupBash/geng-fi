@@ -4,8 +4,8 @@
 use crate::i18n::{tr, trf};
 use crate::theme::{self, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::buttons;
-use egui::{Id, Modal, RichText};
+use crate::widgets::{buttons, common};
+use egui::RichText;
 use gengfi_model::release_notes::{self, NoteLine, Platform, parse};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -63,12 +63,12 @@ impl WhatsNew {
         let notes = self.notes.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let url = release_url(&self.version);
         let mut open = true;
-        let modal = Modal::new(Id::unique("whats-new")).show(ctx, |ui| {
+        let modal = common::dialog(ctx, "whats-new").show(ctx, |ui| {
             ui.set_width(520.0);
-            ui.label(
-                RichText::new(trf("What's new in Geng-fi {version}", &[("version", &self.version)]))
-                    .font(theme::display(theme::size::SECTION + 2.0)),
-            );
+            ui.label(theme::title(
+                trf("What's new in Geng-fi {version}", &[("version", &self.version)]),
+                theme::size::SECTION + 2.0,
+            ));
             ui.add_space(10.0);
             egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| match &notes {
                 None => {
@@ -154,7 +154,7 @@ fn draw_notes(ui: &mut egui::Ui, lines: &[NoteLine]) {
         match line {
             NoteLine::Heading(h) => {
                 ui.add_space(6.0);
-                ui.label(RichText::new(h).font(theme::display(theme::size::BODY + 1.0)));
+                ui.label(theme::title(h, theme::size::BODY + 1.0));
                 ui.add_space(2.0);
             }
             NoteLine::Bullet(b) => {

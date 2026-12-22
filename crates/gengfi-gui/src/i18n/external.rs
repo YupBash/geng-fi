@@ -1,5 +1,5 @@
 //! Texts shown by the GUI that come from other crates (extension names and
-//! descriptions, equalizer presets, autoplay modes). Listed here so they get
+//! descriptions, equalizer presets, autoplay modes, kinds of results). Listed here so they get
 //! translated: the GUI passes them through `tr` where it shows them.
 
 #[allow(dead_code)] // read by the tests as source text
@@ -46,4 +46,9 @@ pub const EXTERNAL_TEXTS: &[&str] = &[
     crate::n_!("Discover"),
     crate::n_!("Popular"),
     crate::n_!("Deep cuts"),
+    crate::n_!("Community playlists"),
+    crate::n_!("Featured playlists"),
+    crate::n_!("Podcasts"),
+    crate::n_!("Episodes"),
+    crate::n_!("Profiles"),
 ];

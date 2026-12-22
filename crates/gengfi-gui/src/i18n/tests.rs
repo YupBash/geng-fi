@@ -120,6 +120,36 @@ fn every_text_is_translated_and_no_key_is_stale() {
     assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
 }
 
+#[test]
+fn line_breaks_are_kept() {
+    for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::En) {
+        for (key, value) in table(lang) {
+            assert!(!value.contains("\\n"), "{}: a \"\\n\" would show in {key:?}", lang.code());
+            assert_eq!(key.matches('\n').count(), value.matches('\n').count(), "{}: {key:?}", lang.code());
+        }
+    }
+}
+
+/// German and Spanish say "du" and "tú" in every text.
+#[test]
+fn german_and_spanish_stay_friendly() {
+    const GERMAN: &str = "Ihr Ihre Ihren Ihrem Ihrer Ihnen";
+    const SPANISH: &str = "usted Vuelva vuelva Espere espere Inicie Compruebe compruebe Cierre Copie copie \
+                           Elija elija Arrastre Envíe Pegue Instale Conecte Mantenga Reproduzca haga pida";
+    let has = |text: &str, formal: &str| {
+        text.split(|c: char| !c.is_alphabetic()).any(|w| !w.is_empty() && formal.split_whitespace().any(|f| f == w))
+    };
+    // "Sie" inside a sentence: "you", not "they".
+    let sie = |text: &str| {
+        let mut found = text.match_indices(" Sie");
+        found.any(|(i, _)| text[..i].ends_with(|c: char| c.is_alphabetic() || c == ','))
+    };
+    let german = table(Lang::De).into_values().filter(|v| sie(v) || has(v, GERMAN));
+    let spanish = table(Lang::Es).into_values().filter(|v| has(v, SPANISH));
+    let formal: Vec<String> = german.chain(spanish).collect();
+    assert!(formal.is_empty(), "{} formal texts: {formal:#?}", formal.len());
+}
+
 /// `GENGFI_I18N_DUMP=keys.json cargo test -p gengfi-gui dump_keys -- --ignored`
 /// writes every text to translate.
 #[test]

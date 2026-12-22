@@ -87,8 +87,8 @@ pub fn play_pause_quads(c: Pos2, s: f32, t: f32) -> [[Pos2; 4]; 2] {
 }
 
 /// The big round play/pause button: accent disc, black glyph that morphs
-/// between play and pause.
-pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
+/// between play and pause. A ring turns around it while the music loads.
+pub fn play_button(ui: &mut Ui, playing: bool, loading: bool, diameter: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
     let t = ui.ctx().animate_bool_with_time(response.id.with("morph"), playing, crate::custom::anim(0.16));
     if ui.is_rect_visible(rect) {
@@ -98,10 +98,23 @@ pub fn play_button(ui: &mut Ui, playing: bool, diameter: f32) -> Response {
         for quad in play_pause_quads(rect.center(), diameter * 0.36 * scale, t) {
             ui.painter().add(Shape::convex_polygon(quad.to_vec(), palette::on_accent(), Stroke::NONE));
         }
+        if loading {
+            loading_ring(ui, rect.center(), diameter / 2.0 + 4.0);
+        }
     }
     let tip = if playing { tr("Pause (Space)") } else { tr("Play (Space)") };
     speak(&response, Role::Button, tip);
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// An arc turning on a hairline circle, once a second.
+fn loading_ring(ui: &Ui, center: Pos2, radius: f32) {
+    const ARC: f32 = 0.28 * std::f32::consts::TAU;
+    let start = ui.input(|i| i.time).fract() as f32 * std::f32::consts::TAU;
+    let points = (0..=24).map(|i| center + radius * Vec2::angled(start + ARC * i as f32 / 24.0)).collect();
+    ui.painter().circle_stroke(center, radius, Stroke::new(1.0, palette::hairline_strong()));
+    ui.painter().add(Shape::line(points, Stroke::new(2.0, palette::accent())));
+    ui.ctx().request_repaint();
 }
 
 /// Pill-shaped button with an optional leading icon. `primary` uses the accent fill.
@@ -293,6 +306,30 @@ mod tests {
         // Halfway is between both.
         let mid = play_pause_quads(c, 20.0, 0.5);
         assert!(mid[1][1].x < play[1][1].x && mid[1][1].x > pause[1][1].x - 1e-3);
+    }
+
+    /// What the play button looks like, a quarter of a second later each time.
+    fn play_button_looks(loading: bool) -> Vec<String> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, &palette::current());
+        let look = |i: u32| {
+            let input = egui::RawInput { time: Some(1.0 + f64::from(i) * 0.25), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                play_button(ui, true, loading, 42.0);
+            });
+            out.textures_delta.clear();
+            format!("{:?}", out.shapes)
+        };
+        (0..4).map(look).skip(2).collect()
+    }
+
+    #[test]
+    fn the_play_button_moves_while_the_music_loads() {
+        let still = play_button_looks(false);
+        assert_eq!(still[0], still[1]);
+        let loading = play_button_looks(true);
+        assert_ne!(loading[0], still[0]);
+        assert_ne!(loading[0], loading[1]);
     }
 
     /// Screen readers get the role and the name of the painted widgets.

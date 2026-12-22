@@ -77,6 +77,11 @@ pub fn install(ctx: &egui::Context, palette: &Palette) -> FontReport {
     report
 }
 
+/// A title: the display font, in the main text colour (labels are dim).
+pub fn title(text: impl Into<String>, size: f32) -> egui::RichText {
+    egui::RichText::new(text).font(display(size)).color(palette::text())
+}
+
 /// Installs `p` as the current palette and maps it onto egui's visuals.
 /// Cheap enough to run on every frame of a transition.
 pub fn apply_palette(ctx: &egui::Context, p: &Palette) {

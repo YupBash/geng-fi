@@ -4,6 +4,7 @@
 
 use crate::format;
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent, ListKey, PlayContext, enqueue_command, play_command};
@@ -163,7 +164,7 @@ fn add_to_playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         Loadable::Failed(e) => {
-            ui.add(egui::Label::new(RichText::new(e.as_str()).color(palette::text_dim())).wrap());
+            ui.add(egui::Label::new(RichText::new(messages::error(e)).color(palette::text_dim())).wrap());
         }
         Loadable::Ready(list) if list.is_empty() => {
             ui.label(RichText::new(tr("No playlists yet")).color(palette::text_dim()));
@@ -341,14 +342,16 @@ fn row(
     let more_rect = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(32.0, 32.0));
     let duration_right = more_rect.left() - 8.0;
     let like_rect = Rect::from_center_size(pos2(duration_right - 70.0, rect.center().y), vec2(32.0, 32.0));
-    let duration = format::duration(track.duration_ms);
-    painter.text(
-        pos2(duration_right, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        duration,
-        theme::regular(theme::size::SECONDARY),
-        p.text_dim,
-    );
+    // YouTube leaves the duration out of some lists: nothing rather than dashes.
+    if track.duration_ms.is_some() {
+        painter.text(
+            pos2(duration_right, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            format::duration(track.duration_ms),
+            theme::regular(theme::size::SECONDARY),
+            p.text_dim,
+        );
+    }
 
     let liked = cx.likes.status_of(track) == LikeStatus::Like;
     let like_response = ui.interact(like_rect, response.id.with("like"), Sense::click());

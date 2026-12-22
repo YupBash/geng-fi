@@ -1,7 +1,8 @@
 //! Client-side mirrors of daemon state, updated from events.
 
 use crate::lru::Lru;
-use gengfi_model::{Command, Event, LikeStatus, PlaybackStatus, PlayerSnapshot, Track, VideoId};
+use crate::messages;
+use gengfi_model::{Command, Event, GengfiError, LikeStatus, PlaybackStatus, PlayerSnapshot, Track, VideoId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -19,7 +20,7 @@ pub enum Loadable<T> {
     Idle,
     Loading,
     Ready(T),
-    Failed(String),
+    Failed(GengfiError),
 }
 
 impl<T> Loadable<T> {
@@ -48,15 +49,9 @@ impl<T> Loadable<T> {
     pub fn from_result(result: gengfi_model::Result<T>) -> Self {
         match result {
             Ok(v) => Loadable::Ready(v),
-            Err(e) if e.kind == gengfi_model::ErrorKind::Auth => Loadable::Failed(sign_in_needed().to_owned()),
-            Err(e) => Loadable::Failed(e.message),
+            Err(e) => Loadable::Failed(e),
         }
     }
-}
-
-/// The failure text of pages that need a YouTube Music account.
-pub fn sign_in_needed() -> &'static str {
-    crate::i18n::tr("You're not signed in. Sign in from Settings, then retry.")
 }
 
 /// The player as known by the GUI: the last snapshot patched by events.
@@ -71,7 +66,18 @@ pub struct PlayerState {
     dropped_seen: u64,
     /// When the last catch-up snapshot was requested.
     resync_at: Option<Instant>,
+    /// The last error and its song: the snapshot only has the error's text.
+    failure: Option<(GengfiError, Option<VideoId>)>,
+    /// Since when (ms) the music asked for is awaited.
+    waiting_since: Option<u64>,
+    /// Something was asked that the service has not answered yet.
+    asked: bool,
 }
+
+/// A wait shorter than this isn't shown.
+const SHORT_WAIT_MS: u64 = 200;
+/// Reading a long playlist on a slow network takes less than this.
+const ANSWER_TIMEOUT_MS: u64 = 45_000;
 
 /// What the GUI knew when it requested a catch-up snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +127,23 @@ impl PlayerState {
         true
     }
 
+    /// Why the current song doesn't play, as a sentence.
+    pub fn problem(&self) -> Option<String> {
+        let text = self.snapshot.error.as_ref()?;
+        Some(match &self.failure {
+            Some((e, video_id)) if e.message == *text => self.explain(e, video_id.as_ref()),
+            _ => text.clone(),
+        })
+    }
+
+    /// An error of the service about `video_id`, as a sentence that names the
+    /// song when it's the current one.
+    pub fn explain(&self, error: &GengfiError, video_id: Option<&VideoId>) -> String {
+        let Some(id) = video_id else { return messages::error(error) };
+        let current = self.snapshot.current.as_ref().map(|c| &c.track).filter(|t| t.video_id == *id);
+        messages::playback_error(error, current.map(|t| t.title.as_str()).filter(|t| !t.is_empty()))
+    }
+
     /// Re-anchors the interpolated position at `now_ms` (before changing the status).
     fn anchor(&mut self, now_ms: u64) {
         self.snapshot.position_ms = self.snapshot.position_at(now_ms);
@@ -130,6 +153,31 @@ impl PlayerState {
     /// Applies one daemon event. Returns `true` when the queue listing is stale.
     pub fn apply(&mut self, event: &Event, now_ms: u64) -> bool {
         self.applied += 1;
+        let stale_queue = self.patch(event, now_ms);
+        match event {
+            Event::Snapshot { snapshot } => self.answered(snapshot.captured_at_ms),
+            Event::StatusChanged { .. } | Event::Error { .. } => self.answered(now_ms),
+            _ => {}
+        }
+        stale_queue
+    }
+
+    /// The service answered the last request: only its status tells from now on
+    /// whether music is awaited.
+    fn answered(&mut self, now_ms: u64) {
+        self.asked = false;
+        if self.awaits_audio() {
+            self.waiting_since.get_or_insert(now_ms);
+        } else {
+            self.waiting_since = None;
+        }
+    }
+
+    fn awaits_audio(&self) -> bool {
+        matches!(self.snapshot.status, PlaybackStatus::Loading | PlaybackStatus::Buffering)
+    }
+
+    fn patch(&mut self, event: &Event, now_ms: u64) -> bool {
         let s = &mut self.snapshot;
         match event {
             Event::Snapshot { snapshot } => {
@@ -194,6 +242,7 @@ impl PlayerState {
             }
             Event::Error { error, video_id } if video_id.is_none() || video_id.as_ref() == self.current_video() => {
                 self.snapshot.error = Some(error.message.clone());
+                self.failure = Some((error.clone(), video_id.clone()));
             }
             Event::SleepTimerChanged { timer } => self.snapshot.sleep_timer = *timer,
             Event::SettingsChanged { settings, eq_override } => {
@@ -210,23 +259,39 @@ impl PlayerState {
 
     /// Optimistic update for a command just sent, so sliders do not jump back
     /// while the event is in flight.
-    pub fn optimistic(&mut self, command: &Command) {
+    pub fn optimistic(&mut self, command: &Command, now_ms: u64) {
         let s = &mut self.snapshot;
         match command {
             Command::Seek { position_ms } => {
                 s.position_ms = *position_ms;
-                s.captured_at_ms = gengfi_model::time::now_ms();
+                s.captured_at_ms = now_ms;
             }
             Command::SetVolume { volume } => s.volume = (*volume).min(100),
             Command::SetMuted { muted } => s.muted = *muted,
             // Quick equalizer edits build on each other, not on the last event.
             Command::SetPlaybackSettings { settings } => {
-                self.anchor(gengfi_model::time::now_ms());
+                self.anchor(now_ms);
                 self.snapshot.settings = settings.clone();
             }
             Command::SetEqOverride { preset } => self.snapshot.eq_override = preset.clone(),
+            // The songs of a playlist are read first: no event until then.
+            Command::PlayTracks { .. }
+            | Command::PlayPlaylist { .. }
+            | Command::PlayAlbum { .. }
+            | Command::PlayArtist { .. }
+            | Command::PlayVideo { .. }
+            | Command::StartRadio { .. } => {
+                self.asked = true;
+                self.waiting_since.get_or_insert(now_ms);
+            }
             _ => {}
         }
+    }
+
+    /// A command failed on its way to the service: nothing will come of it.
+    pub fn not_answered(&mut self) {
+        let since = self.waiting_since.unwrap_or_default();
+        self.answered(since);
     }
 
     /// Position extrapolated to `now_ms`.
@@ -242,6 +307,14 @@ impl PlayerState {
     /// Video id of the current track.
     pub fn current_video(&self) -> Option<&VideoId> {
         self.current_track().map(|t| &t.video_id)
+    }
+
+    /// `true` when the music asked for takes a noticeable time to come.
+    pub fn is_loading(&self, now_ms: u64) -> bool {
+        self.waiting_since.is_some_and(|since| {
+            let waited = now_ms.saturating_sub(since);
+            waited >= SHORT_WAIT_MS && (self.awaits_audio() || waited < ANSWER_TIMEOUT_MS)
+        })
     }
 
     /// `true` while audio is (or is about to be) playing.
@@ -316,6 +389,85 @@ mod tests {
         assert!(p.snapshot.shuffle && p.snapshot.repeat == RepeatMode::One);
     }
 
+    fn play_playlist() -> Command {
+        Command::PlayPlaylist { playlist_id: "PL1".into(), start_index: 0, shuffle: false }
+    }
+
+    #[test]
+    fn a_song_that_is_slow_to_start_shows_as_loading() {
+        let mut p = PlayerState::default();
+        assert!(!p.is_loading(0));
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Loading }, 1_000);
+        p.apply(&Event::TrackChanged { item: Some(item("abc")), index: Some(0) }, 1_000);
+        assert!(!p.is_loading(1_100), "nothing flashes when it starts at once");
+        assert!(p.is_loading(1_500));
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Playing }, 2_000);
+        assert!(!p.is_loading(9_000));
+        // The network is too slow: the music stops to wait for it.
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Buffering }, 10_000);
+        assert!(p.is_loading(10_500));
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Paused }, 11_000);
+        assert!(!p.is_loading(12_000));
+    }
+
+    #[test]
+    fn a_playlist_loads_from_the_click_on() {
+        let mut p = PlayerState::default();
+        // Its songs are read first: no event comes until then.
+        p.optimistic(&play_playlist(), 1_000);
+        assert!(!p.is_loading(1_100));
+        assert!(p.is_loading(1_500));
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Loading }, 2_000);
+        assert!(p.is_loading(2_010), "one wait, not two");
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Playing }, 3_000);
+        assert!(!p.is_loading(4_000));
+        // Volume, pause and the like don't load anything.
+        for command in [Command::TogglePlay, Command::SetVolume { volume: 3 }, Command::ToggleShuffle] {
+            p.optimistic(&command, 5_000);
+            assert!(!p.is_loading(6_000), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn loading_ends_when_nothing_comes() {
+        let refused = || Event::Error { error: GengfiError::network("offline"), video_id: None };
+        let mut p = PlayerState::default();
+        p.optimistic(&play_playlist(), 1_000);
+        p.apply(&refused(), 2_000);
+        assert!(!p.is_loading(3_000), "the playlist can't be read");
+        // The queue goes on with its next song after one that fails.
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Loading }, 4_000);
+        p.apply(&refused(), 5_000);
+        assert!(p.is_loading(5_000));
+        p.apply(&Event::StatusChanged { status: PlaybackStatus::Stopped }, 6_000);
+        // The command never reached the service.
+        p.optimistic(&play_playlist(), 7_000);
+        p.not_answered();
+        assert!(!p.is_loading(8_000));
+        // An answer that never comes doesn't leave it loading for ever.
+        p.optimistic(&play_playlist(), 10_000);
+        assert!(p.is_loading(20_000));
+        assert!(!p.is_loading(60_000));
+    }
+
+    #[test]
+    fn a_song_that_does_not_play_is_named() {
+        let mut p = PlayerState::default();
+        p.apply(&Event::TrackChanged { item: Some(item("abc")), index: Some(0) }, 0);
+        assert_eq!(p.problem(), None);
+        let gone = GengfiError::not_found("This video is unavailable");
+        p.apply(&Event::Error { error: gone.clone(), video_id: Some("abc".into()) }, 0);
+        assert_eq!(p.problem().as_deref(), Some("“T” isn't available on YouTube."));
+        assert_eq!(p.explain(&gone, Some(&"abc".into())), "“T” isn't available on YouTube.");
+        assert_eq!(p.explain(&gone, Some(&"other".into())), "This song isn't available on YouTube.");
+        // The snapshot after the failure only carries the text of the error.
+        let snapshot = p.snapshot.clone();
+        p.apply(&Event::Snapshot { snapshot: Box::new(snapshot) }, 0);
+        assert_eq!(p.problem().as_deref(), Some("“T” isn't available on YouTube."));
+        p.apply(&Event::TrackChanged { item: Some(item("next")), index: Some(1) }, 0);
+        assert_eq!(p.problem(), None);
+    }
+
     #[test]
     fn game_equalizer_is_followed_live() {
         let mut p = PlayerState::default();
@@ -337,13 +489,13 @@ mod tests {
         first.equalizer.preset = "custom".into();
         first.equalizer.enabled = true;
         first.equalizer.bands_db[0] = 4.0;
-        p.optimistic(&Command::SetPlaybackSettings { settings: first });
+        p.optimistic(&Command::SetPlaybackSettings { settings: first }, 0);
         let mut second = p.snapshot.settings.clone();
         second.equalizer.bands_db[9] = -3.0;
         assert_eq!(second.equalizer.bands_db[0], 4.0, "the first edit is not lost");
         // "Use my equalizer in game" hides the notice at once.
         p.snapshot.eq_override = Some("competitive".into());
-        p.optimistic(&Command::SetEqOverride { preset: None });
+        p.optimistic(&Command::SetEqOverride { preset: None }, 0);
         assert_eq!(p.snapshot.eq_override, None);
     }
 

@@ -47,10 +47,7 @@ impl StatsPage {
         if range != self.range {
             return;
         }
-        self.data = match result {
-            Ok(r) => Loadable::Ready(r),
-            Err(e) => Loadable::Failed(e.message),
-        };
+        self.data = Loadable::from_result(result);
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -67,7 +64,7 @@ impl StatsPage {
         let report = match &self.data {
             Loadable::Ready(r) => r.clone(),
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
+                if common::error_state(ui, cx, e) {
                     self.load(cx.net);
                 }
                 return;

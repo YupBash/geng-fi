@@ -4,17 +4,17 @@
 use crate::i18n::tr;
 use crate::shortcuts::{self, Shortcut};
 use crate::theme::{self, Icon, palette};
-use crate::widgets::buttons;
-use egui::{Align, CornerRadius, Frame, Id, Layout, Margin, Modal, RichText, Stroke, Ui, vec2};
+use crate::widgets::{buttons, common};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, vec2};
 
 /// Draws the window; returns `false` once the user closed it.
 pub fn show(ctx: &egui::Context) -> bool {
     let mut close = false;
-    let max_height = ctx.content_rect().height() - 180.0;
-    let modal = Modal::new(Id::unique("shortcuts-window")).show(ctx, |ui| {
-        ui.set_width(560.0);
+    let max_height = ctx.content_rect().height() - 208.0;
+    let modal = common::dialog(ctx, "shortcuts-window").show(ctx, |ui| {
+        ui.set_width(600.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Keyboard shortcuts")).font(theme::display(theme::size::SECTION + 2.0)));
+            ui.label(theme::title(tr("Keyboard shortcuts"), theme::size::SECTION + 2.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if buttons::icon_button(ui, Icon::Close, 12.0, tr("Close (Esc)")).clicked() {
                     close = true;
@@ -41,7 +41,7 @@ pub fn grid(ui: &mut Ui) {
     egui::Grid::new("shortcuts-grid").num_columns(2).spacing(vec2(24.0, 8.0)).show(ui, |ui| {
         for shortcut in shortcuts::SHORTCUTS {
             ui.horizontal(|ui| keys(ui, shortcut));
-            ui.label(RichText::new(tr(shortcut.what)).color(palette::text_dim()));
+            ui.add(egui::Label::new(RichText::new(tr(shortcut.what)).color(palette::text_dim())).wrap());
             ui.end_row();
         }
     });

@@ -2,6 +2,7 @@
 //! address for MyMemory, when the free daily translations are not enough.
 
 use crate::i18n::tr;
+use crate::messages;
 use crate::net::Msg;
 use crate::state::Loadable;
 use crate::theme::{self, palette};
@@ -39,7 +40,7 @@ impl TranslationCard {
                 } else if e.message.contains("DeepL key") {
                     tr("This DeepL key is not valid").to_owned()
                 } else {
-                    e.message
+                    messages::error(&e)
                 })
             }
             Err(e) => self.settings = Loadable::from_result(Err(e)),
@@ -71,7 +72,7 @@ impl TranslationCard {
             let current = match &self.settings {
                 Loadable::Ready(s) => s.clone(),
                 Loadable::Failed(e) => {
-                    caption(ui, e);
+                    caption(ui, &messages::error(e));
                     return;
                 }
                 Loadable::Idle | Loadable::Loading => {
@@ -82,11 +83,11 @@ impl TranslationCard {
             let width = ui.available_width().clamp(200.0, 380.0);
             egui::Grid::new("translation-settings").num_columns(2).spacing(egui::vec2(16.0, 8.0)).show(ui, |ui| {
                 ui.label(RichText::new(tr("DeepL key")).color(palette::text_dim()));
-                let hint = if current.deepl_key.is_empty() { tr("None") } else { current.deepl_key.as_str() };
+                let hint = if current.deepl_key.is_empty() { tr("Optional") } else { current.deepl_key.as_str() };
                 ui.add(egui::TextEdit::singleline(&mut self.key).password(true).hint_text(hint).desired_width(width));
                 ui.end_row();
                 ui.label(RichText::new(tr("E-mail for MyMemory")).color(palette::text_dim()));
-                ui.add(egui::TextEdit::singleline(&mut self.email).hint_text(tr("None")).desired_width(width));
+                ui.add(egui::TextEdit::singleline(&mut self.email).hint_text(tr("Optional")).desired_width(width));
                 ui.end_row();
             });
             ui.add_space(8.0);
