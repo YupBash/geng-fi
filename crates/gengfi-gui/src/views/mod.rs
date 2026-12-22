@@ -73,8 +73,15 @@ pub enum Intent {
         text: String,
         undo: Vec<Command>,
     },
+    /// Adds a whole album or playlist to the queue.
+    Enqueue {
+        what: Collection,
+        position: EnqueuePosition,
+    },
     /// Opens Settings scrolled to one of its cards.
     OpenSettings(settings::Section),
+    /// The searches offered by the empty search box, newest first (persisted).
+    SetRecentSearches(Vec<String>),
     /// Opens the "Import a playlist" dialog (on the Playlists page).
     OpenImport,
     Copy(String),
@@ -233,6 +240,21 @@ pub fn play_command(context: PlayContext<'_>, tracks: &[Track], index: usize) ->
     })
 }
 
+/// An album or a playlist, songs included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Collection {
+    Album(AlbumId),
+    Playlist(PlaylistId),
+}
+
+/// What the queue takes of `tracks`: the songs that can be played, at most
+/// [`MAX_ADHOC_TRACKS`].
+pub fn queueable(tracks: &[Track]) -> Vec<Track> {
+    let any = tracks.iter().any(|t| t.available);
+    let playable = tracks.iter().filter(|t| (t.available || !any) && !t.video_id.is_empty());
+    playable.take(MAX_ADHOC_TRACKS).cloned().collect()
+}
+
 /// "Play next" / "Add to queue" command for one track.
 pub fn enqueue_command(track: &Track, position: EnqueuePosition) -> Command {
     Command::Enqueue { tracks: vec![track.clone()], position }
@@ -291,6 +313,19 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert!(play_command(PlayContext::Single, &list, 9).is_none());
+    }
+
+    #[test]
+    fn songs_that_cannot_be_played_stay_out_of_the_queue() {
+        let mut tracks: Vec<Track> = (0..250).map(|i| crate::testing::song(&format!("v{i}"), "Song")).collect();
+        tracks[1].available = false;
+        let kept = queueable(&tracks);
+        assert_eq!((kept[0].video_id.as_str(), kept[1].video_id.as_str()), ("v0", "v2"));
+        assert_eq!(kept.len(), MAX_ADHOC_TRACKS);
+        // All greyed out: the player tries them, like it does for a playlist.
+        tracks.truncate(2);
+        tracks[0].available = false;
+        assert_eq!(queueable(&tracks).len(), 2);
     }
 
     #[test]

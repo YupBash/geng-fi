@@ -75,7 +75,7 @@ impl ScrobbleCard {
             let doc = match &self.doc {
                 Loadable::Ready(doc) => doc.clone(),
                 Loadable::Failed(_) => {
-                    caption(ui, tr("The scrobbling extension isn't running. Restart the player service after an update."));
+                    caption(ui, tr("The scrobbling extension isn't running. Restart Geng-fi after an update."));
                     if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
                         self.doc = Loadable::Idle;
                     }
@@ -139,7 +139,7 @@ impl ScrobbleCard {
             (None, None) => caption(
                 ui,
                 tr(
-                    "This build has no Last.fm API key. Put yours (last.fm/api/account/create) in the config file under [extensions.scrobble] lastfm_api_key and lastfm_secret, then restart the player service.",
+                    "This build has no Last.fm API key. Put yours (last.fm/api/account/create) in the config file under [extensions.scrobble] lastfm_api_key and lastfm_secret, then restart Geng-fi.",
                 ),
             ),
         }

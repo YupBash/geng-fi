@@ -58,12 +58,19 @@ impl Route {
     }
 }
 
+/// A page of the history, with how far down it was scrolled when left.
+#[derive(Debug)]
+struct Visit {
+    route: Route,
+    scroll: f32,
+}
+
 /// Browser-like navigation history with bounded back/forward stacks.
 #[derive(Debug)]
 pub struct NavHistory {
-    current: Route,
-    back: Vec<Route>,
-    forward: Vec<Route>,
+    current: Visit,
+    back: Vec<Visit>,
+    forward: Vec<Visit>,
 }
 
 /// First page shown: `GENGFI_START_PAGE` (`settings`, `extensions`,
@@ -105,21 +112,32 @@ impl Default for NavHistory {
 impl NavHistory {
     /// Starts at `start` with empty stacks.
     pub fn new(start: Route) -> Self {
-        Self { current: start, back: Vec::new(), forward: Vec::new() }
+        Self { current: Visit { route: start, scroll: 0.0 }, back: Vec::new(), forward: Vec::new() }
     }
 
     /// The page currently shown.
     pub fn current(&self) -> &Route {
-        &self.current
+        &self.current.route
+    }
+
+    /// How far down the current page is scrolled, in points: 0 for a page just
+    /// opened, its old place for a page gone back (or forward) to.
+    pub fn scroll(&self) -> f32 {
+        self.current.scroll
+    }
+
+    /// Notes how far down the current page is scrolled.
+    pub fn set_scroll(&mut self, offset: f32) {
+        self.current.scroll = offset;
     }
 
     /// Navigates to `route`. Returns `false` (and does nothing) when it is
     /// already the current page.
     pub fn push(&mut self, route: Route) -> bool {
-        if route == self.current {
+        if route == self.current.route {
             return false;
         }
-        let previous = std::mem::replace(&mut self.current, route);
+        let previous = std::mem::replace(&mut self.current, Visit { route, scroll: 0.0 });
         self.back.push(previous);
         if self.back.len() > HISTORY_LIMIT {
             self.back.remove(0);
@@ -141,8 +159,8 @@ impl NavHistory {
     /// Goes one page back. Returns `true` if the page changed.
     pub fn back(&mut self) -> bool {
         match self.back.pop() {
-            Some(route) => {
-                let previous = std::mem::replace(&mut self.current, route);
+            Some(visit) => {
+                let previous = std::mem::replace(&mut self.current, visit);
                 self.forward.push(previous);
                 if self.forward.len() > HISTORY_LIMIT {
                     self.forward.remove(0);
@@ -156,8 +174,8 @@ impl NavHistory {
     /// Goes one page forward. Returns `true` if the page changed.
     pub fn forward(&mut self) -> bool {
         match self.forward.pop() {
-            Some(route) => {
-                let previous = std::mem::replace(&mut self.current, route);
+            Some(visit) => {
+                let previous = std::mem::replace(&mut self.current, visit);
                 self.back.push(previous);
                 true
             }
@@ -195,6 +213,21 @@ mod tests {
         assert!(nav.back() && nav.back());
         assert_eq!(nav.current(), &Route::Home);
         assert!(!nav.back());
+    }
+
+    #[test]
+    fn pages_remember_how_far_down_they_were() {
+        let mut nav = NavHistory::default();
+        nav.set_scroll(640.0);
+        nav.push(Route::Search);
+        assert_eq!(nav.scroll(), 0.0, "a new page opens at its top");
+        nav.set_scroll(120.0);
+        nav.back();
+        assert_eq!((nav.current(), nav.scroll()), (&Route::Home, 640.0));
+        nav.forward();
+        assert_eq!((nav.current(), nav.scroll()), (&Route::Search, 120.0));
+        nav.push(Route::Home);
+        assert_eq!(nav.scroll(), 0.0, "opened anew, not gone back to");
     }
 
     #[test]

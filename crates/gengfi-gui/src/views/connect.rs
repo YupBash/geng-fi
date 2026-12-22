@@ -21,7 +21,7 @@ pub fn show(ui: &mut Ui, phase: &Phase) -> bool {
         let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
         logo::paint(ui, rect);
         ui.add_space(14.0);
-        ui.label(RichText::new(gengfi_model::DISPLAY_NAME).font(theme::display(34.0)));
+        ui.label(theme::title(gengfi_model::DISPLAY_NAME, 34.0));
         ui.label(
             RichText::new(tr(gengfi_model::TAGLINE))
                 .font(theme::regular(theme::size::SECONDARY))
@@ -35,7 +35,7 @@ pub fn show(ui: &mut Ui, phase: &Phase) -> bool {
                 ui.label(RichText::new(tr("Starting the player service…")).color(palette::text_dim()));
             }
             Phase::Offline(reason) => {
-                ui.label(RichText::new(tr("Can't reach the player service")).font(theme::display(theme::size::SECTION)));
+                ui.label(theme::title(tr("Can't reach the player service"), theme::size::SECTION));
                 ui.add_space(4.0);
                 ui.set_max_width(520.0);
                 ui.add(egui::Label::new(RichText::new(reason).color(palette::text_dim())).wrap());

@@ -76,7 +76,7 @@ impl TogetherPage {
             ui.label(RichText::new(tr("Your name")).color(palette::text_dim()));
             ui.add(egui::TextEdit::singleline(&mut self.name).char_limit(32).desired_width(260.0));
             ui.add_space(14.0);
-            ui.label(RichText::new(tr("Open a room")).font(theme::display(theme::size::SECTION)));
+            ui.label(theme::title(tr("Open a room"), theme::size::SECTION));
             ui.label(
                 RichText::new(tr("Your friends follow your music. Keep Geng-fi open while the room lasts."))
                     .color(palette::text_faint()),
@@ -91,7 +91,7 @@ impl TogetherPage {
                 cx.net.fetch(move |c| Msg::Room(c.room_host(&name)));
             }
             ui.add_space(18.0);
-            ui.label(RichText::new(tr("Join a friend")).font(theme::display(theme::size::SECTION)));
+            ui.label(theme::title(tr("Join a friend"), theme::size::SECTION));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.code)

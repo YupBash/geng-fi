@@ -2,6 +2,7 @@
 //! shuffle spreading, the 10-band equalizer, autoplay tuning and the blocklist.
 
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, palette};
@@ -57,10 +58,7 @@ impl PlaybackCards {
     }
 
     pub fn apply_blocklist(&mut self, result: gengfi_model::Result<Blocklist>) {
-        self.blocklist = match result {
-            Ok(b) => Loadable::Ready(b),
-            Err(e) => Loadable::Failed(e.message),
-        };
+        self.blocklist = Loadable::from_result(result);
     }
 
     fn ensure_blocklist(&mut self, net: &Net) {
@@ -245,11 +243,7 @@ impl PlaybackCards {
                             ));
                             released |= r.drag_stopped() || (r.changed() && !r.dragged());
                             dragging |= r.dragged();
-                            ui.label(
-                                RichText::new(band_label(*hz))
-                                    .font(theme::regular(theme::size::CAPTION))
-                                    .color(palette::text_faint()),
-                            );
+                            slider_name(ui, r.rect, &band_label(*hz));
                         });
                     }
                     ui.add_space(14.0);
@@ -279,11 +273,7 @@ impl PlaybackCards {
                             n.equalizer.preamp_db = p;
                             send(cx, n);
                         }
-                        ui.label(
-                            RichText::new(tr("Pre"))
-                                .font(theme::regular(theme::size::CAPTION))
-                                .color(palette::text_faint()),
-                        );
+                        slider_name(ui, r.rect, tr("Pre"));
                     });
                 });
             });
@@ -327,7 +317,7 @@ impl PlaybackCards {
                     }
                 }
                 Loadable::Failed(e) => {
-                    ui.label(RichText::new(e).color(palette::danger()));
+                    ui.label(RichText::new(messages::error(e)).color(palette::danger()));
                 }
                 _ => common::loading(ui, tr("Loading")),
             }
@@ -456,6 +446,15 @@ fn blocked_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: &str, text: &str, target: Blo
     common::hairline(ui);
 }
 
+/// The name of a slider of the equalizer, centered under it.
+fn slider_name(ui: &mut Ui, slider: egui::Rect, name: &str) {
+    let name = RichText::new(name).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint());
+    ui.allocate_ui_with_layout(vec2(slider.width(), 0.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+        ui.set_width(slider.width());
+        ui.label(name);
+    });
+}
+
 /// What the selected autoplay mode does, under the chips.
 fn autoplay_mode_help(mode: AutoplayMode) -> &'static str {
     match mode {
@@ -501,6 +500,18 @@ fn sound_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_names_of_the_bands_are_under_their_slider() {
+        let mut page = PlaybackCards::default();
+        let mut stage = crate::testing::Stage::new(vec2(1_000.0, 1_200.0));
+        stage.frame(vec![], &mut |ui, cx| page.show_equalizer_and_more(ui, cx));
+        for name in ["31", "1k", "16k"] {
+            let slider = stage.find(&format!("{name} Hz: +0.0 dB")).rect.center().x;
+            let text = stage.place(name).center().x;
+            assert!((slider - text).abs() <= 1.0, "{name}: slider at {slider}, name at {text}");
+        }
+    }
 
     #[test]
     fn band_labels() {

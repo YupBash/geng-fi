@@ -16,16 +16,22 @@ mod game_mode;
 mod i18n;
 mod import;
 mod lru;
+mod messages;
 mod nav;
 mod net;
 mod offline;
+mod page_scroll;
+mod paging;
 #[cfg(all(test, windows))]
 mod pecheck;
 mod prefs;
+mod recent;
 mod shortcut;
 mod shortcuts;
 mod state;
 mod sysmem;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod update_window;
 mod updater;

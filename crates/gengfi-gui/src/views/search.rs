@@ -5,7 +5,9 @@ use crate::debounce::Debouncer;
 use crate::format;
 use crate::i18n::{tr, trf};
 use crate::nav::Route;
-use crate::net::{Msg, Net};
+use crate::net::{After, Msg, Net};
+use crate::paging::{More, Paged};
+use crate::shortcuts::keys;
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent, PlayContext, open_media};
@@ -13,9 +15,10 @@ use crate::widgets::card::{self, CardData};
 use crate::widgets::tracks::{TrackListOpts, track_list};
 use crate::widgets::{art, buttons, common};
 use egui::{
-    Area, CornerRadius, CursorIcon, Frame, Id, Key, Margin, Modifiers, Order, Rect, RichText, Sense, Stroke, Ui, vec2,
+    Align, Area, CornerRadius, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Order, Rect, RichText, Sense,
+    Stroke, Ui, vec2,
 };
-use gengfi_model::{MediaItem, SearchFilter, SearchResults, SearchSuggestion, Track};
+use gengfi_model::{GengfiError, MediaItem, SearchFilter, SearchResults, SearchSection, SearchSuggestion, Track};
 use std::time::{Duration, Instant};
 
 /// Suggestions are requested once typing pauses for this long.
@@ -41,22 +44,37 @@ fn search_box_id() -> Id {
 
 /// A group of results, pre-split when the results arrive (no per-frame cloning).
 #[derive(Debug)]
-pub enum Block {
-    Tracks { title: String, tracks: Vec<Track> },
-    Cards { title: String, items: Vec<MediaItem> },
+pub struct Block {
+    /// YouTube's own title, shown when the kind is not known.
+    title: String,
+    kind: Option<SearchFilter>,
+    items: Items,
+}
+
+#[derive(Debug)]
+enum Items {
+    Tracks(Vec<Track>),
+    Cards(Vec<MediaItem>),
 }
 
 impl Block {
+    /// The title, in the language of the window when the kind is known.
     fn title(&self) -> &str {
-        match self {
-            Block::Tracks { title, .. } | Block::Cards { title, .. } => title,
+        match self.kind {
+            Some(kind) => tr(kind.label()),
+            None => &self.title,
         }
     }
 
+    /// The filter showing every result of this kind, if the page has it.
+    fn filter(&self) -> Option<SearchFilter> {
+        self.kind.filter(|kind| FILTERS.iter().any(|(f, _)| f == kind))
+    }
+
     fn len(&self) -> usize {
-        match self {
-            Block::Tracks { tracks, .. } => tracks.len(),
-            Block::Cards { items, .. } => items.len(),
+        match &self.items {
+            Items::Tracks(tracks) => tracks.len(),
+            Items::Cards(items) => items.len(),
         }
     }
 }
@@ -79,38 +97,31 @@ impl ResultsView {
             corrected: results.corrected_query,
             blocks: Vec::new(),
         };
-        view.extend(results.sections.into_iter().map(|s| (s.title, s.items)));
+        view.extend(results.sections);
         view
     }
 
-    fn extend(&mut self, sections: impl Iterator<Item = (String, Vec<MediaItem>)>) {
-        for (title, items) in sections {
+    fn extend(&mut self, sections: Vec<SearchSection>) {
+        for SearchSection { title, kind, items } in sections {
             if items.is_empty() {
                 continue;
             }
             let all_tracks = items.iter().all(|i| matches!(i, MediaItem::Track(_)));
-            let block = if all_tracks {
-                let tracks = items
-                    .into_iter()
-                    .filter_map(|i| if let MediaItem::Track(t) = i { Some(t) } else { None })
-                    .collect();
-                Block::Tracks { title, tracks }
+            let items = if all_tracks {
+                let track = |i| if let MediaItem::Track(t) = i { Some(t) } else { None };
+                Items::Tracks(items.into_iter().filter_map(track).collect())
             } else {
-                Block::Cards { title, items }
+                Items::Cards(items)
             };
+            let block = Block { title, kind, items };
             // Continuation pages extend the matching block.
-            match (self.blocks.iter_mut().find(|b| b.title() == block.title()), block) {
-                (Some(Block::Tracks { tracks, .. }), Block::Tracks { tracks: more, .. }) => tracks.extend(more),
-                (Some(Block::Cards { items, .. }), Block::Cards { items: more, .. }) => items.extend(more),
-                (_, block) => self.blocks.push(block),
+            let same = self.blocks.iter_mut().find(|b| b.title() == block.title());
+            match (same.map(|b| &mut b.items), block.items) {
+                (Some(Items::Tracks(tracks)), Items::Tracks(more)) => tracks.extend(more),
+                (Some(Items::Cards(cards)), Items::Cards(more)) => cards.extend(more),
+                (_, items) => self.blocks.push(Block { items, ..block }),
             }
         }
-    }
-
-    /// Appends a continuation page.
-    pub fn append(&mut self, more: SearchResults) {
-        self.continuation = more.continuation;
-        self.extend(more.sections.into_iter().map(|s| (s.title, s.items)));
     }
 
     /// Number of items shown.
@@ -129,12 +140,29 @@ impl ResultsView {
     }
 }
 
+impl Paged for ResultsView {
+    type Next = SearchResults;
+
+    fn continuation(&self) -> Option<&str> {
+        self.continuation.as_deref()
+    }
+
+    fn append(&mut self, next: SearchResults) -> bool {
+        let before = self.len();
+        self.continuation = next.continuation;
+        self.extend(next.sections);
+        self.len() > before
+    }
+}
+
 /// Search page and search box state.
 #[derive(Debug)]
 pub struct SearchPage {
     pub input: String,
     debounce: Debouncer,
     suggestions: Vec<SearchSuggestion>,
+    /// The suggestions are the last searches (the box is empty).
+    recent: bool,
     suggest_open: bool,
     highlighted: Option<usize>,
     popup_rect: Option<Rect>,
@@ -142,7 +170,7 @@ pub struct SearchPage {
     pub filter: SearchFilter,
     pub submitted: Option<String>,
     pub results: Loadable<ResultsView>,
-    loading_more: bool,
+    more: More,
     selected: Option<usize>,
 }
 
@@ -152,6 +180,7 @@ impl Default for SearchPage {
             input: String::new(),
             debounce: Debouncer::new(SUGGEST_DELAY),
             suggestions: Vec::new(),
+            recent: false,
             suggest_open: false,
             highlighted: None,
             popup_rect: None,
@@ -159,16 +188,57 @@ impl Default for SearchPage {
             filter: SearchFilter::All,
             submitted: None,
             results: Loadable::Idle,
-            loading_more: false,
+            more: More::Auto,
             selected: None,
         }
     }
+}
+
+/// How many searches the empty search box offers.
+const MAX_RECENT: usize = 8;
+
+/// `recent` with `query` as the newest search.
+fn remember(recent: &[String], query: &str) -> Vec<String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return recent.to_vec();
+    }
+    let others = recent.iter().filter(|q| q.to_lowercase() != query.to_lowercase()).cloned();
+    std::iter::once(query.to_owned()).chain(others).take(MAX_RECENT).collect()
+}
+
+/// Title of the last searches. Returns `true` when the user clears them.
+fn recent_header(ui: &mut Ui) -> bool {
+    let font = theme::regular(theme::size::CAPTION);
+    let header = ui.horizontal(|ui| {
+        ui.set_height(26.0);
+        ui.add_space(8.0);
+        ui.label(RichText::new(tr("Recent searches")).font(font.clone()).color(palette::text_dim()));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(8.0);
+            buttons::text_link(ui, tr("Clear"), font, palette::text_dim()).clicked()
+        })
+    });
+    header.inner.inner
+}
+
+/// Cross at the end of a row, to forget its search. Returns `true` once clicked.
+fn remove_button(ui: &mut Ui, row: Rect, search: &str) -> bool {
+    let place = Rect::from_center_size(row.right_center() - vec2(20.0, 0.0), vec2(28.0, 28.0));
+    let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(place).id_salt(("forget", search)));
+    let label = format!("{}: {search}", tr("Remove"));
+    buttons::icon_button(&mut cell, Icon::Close, 10.0, &label).clicked()
 }
 
 impl SearchPage {
     /// Gives keyboard focus to the search box on the next frame.
     pub fn request_focus(&mut self) {
         self.focus_requested = true;
+    }
+
+    /// The search box is being typed in (or was, until this Esc took its focus).
+    pub fn in_use(&self, ctx: &egui::Context) -> bool {
+        ctx.memory(|m| m.has_focus(search_box_id()) || m.had_focus_last_frame(search_box_id()))
     }
 
     /// Esc: closes suggestions, then clears the box. Returns `true` if handled.
@@ -207,12 +277,12 @@ impl SearchPage {
     fn run(&mut self, net: &Net) {
         let Some(query) = self.submitted.clone() else { return };
         self.results = Loadable::Loading;
-        self.loading_more = false;
+        self.more = More::Auto;
         self.selected = None;
         let filter = self.filter;
         net.fetch(move |c| {
             let result = c.search(&query, filter, None);
-            Msg::Search { query, filter, append: false, result }
+            Msg::Search { query, filter, after: None, result }
         });
     }
 
@@ -223,45 +293,38 @@ impl SearchPage {
 
     /// Requests the next page of results.
     pub fn load_more(&mut self, net: &Net) {
-        if self.loading_more {
+        if self.more == More::Loading {
             return;
         }
         let (Some(query), Some(view)) = (self.submitted.clone(), self.results.ready()) else { return };
         let Some(token) = view.continuation.clone().filter(|_| view.can_load_more()) else { return };
-        self.loading_more = true;
+        self.more = More::Loading;
         let filter = self.filter;
         net.fetch(move |c| {
             let result = c.search(&query, filter, Some(&token));
-            Msg::Search { query, filter, append: true, result }
+            Msg::Search { query, filter, after: Some(token), result }
         });
     }
 
-    /// Applies search results (stale responses are ignored). Returns an error
-    /// to show as a toast when a continuation page failed.
+    /// Applies search results (stale responses are ignored). Returns the error
+    /// to show when a next page failed.
     pub fn apply_results(
         &mut self,
         query: String,
         filter: SearchFilter,
-        append: bool,
+        after: After,
         result: gengfi_model::Result<SearchResults>,
-    ) -> Option<String> {
+    ) -> Option<GengfiError> {
         if self.submitted.as_deref() != Some(query.as_str()) || filter != self.filter {
             return None;
         }
-        if append {
-            self.loading_more = false;
-            match (result, self.results.ready_mut()) {
-                (Ok(more), Some(view)) => view.append(more),
-                (Err(e), Some(view)) => {
-                    view.continuation = None;
-                    return Some(e.message);
-                }
-                _ => {}
+        match after {
+            Some(token) => self.more.apply(&mut self.results, &token, result),
+            None => {
+                self.results = Loadable::from_result(result.map(ResultsView::build));
+                None
             }
-        } else {
-            self.results = Loadable::from_result(result.map(ResultsView::build));
         }
-        None
     }
 
     /// Applies suggestions if they still match the input.
@@ -283,14 +346,20 @@ impl SearchPage {
             Some(item) => {
                 open_media(cx, item);
                 if let MediaItem::Track(_) = item {
-                    cx.emit(Intent::Toast(format!("Playing {}", s.text)));
+                    cx.emit(Intent::Toast(trf("Playing {title}", &[("title", &s.text)])));
                 }
             }
-            None => {
-                self.submit(&s.text, cx.net);
-                cx.navigate(Route::Search);
-            }
+            None => self.search_for(&s.text, cx),
         }
+    }
+
+    /// The user searches `query`: runs it and remembers it.
+    fn search_for(&mut self, query: &str, cx: &mut Cx<'_>) {
+        if !query.trim().is_empty() {
+            cx.emit(Intent::SetRecentSearches(remember(&cx.prefs.recent_searches, query)));
+        }
+        self.submit(query, cx.net);
+        cx.navigate(Route::Search);
     }
 
     /// The search box of the top bar (with the suggestions dropdown).
@@ -346,7 +415,7 @@ impl SearchPage {
                     response.request_focus();
                     self.focus_requested = false;
                 }
-                if response.changed() {
+                if response.changed() || response.gained_focus() && self.input.is_empty() {
                     self.suggest_open = true;
                     self.highlighted = None;
                 }
@@ -366,11 +435,7 @@ impl SearchPage {
         if enter || (response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
             match self.highlighted.filter(|_| self.suggest_open) {
                 Some(i) => self.choose_suggestion(i, cx),
-                None => {
-                    let q = self.input.clone();
-                    self.submit(&q, cx.net);
-                    cx.navigate(Route::Search);
-                }
+                None => self.search_for(&self.input.clone(), cx),
             }
         }
 
@@ -378,11 +443,18 @@ impl SearchPage {
         let now = Instant::now();
         let trimmed = self.input.trim().to_owned();
         if trimmed.is_empty() {
-            self.suggestions.clear();
+            let suggestion = |q: &String| SearchSuggestion { text: q.clone(), from_history: true, item: None };
+            self.suggestions = cx.prefs.recent_searches.iter().map(suggestion).collect();
             self.debounce.reset();
-        } else if focused {
-            self.debounce.update(&trimmed, now);
+        } else {
+            if self.recent {
+                self.suggestions.clear();
+            }
+            if focused {
+                self.debounce.update(&trimmed, now);
+            }
         }
+        self.recent = trimmed.is_empty();
         if let Some(text) = self.debounce.poll(now) {
             cx.net.fetch(move |c| {
                 let result = c.suggestions(&text);
@@ -395,13 +467,13 @@ impl SearchPage {
 
         let pointer_over_popup =
             self.popup_rect.is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))));
-        let show =
-            self.suggest_open && !self.suggestions.is_empty() && !trimmed.is_empty() && (focused || pointer_over_popup);
+        let show = self.suggest_open && !self.suggestions.is_empty() && (focused || pointer_over_popup);
         if !show {
             self.popup_rect = None;
             return;
         }
         let mut chosen = None;
+        let mut kept = None;
         let area = Area::new(Id::unique("gengfi-suggestions"))
             .order(Order::Foreground)
             .fixed_pos(field_rect.left_bottom() + vec2(0.0, 6.0))
@@ -414,6 +486,9 @@ impl SearchPage {
                     .shadow(ui.style().visuals.popup_shadow)
                     .show(ui, |ui| {
                         ui.set_width(field_rect.width() - 12.0);
+                        if self.recent && recent_header(ui) {
+                            kept = Some(Vec::new());
+                        }
                         for (i, s) in self.suggestions.iter().enumerate() {
                             let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                             if r.hovered() || self.highlighted == Some(i) {
@@ -465,9 +540,13 @@ impl SearchPage {
                                         &s.text,
                                         theme::regular(14.0),
                                         palette::text(),
-                                        rect.width() - 52.0,
+                                        rect.width() - if self.recent { 88.0 } else { 52.0 },
                                     );
                                 }
+                            }
+                            if self.recent && remove_button(ui, rect, &s.text) {
+                                let others = cx.prefs.recent_searches.iter().filter(|q| **q != s.text);
+                                kept = Some(others.cloned().collect());
                             }
                             if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                 chosen = Some(i);
@@ -476,6 +555,11 @@ impl SearchPage {
                     });
             });
         self.popup_rect = Some(area.response.rect);
+        if let Some(kept) = kept {
+            cx.emit(Intent::SetRecentSearches(kept));
+            // The click took the focus: the list stays open.
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         if let Some(i) = chosen {
             self.choose_suggestion(i, cx);
         }
@@ -504,7 +588,7 @@ impl SearchPage {
                 ui,
                 Icon::Search,
                 tr("Find something to play"),
-                tr("Type in the search box above (Ctrl+F or /) and press Enter."),
+                &keys(tr("Type in the search box above (Ctrl+F or /) and press Enter.")),
             );
             return;
         }
@@ -512,7 +596,7 @@ impl SearchPage {
             Loadable::Idle | Loadable::Loading => return common::loading(ui, tr("Searching…")),
             Loadable::Failed(e) => {
                 let e = e.clone();
-                if common::error_state(ui, &e) {
+                if common::error_state(ui, cx, &e) {
                     self.run(cx.net);
                 }
                 return;
@@ -537,10 +621,19 @@ impl SearchPage {
         let filtered = self.filter != SearchFilter::All;
         let mut primary = true;
         let mut selected = self.selected;
+        let mut wanted = None;
         for (i, block) in view.blocks.iter().enumerate() {
-            common::section_title(ui, block.title());
-            match block {
-                Block::Tracks { tracks, .. } => {
+            common::section_title_with(ui, block.title(), |ui| {
+                if let Some(filter) = block.filter().filter(|_| !filtered) {
+                    ui.add_space(12.0);
+                    let font = theme::regular(theme::size::SECONDARY);
+                    if buttons::text_link(ui, tr("Show all"), font, palette::text_dim()).clicked() {
+                        wanted = Some(filter);
+                    }
+                }
+            });
+            match &block.items {
+                Items::Tracks(tracks) => {
                     let shown = if filtered { tracks.len() } else { tracks.len().min(6) };
                     let mut opts = TrackListOpts::new(PlayContext::Single);
                     opts.primary = primary;
@@ -551,7 +644,7 @@ impl SearchPage {
                     }
                     primary = false;
                 }
-                Block::Cards { items, .. } => {
+                Items::Cards(items) => {
                     if filtered {
                         card::grid(ui, cx, items, CardData::from_item);
                     } else {
@@ -561,8 +654,12 @@ impl SearchPage {
             }
         }
         self.selected = selected;
-        if view.can_load_more() && common::load_more(ui, self.loading_more) {
+        if view.can_load_more() && common::load_more(ui, self.more) {
             self.load_more(cx.net);
+        }
+        if let Some(filter) = wanted {
+            self.filter = filter;
+            self.run(cx.net);
         }
     }
 }
@@ -586,10 +683,7 @@ fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.add_space(10.0);
-                ui.add(
-                    egui::Label::new(RichText::new(item.title()).font(theme::display(theme::size::SECTION + 4.0)))
-                        .truncate(),
-                );
+                ui.add(egui::Label::new(theme::title(item.title(), theme::size::SECTION + 4.0)).truncate());
                 ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -611,10 +705,89 @@ fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gengfi_model::{AlbumSummary, SearchSection};
+    use gengfi_model::AlbumSummary;
 
     fn track(id: &str) -> MediaItem {
         MediaItem::Track(Track { video_id: id.into(), ..Default::default() })
+    }
+
+    #[test]
+    fn searches_are_remembered_newest_first() {
+        let list = |queries: &[&str]| queries.iter().fold(Vec::new(), |list, q| remember(&list, q));
+        assert_eq!(list(&["daft punk", "justice"]), ["justice", "daft punk"]);
+        assert_eq!(list(&["daft punk", "justice", " Daft Punk "]), ["Daft Punk", "justice"], "once each");
+        assert_eq!(list(&["daft punk", "  "]), ["daft punk"]);
+        let many: Vec<String> = (0..30).map(|i| format!("song {i}")).collect();
+        let kept = many.iter().fold(Vec::new(), |list, q| remember(&list, q));
+        assert_eq!((kept.len(), kept[0].as_str()), (MAX_RECENT, "song 29"));
+    }
+
+    /// A window with its search box, after two searches.
+    fn box_with_recent_searches() -> crate::testing::Stage {
+        let mut stage = crate::testing::Stage::new(vec2(900.0, 600.0));
+        stage.prefs.recent_searches = vec!["daft punk".into(), "justice".into()];
+        stage
+    }
+
+    #[test]
+    fn the_empty_search_box_offers_the_last_searches() {
+        let mut page = SearchPage::default();
+        let mut stage = box_with_recent_searches();
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.search_box(ui, cx, 560.0);
+        stage.frame(vec![], &mut draw);
+        assert!(!stage.reads("daft punk"), "only when the box is used");
+        stage.click_at(egui::pos2(300.0, 20.0), &mut draw);
+        assert!(stage.reads("daft punk") && stage.reads("justice"), "{:?}", stage.texts);
+        stage.key(Key::ArrowDown, &mut draw);
+        stage.key(Key::ArrowDown, &mut draw);
+        stage.key(Key::Enter, &mut draw);
+        match &stage.intents[..] {
+            [Intent::SetRecentSearches(list), Intent::Navigate(Route::Search)] => {
+                assert_eq!(list[..], ["justice", "daft punk"], "the one searched again comes first");
+            }
+            other => panic!("{} intents", other.len()),
+        }
+        assert!(!stage.reads("daft punk"), "the list closes");
+        assert_eq!(page.submitted.as_deref(), Some("justice"));
+    }
+
+    #[test]
+    fn recent_searches_can_be_forgotten() {
+        let mut page = SearchPage::default();
+        let mut stage = box_with_recent_searches();
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.search_box(ui, cx, 560.0);
+        stage.frame(vec![], &mut draw);
+        stage.click_at(egui::pos2(300.0, 20.0), &mut draw);
+        stage.click("Remove: daft punk", &mut draw);
+        match stage.intents.pop() {
+            Some(Intent::SetRecentSearches(list)) if stage.intents.is_empty() => {
+                assert_eq!(list, ["justice"]);
+                stage.prefs.recent_searches = list;
+            }
+            _ => panic!("nothing else happens"),
+        }
+        stage.frame(vec![], &mut draw);
+        assert!(stage.reads("justice"), "the list stays open: {:?}", stage.texts);
+        stage.click("Clear", &mut draw);
+        assert!(matches!(&stage.intents[..], [Intent::SetRecentSearches(list)] if list.is_empty()));
+        assert_eq!(page.submitted, None);
+    }
+
+    #[test]
+    fn typing_or_esc_hides_the_recent_searches() {
+        let mut page = SearchPage::default();
+        let mut stage = box_with_recent_searches();
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.search_box(ui, cx, 560.0);
+        stage.frame(vec![], &mut draw);
+        stage.click_at(egui::pos2(300.0, 20.0), &mut draw);
+        assert!(stage.reads("daft punk"));
+        stage.frame(vec![egui::Event::Text("d".into())], &mut draw);
+        stage.frame(vec![], &mut draw);
+        assert!(!stage.reads("daft punk"), "{:?}", stage.texts);
+        stage.key(Key::Backspace, &mut draw);
+        assert!(stage.reads("daft punk"), "the box is empty again: {:?}", stage.texts);
+        stage.key(Key::Escape, &mut draw);
+        assert!(!stage.reads("daft punk"), "{:?}", stage.texts);
     }
 
     #[test]
@@ -624,17 +797,43 @@ mod tests {
             sections: vec![SearchSection { title: "Songs".into(), kind: None, items: vec![track("x")] }],
             ..Default::default()
         };
-        assert!(page.apply_results("old".into(), SearchFilter::All, false, Ok(stale.clone())).is_none());
+        assert!(page.apply_results("old".into(), SearchFilter::All, None, Ok(stale.clone())).is_none());
         assert!(matches!(page.results, Loadable::Loading));
-        page.apply_results("new".into(), SearchFilter::Songs, false, Ok(stale.clone()));
+        page.apply_results("new".into(), SearchFilter::Songs, None, Ok(stale.clone()));
         assert!(matches!(page.results, Loadable::Loading), "other filter");
-        page.apply_results("new".into(), SearchFilter::All, false, Ok(stale));
+        page.apply_results("new".into(), SearchFilter::All, None, Ok(stale));
         assert!(page.results.ready().is_some_and(|v| v.len() == 1));
-        let err =
-            page.apply_results("new".into(), SearchFilter::All, true, Err(gengfi_model::GengfiError::network("x")));
-        assert_eq!(err.as_deref(), Some("x"));
+        page.results.ready_mut().unwrap().continuation = Some("t".into());
+        let failed = Err(GengfiError::network("x"));
+        let error = page.apply_results("new".into(), SearchFilter::All, Some("t".into()), failed);
+        assert_eq!(error.map(|e| e.message).as_deref(), Some("x"));
         page.apply_suggestions("other".into(), Ok(vec![SearchSuggestion::default()]));
         assert!(page.suggestions.is_empty(), "suggestions for an old input are dropped");
+    }
+
+    #[test]
+    fn a_next_page_joins_its_section() {
+        // YouTube titles the first page in its language, the next ones have no title of their own.
+        let page = |title: &str, id: &str| SearchResults {
+            sections: vec![SearchSection {
+                title: title.into(),
+                kind: Some(SearchFilter::Songs),
+                items: vec![track(id)],
+            }],
+            ..Default::default()
+        };
+        let mut view = ResultsView::build(page("Titres", "a"));
+        assert!(view.append(page("Songs", "b")));
+        assert_eq!((view.blocks.len(), view.len()), (1, 2));
+        assert_eq!(view.blocks[0].title(), "Songs", "in the language of the window");
+    }
+
+    #[test]
+    fn sections_offer_their_filter() {
+        let of = |kind| Block { title: "Stromae".into(), kind, items: Items::Cards(vec![]) }.filter();
+        assert_eq!(of(Some(SearchFilter::Albums)), Some(SearchFilter::Albums));
+        assert_eq!(of(Some(SearchFilter::FeaturedPlaylists)), None, "no such filter in the page");
+        assert_eq!(of(None), None);
     }
 
     #[test]
@@ -659,8 +858,8 @@ mod tests {
         };
         let mut view = ResultsView::build(results);
         assert_eq!(view.blocks.len(), 2);
-        assert!(matches!(&view.blocks[0], Block::Tracks { tracks, .. } if tracks.len() == 2));
-        assert!(matches!(&view.blocks[1], Block::Cards { .. }));
+        assert!(matches!(&view.blocks[0].items, Items::Tracks(tracks) if tracks.len() == 2));
+        assert!(matches!(&view.blocks[1].items, Items::Cards(_)));
         assert!(view.can_load_more());
         view.append(SearchResults {
             sections: vec![SearchSection { title: "Songs".into(), kind: None, items: vec![track("c")] }],

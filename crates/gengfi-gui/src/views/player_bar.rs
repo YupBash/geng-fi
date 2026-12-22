@@ -7,11 +7,13 @@
 use crate::format;
 use crate::i18n::{tr, trf};
 use crate::nav::Route;
+use crate::shortcuts::keys;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::slider::{SliderChange, thin_slider};
 use crate::widgets::{art, buttons, common, slur, tracks};
 use egui::{Align, Align2, CursorIcon, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use gengfi_model::settings::SoundEffect;
 use gengfi_model::{Command, LikeStatus, RepeatMode};
 use std::time::{Duration, Instant};
 
@@ -96,17 +98,43 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool
     slur_progress(ui, cx, strip, "seek", rise);
 
     let row = Rect::from_min_max(pos2(rect.left(), strip.bottom() + SLUR_GAP), rect.max);
-    let side = (row.width() * 0.32).clamp(220.0, 400.0);
-    let left = Rect::from_min_max(row.min, pos2(row.left() + side, row.bottom()));
-    let right = Rect::from_min_max(pos2(row.right() - side, row.top()), row.max);
-    let center = Rect::from_min_max(pos2(left.right(), row.top()), pos2(right.left(), row.bottom()));
-    now_playing(ui, cx, left.shrink2(vec2(18.0, 0.0)));
-    let w = transport_width(true);
-    let slot = Rect::from_center_size(center.center(), vec2(w, center.height()));
+    // Both sides stop before the transport, in the middle.
+    let slot = Rect::from_center_size(row.center(), vec2(transport_width(true), row.height()));
+    let left = Rect::from_min_max(row.min + vec2(MARGIN, 0.0), pos2(slot.left() - MARGIN, row.bottom()));
+    let right = Rect::from_min_max(pos2(slot.right() + MARGIN, row.top()), row.max - vec2(MARGIN, 0.0));
+    now_playing(ui, cx, left);
     let mut c = child(ui, slot, Layout::left_to_right(Align::Center));
     transport(&mut c, cx, true);
-    let mut r = child(ui, right.shrink2(vec2(18.0, 0.0)), Layout::right_to_left(Align::Center));
-    extras(&mut r, cx, state, queue_open, visualizer_open);
+    let room = Room::share(right.width(), cx.game_mode.lowered().is_some());
+    let mut r = child(ui, right, Layout::right_to_left(Align::Center));
+    extras(&mut r, cx, state, queue_open, visualizer_open, room);
+}
+
+/// Margin of the bar, also kept between its three parts.
+const MARGIN: f32 = 18.0;
+/// Length of the volume slider when there is room for it.
+const VOLUME_LENGTH: f32 = 96.0;
+/// Width of [`extras`] without its slider: everything, or part of it in a menu.
+const EXTRAS_WIDTH: f32 = 233.0;
+const FOLDED_EXTRAS_WIDTH: f32 = 169.0;
+
+/// How [`extras`] use the room they have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    /// The visualizer, the sleep timer and the sound effects go in a menu.
+    folded: bool,
+    /// Length of the volume slider.
+    slider: f32,
+}
+
+impl Room {
+    /// Shares `width`; `badge`: the game controller is next to the volume.
+    fn share(width: f32, badge: bool) -> Self {
+        let width = if badge { width - BADGE_WIDTH - 4.0 } else { width };
+        let folded = width < EXTRAS_WIDTH + VOLUME_LENGTH;
+        let rest = if folded { FOLDED_EXTRAS_WIDTH } else { EXTRAS_WIDTH };
+        Self { folded, slider: (width - rest).min(VOLUME_LENGTH) }
+    }
 }
 
 /// Artwork, title and artists of the current track.
@@ -115,7 +143,7 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
         common::paint_elided(
             ui,
             pos2(rect.left(), rect.center().y),
-            tr("Nothing playing"),
+            if cx.player.is_loading(cx.now_ms) { tr("Loading…") } else { tr("Nothing playing") },
             theme::regular(theme::size::SECONDARY),
             palette::text_faint(),
             rect.width(),
@@ -186,17 +214,21 @@ fn transport_width(with_modes: bool) -> f32 {
 fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
     let snap = &cx.player.snapshot;
     let (shuffle, repeat, playing) = (snap.shuffle, snap.repeat, cx.player.is_playing());
+    let loading = cx.player.is_loading(cx.now_ms);
+    if !loading && cx.player.is_loading(cx.now_ms + 200) {
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+    }
     ui.spacing_mut().item_spacing.x = if with_modes { 10.0 } else { 6.0 };
     if with_modes && buttons::icon_toggle(ui, Icon::Shuffle, 13.0, shuffle, tr("Shuffle")).clicked() {
         cx.command(Command::ToggleShuffle);
     }
-    if buttons::icon_button(ui, Icon::Previous, 15.0, tr("Previous (Ctrl+Left)")).clicked() {
+    if buttons::icon_button(ui, Icon::Previous, 15.0, &keys(tr("Previous (Ctrl+Left)"))).clicked() {
         cx.command(Command::Previous);
     }
-    if buttons::play_button(ui, playing, if with_modes { 42.0 } else { 34.0 }).clicked() {
+    if buttons::play_button(ui, playing, loading, if with_modes { 42.0 } else { 34.0 }).clicked() {
         cx.command(Command::TogglePlay);
     }
-    if buttons::icon_button(ui, Icon::Next, 15.0, tr("Next (Ctrl+Right)")).clicked() {
+    if buttons::icon_button(ui, Icon::Next, 15.0, &keys(tr("Next (Ctrl+Right)"))).clicked() {
         cx.command(Command::Next);
     }
     if with_modes {
@@ -212,58 +244,87 @@ fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
 }
 
 /// Right side, laid out right to left: mini, queue, volume, like.
-fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, visualizer_open: bool) {
+fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, visualizer_open: bool, room: Room) {
     ui.spacing_mut().item_spacing.x = 4.0;
-    if buttons::icon_button(ui, Icon::Mini, 14.0, tr("Mini player (Ctrl+M)")).clicked() {
+    if buttons::icon_button(ui, Icon::Mini, 14.0, &keys(tr("Mini player (Ctrl+M)"))).clicked() {
         cx.emit(Intent::ToggleMini);
     }
-    if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, tr("Queue (Ctrl+Q)")).clicked() {
+    if buttons::icon_toggle(ui, Icon::Queue, 14.0, queue_open, &keys(tr("Queue (Ctrl+Q)"))).clicked() {
         cx.emit(Intent::ToggleQueuePanel);
     }
-    if buttons::icon_toggle(ui, Icon::Stats, 14.0, visualizer_open, tr("Visualizer")).clicked() {
-        cx.emit(Intent::ToggleVisualizer);
+    if room.folded {
+        more_menu(ui, cx, visualizer_open);
+    } else {
+        if buttons::icon_toggle(ui, Icon::Stats, 14.0, visualizer_open, tr("Visualizer")).clicked() {
+            cx.emit(Intent::ToggleVisualizer);
+        }
+        let sleep = cx.player.snapshot.sleep_timer;
+        let tip = sleep_tooltip(sleep, cx.now_ms);
+        let moon = buttons::icon_toggle(ui, Icon::Moon, 14.0, sleep.is_some(), &tip);
+        egui::Popup::menu(&moon).show(|ui| sleep_menu(ui, cx, sleep.is_some()));
     }
-    let sleep = cx.player.snapshot.sleep_timer;
-    let tip = sleep_tooltip(sleep, cx.now_ms);
-    let moon = buttons::icon_toggle(ui, Icon::Moon, 14.0, sleep.is_some(), &tip);
-    egui::Popup::menu(&moon).show(|ui| sleep_menu(ui, cx, sleep.is_some()));
     ui.add_space(8.0);
-    volume(ui, cx, state, 96.0);
-    sound_effects(ui, cx);
+    volume(ui, cx, state, room.slider);
+    if !room.folded {
+        sound_effects(ui, cx);
+    }
     if let Some(track) = cx.player.current_track().cloned() {
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
-        if buttons::icon_toggle(ui, icon, 15.0, false, if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") })
-            .clicked()
+        if buttons::icon_toggle(
+            ui,
+            icon,
+            15.0,
+            false,
+            &keys(if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") }),
+        )
+        .clicked()
         {
             cx.emit(Intent::ToggleLike(Box::new(track)));
         }
     }
 }
 
+/// What a narrow window has no room for; lit when one of them is on.
+fn more_menu(ui: &mut Ui, cx: &mut Cx<'_>, visualizer_open: bool) {
+    let sleep = cx.player.snapshot.sleep_timer.is_some();
+    let sound = cx.player.snapshot.settings.sound != SoundEffect::None;
+    let button = buttons::icon_toggle(ui, Icon::More, 14.0, visualizer_open || sleep || sound, tr("More actions"));
+    egui::Popup::menu(&button).show(|ui| {
+        if ui.button(tr("Visualizer")).clicked() {
+            cx.emit(Intent::ToggleVisualizer);
+        }
+        ui.menu_button(tr("Sleep timer"), |ui| sleep_menu(ui, cx, sleep));
+        ui.menu_button(tr("Sound effects"), |ui| sound_menu(ui, cx));
+    });
+}
+
 /// Sound effects next to the volume: lit when one is on, a click lists them.
 fn sound_effects(ui: &mut Ui, cx: &mut Cx<'_>) {
-    use gengfi_model::settings::SoundEffect;
-    let settings = cx.player.snapshot.settings.clone();
-    let on = settings.sound != SoundEffect::None;
+    let sound = cx.player.snapshot.settings.sound;
+    let on = sound != SoundEffect::None;
     let tip = if on {
-        format!("{} : {}", tr("Sound effects"), crate::views::playback::sound_label(settings.sound))
+        format!("{} : {}", tr("Sound effects"), crate::views::playback::sound_label(sound))
     } else {
         tr("Sound effects").to_owned()
     };
     let button = buttons::icon_toggle(ui, Icon::Music, 14.0, on, &tip);
-    egui::Popup::menu(&button).show(|ui| {
-        ui.set_min_width(170.0);
-        for e in SoundEffect::ALL {
-            let label = crate::views::playback::sound_label(e);
-            if ui.radio(settings.sound == e, label).clicked() && settings.sound != e {
-                cx.command(Command::SetPlaybackSettings {
-                    settings: gengfi_model::settings::PlaybackSettings { sound: e, ..settings.clone() },
-                });
-                ui.close();
-            }
+    egui::Popup::menu(&button).show(|ui| sound_menu(ui, cx));
+}
+
+/// The list of the sound effects.
+fn sound_menu(ui: &mut Ui, cx: &mut Cx<'_>) {
+    let settings = cx.player.snapshot.settings.clone();
+    ui.set_min_width(170.0);
+    for e in SoundEffect::ALL {
+        let label = crate::views::playback::sound_label(e);
+        if ui.radio(settings.sound == e, label).clicked() && settings.sound != e {
+            cx.command(Command::SetPlaybackSettings {
+                settings: gengfi_model::settings::PlaybackSettings { sound: e, ..settings.clone() },
+            });
+            ui.close();
         }
-    });
+    }
 }
 
 fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
@@ -334,13 +395,15 @@ fn mute_button(ui: &mut Ui, cx: &mut Cx<'_>, size: f32) {
     }
 }
 
+const BADGE_WIDTH: f32 = 18.0;
+
 /// Game controller badge while the Game companion keeps the music lowered.
 fn game_badge(ui: &mut Ui, cx: &mut Cx<'_>) {
     let Some(lowered) = cx.game_mode.lowered() else {
         return;
     };
     let tip = lowered.tooltip();
-    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(BADGE_WIDTH, 22.0), Sense::hover());
     common::paint_icon(ui, rect.center(), Icon::Game, 13.0, palette::accent());
     buttons::speak(&response, egui::Role::Image, &tip);
     response.on_hover_text(tip);
@@ -436,7 +499,7 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
         Layout::right_to_left(Align::Center),
     );
     header.spacing_mut().item_spacing.x = 2.0;
-    if buttons::icon_button(&mut header, Icon::Expand, 12.0, tr("Back to the full window (Ctrl+M)")).clicked() {
+    if buttons::icon_button(&mut header, Icon::Expand, 12.0, &keys(tr("Back to the full window (Ctrl+M)"))).clicked() {
         action = MiniAction::Exit;
     }
     if buttons::icon_toggle(&mut header, Icon::Pin, 12.0, always_on_top, tr("Keep on top")).clicked() {
@@ -445,8 +508,8 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     if let Some(t) = &track {
         let liked = cx.likes.status_of(t) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
-        let tip = if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") };
-        if buttons::icon_toggle(&mut header, icon, 12.0, liked, tip).clicked() {
+        let tip = keys(if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") });
+        if buttons::icon_toggle(&mut header, icon, 12.0, liked, &tip).clicked() {
             cx.emit(Intent::ToggleLike(Box::new(t.clone())));
         }
     }
@@ -454,6 +517,7 @@ pub fn show_mini(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, always_on_t
     let text_w = (full.right() - 98.0 - text_left).max(20.0);
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), format::track_subtitle(t)),
+        None if cx.player.is_loading(cx.now_ms) => (tr("Loading…").to_owned(), String::new()),
         None => (tr("Nothing playing").to_owned(), String::new()),
     };
     common::paint_elided(
@@ -577,6 +641,89 @@ mod volume_tests {
         assert_eq!(to_volume(0.456), 46);
         assert_eq!(to_volume(1.2), 100);
         assert_eq!(to_volume(-0.1), 0);
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+    use crate::testing::{Item, Stage, song};
+    use egui::Role;
+
+    /// A window `width` wide, with a song in its bar.
+    fn stage(width: f32) -> Stage {
+        let mut stage = Stage::new(vec2(width, 540.0));
+        stage.load(song("dQw4w9WgXcQ", "Never Gonna Give You Up"));
+        stage
+    }
+
+    fn draw(ui: &mut Ui, cx: &mut Cx<'_>) {
+        let bar = egui::Panel::bottom("player-bar").exact_size(HEIGHT).frame(egui::Frame::new());
+        bar.show(ui, |ui| show(ui, cx, &mut BarState::default(), false, false));
+    }
+
+    #[test]
+    fn what_a_narrow_window_has_no_room_for_is_in_a_menu() {
+        let mut wide = stage(1280.0);
+        wide.frame(vec![], &mut draw);
+        assert!(wide.shows("Visualizer") && wide.shows("Sleep timer") && wide.shows("Sound effects"));
+        assert!(!wide.shows("More actions"), "everything is there already");
+
+        let mut narrow = stage(720.0);
+        narrow.frame(vec![], &mut draw);
+        assert!(!narrow.shows("Visualizer") && !narrow.shows("Sleep timer") && !narrow.shows("Sound effects"));
+        narrow.click("More actions", &mut draw);
+        assert!(narrow.shows("Sleep timer") && narrow.shows("Sound effects"));
+        narrow.click("Visualizer", &mut draw);
+        assert!(matches!(narrow.intents[..], [Intent::ToggleVisualizer]), "{}", narrow.intents.len());
+        assert!(!narrow.shows("Visualizer"), "the menu closes");
+    }
+
+    #[test]
+    fn the_room_is_shared_without_overflowing() {
+        for width in 211..700 {
+            for badge in [false, true] {
+                let room = Room::share(width as f32, badge);
+                let rest = if room.folded { FOLDED_EXTRAS_WIDTH } else { EXTRAS_WIDTH };
+                let used = rest + room.slider + if badge { BADGE_WIDTH + 4.0 } else { 0.0 };
+                assert!(used <= width as f32 && (20.0..=VOLUME_LENGTH).contains(&room.slider), "{width}: {room:?}");
+            }
+        }
+        assert_eq!(Room::share(700.0, false), Room { folded: false, slider: VOLUME_LENGTH });
+    }
+
+    #[test]
+    fn the_bar_shows_that_music_is_coming() {
+        let mut stage = Stage::new(vec2(1280.0, 540.0));
+        stage.frame(vec![], &mut draw);
+        assert!(stage.reads("Nothing playing"));
+        let play = Command::PlayPlaylist { playlist_id: "PL1".into(), start_index: 0, shuffle: false };
+        stage.player.optimistic(&play, stage.now_ms);
+        stage.wait(1_000, &mut draw);
+        assert!(stage.reads("Loading…") && !stage.reads("Nothing playing"), "{:?}", stage.texts);
+    }
+
+    /// The controls under the seek bar.
+    fn controls(stage: &Stage) -> Vec<Item> {
+        let control =
+            |i: &&Item| matches!(i.role, Role::Button | Role::Slider) && i.rect.top() > 540.0 - HEIGHT + SLUR_STRIP;
+        stage.items.iter().filter(control).cloned().collect()
+    }
+
+    #[test]
+    fn no_control_covers_another() {
+        for width in (720..=1600).step_by(40) {
+            let mut stage = stage(width as f32);
+            stage.frame(vec![], &mut draw);
+            let all = controls(&stage);
+            assert!(all.len() >= 9, "{width}: {all:?}");
+            for (i, a) in all.iter().enumerate() {
+                assert!(a.rect.left() >= 0.0 && a.rect.right() <= width as f32, "{width}: {a:?} is cut");
+                for b in &all[i + 1..] {
+                    assert!(!a.rect.shrink(0.5).intersects(b.rect), "{width}: {:?} covers {:?}", a.label, b.label);
+                }
+            }
+        }
     }
 }
 

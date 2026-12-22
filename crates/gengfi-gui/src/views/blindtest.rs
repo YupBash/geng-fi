@@ -3,11 +3,12 @@
 
 use crate::format;
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::net::Msg;
 use crate::theme::{self, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::{art, buttons};
-use egui::{Id, Modal, RichText, vec2};
+use crate::widgets::{art, buttons, common};
+use egui::{RichText, vec2};
 use gengfi_model::{Command, PlaylistId, Track};
 use std::time::{Duration, Instant};
 
@@ -86,7 +87,7 @@ impl Blindtest {
                     self.start_round(cx);
                 }
             }
-            Err(e) => self.stage = Stage::Failed(e.message),
+            Err(e) => self.stage = Stage::Failed(messages::error(&e)),
         }
     }
 
@@ -125,10 +126,10 @@ impl Blindtest {
         }
         let mut open = true;
         // An opaque backdrop: the player bar would give the answer away.
-        let modal = Modal::new(Id::unique("blindtest")).backdrop_color(palette::bg()).show(ctx, |ui| {
+        let modal = common::dialog(ctx, "blindtest").backdrop_color(palette::bg()).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("Blindtest")).font(theme::display(theme::size::SECTION + 2.0)));
+                ui.label(theme::title(tr("Blindtest"), theme::size::SECTION + 2.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if buttons::icon_button(ui, crate::theme::Icon::Close, 14.0, tr("Quit")).clicked() {
                         open = false;

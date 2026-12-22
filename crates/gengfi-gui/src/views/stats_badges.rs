@@ -141,13 +141,11 @@ pub fn badges(r: &StatsReport) -> Vec<Badge> {
     all
 }
 
-/// The headline numbers: hours, plays, tracks, artists, best streak.
+/// The headline numbers: time, plays, tracks, artists, best streak.
 pub fn tiles(ui: &mut Ui, r: &StatsReport) {
-    let hours = r.total_played_ms as f64 / HOUR_MS as f64;
-    let hours = if hours < 10.0 { format!("{hours:.1}") } else { format!("{hours:.0}") };
     let streak = longest_streak(r);
     let items = [
-        (hours, tr("hours of music")),
+        (crate::format::listening_time(r.total_played_ms), tr("of music")),
         (r.plays.to_string(), tr("plays")),
         (r.distinct_tracks.to_string(), tr("different songs")),
         (r.distinct_artists.to_string(), tr("artists")),
@@ -155,7 +153,7 @@ pub fn tiles(ui: &mut Ui, r: &StatsReport) {
     ];
     grid(ui, &items, 150.0, |ui, (value, label)| {
         ui.vertical(|ui| {
-            ui.label(RichText::new(value).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text()));
+            ui.label(theme::title(value, theme::size::PAGE_TITLE));
             ui.label(RichText::new(*label).color(palette::text_dim()));
         });
     });

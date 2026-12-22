@@ -4,6 +4,7 @@
 
 use crate::i18n::tr;
 use egui::{Key, Modifiers, PointerButton};
+use std::borrow::Cow;
 
 /// Application-level action triggered from the keyboard (or mouse side buttons).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,20 @@ impl Action {
                 | Action::ShowShortcuts
         )
     }
+
+    /// Actions that still work with a dialog open: they leave the page behind
+    /// it alone.
+    fn works_over_dialogs(self) -> bool {
+        matches!(
+            self,
+            Action::VolumeUp
+                | Action::VolumeDown
+                | Action::VolumeUpFine
+                | Action::VolumeDownFine
+                | Action::ToggleMute
+                | Action::ShowShortcuts
+        )
+    }
 }
 
 /// Modifier keys a [`Binding`] needs (Ctrl and Cmd count as the same key).
@@ -96,6 +111,22 @@ impl Mods {
     }
 }
 
+/// `text` with the shortcuts it names written as on this computer.
+pub fn keys(text: &str) -> Cow<'_, str> {
+    keys_on(text, tr("Ctrl"), cfg!(target_os = "macos"))
+}
+
+/// macOS keeps Ctrl with the arrows for itself: Cmd, which does the same here,
+/// is the one to show. Except with Q, which quits. `ctrl`: the key's name in
+/// the language of `text`.
+fn keys_on<'a>(text: &'a str, ctrl: &str, mac: bool) -> Cow<'a, str> {
+    let ctrl = format!("{ctrl}+");
+    if !mac || !text.contains(&ctrl) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace(&ctrl, "Cmd+").replace("Cmd+Q", &format!("{ctrl}Q")))
+}
+
 /// One key combination bound to an action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Binding {
@@ -110,7 +141,7 @@ pub struct Binding {
 impl Binding {
     /// Translated key combination, e.g. "Ctrl+Left".
     pub fn label(&self) -> String {
-        format!("{}{}", self.mods.label(), key_label(self.key))
+        keys(&format!("{}{}", self.mods.label(), key_label(self.key))).into_owned()
     }
 }
 
@@ -162,7 +193,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     pair(&[bind(Key::Space, Mods::None, A::TogglePlay, false)], crate::n_!("Play / pause")),
     pair(&[bind(Key::M, Mods::None, A::ToggleMute, false)], crate::n_!("Mute / unmute")),
     either(
-        &[bind(Key::F, Mods::Ctrl, A::FocusSearch, true), bind(Key::Slash, Mods::None, A::FocusSearch, false)],
+        &[bind(Key::F, Mods::Ctrl, A::FocusSearch, true), bind(Key::Slash, Mods::ShiftOptional, A::FocusSearch, false)],
         crate::n_!("Focus the search box"),
     ),
     pair(
@@ -240,18 +271,29 @@ pub fn map_key(key: Key, mods: Modifiers, text_focused: bool) -> Option<Action> 
 
 /// Reads this frame's key presses, consumes the ones bound to an action (so
 /// widgets do not also react to them) and returns the actions in order.
+///
+/// A menu or a dialog on top gets Esc, which closes it, and the plain keys
+/// that move in it (arrows, Enter, Space). The page behind a dialog does not
+/// react to the other keys either.
 pub fn collect(ctx: &egui::Context) -> Vec<Action> {
     let text_focused = ctx.text_edit_focused();
+    let dialog = ctx.memory(|m| m.top_modal_layer().is_some());
+    let menu = egui::Popup::is_any_open(ctx);
     ctx.input_mut(|input| {
         let mut actions = Vec::new();
         let mut consumed = Vec::new();
         for event in &input.events {
-            if let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event
-                && let Some(action) = map_key(*key, *modifiers, text_focused)
-                && !(*repeat && action.ignores_repeat())
-            {
+            let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event else { continue };
+            let Some(action) = map_key(*key, *modifiers, text_focused) else { continue };
+            let page_only = !action.works_over_dialogs();
+            let plain = action == Action::Escape || *modifiers == Modifiers::NONE;
+            if (dialog || menu) && page_only && plain {
+                continue;
+            }
+            // A held key too: egui has its own Ctrl+Q, which closes the window.
+            consumed.push((*modifiers, *key));
+            if !(dialog && page_only || *repeat && action.ignores_repeat()) {
                 actions.push(action);
-                consumed.push((*modifiers, *key));
             }
         }
         for (mods, key) in consumed {
@@ -264,10 +306,10 @@ pub fn collect(ctx: &egui::Context) -> Vec<Action> {
                 || (actions.contains(&Action::ToggleMute) && t.eq_ignore_ascii_case("m"))
         };
         input.events.retain(|e| !matches!(e, egui::Event::Text(t) if typed(t)));
-        if input.pointer.button_pressed(PointerButton::Extra1) {
+        if !dialog && input.pointer.button_pressed(PointerButton::Extra1) {
             actions.push(Action::Back);
         }
-        if input.pointer.button_pressed(PointerButton::Extra2) {
+        if !dialog && input.pointer.button_pressed(PointerButton::Extra2) {
             actions.push(Action::Forward);
         }
         actions
@@ -284,6 +326,18 @@ mod tests {
     const ALT: Modifiers = Modifiers { alt: true, ctrl: false, shift: false, mac_cmd: false, command: false };
     const SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: false };
     const NONE: Modifiers = Modifiers::NONE;
+
+    #[test]
+    fn a_mac_has_its_own_keys() {
+        let mac = |text, ctrl| keys_on(text, ctrl, true).into_owned();
+        // macOS keeps Ctrl with the arrows for itself; Cmd does the same here.
+        assert_eq!(mac("Previous (Ctrl+Left)", "Ctrl"), "Previous (Cmd+Left)");
+        assert_eq!(mac("Zurück (Strg+Links)", "Strg"), "Zurück (Cmd+Links)");
+        assert_eq!(mac("(Ctrl+Shift+N, in Firefox Ctrl+Shift+P)", "Ctrl"), "(Cmd+Shift+N, in Firefox Cmd+Shift+P)");
+        assert_eq!(mac("Queue (Ctrl+Q)", "Ctrl"), "Queue (Ctrl+Q)", "Cmd+Q quits");
+        assert_eq!(mac("Mute (M)", "Ctrl"), "Mute (M)");
+        assert_eq!(keys_on("Previous (Ctrl+Left)", "Ctrl", false), "Previous (Ctrl+Left)");
+    }
 
     #[test]
     fn transport_keys() {
@@ -338,6 +392,11 @@ mod tests {
     #[test]
     fn navigation_and_lists() {
         assert_eq!(map_key(Key::Slash, NONE, false), Some(Action::FocusSearch));
+        assert_eq!(
+            map_key(Key::Slash, SHIFT, false),
+            Some(Action::FocusSearch),
+            "typed with Shift on AZERTY and QWERTZ"
+        );
         assert_eq!(map_key(Key::ArrowRight, ALT, false), Some(Action::Forward));
         assert_eq!(map_key(Key::Enter, NONE, false), Some(Action::Activate));
         assert_eq!(map_key(Key::ArrowUp, NONE, false), Some(Action::SelectUp));
@@ -387,16 +446,110 @@ mod tests {
         }
     }
 
+    /// A key going down (egui itself tells a held key from a new press).
+    fn press(key: Key, modifiers: Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn release(key: Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: NONE }
+    }
+
+    /// Runs a frame: the keys are collected, then `draw` shows the page. Returns
+    /// the actions and whether egui asked to close the window.
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        mut draw: impl FnMut(&mut egui::Ui),
+    ) -> (Vec<Action>, bool) {
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            actions.append(&mut collect(ui.ctx()));
+            draw(ui);
+        });
+        out.textures_delta.clear();
+        let close = egui::ViewportCommand::Close;
+        (actions, out.viewport_output.values().any(|v| v.commands.contains(&close)))
+    }
+
+    #[test]
+    fn esc_closes_the_open_dialog() {
+        let ctx = egui::Context::default();
+        let mut closed = false;
+        let mut dialog = |ui: &mut egui::Ui| {
+            closed |= egui::Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| ui.label("hi")).should_close();
+        };
+        frame(&ctx, vec![], &mut dialog);
+        let (actions, _) = frame(&ctx, vec![press(Key::Escape, NONE)], &mut dialog);
+        assert!(closed, "the dialog gets the key");
+        assert_eq!(actions, [], "and nothing behind it does");
+    }
+
+    #[test]
+    fn a_dialog_suspends_the_page_behind_it() {
+        let ctx = egui::Context::default();
+        let mut enter = false;
+        let mut dialog = |ui: &mut egui::Ui| {
+            egui::Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| ui.label("hi"));
+            enter |= ui.input(|i| i.key_pressed(Key::Enter));
+        };
+        frame(&ctx, vec![], &mut dialog);
+        let page = [(Key::Enter, NONE), (Key::Space, NONE), (Key::ArrowLeft, ALT), (Key::ArrowRight, CTRL)];
+        let (actions, _) = frame(&ctx, page.map(|(k, m)| press(k, m)).to_vec(), &mut dialog);
+        assert_eq!(actions, []);
+        let (actions, close) = frame(&ctx, vec![press(Key::Q, CTRL)], &mut dialog);
+        assert_eq!((actions, close), (vec![], false), "Ctrl+Q must not fall through to egui, which would quit");
+        let sound = [(Key::ArrowUp, CTRL), (Key::ArrowDown, CTRL_SHIFT), (Key::M, NONE), (Key::F1, NONE)];
+        let (actions, _) = frame(&ctx, sound.map(|(k, m)| press(k, m)).to_vec(), &mut dialog);
+        assert_eq!(actions, [Action::VolumeUp, Action::VolumeDownFine, Action::ToggleMute, Action::ShowShortcuts]);
+        assert!(enter, "Enter still presses the dialog's focused button");
+    }
+
+    #[test]
+    fn an_open_menu_gets_its_keys() {
+        let ctx = egui::Context::default();
+        let (mut shown, mut down) = (false, false);
+        let mut menu = |ui: &mut egui::Ui| {
+            down |= ui.input(|i| i.key_pressed(Key::ArrowDown));
+            let button = ui.button("menu");
+            shown = egui::Popup::menu(&button).show(|ui| ui.label("item")).is_some();
+            if ui.input(|i| i.key_pressed(Key::F9)) {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+            }
+        };
+        frame(&ctx, vec![press(Key::F9, NONE)], &mut menu);
+        frame(&ctx, vec![], &mut menu);
+        let (actions, _) = frame(&ctx, vec![press(Key::ArrowDown, NONE), press(Key::Enter, NONE)], &mut menu);
+        assert_eq!(actions, [], "the arrows and Enter move in the menu, not in the page behind it");
+        let (actions, _) = frame(&ctx, vec![press(Key::ArrowUp, CTRL)], &mut menu);
+        assert_eq!(actions, [Action::VolumeUp]);
+        let (actions, _) = frame(&ctx, vec![press(Key::Escape, NONE)], &mut menu);
+        assert_eq!(actions, [], "Esc is for the menu");
+        frame(&ctx, vec![release(Key::Escape)], &mut menu);
+        assert!(!shown && down, "which closes");
+        let (actions, _) = frame(&ctx, vec![press(Key::Escape, NONE)], |_| {});
+        assert_eq!(actions, [Action::Escape], "then Esc is for the page again");
+    }
+
+    #[test]
+    fn a_held_key_acts_once_and_never_quits() {
+        let ctx = egui::Context::default();
+        let (actions, close) = frame(&ctx, vec![press(Key::Q, CTRL)], |_| {});
+        assert_eq!((actions, close), (vec![Action::ToggleQueue], false));
+        let (actions, close) = frame(&ctx, vec![press(Key::Q, CTRL)], |_| {});
+        assert_eq!((actions, close), (vec![], false), "Ctrl+Q held: egui must not close the window");
+    }
+
     #[test]
     fn labels() {
         let label = |what: &str| SHORTCUTS.iter().find(|s| s.what == what).unwrap().keys_label();
-        assert_eq!(label("Focus the search box"), "Ctrl+F  or  /");
-        assert_eq!(label("Previous / next track"), "Ctrl+Left / Ctrl+Right");
-        assert_eq!(label("Volume up / down by 1"), "Ctrl+Shift+Up / Ctrl+Shift+Down");
+        assert_eq!(label("Focus the search box"), keys("Ctrl+F  or  /"));
+        assert_eq!(label("Previous / next track"), keys("Ctrl+Left / Ctrl+Right"));
+        assert_eq!(label("Volume up / down by 1"), keys("Ctrl+Shift+Up / Ctrl+Shift+Down"));
         assert_eq!(label("Mute / unmute"), "M");
         assert_eq!(label("Show the keyboard shortcuts"), "?  or  F1");
         assert_eq!(label("Close dialogs, clear the search"), "Esc");
         assert_eq!(keys_for(Action::ShowShortcuts), "?  or  F1");
-        assert_eq!(keys_for(Action::VolumeDown), "Ctrl+Up / Ctrl+Down");
+        assert_eq!(keys_for(Action::VolumeDown), keys("Ctrl+Up / Ctrl+Down"));
     }
 }

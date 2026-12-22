@@ -17,6 +17,18 @@ const ROW: f32 = 54.0;
 pub struct QueueView {
     pub data: Loadable<QueueSnapshot>,
     requested_version: Option<u64>,
+    /// In the page and in the side panel.
+    places: [Place; 2],
+}
+
+/// Where a list of the queue is, relative to the current song.
+#[derive(Clone, Copy, Debug, Default)]
+struct Place {
+    /// Frame it was last drawn in.
+    frame: Option<u64>,
+    song: Option<u64>,
+    /// The list goes along with the music, until the user scrolls away.
+    follows: bool,
 }
 
 /// `to_index` of the `MoveInQueue` sent when the row at `from` is dropped in
@@ -97,7 +109,7 @@ impl QueueView {
             Ok(q) => self.data = Loadable::Ready(q),
             Err(e) => {
                 if self.data.ready().is_none() {
-                    self.data = Loadable::Failed(e.message);
+                    self.data = Loadable::Failed(e);
                 }
             }
         }
@@ -111,12 +123,12 @@ impl QueueView {
         let size = if compact { theme::size::SECTION } else { theme::size::PAGE_TITLE };
         if compact {
             // The side panel is too narrow for the title and the buttons on one line.
-            ui.label(egui::RichText::new(tr("Queue")).font(theme::display(size)));
+            ui.label(theme::title(tr("Queue"), size));
             ui.add_space(4.0);
         }
         ui.horizontal(|ui| {
             if !compact {
-                ui.label(egui::RichText::new(tr("Queue")).font(theme::display(size)));
+                ui.label(theme::title(tr("Queue"), size));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let undo = self.data.ready().and_then(|q| undo_clear(&q.items, current_row(q, current_id)));
@@ -152,7 +164,7 @@ impl QueueView {
         let Some(queue) = self.data.ready() else {
             match &self.data {
                 Loadable::Failed(e) => {
-                    if common::error_state(ui, e) {
+                    if common::error_state(ui, cx, e) {
                         self.invalidate();
                     }
                 }
@@ -180,152 +192,168 @@ impl QueueView {
         );
         ui.add_space(6.0);
         let items = &queue.items;
+        // The song before the current one stays in sight.
+        let top_row = current_index.map(|i| i.saturating_sub(1));
+        let frame = ui.ctx().cumulative_frame_nr();
+        let place = &mut self.places[usize::from(compact)];
+        let next_song = place.song != current_id;
+        let new_queue = next_song && place.song.is_some_and(|song| items.iter().all(|i| i.id != song));
+        let opened = place.frame.is_none_or(|last| last + 1 < frame) || new_queue;
+        place.frame = Some(frame);
+        // The listing comes after the change of song.
+        if current_index.is_some() {
+            place.song = current_id;
+        }
+        let mut area = egui::ScrollArea::vertical().id_salt(("queue", compact)).auto_shrink([false, false]);
+        if let Some(row) = top_row.filter(|_| opened) {
+            area = area.vertical_scroll_offset(row as f32 * ROW);
+        }
+        // Read first: the list takes the wheel's movement.
+        let moving = ui.input(|i| i.smooth_scroll_delta().y != 0.0 || i.pointer.primary_down());
         // `show_rows` adds the item spacing to the row height: keep both in sync.
         ui.spacing_mut().item_spacing.y = 2.0;
-        egui::ScrollArea::vertical().id_salt(("queue", compact)).auto_shrink([false, false]).show_rows(
-            ui,
-            ROW - 2.0,
-            count,
-            |ui, range| {
-                for index in range {
-                    let Some(item) = items.get(index) else {
-                        continue;
-                    };
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), ROW - 2.0), Sense::click());
-                    let is_current = current_id == Some(item.id);
-                    let dragging = egui::DragAndDrop::has_payload_of_type::<DragItem>(ui.ctx());
-                    let hovered = response.hovered() || (response.contains_pointer() && !dragging);
-                    // Hairline-separated rows; fills only in the Dark theme.
-                    let p = palette::current();
-                    if !p.is_true_black() && (is_current || hovered) {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(8),
-                            if is_current { p.active } else { p.hover },
-                        );
+        let shown = area.show_rows(ui, ROW - 2.0, count, |ui, range| {
+            if let Some(row) = top_row.filter(|_| next_song && !opened && place.follows) {
+                let y = ui.max_rect().top() + (row as f32 - range.start as f32) * ROW;
+                let row = Rect::from_min_size(pos2(ui.max_rect().left(), y), vec2(1.0, ROW));
+                ui.scroll_to_rect(row, Some(Align::Min));
+            }
+            for index in range {
+                let Some(item) = items.get(index) else {
+                    continue;
+                };
+                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW - 2.0), Sense::click());
+                let is_current = current_id == Some(item.id);
+                let dragging = egui::DragAndDrop::has_payload_of_type::<DragItem>(ui.ctx());
+                let hovered = response.hovered() || (response.contains_pointer() && !dragging);
+                // Hairline-separated rows; fills only in the Dark theme.
+                let p = palette::current();
+                if !p.is_true_black() && (is_current || hovered) {
+                    ui.painter().rect_filled(rect, CornerRadius::same(8), if is_current { p.active } else { p.hover });
+                }
+                ui.painter().hline(
+                    rect.shrink2(vec2(4.0, 0.0)).x_range(),
+                    rect.bottom() + 0.5,
+                    Stroke::new(1.0, p.hairline),
+                );
+                // Dropping on the upper half inserts above the row, on the lower half below it.
+                let pointer_y = ui.ctx().pointer_latest_pos().map_or(rect.center().y, |p| p.y);
+                let gap = if pointer_y < rect.center().y { index } else { index + 1 };
+                if let Some(drag) = response.dnd_release_payload::<DragItem>() {
+                    let from = items.iter().position(|i| i.id == drag.0);
+                    if let Some(to_index) = from.and_then(|from| drop_target(from, gap)) {
+                        cx.command(Command::MoveInQueue { item_id: drag.0, to_index });
                     }
-                    ui.painter().hline(
-                        rect.shrink2(vec2(4.0, 0.0)).x_range(),
-                        rect.bottom() + 0.5,
-                        Stroke::new(1.0, p.hairline),
-                    );
-                    // Dropping on the upper half inserts above the row, on the lower half below it.
-                    let pointer_y = ui.ctx().pointer_latest_pos().map_or(rect.center().y, |p| p.y);
-                    let gap = if pointer_y < rect.center().y { index } else { index + 1 };
-                    if let Some(drag) = response.dnd_release_payload::<DragItem>() {
-                        let from = items.iter().position(|i| i.id == drag.0);
-                        if let Some(to_index) = from.and_then(|from| drop_target(from, gap)) {
-                            cx.command(Command::MoveInQueue { item_id: drag.0, to_index });
-                        }
-                    } else if dragging && response.contains_pointer() {
-                        let y = if gap == index { rect.top() } else { rect.bottom() + 1.0 };
-                        ui.painter().hline(rect.x_range(), y, Stroke::new(2.0, palette::accent()));
-                    }
+                } else if dragging && response.contains_pointer() {
+                    let y = if gap == index { rect.top() } else { rect.bottom() + 1.0 };
+                    ui.painter().hline(rect.x_range(), y, Stroke::new(2.0, palette::accent()));
+                }
 
-                    // Grip handle (drag source).
-                    let grip = Rect::from_min_size(pos2(rect.left(), rect.top()), vec2(18.0, rect.height()));
-                    let grip_response = ui.interact(grip, response.id.with("grip"), Sense::drag());
-                    if hovered || grip_response.dragged() {
-                        common::paint_icon(ui, grip.center(), Icon::More, 11.0, palette::text_faint());
-                    }
-                    if grip_response.drag_started() {
-                        grip_response.dnd_set_drag_payload(DragItem(item.id));
-                    }
-                    grip_response.on_hover_and_drag_cursor(CursorIcon::Grab);
+                // Grip handle (drag source).
+                let grip = Rect::from_min_size(pos2(rect.left(), rect.top()), vec2(18.0, rect.height()));
+                let grip_response = ui.interact(grip, response.id.with("grip"), Sense::drag());
+                if hovered || grip_response.dragged() {
+                    common::paint_icon(ui, grip.center(), Icon::More, 11.0, palette::text_faint());
+                }
+                if grip_response.drag_started() {
+                    grip_response.dnd_set_drag_payload(DragItem(item.id));
+                }
+                grip_response.on_hover_and_drag_cursor(CursorIcon::Grab);
 
-                    let art_rect =
-                        Rect::from_min_size(pos2(grip.right() + 2.0, rect.center().y - 20.0), vec2(40.0, 40.0));
-                    art::paint(ui, cx.art, art_rect, &item.track.thumbnails, 4, &item.track.title);
-                    if is_current {
-                        ui.painter().rect_filled(art_rect, CornerRadius::same(4), egui::Color32::from_black_alpha(150));
-                        let eq_rect = Rect::from_center_size(art_rect.center(), vec2(12.0, 11.0));
-                        eq::show(ui, eq_rect, p.accent, cx.player.is_playing() && cx.visible);
-                    } else if hovered {
-                        // One click on the cover plays the row.
-                        let art_response = ui.interact(art_rect, response.id.with("play"), Sense::click());
-                        let shade = if art_response.hovered() { 190 } else { 140 };
-                        ui.painter().rect_filled(
-                            art_rect,
-                            CornerRadius::same(4),
-                            egui::Color32::from_black_alpha(shade),
-                        );
-                        common::paint_icon(ui, art_rect.center(), Icon::Play, 14.0, p.text);
-                        if art_response.on_hover_text(tr("Play")).clicked() {
-                            cx.command(Command::PlayQueueItem { item_id: item.id });
-                        }
-                    }
-
-                    let buttons_w = if hovered || !compact { 96.0 } else { 0.0 };
-                    let text_left = art_rect.right() + 10.0;
-                    let text_w = (rect.right() - buttons_w - 8.0 - text_left).max(20.0);
-                    let color = if is_current {
-                        p.accent
-                    } else if hovered {
-                        p.text
-                    } else {
-                        crate::color::lerp(p.text_dim, p.text, 0.85)
-                    };
-                    common::paint_elided(
-                        ui,
-                        pos2(text_left, rect.center().y - 9.0),
-                        &item.track.title,
-                        theme::regular(14.0),
-                        color,
-                        text_w,
-                    );
-                    let sub = crate::format::track_subtitle(&item.track);
-                    let caption = theme::regular(theme::size::CAPTION + 0.5);
-                    common::paint_elided(ui, pos2(text_left, rect.center().y + 9.0), &sub, caption, p.text_dim, text_w);
-
-                    if buttons_w > 0.0 {
-                        let bar = Rect::from_min_max(pos2(rect.right() - buttons_w, rect.top()), rect.max);
-                        let mut child =
-                            ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
-                        child.spacing_mut().item_spacing.x = 0.0;
-                        if buttons::icon_button(&mut child, Icon::Close, 11.0, tr("Remove")).clicked() {
-                            cx.command(Command::RemoveFromQueue { item_id: item.id });
-                        }
-                        child.add_enabled_ui(index + 1 < count, |ui| {
-                            if buttons::icon_button(ui, Icon::Down, 11.0, tr("Move down")).clicked() {
-                                cx.command(Command::MoveInQueue { item_id: item.id, to_index: index + 1 });
-                            }
-                        });
-                        child.add_enabled_ui(index > 0, |ui| {
-                            if buttons::icon_button(ui, Icon::Up, 11.0, tr("Move up")).clicked() {
-                                cx.command(Command::MoveInQueue { item_id: item.id, to_index: index - 1 });
-                            }
-                        });
-                    }
-                    if response.double_clicked() || (response.clicked() && compact) {
+                let art_rect = Rect::from_min_size(pos2(grip.right() + 2.0, rect.center().y - 20.0), vec2(40.0, 40.0));
+                art::paint(ui, cx.art, art_rect, &item.track.thumbnails, 4, &item.track.title);
+                if is_current {
+                    ui.painter().rect_filled(art_rect, CornerRadius::same(4), egui::Color32::from_black_alpha(150));
+                    let eq_rect = Rect::from_center_size(art_rect.center(), vec2(12.0, 11.0));
+                    eq::show(ui, eq_rect, p.accent, cx.player.is_playing() && cx.visible);
+                } else if hovered {
+                    // One click on the cover plays the row.
+                    let art_response = ui.interact(art_rect, response.id.with("play"), Sense::click());
+                    let shade = if art_response.hovered() { 190 } else { 140 };
+                    ui.painter().rect_filled(art_rect, CornerRadius::same(4), egui::Color32::from_black_alpha(shade));
+                    common::paint_icon(ui, art_rect.center(), Icon::Play, 14.0, p.text);
+                    if art_response.on_hover_text(tr("Play")).clicked() {
                         cx.command(Command::PlayQueueItem { item_id: item.id });
                     }
-                    response.context_menu(|ui| {
-                        if ui.button(tr("Play now")).clicked() {
-                            cx.command(Command::PlayQueueItem { item_id: item.id });
+                }
+
+                let buttons_w = if hovered || !compact { 96.0 } else { 0.0 };
+                let text_left = art_rect.right() + 10.0;
+                let text_w = (rect.right() - buttons_w - 8.0 - text_left).max(20.0);
+                let color = if is_current {
+                    p.accent
+                } else if hovered {
+                    p.text
+                } else {
+                    crate::color::lerp(p.text_dim, p.text, 0.85)
+                };
+                common::paint_elided(
+                    ui,
+                    pos2(text_left, rect.center().y - 9.0),
+                    &item.track.title,
+                    theme::regular(14.0),
+                    color,
+                    text_w,
+                );
+                let sub = crate::format::track_subtitle(&item.track);
+                let caption = theme::regular(theme::size::CAPTION + 0.5);
+                common::paint_elided(ui, pos2(text_left, rect.center().y + 9.0), &sub, caption, p.text_dim, text_w);
+
+                if buttons_w > 0.0 {
+                    let bar = Rect::from_min_max(pos2(rect.right() - buttons_w, rect.top()), rect.max);
+                    let mut child =
+                        ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Center)));
+                    child.spacing_mut().item_spacing.x = 0.0;
+                    if buttons::icon_button(&mut child, Icon::Close, 11.0, tr("Remove")).clicked() {
+                        cx.command(Command::RemoveFromQueue { item_id: item.id });
+                    }
+                    child.add_enabled_ui(index + 1 < count, |ui| {
+                        if buttons::icon_button(ui, Icon::Down, 11.0, tr("Move down")).clicked() {
+                            cx.command(Command::MoveInQueue { item_id: item.id, to_index: index + 1 });
                         }
-                        let next = play_next_target(index, current_index);
-                        if ui.add_enabled(next.is_some(), egui::Button::new(tr("Play next"))).clicked()
-                            && let Some(to_index) = next
-                        {
-                            cx.command(Command::MoveInQueue { item_id: item.id, to_index });
+                    });
+                    child.add_enabled_ui(index > 0, |ui| {
+                        if buttons::icon_button(ui, Icon::Up, 11.0, tr("Move up")).clicked() {
+                            cx.command(Command::MoveInQueue { item_id: item.id, to_index: index - 1 });
                         }
-                        let last = count - 1;
-                        if ui.add_enabled(index < last, egui::Button::new(tr("Move to end"))).clicked() {
-                            cx.command(Command::MoveInQueue { item_id: item.id, to_index: last });
-                        }
-                        if ui.button(tr("Remove from queue")).clicked() {
-                            cx.command(Command::RemoveFromQueue { item_id: item.id });
-                        }
-                        if ui.button(tr("Start radio")).clicked() {
-                            cx.command(Command::StartRadio { video_id: item.track.video_id.clone() });
-                        }
-                        ui.separator();
-                        crate::widgets::tracks::block_menu_items(ui, cx, &item.track);
                     });
                 }
-            },
-        );
+                if response.double_clicked() || (response.clicked() && compact) {
+                    cx.command(Command::PlayQueueItem { item_id: item.id });
+                }
+                response.context_menu(|ui| {
+                    if ui.button(tr("Play now")).clicked() {
+                        cx.command(Command::PlayQueueItem { item_id: item.id });
+                    }
+                    let next = play_next_target(index, current_index);
+                    if ui.add_enabled(next.is_some(), egui::Button::new(tr("Play next"))).clicked()
+                        && let Some(to_index) = next
+                    {
+                        cx.command(Command::MoveInQueue { item_id: item.id, to_index });
+                    }
+                    let last = count - 1;
+                    if ui.add_enabled(index < last, egui::Button::new(tr("Move to end"))).clicked() {
+                        cx.command(Command::MoveInQueue { item_id: item.id, to_index: last });
+                    }
+                    if ui.button(tr("Remove from queue")).clicked() {
+                        cx.command(Command::RemoveFromQueue { item_id: item.id });
+                    }
+                    if ui.button(tr("Start radio")).clicked() {
+                        cx.command(Command::StartRadio { video_id: item.track.video_id.clone() });
+                    }
+                    ui.separator();
+                    crate::widgets::tracks::block_menu_items(ui, cx, &item.track);
+                });
+            }
+        });
+        if let Some(row) = current_index {
+            let y = (row as f32 + 0.5) * ROW - shown.state.clamped_offset().y;
+            if (0.0..shown.inner_rect.height()).contains(&y) {
+                place.follows = true;
+            } else if moving && ui.rect_contains_pointer(shown.inner_rect) {
+                place.follows = false;
+            }
+        }
     }
 }
 
@@ -388,6 +416,74 @@ mod tests {
         // Only the current track: nothing to clear.
         assert!(undo_clear(&items[..1], Some(0)).is_none());
         assert!(undo_clear(&[], None).is_none());
+    }
+
+    fn songs(ids: std::ops::RangeInclusive<u64>) -> Loadable<QueueSnapshot> {
+        let mut items: Vec<QueueItem> = ids.map(item).collect();
+        items.iter_mut().for_each(|i| i.track.title = format!("Song {}", i.id));
+        Loadable::Ready(QueueSnapshot { items, ..Default::default() })
+    }
+
+    /// The side panel with 100 songs in the queue, `current` being played.
+    fn panel(current: u64) -> (crate::testing::Stage, QueueView) {
+        let mut stage = crate::testing::Stage::new(vec2(340.0, 600.0));
+        stage.player.snapshot.current = Some(item(current));
+        (stage, QueueView { data: songs(1..=100), ..Default::default() })
+    }
+
+    #[test]
+    fn a_new_queue_shows_its_current_song() {
+        let (mut stage, mut view) = panel(60);
+        stage.frame(vec![], &mut |ui, cx| view.show(ui, cx, true));
+        // The song changes first, its queue is read a moment later.
+        stage.player.snapshot.current = Some(item(203));
+        stage.wait(300, &mut |ui, cx| view.show(ui, cx, true));
+        view.data = songs(201..=280);
+        stage.wait(300, &mut |ui, cx| view.show(ui, cx, true));
+        assert!(stage.reads("Song 203") && stage.reads("Song 202"), "{:?}", stage.texts);
+    }
+
+    #[test]
+    fn the_queue_opens_at_the_current_song() {
+        let (mut stage, mut view) = panel(60);
+        stage.frame(vec![], &mut |ui, cx| view.show(ui, cx, true));
+        assert!(stage.reads("Song 60"), "{:?}", stage.texts);
+        assert!(stage.reads("Song 59"), "the song before stays in sight");
+        assert!(stage.reads("Song 65"), "and the next ones");
+        // Closed, then opened again later.
+        for (current, wanted) in [(61, "Song 61"), (3, "Song 3")] {
+            stage.wait(500, &mut |_, _| {});
+            stage.player.snapshot.current = Some(item(current));
+            stage.frame(vec![], &mut |ui, cx| view.show(ui, cx, true));
+            assert!(stage.reads(wanted), "{wanted}: {:?}", stage.texts);
+        }
+    }
+
+    #[test]
+    fn the_queue_follows_the_music_unless_the_user_looks_elsewhere() {
+        let (mut stage, mut view) = panel(20);
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| view.show(ui, cx, true);
+        stage.frame(vec![], &mut draw);
+        for next in 21..=40 {
+            stage.player.snapshot.current = Some(item(next));
+            stage.wait(1_000, &mut draw);
+            let (now, after) = (format!("Song {next}"), format!("Song {}", next + 4));
+            assert!(stage.reads(&now) && stage.reads(&after), "{now}: {:?}", stage.texts);
+        }
+        // Far down the list to choose a song: the next one doesn't bring it back.
+        stage.wheel(pos2(150.0, 400.0), -1_500.0, &mut draw);
+        stage.wait(1_000, &mut draw);
+        assert!(!stage.reads("Song 40") && stage.reads("Song 70"), "{:?}", stage.texts);
+        stage.player.snapshot.current = Some(item(41));
+        stage.wait(1_000, &mut draw);
+        assert!(!stage.reads("Song 41") && stage.reads("Song 70"), "{:?}", stage.texts);
+        // Back at the current song, it's followed again.
+        stage.wheel(pos2(150.0, 400.0), 1_500.0, &mut draw);
+        stage.wait(1_000, &mut draw);
+        assert!(stage.reads("Song 41"), "{:?}", stage.texts);
+        stage.player.snapshot.current = Some(item(60));
+        stage.wait(1_000, &mut draw);
+        assert!(stage.reads("Song 60"), "{:?}", stage.texts);
     }
 
     #[test]

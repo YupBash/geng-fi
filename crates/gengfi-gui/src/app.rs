@@ -7,8 +7,10 @@
 
 use crate::artwork::ArtworkCache;
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::nav::{NavHistory, Route};
 use crate::net::{Msg, Net};
+use crate::paging;
 use crate::prefs::GuiPrefs;
 use crate::shortcuts::{self, Action};
 use crate::state::{LikeOverrides, PlayerState};
@@ -28,7 +30,7 @@ use crate::views::queue::QueueView;
 use crate::views::search::SearchPage;
 use crate::views::settings::{DaemonInfo, SettingsPage};
 use crate::views::stats::StatsPage;
-use crate::views::{Cx, Intent, ListKey, sidebar};
+use crate::views::{Collection, Cx, Intent, ListKey, MAX_ADHOC_TRACKS, queueable, sidebar};
 use crate::widgets::buttons;
 use crate::widgets::toast::{ToastKind, Toasts};
 use egui::{Align, CentralPanel, Frame, Layout, Margin, Panel, ScrollArea, Stroke, Ui, ViewportCommand, WindowLevel};
@@ -103,6 +105,7 @@ pub struct GengfiApp {
     likes: LikeOverrides,
     nav: NavHistory,
     route_changed: bool,
+    page_scroll: crate::page_scroll::PageScroll,
     toasts: Toasts,
     bar: BarState,
     queue_open: bool,
@@ -176,6 +179,7 @@ impl GengfiApp {
             likes: LikeOverrides::default(),
             nav: NavHistory::new(crate::nav::start_page()),
             route_changed: true,
+            page_scroll: Default::default(),
             toasts: Toasts::default(),
             bar: BarState::default(),
             queue_open: false,
@@ -256,7 +260,7 @@ impl GengfiApp {
                 }
                 self.pages.settings.refresh_auth(&self.net);
                 let route = self.nav.current().clone();
-                self.enter(&route);
+                self.enter(&route, false);
             }
             Msg::ConnectFailed(reason) => self.conn = Conn::Offline(reason),
             Msg::Event(ClientEvent::Connected) => self.link_down_since = None,
@@ -264,7 +268,10 @@ impl GengfiApp {
                 self.link_down_since.get_or_insert_with(Instant::now);
             }
             Msg::Event(ClientEvent::Event(event)) => self.on_event(*event),
-            Msg::Failure(e) => self.toast(ToastKind::Error, e),
+            Msg::Failure(e) => {
+                self.player.not_answered();
+                self.toast(ToastKind::Error, e);
+            }
             Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
             Msg::Spectrum(result) => self.pages.visualizer.apply(result),
             Msg::Room(result) => self.pages.together.apply(result),
@@ -272,19 +279,20 @@ impl GengfiApp {
                 Ok(text) => {
                     self.toast(ToastKind::Info, text);
                     self.pages.library.reload(Shelf::Playlists, &self.net);
+                    self.playlist_changed(None);
                 }
-                Err(e) => self.toast(ToastKind::Error, e.to_string()),
+                Err(e) => self.toast(ToastKind::Error, messages::error(&e)),
             },
             Msg::Home(result) => self.pages.home.shelves = crate::state::Loadable::from_result(result),
-            Msg::Search { query, filter, append, result } => {
-                if let Some(e) = self.pages.search.apply_results(query, filter, append, result) {
-                    self.toast(ToastKind::Error, e);
+            Msg::Search { query, filter, after, result } => {
+                if let Some(e) = self.pages.search.apply_results(query, filter, after, result) {
+                    self.toast(ToastKind::Error, messages::error(&e));
                 }
             }
             Msg::Suggestions { input, result } => self.pages.search.apply_suggestions(input, result),
-            Msg::Playlist { id, append, result } => {
-                if let Some(e) = self.pages.playlist.apply(&id, append, result) {
-                    self.toast(ToastKind::Error, e);
+            Msg::Playlist { id, after, result } => {
+                if let Some(e) = self.pages.playlist.apply(&id, after, result) {
+                    self.toast(ToastKind::Error, messages::error(&e));
                 }
             }
             Msg::Album { id, result } => self.pages.album.apply(&id, result),
@@ -294,16 +302,19 @@ impl GengfiApp {
             | Msg::LibraryArtists { .. }
             | Msg::Liked { .. }
             | Msg::History(_)) => {
-                if let Some(e) = self.pages.library.apply(msg) {
-                    self.toast(ToastKind::Error, e);
+                if let Some(e) = self.pages.library.apply(msg, &self.net) {
+                    self.toast(ToastKind::Error, messages::error(&e));
                 }
                 self.sync_my_playlists();
             }
-            Msg::AddedToPlaylist { title, result } => match result {
-                Ok(()) => self.toast(ToastKind::Info, trf("Added to {title}", &[("title", &title)])),
+            Msg::AddedToPlaylist { playlist, title, result } => match result {
+                Ok(()) => {
+                    self.toast(ToastKind::Info, trf("Added to {title}", &[("title", &title)]));
+                    self.playlist_changed(Some(&playlist));
+                }
                 Err(e) => self.toast(
                     ToastKind::Error,
-                    trf("Couldn't add to {title}: {error}", &[("title", &title), ("error", &e.message)]),
+                    trf("Couldn't add to {title}: {error}", &[("title", &title), ("error", &messages::error(&e))]),
                 ),
             },
             Msg::RemovedFromPlaylist { playlist, set_video_id, result } => match result {
@@ -312,15 +323,17 @@ impl GengfiApp {
                     // Taken out of the page as it is: a reload would scroll back to the top.
                     self.pages.playlist.remove_item(&playlist, &set_video_id);
                 }
-                Err(e) => self.toast(ToastKind::Error, e.message),
+                Err(e) => self.toast(ToastKind::Error, messages::error(&e)),
             },
+            Msg::Enqueued(Ok(())) => {}
+            Msg::Enqueued(Err(e)) => self.toast(ToastKind::Error, messages::error(&e)),
             Msg::PlaylistCreated { title, result } => match result {
                 Ok(_) => {
                     self.toast(ToastKind::Info, trf("Created {title}", &[("title", &title)]));
                     self.pages.library.reload(Shelf::Playlists, &self.net);
                     self.sync_my_playlists();
                 }
-                Err(e) => self.toast(ToastKind::Error, e.message),
+                Err(e) => self.toast(ToastKind::Error, messages::error(&e)),
             },
             Msg::Queue(result) => self.pages.queue.apply(result),
             Msg::Resync { mark, result } => {
@@ -365,7 +378,7 @@ impl GengfiApp {
                 if result.is_err()
                     && let Err(e) = gengfi_win::open_url(&url)
                 {
-                    self.toast(ToastKind::Error, e.message);
+                    self.toast(ToastKind::Error, messages::error(&e));
                 }
             }
             Msg::Diagnostics(result) => self.pages.diagnostics.apply(result),
@@ -424,7 +437,10 @@ impl GengfiApp {
         self.link_down_since = None;
         self.player.apply(&event, gengfi_model::time::now_ms());
         match event {
-            Event::LikeChanged { video_id, status } => self.likes.set(video_id, status),
+            Event::LikeChanged { video_id, status } => {
+                self.likes.set(video_id, status);
+                self.pages.library.liked_changed();
+            }
             Event::AuthChanged { status } => {
                 if let Some(m) = self.pages.settings.set_auth(status) {
                     self.toast(ToastKind::Error, m);
@@ -432,11 +448,14 @@ impl GengfiApp {
                 // Personalised pages change with the account.
                 self.pages.home = HomePage::default();
                 self.pages.library = LibraryPages::default();
+                self.pages.playlist.changed(None, false, &self.net);
                 let route = self.nav.current().clone();
-                self.enter(&route);
+                self.enter(&route, false);
             }
-            Event::Error { error, .. } => self.toast(ToastKind::Error, error.message),
-            Event::Notice { message } => self.toast(ToastKind::Info, message),
+            Event::Error { error, video_id } => {
+                self.toast(ToastKind::Error, self.player.explain(&error, video_id.as_ref()))
+            }
+            Event::Notice { message } => self.toast(ToastKind::Info, messages::notice(&message)),
             Event::SegmentSkipped { from_ms, to_ms, .. } => {
                 let secs = to_ms.saturating_sub(from_ms).div_ceil(1000);
                 self.toast(ToastKind::Info, trf("Skipped {secs} s of non-music", &[("secs", &secs.to_string())]));
@@ -506,17 +525,27 @@ impl GengfiApp {
 
     // ---- navigation -------------------------------------------------------------
 
-    /// Starts the loads a page needs when it becomes visible.
-    fn enter(&mut self, route: &Route) {
+    /// Playlist `id` (`None`: any of them) changed: its page has to show it.
+    fn playlist_changed(&mut self, id: Option<&gengfi_model::PlaylistId>) {
+        let on_screen = matches!(self.nav.current(), Route::Playlist(_));
+        self.pages.playlist.changed(id, on_screen, &self.net);
+    }
+
+    /// Starts the loads a page needs when it becomes visible. A page gone
+    /// `back` (or forward) to shows as it was left.
+    fn enter(&mut self, route: &Route, back: bool) {
         if !matches!(self.conn, Conn::Online) {
             return;
         }
         let p = &mut self.pages;
         let net = &self.net;
         match route {
+            Route::Playlist(id) if back && p.playlist.restore(id) => {}
+            Route::Album(id) if back && p.album.restore(id) => {}
+            Route::Artist(id) if back && p.artist.restore(id) => {}
             Route::Home => p.home.ensure(net),
             Route::LibraryPlaylists => p.library.ensure(Shelf::Playlists, net),
-            Route::LikedSongs => p.library.ensure(Shelf::Liked, net),
+            Route::LikedSongs => p.library.open_liked(back, net),
             Route::LibraryAlbums => p.library.ensure(Shelf::Albums, net),
             Route::LibraryArtists => p.library.ensure(Shelf::Artists, net),
             Route::History => p.library.reload(Shelf::History, net),
@@ -576,30 +605,33 @@ impl GengfiApp {
     fn navigate(&mut self, route: Route) {
         if self.nav.push(route.clone()) {
             self.route_changed = true;
-            self.enter(&route);
+            self.enter(&route, false);
         }
     }
 
     fn back(&mut self) {
         if self.nav.back() {
-            self.route_changed = true;
-            let route = self.nav.current().clone();
-            self.enter(&route);
+            self.revisit();
         }
     }
 
     fn forward(&mut self) {
         if self.nav.forward() {
-            self.route_changed = true;
-            let route = self.nav.current().clone();
-            self.enter(&route);
+            self.revisit();
         }
+    }
+
+    /// Shows the page gone back (or forward) to.
+    fn revisit(&mut self) {
+        self.route_changed = true;
+        let route = self.nav.current().clone();
+        self.enter(&route, true);
     }
 
     // ---- actions & intents --------------------------------------------------------
 
     fn command(&mut self, command: Command) {
-        self.player.optimistic(&command);
+        self.player.optimistic(&command, gengfi_model::time::now_ms());
         self.net.command(command);
     }
 
@@ -610,14 +642,9 @@ impl GengfiApp {
     }
 
     /// Applies keyboard actions; returns the list navigation for the page.
-    /// While a modal dialog is open only Esc is honoured.
     fn apply_actions(&mut self, actions: Vec<Action>) -> Option<ListKey> {
         let mut list_key = None;
-        let dialog = self.pages.settings.dialog_open() || self.shortcuts_open;
         for action in actions {
-            if dialog && !matches!(action, Action::Escape | Action::ShowShortcuts) {
-                continue;
-            }
             match action {
                 Action::TogglePlay => self.command(Command::TogglePlay),
                 Action::ToggleMute => self.command(Command::SetMuted { muted: !self.player.snapshot.muted }),
@@ -640,10 +667,9 @@ impl GengfiApp {
                 Action::FocusSearch => {
                     self.pages.search.request_focus();
                 }
-                Action::Escape if self.shortcuts_open => self.shortcuts_open = false,
                 Action::Escape => {
-                    if !self.pages.settings.escape() {
-                        let ctx = self.ctx.clone();
+                    let ctx = self.ctx.clone();
+                    if self.pages.search.in_use(&ctx) || !self.clear_page_search() {
                         self.pages.search.escape(&ctx);
                     }
                 }
@@ -654,6 +680,16 @@ impl GengfiApp {
             }
         }
         list_key
+    }
+
+    /// Clears the search inside the playlist on screen. Returns `false` if
+    /// there was none.
+    fn clear_page_search(&mut self) -> bool {
+        match self.nav.current() {
+            Route::Playlist(_) => self.pages.playlist.sort.clear_search(),
+            Route::LikedSongs => self.pages.library.clear_liked_search(),
+            _ => false,
+        }
     }
 
     fn apply_intents(&mut self) {
@@ -678,6 +714,9 @@ impl GengfiApp {
                     self.toast(ToastKind::Info, message);
                     self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
                 }
+                Intent::Enqueue { what, position } => {
+                    self.net.fetch(move |c| Msg::Enqueued(enqueue(c, &what, position)));
+                }
                 Intent::Toast(text) => self.toast(ToastKind::Info, text),
                 Intent::UndoToast { text, undo } => self.toasts.push_undo(text, undo, Instant::now()),
                 Intent::OpenSettings(section) => {
@@ -695,6 +734,7 @@ impl GengfiApp {
                 Intent::AddToPlaylist { playlist, title, video_id } => {
                     self.net.fetch(move |c| Msg::AddedToPlaylist {
                         result: c.add_to_playlist(&playlist, std::slice::from_ref(&video_id)),
+                        playlist,
                         title,
                     });
                 }
@@ -720,7 +760,7 @@ impl GengfiApp {
                 // without its `links` feature): the shell opens it.
                 Intent::OpenUrl(url) => {
                     if let Err(e) = gengfi_win::open_url(&url) {
-                        self.toast(ToastKind::Error, e.message);
+                        self.toast(ToastKind::Error, messages::error(&e));
                     }
                 }
                 Intent::Reload => self.reload_current(),
@@ -862,6 +902,10 @@ impl GengfiApp {
                     self.prefs.buddy = crate::widgets::buddy::Buddy::Custom;
                     self.prefs.custom_buddy = Some(slot);
                     self.ctx.request_repaint();
+                    self.save_prefs();
+                }
+                Intent::SetRecentSearches(searches) => {
+                    self.prefs.recent_searches = searches;
                     self.save_prefs();
                 }
                 Intent::SetCompactSidebar(compact) => {
@@ -1009,7 +1053,9 @@ impl GengfiApp {
     fn draw(&mut self, ui: &mut Ui, list_key: Option<ListKey>) {
         let now_ms = gengfi_model::time::now_ms();
         let route = self.nav.current().clone();
-        let route_changed = std::mem::replace(&mut self.route_changed, false);
+        if std::mem::take(&mut self.route_changed) {
+            self.page_scroll.go_to(self.nav.scroll(), Instant::now());
+        }
         let queue_visible = self.queue_open || route == Route::Queue;
         if queue_visible {
             self.pages.queue.ensure(&self.net, self.player.snapshot.queue_version);
@@ -1127,9 +1173,6 @@ impl GengfiApp {
                 return;
             }
             let mut scroll = ScrollArea::vertical().id_salt(("page", route.title())).auto_shrink([false, false]);
-            if route_changed {
-                scroll = scroll.vertical_scroll_offset(0.0);
-            }
             // Long track lists get a wide bar, always shown: drag its handle
             // (or click along it) to go far down at once.
             let long_list = matches!(route, Route::Playlist(_) | Route::LikedSongs | Route::Album(_) | Route::History);
@@ -1145,7 +1188,7 @@ impl GengfiApp {
                     ..egui::style::ScrollStyle::solid()
                 };
             }
-            scroll.show(ui, |ui| {
+            let at = self.page_scroll.show(ui, scroll, Instant::now(), |ui| {
                 if long_list {
                     // Menus and lists inside the page keep the usual thin bars.
                     ui.spacing_mut().scroll = ui.ctx().global_style().spacing.scroll;
@@ -1174,6 +1217,9 @@ impl GengfiApp {
                     }
                 });
             });
+            if let Some(at) = at {
+                self.nav.set_scroll(at);
+            }
         });
         pages.importer.show(ui.ctx(), &mut cx);
         if let Some(dialog) = pages.playlist_edit.as_mut()
@@ -1495,6 +1541,23 @@ impl eframe::App for GengfiApp {
         self.track_geometry();
         self.save_prefs();
     }
+}
+
+/// Adds a whole album or playlist to the queue.
+fn enqueue(
+    c: &gengfi_client::Client,
+    what: &Collection,
+    position: gengfi_model::EnqueuePosition,
+) -> gengfi_model::Result<()> {
+    let tracks = match what {
+        Collection::Album(id) => c.album(id)?.tracks,
+        Collection::Playlist(id) => paging::songs(MAX_ADHOC_TRACKS, |after| c.playlist(id, after))?,
+    };
+    let tracks = queueable(&tracks);
+    if tracks.is_empty() {
+        return Err(gengfi_model::GengfiError::not_found("nothing playable was found"));
+    }
+    c.command(&Command::Enqueue { tracks, position })
 }
 
 /// Takes a song out of a playlist. The entry id the song carries can be stale

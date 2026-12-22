@@ -6,6 +6,7 @@
 //! *fetch* lane for catalog/library/diagnostics requests.
 
 use crate::i18n::tr;
+use crate::messages;
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use gengfi_client::{Client, ClientEvent};
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
@@ -30,6 +31,9 @@ const CONTROL_QUEUE: usize = 64;
 const RESULT_QUEUE: usize = 512;
 const WORKER_STACK: usize = 512 * 1024;
 
+/// The continuation a page of a long list was asked with (`None`: its start).
+pub type After = Option<String>;
+
 /// Results delivered to the UI thread.
 #[derive(Debug)]
 pub enum Msg {
@@ -49,9 +53,12 @@ pub enum Msg {
     BlindtestTracks(Result<Vec<gengfi_model::Track>>),
     /// A song was added to a playlist (its title, for the message).
     AddedToPlaylist {
+        playlist: PlaylistId,
         title: String,
         result: Result<()>,
     },
+    /// A whole album or playlist went to the queue (the service says so itself).
+    Enqueued(Result<()>),
     /// A song was removed from a playlist.
     RemovedFromPlaylist {
         playlist: gengfi_model::PlaylistId,
@@ -71,7 +78,7 @@ pub enum Msg {
     Search {
         query: String,
         filter: SearchFilter,
-        append: bool,
+        after: After,
         result: Result<SearchResults>,
     },
     Suggestions {
@@ -80,7 +87,7 @@ pub enum Msg {
     },
     Playlist {
         id: PlaylistId,
-        append: bool,
+        after: After,
         result: Result<Playlist>,
     },
     Album {
@@ -92,19 +99,19 @@ pub enum Msg {
         result: Result<Artist>,
     },
     LibraryPlaylists {
-        append: bool,
+        after: After,
         result: Result<Page<PlaylistSummary>>,
     },
     Liked {
-        append: bool,
+        after: After,
         result: Result<Playlist>,
     },
     LibraryAlbums {
-        append: bool,
+        after: After,
         result: Result<Page<AlbumSummary>>,
     },
     LibraryArtists {
-        append: bool,
+        after: After,
         result: Result<Page<ArtistSummary>>,
     },
     History(Result<Vec<HistorySection>>),
@@ -299,7 +306,10 @@ impl Net {
 
     /// Sends a player command on the ordered control lane; failures become toasts.
     pub fn command(&self, command: Command) {
-        self.submit(&self.control, Box::new(move |c| c.command(&command).err().map(|e| Msg::Failure(e.message))));
+        self.submit(
+            &self.control,
+            Box::new(move |c| c.command(&command).err().map(|e| Msg::Failure(messages::error(&e)))),
+        );
     }
 }
 

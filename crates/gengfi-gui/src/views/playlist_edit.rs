@@ -5,8 +5,8 @@ use crate::i18n::{tr, trf};
 use crate::net::Msg;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::buttons;
-use egui::{Align, Id, Layout, Modal, RichText};
+use crate::widgets::{buttons, common};
+use egui::{Align, Layout, RichText};
 use gengfi_model::{PlaylistId, Thumbnail};
 use std::path::{Path, PathBuf};
 
@@ -59,14 +59,14 @@ impl EditDialog {
                 self.text = path.display().to_string();
             }
         }
-        let modal = Modal::new(Id::unique(("playlist-edit", self.request.id.as_str()))).show(ctx, |ui| {
+        let modal = common::dialog(ctx, ("playlist-edit", self.request.id.as_str())).show(ctx, |ui| {
             ui.set_width(440.0);
             let heading = match self.request.kind {
                 EditKind::Rename => tr("Rename the playlist"),
                 EditKind::Image => tr("Custom cover"),
                 EditKind::Delete => tr("Delete the playlist?"),
             };
-            ui.label(RichText::new(heading).font(theme::display(theme::size::SECTION + 2.0)));
+            ui.label(theme::title(heading, theme::size::SECTION + 2.0));
             ui.add_space(8.0);
             match self.request.kind {
                 EditKind::Rename => open = self.rename_body(ui, cx),

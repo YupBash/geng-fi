@@ -137,7 +137,12 @@ pub fn tr(text: &str) -> &str {
 
 /// Translates `template`, then replaces each `{name}` with its value.
 pub fn trf(template: &str, args: &[(&str, &str)]) -> String {
-    let mut out = tr(template).to_owned();
+    trf_in(current(), template, args)
+}
+
+/// The same in `lang`.
+pub fn trf_in(lang: Lang, template: &str, args: &[(&str, &str)]) -> String {
+    let mut out = tr_in(lang, template).to_owned();
     for (name, value) in args {
         out = out.replace(&format!("{{{name}}}"), value);
     }

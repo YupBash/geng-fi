@@ -3,6 +3,7 @@
 use crate::format;
 use crate::i18n::Lang;
 use crate::i18n::{tr, trf};
+use crate::messages;
 use crate::nav::Route;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
@@ -20,6 +21,10 @@ const LYRICS_LINE: f32 = 27.0;
 const OFFSET_STEP_MS: i32 = 500;
 /// Height of the versions list in the "Wrong lyrics?" menu before it scrolls.
 const VERSIONS_MAX_HEIGHT: f32 = 360.0;
+/// The lyrics are beside the cover in a page wider than this.
+const TWO_COLUMNS: f32 = 640.0;
+/// The lyrics stay where the user scrolled them for this long.
+const READING_MS: u64 = 4_000;
 
 /// Now Playing page state (lyrics of the current track).
 #[derive(Debug, Default)]
@@ -27,6 +32,10 @@ pub struct NowPlayingPage {
     lyrics_for: Option<VideoId>,
     lyrics: Loadable<Option<Lyrics>>,
     last_line: Option<usize>,
+    /// Width the lyrics were wrapped to.
+    last_width: f32,
+    /// The user scrolls the lyrics: they follow the music again after this (ms).
+    reading_until: u64,
     /// The versions of the song ("Wrong lyrics?"), fetched when the menu opens.
     versions: Loadable<LyricsVersions>,
     /// The user's choice for the song, once known.
@@ -198,7 +207,7 @@ impl NowPlayingPage {
                 self.clear_translation();
                 None
             }
-            Err(e) => Some(trf("Couldn't change the lyrics: {e}", &[("e", &e.message)])),
+            Err(e) => Some(trf("Couldn't change the lyrics: {e}", &[("e", &messages::error(&e))])),
         }
     }
 
@@ -250,7 +259,7 @@ impl NowPlayingPage {
             }
             return;
         };
-        let wide = ui.available_width() > 860.0;
+        let wide = ui.available_width() > TWO_COLUMNS;
         let art_side = if wide {
             (ui.available_width() * 0.4).clamp(260.0, 420.0)
         } else {
@@ -265,9 +274,7 @@ impl NowPlayingPage {
                 let playing = cx.player.is_playing();
                 art::paint_styled(ui, cx.art, art_rect, &track.thumbnails, cx.prefs.cover_style, playing, &track.title);
                 ui.add_space(20.0);
-                ui.add(
-                    egui::Label::new(RichText::new(&track.title).font(theme::display(theme::size::PAGE_TITLE))).wrap(),
-                );
+                ui.add(egui::Label::new(theme::title(&track.title, theme::size::PAGE_TITLE)).wrap());
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -323,14 +330,14 @@ impl NowPlayingPage {
                     ui.add_space(10.0);
                     let mut parts = vec![format!("{:?}", stream.codec).to_uppercase(), format::bitrate(stream.bitrate)];
                     if let Some(sr) = stream.sample_rate {
-                        parts.push(format!("{:.1} kHz", f64::from(sr) / 1000.0));
+                        parts.push(format!("{} kHz", format::decimal(f64::from(sr) / 1000.0)));
                     }
                     if stream.cached {
                         parts.push(tr("Cached").into());
                     }
                     common::meta_row(ui, &parts, palette::text_faint());
                 }
-                if let Some(err) = &cx.player.snapshot.error {
+                if let Some(err) = cx.player.problem() {
                     ui.add_space(6.0);
                     ui.add(egui::Label::new(RichText::new(err).color(palette::danger())).wrap());
                 }
@@ -342,11 +349,16 @@ impl NowPlayingPage {
                 // The lyrics scroll on their own: following the sung line
                 // must not scroll the page and hide the cover.
                 let height = (ui.clip_rect().bottom() - ui.cursor().top() - 8.0).max(240.0);
-                egui::ScrollArea::vertical()
+                // Read first: the lyrics take the wheel's movement.
+                let moving = ui.input(|i| i.smooth_scroll_delta().y != 0.0 || i.pointer.primary_down());
+                let shown = egui::ScrollArea::vertical()
                     .id_salt("lyrics")
                     .max_height(height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| self.lyrics_ui(ui, cx));
+                if moving && ui.rect_contains_pointer(shown.inner_rect) {
+                    self.reading_until = cx.now_ms + READING_MS;
+                }
             });
         });
     }
@@ -418,7 +430,7 @@ impl NowPlayingPage {
                 if on {
                     let note = match &self.translation {
                         Loadable::Ready(t) if t.same_language() => Some(tr("Already in your language")),
-                        Loadable::Failed(e) if e.contains("allowance") => {
+                        Loadable::Failed(e) if e.message.contains("allowance") => {
                             Some(tr("Free translations used up for today: add a DeepL key in Settings"))
                         }
                         Loadable::Failed(_) => Some(tr("Translation unavailable")),
@@ -454,7 +466,7 @@ impl NowPlayingPage {
                 return;
             }
             Loadable::Failed(e) => {
-                ui.label(RichText::new(e.to_string()).color(palette::danger()));
+                ui.label(RichText::new(messages::error(e)).color(palette::danger()));
                 return;
             }
             Loadable::Ready(list) => list,
@@ -516,7 +528,8 @@ impl NowPlayingPage {
             Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Looking for lyrics…")),
             Loadable::Failed(e) => {
                 ui.label(
-                    RichText::new(trf("Lyrics unavailable: {e}", &[("e", &e.to_string())])).color(palette::text_dim()),
+                    RichText::new(trf("Lyrics unavailable: {e}", &[("e", &messages::error(e))]))
+                        .color(palette::text_dim()),
                 );
             }
             Loadable::Ready(None) => {
@@ -525,8 +538,10 @@ impl NowPlayingPage {
             Loadable::Ready(Some(lyrics)) if !lyrics.synced.is_empty() => {
                 let position = cx.player.position(cx.now_ms);
                 let active = active_line(&lyrics.synced, position);
-                let changed = active != self.last_line;
-                self.last_line = active;
+                // Another line, or lines wrapped anew: the one being sung is elsewhere.
+                let width = ui.available_width().round();
+                let changed = active != self.last_line || width != self.last_width;
+                (self.last_line, self.last_width) = (active, width);
                 let romaji = cx.prefs.lyrics_romaji;
                 if active.is_some_and(|a| !lyrics.synced[a].words.is_empty()) {
                     // Word by word: keep the highlight moving smoothly.
@@ -565,11 +580,12 @@ impl NowPlayingPage {
                     if let Some(t) = self.translated(translate, i) {
                         ui.add(egui::Label::new(RichText::new(t).font(sub_font.clone()).italics().color(sub)).wrap());
                     }
-                    if changed && active == Some(i) {
+                    if changed && active == Some(i) && cx.now_ms >= self.reading_until {
                         r.scroll_to_me(Some(Align::Center));
                     }
                     if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         cx.command(gengfi_model::Command::Seek { position_ms: line.start_ms });
+                        self.reading_until = 0;
                     }
                     ui.add_space(6.0);
                 }
@@ -634,6 +650,7 @@ fn source(ui: &mut Ui, lyrics: &Lyrics) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gengfi_model::Command;
 
     #[test]
     fn synced_line_lookup() {
@@ -646,6 +663,81 @@ mod tests {
         let late: Vec<LyricLine> = vec![LyricLine { start_ms: 2000, ..Default::default() }];
         assert_eq!(active_line(&late, 1000), None);
         assert_eq!(active_line(&[], 1000), None);
+    }
+
+    #[test]
+    fn the_lyrics_are_beside_the_cover_with_the_queue_open() {
+        let mut page = NowPlayingPage::default();
+        // The room left by the sidebar and the queue in the default window.
+        let mut stage = crate::testing::Stage::new(vec2(676.0, 600.0));
+        stage.load(crate::testing::song("v1", "Song"));
+        stage.frame(vec![], &mut |ui, cx| page.show(ui, cx));
+        let (title, lyrics) = (stage.find("Song").rect, stage.find("Lyrics").rect);
+        assert!(lyrics.left() > title.left() + 200.0 && lyrics.top() < title.top(), "{title:?} {lyrics:?}");
+    }
+
+    #[test]
+    fn the_lyrics_let_the_user_read_ahead() {
+        let line = |i: u64| LyricLine { start_ms: i * 2_000, text: format!("Line {i}"), ..Default::default() };
+        let lyrics = Lyrics { synced: (0..100).map(line).collect(), ..Default::default() };
+        let mut page = NowPlayingPage {
+            lyrics_for: Some("v1".into()),
+            lyrics: Loadable::Ready(Some(lyrics)),
+            ..Default::default()
+        };
+        let mut stage = crate::testing::Stage::new(vec2(1_000.0, 600.0));
+        stage.load(crate::testing::song("v1", "Song"));
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.show(ui, cx);
+        let sing = |stage: &mut crate::testing::Stage, line: u64| stage.player.snapshot.position_ms = line * 2_000;
+
+        sing(&mut stage, 20);
+        stage.wait(1_000, &mut draw);
+        assert!(stage.reads("Line 20") && !stage.reads("Line 40"), "{:?}", stage.texts);
+        stage.wheel(egui::pos2(800.0, 400.0), -900.0, &mut draw);
+        stage.wait(1_000, &mut draw);
+        assert!(!stage.reads("Line 20") && stage.reads("Line 40"), "{:?}", stage.texts);
+        sing(&mut stage, 21);
+        stage.wait(1_000, &mut draw);
+        assert!(!stage.reads("Line 21") && stage.reads("Line 40"), "the user is still reading: {:?}", stage.texts);
+        // Then the lyrics go along with the music again.
+        stage.wait(4_000, &mut draw);
+        sing(&mut stage, 24);
+        stage.wait(1_000, &mut draw);
+        assert!(stage.reads("Line 24"), "{:?}", stage.texts);
+        // A line picked further on: at once.
+        stage.wheel(egui::pos2(800.0, 400.0), -900.0, &mut draw);
+        stage.wait(500, &mut draw);
+        stage.click("Line 44", &mut draw);
+        assert!(matches!(stage.intents[..], [crate::views::Intent::Command(Command::Seek { position_ms: 88_000 })]));
+        sing(&mut stage, 60);
+        stage.wait(1_000, &mut draw);
+        assert!(stage.reads("Line 60"), "{:?}", stage.texts);
+    }
+
+    #[test]
+    fn the_line_stays_in_sight_when_the_page_changes_width() {
+        let long = |i: u64| LyricLine {
+            start_ms: i * 2_000,
+            text: format!("Line {i} is a long line that needs two rows once there is less room for it"),
+            ..Default::default()
+        };
+        let lyrics = Lyrics { synced: (0..100).map(long).collect(), ..Default::default() };
+        let mut page = NowPlayingPage {
+            lyrics_for: Some("v1".into()),
+            lyrics: Loadable::Ready(Some(lyrics)),
+            ..Default::default()
+        };
+        let mut stage = crate::testing::Stage::new(vec2(1_800.0, 600.0));
+        stage.load(crate::testing::song("v1", "Song"));
+        stage.player.snapshot.position_ms = 60 * 2_000;
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.show(ui, cx);
+        let sees = |stage: &crate::testing::Stage| stage.texts.iter().any(|t| t.starts_with("Line 60 "));
+        stage.wait(1_000, &mut draw);
+        assert!(sees(&stage), "{:?}", stage.texts);
+        // The queue opens beside it, the song being paused.
+        stage.size.x = 900.0;
+        stage.wait(1_000, &mut draw);
+        assert!(sees(&stage), "{:?}", stage.texts);
     }
 
     #[test]

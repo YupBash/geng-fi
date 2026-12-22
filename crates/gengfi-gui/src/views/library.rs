@@ -1,7 +1,8 @@
 //! Library pages: playlists, liked songs, albums, artists and history.
 
 use crate::i18n::{tr, trf};
-use crate::net::{Msg, Net};
+use crate::net::{After, Msg, Net};
+use crate::paging::More;
 use crate::state::Loadable;
 use crate::theme::Icon;
 use crate::views::collection::{apply_playlist, playlist_body};
@@ -10,7 +11,7 @@ use crate::widgets::card::{self, CardData};
 use crate::widgets::tracks::{TrackListOpts, track_list};
 use crate::widgets::{buttons, common};
 use egui::Ui;
-use gengfi_model::{AlbumSummary, ArtistSummary, HistorySection, Page, Playlist, PlaylistSummary};
+use gengfi_model::{AlbumSummary, ArtistSummary, GengfiError, HistorySection, Page, Playlist, PlaylistSummary};
 
 /// Upper bound on items kept per library grid.
 pub const MAX_LIBRARY_ITEMS: usize = 2000;
@@ -29,42 +30,38 @@ pub enum Shelf {
 #[derive(Debug)]
 pub struct PagedList<T> {
     pub data: Loadable<Page<T>>,
-    pub loading_more: bool,
+    more: More,
 }
 
 impl<T> Default for PagedList<T> {
     fn default() -> Self {
-        Self { data: Loadable::Idle, loading_more: false }
+        Self { data: Loadable::Idle, more: More::Auto }
     }
 }
 
 impl<T> PagedList<T> {
-    fn apply(&mut self, append: bool, result: gengfi_model::Result<Page<T>>) -> Option<String> {
-        if !append {
-            self.data = Loadable::from_result(result);
-            return None;
-        }
-        self.loading_more = false;
-        match (result, self.data.ready_mut()) {
-            (Ok(more), Some(page)) => {
-                page.items.extend(more.items);
-                page.continuation = more.continuation;
+    fn loading() -> Self {
+        Self { data: Loadable::Loading, more: More::Auto }
+    }
+
+    fn apply(&mut self, after: After, result: gengfi_model::Result<Page<T>>) -> Option<GengfiError> {
+        match after {
+            Some(token) => self.more.apply(&mut self.data, &token, result),
+            None => {
+                self.data = Loadable::from_result(result);
                 None
             }
-            (Err(e), Some(page)) => {
-                page.continuation = None;
-                Some(e.message)
-            }
-            _ => None,
         }
     }
 
-    fn next_token(&self) -> Option<String> {
-        let page = self.data.ready()?;
-        if self.loading_more || page.items.len() >= MAX_LIBRARY_ITEMS {
+    /// Starts loading the next page: the token to ask it with, if there is one.
+    fn next(&mut self) -> After {
+        let token = self.data.ready().filter(|p| p.items.len() < MAX_LIBRARY_ITEMS)?.continuation.clone();
+        if token.is_none() || self.more == More::Loading {
             return None;
         }
-        page.continuation.clone()
+        self.more = More::Loading;
+        token
     }
 
     fn can_load_more(&self) -> bool {
@@ -79,9 +76,10 @@ pub struct LibraryPages {
     pub albums: PagedList<AlbumSummary>,
     pub artists: PagedList<ArtistSummary>,
     pub liked: Loadable<Playlist>,
-    liked_loading_more: bool,
+    liked_more: More,
     liked_selected: Option<usize>,
     liked_sort: crate::views::collection::PlaylistSort,
+    liked_stale: bool,
     pub history: Loadable<Vec<HistorySection>>,
     history_selected: Option<usize>,
     /// Hidden playlists are listed too.
@@ -114,40 +112,62 @@ fn playlists_view<'a>(
 }
 
 impl LibraryPages {
-    /// Loads `shelf` if it was never loaded.
+    /// Loads `shelf` if it isn't loaded yet.
     pub fn ensure(&mut self, shelf: Shelf, net: &Net) {
-        let idle = match shelf {
-            Shelf::Playlists => matches!(self.playlists.data, Loadable::Idle),
-            Shelf::Albums => matches!(self.albums.data, Loadable::Idle),
-            Shelf::Artists => matches!(self.artists.data, Loadable::Idle),
-            Shelf::Liked => matches!(self.liked, Loadable::Idle),
-            Shelf::History => matches!(self.history, Loadable::Idle),
+        let needed = match shelf {
+            Shelf::Playlists => self.playlists.data.needs_load(),
+            Shelf::Albums => self.albums.data.needs_load(),
+            Shelf::Artists => self.artists.data.needs_load(),
+            Shelf::Liked => self.liked.needs_load(),
+            Shelf::History => self.history.needs_load(),
         };
-        if idle {
+        if needed {
             self.reload(shelf, net);
         }
+    }
+
+    /// Shows the liked songs: every one of them, unless gone `back` to a search.
+    pub fn open_liked(&mut self, back: bool, net: &Net) {
+        if !back {
+            self.liked_sort.query.clear();
+        }
+        if std::mem::take(&mut self.liked_stale) {
+            self.reload(Shelf::Liked, net);
+        } else {
+            self.ensure(Shelf::Liked, net);
+        }
+    }
+
+    /// A song was liked or unliked: the list loads again at the next visit.
+    pub fn liked_changed(&mut self) {
+        self.liked_stale = true;
+    }
+
+    /// Clears the search of the liked songs. Returns `false` if there was none.
+    pub fn clear_liked_search(&mut self) -> bool {
+        self.liked_sort.clear_search()
     }
 
     /// (Re)loads the first page of `shelf`.
     pub fn reload(&mut self, shelf: Shelf, net: &Net) {
         match shelf {
             Shelf::Playlists => {
-                self.playlists = PagedList { data: Loadable::Loading, loading_more: false };
-                net.fetch(|c| Msg::LibraryPlaylists { append: false, result: c.library_playlists(None) });
+                self.playlists = PagedList::loading();
+                net.fetch(|c| Msg::LibraryPlaylists { after: None, result: c.library_playlists(None) });
             }
             Shelf::Albums => {
-                self.albums = PagedList { data: Loadable::Loading, loading_more: false };
-                net.fetch(|c| Msg::LibraryAlbums { append: false, result: c.library_albums(None) });
+                self.albums = PagedList::loading();
+                net.fetch(|c| Msg::LibraryAlbums { after: None, result: c.library_albums(None) });
             }
             Shelf::Artists => {
-                self.artists = PagedList { data: Loadable::Loading, loading_more: false };
-                net.fetch(|c| Msg::LibraryArtists { append: false, result: c.library_artists(None) });
+                self.artists = PagedList::loading();
+                net.fetch(|c| Msg::LibraryArtists { after: None, result: c.library_artists(None) });
             }
             Shelf::Liked => {
                 self.liked = Loadable::Loading;
-                self.liked_loading_more = false;
+                self.liked_more = More::Auto;
                 self.liked_selected = None;
-                net.fetch(|c| Msg::Liked { append: false, result: c.liked_songs(None) });
+                net.fetch(|c| Msg::Liked { after: None, result: c.liked_songs(None) });
             }
             Shelf::History => {
                 self.history = Loadable::Loading;
@@ -161,43 +181,45 @@ impl LibraryPages {
     pub fn load_more(&mut self, shelf: Shelf, net: &Net) {
         match shelf {
             Shelf::Playlists => {
-                if let Some(t) = self.playlists.next_token() {
-                    self.playlists.loading_more = true;
-                    net.fetch(move |c| Msg::LibraryPlaylists { append: true, result: c.library_playlists(Some(&t)) });
+                if let Some(t) = self.playlists.next() {
+                    net.fetch(move |c| Msg::LibraryPlaylists { result: c.library_playlists(Some(&t)), after: Some(t) });
                 }
             }
             Shelf::Albums => {
-                if let Some(t) = self.albums.next_token() {
-                    self.albums.loading_more = true;
-                    net.fetch(move |c| Msg::LibraryAlbums { append: true, result: c.library_albums(Some(&t)) });
+                if let Some(t) = self.albums.next() {
+                    net.fetch(move |c| Msg::LibraryAlbums { result: c.library_albums(Some(&t)), after: Some(t) });
                 }
             }
             Shelf::Artists => {
-                if let Some(t) = self.artists.next_token() {
-                    self.artists.loading_more = true;
-                    net.fetch(move |c| Msg::LibraryArtists { append: true, result: c.library_artists(Some(&t)) });
+                if let Some(t) = self.artists.next() {
+                    net.fetch(move |c| Msg::LibraryArtists { result: c.library_artists(Some(&t)), after: Some(t) });
                 }
             }
             Shelf::Liked => {
                 let token = self.liked.ready().and_then(|p| p.continuation.clone());
-                if let Some(t) = token.filter(|_| !self.liked_loading_more) {
-                    self.liked_loading_more = true;
-                    net.fetch(move |c| Msg::Liked { append: true, result: c.liked_songs(Some(&t)) });
+                if let Some(t) = token.filter(|_| self.liked_more != More::Loading) {
+                    self.liked_more = More::Loading;
+                    net.fetch(move |c| Msg::Liked { result: c.liked_songs(Some(&t)), after: Some(t) });
                 }
             }
             Shelf::History => {}
         }
     }
 
-    /// Applies a library response. Returns an error for a toast on failed continuations.
-    pub fn apply(&mut self, msg: Msg) -> Option<String> {
+    /// Applies a library response. Returns the error to show when a next page failed.
+    pub fn apply(&mut self, msg: Msg, net: &Net) -> Option<GengfiError> {
         match msg {
-            Msg::LibraryPlaylists { append, result } => self.playlists.apply(append, result),
-            Msg::LibraryAlbums { append, result } => self.albums.apply(append, result),
-            Msg::LibraryArtists { append, result } => self.artists.apply(append, result),
-            Msg::Liked { append, result } => {
-                apply_playlist(&mut self.liked, &mut self.liked_loading_more, append, result)
+            Msg::LibraryPlaylists { after, result } => {
+                let error = self.playlists.apply(after, result);
+                // Every playlist at once: the "Add to playlist" menu lists them.
+                if self.playlists.more == More::Auto {
+                    self.load_more(Shelf::Playlists, net);
+                }
+                error
             }
+            Msg::LibraryAlbums { after, result } => self.albums.apply(after, result),
+            Msg::LibraryArtists { after, result } => self.artists.apply(after, result),
+            Msg::Liked { after, result } => apply_playlist(&mut self.liked, &mut self.liked_more, after, result),
             Msg::History(result) => {
                 self.history = Loadable::from_result(result);
                 None
@@ -241,7 +263,7 @@ impl LibraryPages {
                             thumbnails: thumbs.as_deref().unwrap_or(&p.thumbnails),
                             ..CardData::from_playlist(p)
                         });
-                        self.playlists.can_load_more() && common::load_more(ui, self.playlists.loading_more)
+                        self.playlists.can_load_more() && common::load_more(ui, self.playlists.more)
                     }
                     _ => grid_page(
                         ui,
@@ -273,7 +295,7 @@ impl LibraryPages {
                     ui,
                     cx,
                     &self.liked,
-                    self.liked_loading_more,
+                    self.liked_more,
                     &mut self.liked_selected,
                     &mut self.liked_sort,
                     tr("Liked songs"),
@@ -286,7 +308,7 @@ impl LibraryPages {
                 match &self.history {
                     Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading your history…")),
                     Loadable::Failed(e) => {
-                        if common::error_state(ui, e) {
+                        if common::error_state(ui, cx, e) {
                             cx.emit(Intent::Reload);
                         }
                     }
@@ -337,7 +359,7 @@ fn grid_page<'a, T>(
             false
         }
         Loadable::Failed(e) => {
-            if common::error_state(ui, e) {
+            if common::error_state(ui, cx, e) {
                 cx.emit(Intent::Reload);
             }
             false
@@ -356,7 +378,7 @@ fn grid_page<'a, T>(
         }
         Loadable::Ready(page) => {
             card::grid(ui, cx, &page.items, to_card);
-            list.can_load_more() && common::load_more(ui, list.loading_more)
+            list.can_load_more() && common::load_more(ui, list.more)
         }
     }
 }
@@ -390,20 +412,81 @@ mod tests {
     }
 
     #[test]
+    fn a_new_like_shows_at_the_next_visit() {
+        let net = Net::new(egui::Context::default());
+        let mut library = LibraryPages::default();
+        let songs = |n: usize| {
+            let result = Ok(Playlist { tracks: vec![Default::default(); n], ..Default::default() });
+            Msg::Liked { after: None, result }
+        };
+        let count = |library: &LibraryPages| library.liked.ready().map(|p| p.tracks.len());
+        library.open_liked(false, &net);
+        assert!(matches!(library.liked, Loadable::Loading));
+        library.apply(songs(3), &net);
+        library.liked_sort.query = "love".into();
+        library.open_liked(true, &net);
+        assert_eq!((count(&library), library.liked_sort.query.as_str()), (Some(3), "love"), "gone back to: as it was");
+        library.open_liked(false, &net);
+        assert_eq!((count(&library), library.liked_sort.query.as_str()), (Some(3), ""), "a new visit: every song");
+        library.liked_changed();
+        assert_eq!(count(&library), Some(3), "the page on screen stays as it is");
+        library.open_liked(true, &net);
+        assert!(matches!(library.liked, Loadable::Loading));
+        library.apply(songs(4), &net);
+        library.open_liked(false, &net);
+        assert_eq!(count(&library), Some(4), "loaded once");
+    }
+
+    #[test]
+    fn a_failed_page_is_tried_again_at_the_next_visit() {
+        let net = Net::new(egui::Context::default());
+        let mut library = LibraryPages::default();
+        library.ensure(Shelf::Albums, &net);
+        library.apply(Msg::LibraryAlbums { after: None, result: Err(GengfiError::network("down")) }, &net);
+        assert!(matches!(library.albums.data, Loadable::Failed(_)));
+        library.ensure(Shelf::Albums, &net);
+        assert!(matches!(library.albums.data, Loadable::Loading));
+    }
+
+    #[test]
+    fn every_playlist_is_loaded_for_the_add_menu() {
+        let net = Net::new(egui::Context::default());
+        let mut library = LibraryPages::default();
+        let page = |id: &str, continuation: Option<&str>| {
+            let summary = PlaylistSummary {
+                id: id.into(),
+                title: id.into(),
+                author: None,
+                subtitle: None,
+                track_count: None,
+                thumbnails: Vec::new(),
+            };
+            Ok(Page { items: vec![summary], continuation: continuation.map(str::to_owned) })
+        };
+        library.ensure(Shelf::Playlists, &net);
+        library.apply(Msg::LibraryPlaylists { after: None, result: page("PLa", Some("t1")) }, &net);
+        assert_eq!(library.playlists.more, More::Loading, "the next page is asked at once");
+        library.apply(Msg::LibraryPlaylists { after: Some("t1".into()), result: page("PLb", Some("t2")) }, &net);
+        assert_eq!(library.playlists.more, More::Loading);
+        let failed = Err(GengfiError::network("down"));
+        library.apply(Msg::LibraryPlaylists { after: Some("t2".into()), result: failed }, &net);
+        assert_eq!(library.playlists.more, More::Paused, "no endless retries");
+        assert_eq!(library.playlists.data.ready().map(|p| p.items.len()), Some(2));
+    }
+
+    #[test]
     fn paged_lists_append_and_stop() {
         let mut list: PagedList<u32> = PagedList::default();
-        assert!(list.next_token().is_none());
-        list.apply(false, Ok(Page { items: vec![1, 2], continuation: Some("t1".into()) }));
-        assert_eq!(list.next_token().as_deref(), Some("t1"));
-        list.loading_more = true;
-        assert!(list.next_token().is_none(), "one continuation at a time");
-        assert!(list.apply(true, Ok(Page { items: vec![3], continuation: None })).is_none());
-        assert!(!list.loading_more);
+        assert_eq!(list.next(), None);
+        list.apply(None, Ok(Page { items: vec![1, 2], continuation: Some("t1".into()) }));
+        assert_eq!(list.next().as_deref(), Some("t1"));
+        assert_eq!(list.next(), None, "one page at a time");
+        assert!(list.apply(Some("t1".into()), Ok(Page { items: vec![3], continuation: None })).is_none());
         assert_eq!(list.data.ready().map(|p| p.items.len()), Some(3));
         assert!(!list.can_load_more());
-        list.apply(false, Ok(Page { items: vec![0; MAX_LIBRARY_ITEMS], continuation: Some("t".into()) }));
-        assert!(!list.can_load_more(), "bounded");
-        let err = list.apply(true, Err(gengfi_model::GengfiError::network("down")));
-        assert_eq!(err.as_deref(), Some("down"));
+        list.apply(None, Ok(Page { items: vec![0; MAX_LIBRARY_ITEMS], continuation: Some("t".into()) }));
+        assert!(!list.can_load_more() && list.next().is_none(), "bounded");
+        let error = list.apply(Some("t".into()), Err(GengfiError::network("down")));
+        assert_eq!(error.map(|e| e.message).as_deref(), Some("down"));
     }
 }

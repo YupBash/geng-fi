@@ -4,21 +4,26 @@
 use crate::format;
 use crate::i18n::tr;
 use crate::nav::Route;
-use crate::net::{Msg, Net};
+use crate::net::{After, Msg, Net};
 use crate::offline::OfflineAction;
+use crate::paging::More;
+use crate::recent::Recent;
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
-use crate::views::{Cx, PlayContext};
+use crate::views::{Collection, Cx, Intent, PlayContext, queueable};
 use crate::widgets::tracks::{TrackListOpts, track_list};
 use crate::widgets::{art, buttons, common};
 use egui::{RichText, Sense, Ui};
 use gengfi_model::{
-    Album, AlbumId, AlbumKind, ArtistRef, Command, EnqueuePosition, Playlist, PlaylistId, SortedTracks, Thumbnail,
-    TrackSort,
+    Album, AlbumId, AlbumKind, ArtistRef, Command, EnqueuePosition, GengfiError, Playlist, PlaylistId, SortedTracks,
+    Thumbnail, TrackSort,
 };
+use std::time::Instant;
 
 /// Upper bound on loaded playlist tracks (continuations stop there).
 pub const MAX_PLAYLIST_TRACKS: usize = 5000;
+/// Songs in the first page of a playlist.
+const FIRST_PAGE: usize = 100;
 
 /// Header button pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,9 +146,20 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
 pub struct PlaylistPage {
     pub id: Option<PlaylistId>,
     pub data: Loadable<Playlist>,
-    pub loading_more: bool,
+    pub more: More,
     pub selected: Option<usize>,
     pub sort: PlaylistSort,
+    /// It changed since it was loaded: load it again at the next visit.
+    stale: bool,
+    left: Recent<PlaylistId, LeftPlaylist>,
+}
+
+/// A playlist page as it was when left.
+#[derive(Debug)]
+struct LeftPlaylist {
+    playlist: Playlist,
+    selected: Option<usize>,
+    query: String,
 }
 
 /// The order a playlist page shows its songs in (kept from one playlist to
@@ -187,39 +203,94 @@ impl PlaylistSort {
     fn filtering(&self) -> bool {
         !self.query.trim().is_empty()
     }
+
+    /// Clears the search. Returns `false` if there was none.
+    pub fn clear_search(&mut self) -> bool {
+        !std::mem::take(&mut self.query).is_empty()
+    }
 }
 
 impl PlaylistPage {
     /// Shows playlist `id`, loading it if it is not the one already shown.
     pub fn open(&mut self, id: &PlaylistId, net: &Net) {
-        if self.id.as_ref() == Some(id) && !self.data.needs_load() {
+        let same = self.id.as_ref() == Some(id);
+        if !same {
+            self.leave();
+            self.id = Some(id.clone());
+        }
+        // A new visit shows every song, whatever was searched in the last one.
+        self.sort.query.clear();
+        if !same || self.stale || self.data.needs_load() {
+            self.reload(net);
+        }
+    }
+
+    /// Puts the page shown aside, to show it again at once when coming back.
+    fn leave(&mut self) {
+        let (selected, query) = (self.selected.take(), std::mem::take(&mut self.sort.query));
+        let stale = std::mem::take(&mut self.stale);
+        if let (Some(id), Loadable::Ready(playlist)) = (self.id.take(), std::mem::take(&mut self.data))
+            && !stale
+        {
+            let tracks = playlist.tracks.len();
+            self.left.keep(id, LeftPlaylist { playlist, selected, query }, tracks, Instant::now());
+        }
+    }
+
+    /// Shows playlist `id` as it was when left. Returns `false` if it has to
+    /// be loaded.
+    pub fn restore(&mut self, id: &PlaylistId) -> bool {
+        if self.id.as_ref() == Some(id) {
+            return !self.stale && !self.data.needs_load();
+        }
+        let Some(left) = self.left.take(id, Instant::now()) else { return false };
+        self.leave();
+        self.id = Some(id.clone());
+        self.data = Loadable::Ready(left.playlist);
+        self.more = More::Auto;
+        self.selected = left.selected;
+        self.sort.query = left.query;
+        true
+    }
+
+    /// Playlist `id` (`None`: any of them) changed: what was loaded of it is
+    /// out of date.
+    pub fn changed(&mut self, id: Option<&PlaylistId>, on_screen: bool, net: &Net) {
+        match id {
+            Some(id) => self.left.forget(id),
+            None => self.left.clear(),
+        }
+        if id.is_some() && self.id.as_ref() != id {
             return;
         }
-        self.id = Some(id.clone());
-        self.reload(net);
+        self.stale = true;
+        // A longer list would lose the songs loaded past its first page.
+        if on_screen && self.data.ready().is_some_and(|p| p.tracks.len() <= FIRST_PAGE) {
+            self.fetch(None, net);
+        }
     }
 
     pub fn reload(&mut self, net: &Net) {
-        let Some(id) = self.id.clone() else { return };
         self.data = Loadable::Loading;
-        self.loading_more = false;
+        self.more = More::Auto;
         self.selected = None;
-        net.fetch(move |c| {
-            let result = c.playlist(&id, None);
-            Msg::Playlist { id, append: false, result }
-        });
+        self.stale = false;
+        self.fetch(None, net);
     }
 
     pub fn load_more(&mut self, net: &Net) {
-        if self.loading_more {
-            return;
+        let Some(p) = self.data.ready().filter(|p| p.tracks.len() < MAX_PLAYLIST_TRACKS) else { return };
+        if let Some(token) = p.continuation.clone().filter(|_| self.more != More::Loading) {
+            self.more = More::Loading;
+            self.fetch(Some(token), net);
         }
-        let (Some(id), Some(p)) = (self.id.clone(), self.data.ready()) else { return };
-        let Some(token) = p.continuation.clone().filter(|_| p.tracks.len() < MAX_PLAYLIST_TRACKS) else { return };
-        self.loading_more = true;
+    }
+
+    fn fetch(&self, after: After, net: &Net) {
+        let Some(id) = self.id.clone() else { return };
         net.fetch(move |c| {
-            let result = c.playlist(&id, Some(&token));
-            Msg::Playlist { id, append: true, result }
+            let result = c.playlist(&id, after.as_deref());
+            Msg::Playlist { id, after, result }
         });
     }
 
@@ -227,6 +298,7 @@ impl PlaylistPage {
     /// rest (and the scroll position) as it is.
     pub fn remove_item(&mut self, id: &PlaylistId, set_video_id: &str) {
         if self.id.as_ref() != Some(id) {
+            self.left.forget(id);
             return;
         }
         let Some(p) = self.data.ready_mut() else { return };
@@ -244,16 +316,28 @@ impl PlaylistPage {
         };
     }
 
-    /// Applies a response; returns an error for a toast when a continuation failed.
-    pub fn apply(&mut self, id: &PlaylistId, append: bool, result: gengfi_model::Result<Playlist>) -> Option<String> {
+    /// Applies a response; returns the error to show when a next page failed.
+    pub fn apply(
+        &mut self,
+        id: &PlaylistId,
+        after: After,
+        result: gengfi_model::Result<Playlist>,
+    ) -> Option<GengfiError> {
         if self.id.as_ref() != Some(id) {
             return None;
         }
-        apply_playlist(&mut self.data, &mut self.loading_more, append, result)
+        if after.is_none() {
+            // The new list of a playlist that changed: without it, the old one stays.
+            if result.is_err() && self.data.ready().is_some() {
+                return None;
+            }
+            (self.stale, self.more, self.selected) = (false, More::Auto, None);
+        }
+        apply_playlist(&mut self.data, &mut self.more, after, result)
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        if playlist_body(ui, cx, &self.data, self.loading_more, &mut self.selected, &mut self.sort, tr("Playlist")) {
+        if playlist_body(ui, cx, &self.data, self.more, &mut self.selected, &mut self.sort, tr("Playlist")) {
             self.load_more(cx.net);
         }
     }
@@ -262,35 +346,25 @@ impl PlaylistPage {
 /// Shared response handling for playlist-shaped pages.
 pub fn apply_playlist(
     data: &mut Loadable<Playlist>,
-    loading_more: &mut bool,
-    append: bool,
+    more: &mut More,
+    after: After,
     result: gengfi_model::Result<Playlist>,
-) -> Option<String> {
-    if !append {
-        *data = Loadable::from_result(result);
-        return None;
-    }
-    *loading_more = false;
-    match (result, data.ready_mut()) {
-        (Ok(more), Some(p)) => {
-            p.tracks.extend(more.tracks);
-            p.continuation = more.continuation;
+) -> Option<GengfiError> {
+    match after {
+        Some(token) => more.apply(data, &token, result),
+        None => {
+            *data = Loadable::from_result(result);
             None
         }
-        (Err(e), Some(p)) => {
-            p.continuation = None;
-            Some(e.message)
-        }
-        _ => None,
     }
 }
 
-/// Draws a playlist page body. Returns `true` when "load more" was clicked.
+/// Draws a playlist page body. Returns `true` when it needs its next page.
 pub fn playlist_body(
     ui: &mut Ui,
     cx: &mut Cx<'_>,
     data: &Loadable<Playlist>,
-    loading_more: bool,
+    loading: More,
     selected: &mut Option<usize>,
     sort: &mut PlaylistSort,
     kind: &str,
@@ -301,8 +375,8 @@ pub fn playlist_body(
             return false;
         }
         Loadable::Failed(e) => {
-            if common::error_state(ui, e) {
-                cx.emit(crate::views::Intent::Reload);
+            if common::error_state(ui, cx, e) {
+                cx.emit(Intent::Reload);
             }
             return false;
         }
@@ -348,10 +422,13 @@ pub fn playlist_body(
             start_index: 0,
             shuffle: action == HeaderAction::Shuffle,
         }),
-        HeaderAction::Enqueue if !playlist.tracks.is_empty() => cx.command(Command::Enqueue {
-            tracks: shown.iter().take(crate::views::MAX_ADHOC_TRACKS).cloned().collect(),
-            position: EnqueuePosition::End,
-        }),
+        // Songs still to load go to the queue too.
+        HeaderAction::Enqueue if !sorted && playlist.continuation.is_some() => {
+            cx.emit(Intent::Enqueue { what: Collection::Playlist(playlist.id.clone()), position: EnqueuePosition::End })
+        }
+        HeaderAction::Enqueue if !shown.is_empty() => {
+            cx.command(Command::Enqueue { tracks: queueable(shown), position: EnqueuePosition::End })
+        }
         HeaderAction::Offline if !cx.offline.busy => {
             let action = if cx.offline.pinned(&playlist.id) {
                 OfflineAction::Unpin(playlist.id.clone())
@@ -362,7 +439,7 @@ pub fn playlist_body(
                     thumbnail: playlist.thumbnails.last().map(|t| t.url.clone()),
                 }
             };
-            cx.emit(crate::views::Intent::Offline(action));
+            cx.emit(Intent::Offline(action));
         }
         _ => {}
     }
@@ -385,8 +462,9 @@ pub fn playlist_body(
     }
     let filtering = sort.filtering();
     let sorted = sort.sort != TrackSort::Playlist;
-    // Sorting and searching need every song: the rest loads by itself.
-    if (sorted || filtering) && more {
+    // Sorting and searching need every song: the rest loads at once.
+    let whole = (sorted || filtering) && loading != More::Paused;
+    if whole && more {
         let what = if filtering {
             tr("Loading the whole playlist to search it…")
         } else {
@@ -406,10 +484,10 @@ pub fn playlist_body(
         common::caption(ui, tr("No song of this playlist matches."));
     }
     track_list(ui, cx, shown, TrackListOpts::new(context), selected);
-    if sorted || filtering {
-        return more && !loading_more;
+    if whole {
+        return more && loading == More::Auto;
     }
-    more && common::load_more(ui, loading_more)
+    more && common::load_more(ui, loading)
 }
 
 /// The cover of a playlist page: the one chosen on this PC, else YouTube's,
@@ -465,7 +543,7 @@ const FIELD_HEIGHT: f32 = 28.0;
 
 /// The search field of a playlist page. True when it changed.
 pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
-    use egui::{CornerRadius, Frame, Key, Margin, Stroke};
+    use egui::{CornerRadius, Frame, Margin, Stroke};
     let id = egui::Id::unique("playlist-search");
     let focused = ui.memory(|m| m.has_focus(id));
     let mut changed = false;
@@ -497,10 +575,6 @@ pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
                         .desired_width(170.0),
                 );
                 changed |= response.changed();
-                if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) && !query.is_empty() {
-                    query.clear();
-                    changed = true;
-                }
                 if !query.is_empty() && buttons::icon_button(ui, Icon::Close, 9.0, tr("Clear (Esc)")).clicked() {
                     query.clear();
                     changed = true;
@@ -516,6 +590,7 @@ pub struct AlbumPage {
     pub id: Option<AlbumId>,
     pub data: Loadable<Album>,
     pub selected: Option<usize>,
+    left: Recent<AlbumId, (Album, Option<usize>)>,
 }
 
 impl AlbumPage {
@@ -523,8 +598,30 @@ impl AlbumPage {
         if self.id.as_ref() == Some(id) && !self.data.needs_load() {
             return;
         }
+        self.leave();
         self.id = Some(id.clone());
         self.reload(net);
+    }
+
+    /// Puts the page shown aside, to show it again at once when coming back.
+    fn leave(&mut self) {
+        let selected = self.selected.take();
+        if let (Some(id), Loadable::Ready(album)) = (self.id.take(), std::mem::take(&mut self.data)) {
+            let tracks = album.tracks.len();
+            self.left.keep(id, (album, selected), tracks, Instant::now());
+        }
+    }
+
+    /// Shows album `id` as it was when left. Returns `false` if it has to be
+    /// loaded.
+    pub fn restore(&mut self, id: &AlbumId) -> bool {
+        if self.id.as_ref() == Some(id) {
+            return !self.data.needs_load();
+        }
+        let Some((album, selected)) = self.left.take(id, Instant::now()) else { return false };
+        self.leave();
+        (self.id, self.data, self.selected) = (Some(id.clone()), Loadable::Ready(album), selected);
+        true
     }
 
     pub fn reload(&mut self, net: &Net) {
@@ -547,8 +644,8 @@ impl AlbumPage {
         let album = match &self.data {
             Loadable::Idle | Loadable::Loading => return common::loading(ui, tr("Loading the album…")),
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
-                    cx.emit(crate::views::Intent::Reload);
+                if common::error_state(ui, cx, e) {
+                    cx.emit(Intent::Reload);
                 }
                 return;
             }
@@ -590,7 +687,7 @@ impl AlbumPage {
                 shuffle: action == HeaderAction::Shuffle,
             }),
             HeaderAction::Enqueue if !album.tracks.is_empty() => {
-                cx.command(Command::Enqueue { tracks: album.tracks.clone(), position: EnqueuePosition::End })
+                cx.command(Command::Enqueue { tracks: queueable(&album.tracks), position: EnqueuePosition::End })
             }
             _ => {}
         }
@@ -598,5 +695,152 @@ impl AlbumPage {
         opts.numbered = true;
         opts.show_album = false;
         track_list(ui, cx, &album.tracks, opts, &mut self.selected);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn net() -> Net {
+        Net::new(egui::Context::default())
+    }
+
+    fn songs(n: usize, continuation: Option<&str>) -> gengfi_model::Result<Playlist> {
+        Ok(Playlist {
+            tracks: (0..n).map(|i| crate::testing::song(&format!("v{i}"), "Song")).collect(),
+            continuation: continuation.map(str::to_owned),
+            ..Default::default()
+        })
+    }
+
+    /// Opens playlist `id` and gives it its answer.
+    fn visit(page: &mut PlaylistPage, id: &str, n: usize, continuation: Option<&str>, net: &Net) {
+        page.open(&id.into(), net);
+        assert!(matches!(page.data, Loadable::Loading), "{id} is loaded");
+        let answer = songs(n, continuation).map(|p| Playlist { id: id.into(), ..p });
+        assert!(page.apply(&id.into(), None, answer).is_none());
+    }
+
+    fn count(page: &PlaylistPage) -> Option<usize> {
+        page.data.ready().map(|p| p.tracks.len())
+    }
+
+    #[test]
+    fn going_back_shows_the_playlist_as_it_was() {
+        let net = net();
+        let mut page = PlaylistPage::default();
+        visit(&mut page, "A", 3, Some("t"), &net);
+        page.selected = Some(2);
+        page.sort.query = "love".into();
+        page.load_more(&net);
+        assert_eq!(page.more, More::Loading);
+        visit(&mut page, "B", 1, None, &net);
+        assert_eq!((page.selected, page.sort.query.as_str()), (None, ""), "a search stays in its playlist");
+        assert!(page.restore(&"A".into()));
+        assert_eq!((count(&page), page.selected, page.sort.query.as_str()), (Some(3), Some(2), "love"));
+        assert_eq!(page.more, More::Auto, "its next page can be asked again");
+        assert!(page.restore(&"A".into()), "already there");
+        assert!(page.restore(&"B".into()), "and forward again");
+        assert_eq!(count(&page), Some(1));
+        assert!(!page.restore(&"C".into()), "never seen: to load");
+        assert_eq!(count(&page), Some(1));
+    }
+
+    #[test]
+    fn opening_a_playlist_again_shows_every_song() {
+        let net = net();
+        let mut page = PlaylistPage::default();
+        visit(&mut page, "A", 3, None, &net);
+        page.sort.query = "love".into();
+        page.open(&"A".into(), &net);
+        assert_eq!((count(&page), page.sort.query.as_str()), (Some(3), ""));
+    }
+
+    #[test]
+    fn a_playlist_goes_to_the_queue_with_the_songs_still_to_load() {
+        let net = net();
+        let asked = |continuation: Option<&str>| {
+            let mut page = PlaylistPage::default();
+            visit(&mut page, "A", 3, continuation, &net);
+            let mut stage = crate::testing::Stage::new(egui::vec2(1000.0, 700.0));
+            let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.show(ui, cx);
+            stage.frame(vec![], &mut draw);
+            stage.click("Add to queue", &mut draw);
+            stage.intents
+        };
+        match &asked(Some("t"))[..] {
+            [Intent::Enqueue { what, position: EnqueuePosition::End }] => {
+                assert_eq!(*what, Collection::Playlist("A".into()));
+            }
+            other => panic!("{other:?}"),
+        }
+        match &asked(None)[..] {
+            [Intent::Command(Command::Enqueue { tracks, position: EnqueuePosition::End })] => {
+                assert_eq!(tracks.len(), 3, "nothing to read again");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_changed_playlist_is_loaded_again() {
+        let net = net();
+        let mut page = PlaylistPage::default();
+        visit(&mut page, "A", 3, None, &net);
+        page.changed(Some(&"B".into()), false, &net);
+        page.open(&"A".into(), &net);
+        assert_eq!(count(&page), Some(3), "another playlist changed");
+        page.changed(Some(&"A".into()), false, &net);
+        assert!(!page.restore(&"A".into()));
+        visit(&mut page, "A", 4, None, &net);
+        assert!(page.restore(&"A".into()), "up to date again");
+        // Left, then changed.
+        visit(&mut page, "B", 1, None, &net);
+        page.changed(Some(&"A".into()), false, &net);
+        assert!(!page.restore(&"A".into()));
+        // Renamed or deleted: which one is not known.
+        visit(&mut page, "A", 4, None, &net);
+        page.changed(None, false, &net);
+        assert!(!page.restore(&"B".into()) && !page.restore(&"A".into()));
+    }
+
+    #[test]
+    fn a_change_shows_on_the_open_playlist() {
+        let net = net();
+        let mut page = PlaylistPage::default();
+        visit(&mut page, "A", 3, None, &net);
+        page.changed(Some(&"A".into()), true, &net);
+        assert_eq!(count(&page), Some(3), "the songs stay while the new list comes");
+        assert!(page.apply(&"A".into(), None, Err(GengfiError::network("down"))).is_none());
+        assert_eq!(count(&page), Some(3), "and if it doesn't come");
+        assert!(!page.restore(&"A".into()), "it is loaded again at the next visit");
+        page.apply(&"A".into(), None, songs(4, None));
+        assert_eq!(count(&page), Some(4));
+        assert!(page.restore(&"A".into()));
+        // A long list would lose the songs loaded past the first page.
+        page.apply(&"A".into(), None, songs(250, None));
+        page.changed(Some(&"A".into()), true, &net);
+        assert!(!page.restore(&"A".into()));
+    }
+
+    #[test]
+    fn going_back_shows_the_album_as_it_was() {
+        let net = net();
+        let mut page = AlbumPage::default();
+        let album = |title: &str| {
+            let summary = gengfi_model::AlbumSummary { title: title.into(), ..Default::default() };
+            Ok(Album { summary, ..Default::default() })
+        };
+        page.open(&"A".into(), &net);
+        page.apply(&"A".into(), album("first"));
+        page.selected = Some(4);
+        page.open(&"B".into(), &net);
+        assert!(matches!(page.data, Loadable::Loading) && page.selected.is_none());
+        page.apply(&"B".into(), album("second"));
+        assert!(page.restore(&"A".into()));
+        assert_eq!(page.data.ready().map(|a| a.summary.title.as_str()), Some("first"));
+        assert_eq!(page.selected, Some(4));
+        assert!(page.restore(&"B".into()) && !page.restore(&"C".into()));
     }
 }

@@ -7,11 +7,12 @@
 use crate::i18n::{tr, trf};
 use crate::import::{self, Job, Phase, Progress, Reason, Source, Target};
 use crate::nav::Route;
+use crate::shortcuts::keys;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{buttons, common};
 use egui::{
-    Align, Align2, Area, CornerRadius, Frame, Id, Layout, Margin, Modal, Order, Rect, RichText, Sense, Stroke, Ui, vec2,
+    Align, Align2, Area, CornerRadius, Frame, Id, Layout, Margin, Order, Rect, RichText, Sense, Stroke, Ui, vec2,
 };
 use gengfi_model::PlaylistId;
 
@@ -128,9 +129,9 @@ impl ImportDialog {
 
     fn form(&mut self, ctx: &egui::Context, cx: &mut Cx<'_>) {
         let mut close = false;
-        let modal = Modal::new(Id::unique("import-form")).show(ctx, |ui| {
+        let modal = common::dialog(ctx, "import-form").show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.label(RichText::new(tr("Import a playlist")).font(theme::display(theme::size::SECTION + 2.0)));
+            ui.label(theme::title(tr("Import a playlist"), theme::size::SECTION + 2.0));
             ui.add_space(4.0);
             close = self.form_body(ui, cx);
         });
@@ -165,9 +166,9 @@ impl ImportDialog {
         ui.add_space(4.0);
         hint(
             ui,
-            tr(
+            &keys(tr(
                 "A Spotify link gives the first 100 songs. For a longer playlist, open it in Spotify, select all the songs (Ctrl+A), copy them (Ctrl+C) and paste them here.",
-            ),
+            )),
         );
         ui.add_space(10.0);
         let target = self.target.unwrap_or_default();
@@ -360,7 +361,7 @@ fn panel(ui: &mut Ui, p: &Progress, cancelling: bool) -> Option<Action> {
         };
         ui.horizontal_top(|ui| {
             ui.label(RichText::new(Icon::Warning.glyph()).font(theme::icon_font(12.0)).color(palette::text_dim()));
-            hint(ui, &text);
+            hint(ui, &keys(&text));
         });
     }
 

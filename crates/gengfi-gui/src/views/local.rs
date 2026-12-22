@@ -84,7 +84,7 @@ impl LocalPage {
         let status = match &self.status {
             Loadable::Idle | Loadable::Loading => return common::loading(ui, tr("Loading…")),
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
+                if common::error_state(ui, cx, e) {
                     self.reload(cx.net);
                 }
                 return;
@@ -115,7 +115,7 @@ impl LocalPage {
         match &self.tracks {
             Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading…")),
             Loadable::Failed(e) => {
-                if common::error_state(ui, e) {
+                if common::error_state(ui, cx, e) {
                     self.reload(cx.net);
                 }
             }
