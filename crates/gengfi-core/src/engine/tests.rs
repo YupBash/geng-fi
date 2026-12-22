@@ -213,6 +213,90 @@ fn expired_stream_is_re_resolved_at_position() {
     assert_eq!(r.resolver.calls_for("v1"), 2, "cache bypassed");
 }
 
+fn refuse(r: &Rig, load: &LoadRequest, position_ms: u64) {
+    let error = GengfiError::new(ErrorKind::StreamExpired, "HTTP 403");
+    r.audio.send(AudioEvent::Error { key: load.key, error, position_ms });
+}
+
+/// Refused long before its end: the other addresses obtained the same way
+/// are no better, the resolver must find another one.
+#[test]
+fn a_refused_address_is_told_to_the_resolver() {
+    let r = rig("refused");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    // The next song is ready already.
+    r.audio.set_position(180_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 180_000 });
+    wait_for("preload", || r.audio.preloads().len() == 1);
+    refuse(&r, &l[0], 181_000);
+    let l = wait_loads(&r, 2);
+    assert_eq!((vid(&l[1]).as_str(), l[1].start_ms), ("v1", 181_000));
+    assert_eq!(*r.resolver.refused.lock(), [VideoId::new("v1")]);
+    wait_for("the next song asked again", || r.resolver.calls_for("v2") == 2);
+    wait_for("preload", || r.audio.preloads().len() == 2);
+}
+
+/// "Next" while the refused song gets another address: the one made ready
+/// from an address of the same kind isn't used.
+#[test]
+fn a_song_made_ready_from_a_refused_address_starts_from_another() {
+    let r = rig("refused-ready");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    r.audio.set_position(180_000);
+    r.audio.send(AudioEvent::Position { key: l[0].key, position_ms: 180_000 });
+    wait_for("preload", || r.audio.preloads().len() == 1);
+    r.resolver.hold("v1");
+    refuse(&r, &l[0], 181_000);
+    wait_for("another address asked", || r.resolver.calls_for("v1") == 2);
+    r.engine.dispatch(Command::Next).unwrap();
+    let l = wait_loads(&r, 2);
+    r.resolver.release("v1");
+    assert_eq!((vid(&l[1]).as_str(), r.resolver.calls_for("v2")), ("v2", 2));
+    assert_ne!(l[1].key, r.audio.preloads()[0].key, "the source made ready would be played");
+}
+
+/// A song paused for hours, for instance: its address has simply ended.
+#[test]
+fn an_address_at_its_end_is_no_refusal() {
+    let r = rig("ended-address");
+    r.resolver.ending.lock().insert(VideoId::new("v1"));
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["v1"]), start_index: 0, origin_title: None }).unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    refuse(&r, &l[0], 42_000);
+    wait_loads(&r, 2);
+    assert_eq!(*r.resolver.refused.lock(), []);
+}
+
+/// Refused every time, the song is skipped; asked for again, it gets a new
+/// address.
+#[test]
+fn a_refused_address_is_never_used_again() {
+    let r = rig("refused-always");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
+    for n in 1..=3 {
+        let l = wait_loads(&r, n);
+        assert_eq!(vid(&l[n - 1]), "v1");
+        refuse(&r, &l[n - 1], 42_000);
+    }
+    let l = wait_loads(&r, 4);
+    assert_eq!(vid(&l[3]), "v2", "skipped");
+    assert_eq!(r.resolver.refused.lock().len(), 3);
+    r.engine.dispatch(Command::Previous).unwrap();
+    let l = wait_loads(&r, 5);
+    assert_eq!((vid(&l[4]).as_str(), r.resolver.calls_for("v1")), ("v1", 4));
+}
+
 #[test]
 fn failing_tracks_are_skipped_then_playback_stops() {
     let r = rig("errors");

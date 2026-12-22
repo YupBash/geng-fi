@@ -20,7 +20,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use gengfi_model::offline::{OfflineFile, OfflineIndex, PinnedPlaylist, file_name_for, safe_file_name};
 use gengfi_model::service::Catalog;
 use gengfi_model::time::now_ms;
-use gengfi_model::{Command, GengfiError, PlaylistId, Result, Track, VideoId};
+use gengfi_model::{Command, ErrorKind, GengfiError, PlaylistId, Result, Track, VideoId};
 use gengfi_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest, Host};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,8 @@ const IDLE_WAIT: Duration = Duration::from_secs(60);
 /// First retry delay of a failed track or sync, doubled each time.
 const RETRY_BASE: Duration = Duration::from_secs(10 * 60);
 const RETRY_MAX: Duration = Duration::from_secs(6 * 3600);
+/// Addresses of a track the media server may refuse before the track waits.
+const MAX_REFUSED: u32 = 2;
 /// Largest playlist kept offline.
 const MAX_TRACKS: usize = 1000;
 /// Pages read when syncing a playlist (100 tracks each).
@@ -337,14 +339,22 @@ fn track_title(shared: &Shared, id: &VideoId) -> String {
 }
 
 fn download(host: &dyn Host, shared: &Shared, id: &VideoId) -> Result<()> {
-    let stream = host.resolve_stream(id)?;
-    if stream.local_path.is_some() {
-        return Err(GengfiError::internal("the resolver returned a local copy"));
-    }
-    let name = file_name_for(&stream);
     std::fs::create_dir_all(&shared.dir)?;
-    let path = shared.dir.join(&name);
-    let bytes = host.download_stream(&stream, &path)?;
+    let mut refused = 0;
+    let (stream, name, path, bytes) = loop {
+        let stream = host.resolve_stream(id)?;
+        if stream.local_path.is_some() {
+            return Err(GengfiError::internal("the resolver returned a local copy"));
+        }
+        let name = file_name_for(&stream);
+        let path = shared.dir.join(&name);
+        match host.download_stream(&stream, &path) {
+            Ok(bytes) => break (stream, name, path, bytes),
+            // The next address is asked for another way (see `StreamResolver::refused`).
+            Err(e) if e.kind == ErrorKind::StreamExpired && refused < MAX_REFUSED => refused += 1,
+            Err(e) => return Err(e),
+        }
+    };
     let mut index = shared.index.lock();
     if !index.wanted().contains(id) {
         // Unpinned meanwhile.
@@ -601,6 +611,26 @@ mod tests {
         assert!(!offline.join("aaaaaaaaaaa-140.m4a").exists());
         assert_eq!(call(&mut f, "/unpin", json!({ "id": "PLx" })).status, 404);
         assert_eq!(call(&mut f, "/play", json!({ "id": "PLx" })).status, 404);
+    }
+
+    /// The media server refuses the address of a song: another one is asked for
+    /// at once, but not forever.
+    #[test]
+    fn a_refused_download_is_tried_again_at_once() {
+        let mut f = fixture("refused", json!({}));
+        *f.host.refused_downloads.lock() = 2;
+        call(&mut f, "/pin", json!({ "id": "PLx", "title": "Mix" }));
+        run_steps(&f, 2);
+        let s = status(&mut f);
+        assert_eq!((s.playlists[0].downloaded, s.error), (1, None));
+        assert_eq!(*f.host.downloads.lock(), ["aaaaaaaaaaa"; 3]);
+
+        *f.host.refused_downloads.lock() = u32::MAX;
+        run_steps(&f, 1);
+        let s = status(&mut f);
+        assert_eq!((s.playlists[0].downloaded, s.pending), (1, 1));
+        assert!(s.error.as_deref().is_some_and(|e| e.contains("Couldn't download")), "{:?}", s.error);
+        assert_eq!(f.host.downloads.lock().len(), 6);
     }
 
     #[test]

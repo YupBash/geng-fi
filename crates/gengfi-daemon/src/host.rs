@@ -7,7 +7,7 @@ use gengfi_core::lyrics::{self, LyricsService};
 use gengfi_core::{ArtworkCache, EngineHandle, ExtensionHost, StatsStore};
 use gengfi_model::diagnostics::{CacheStats, Diagnostics, ExtensionStatus, ProcessStats};
 use gengfi_model::paths::AppPaths;
-use gengfi_model::service::{AccountService, Catalog};
+use gengfi_model::service::{AccountService, Catalog, StreamResolver};
 use gengfi_model::{Command, Event, GengfiError, OverlayAction, PlayerSnapshot, QueueSnapshot, Result};
 use gengfi_plugin::{ArtworkBytes, EventReceiver, ExtHttpRequest, ExtHttpResponse, Host};
 use gengfi_ytm::YtMusic;
@@ -316,7 +316,11 @@ impl Host for DaemonHost {
             let proxy = self.ytm.config().proxy.clone();
             gengfi_audio::LoaderContext::new(&gengfi_audio::AudioConfig { proxy, ..Default::default() })
         });
-        loader.download_to(stream, dest, OFFLINE_DOWNLOAD_TIMEOUT)
+        let done = loader.download_to(stream, dest, OFFLINE_DOWNLOAD_TIMEOUT);
+        if done.as_ref().is_err_and(|e| e.kind == gengfi_model::ErrorKind::StreamExpired) {
+            self.ytm.stream_resolver().refused(stream);
+        }
+        done
     }
 
     fn lyrics(&self, id: &gengfi_model::VideoId) -> Result<Option<gengfi_model::Lyrics>> {
@@ -421,6 +425,29 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(host.snapshot().volume, 33);
+        host.engine.shutdown();
+        let _ = std::fs::remove_dir_all(paths.data_dir.parent().unwrap_or(&paths.data_dir));
+    }
+
+    /// The media server refuses a song kept offline: the next addresses are
+    /// asked for another way.
+    #[test]
+    fn a_refused_download_is_told_to_the_resolver() {
+        use std::io::{Read, Write};
+        let (host, _rx, paths) = host("refused");
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/song.m4a", server.local_addr().unwrap());
+        let answer = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let names = host.ytm.stream_resolver().names();
+        let stream = gengfi_model::StreamInfo { url, resolver: names[0].clone(), ..Default::default() };
+        let error = host.download_stream(&stream, &paths.data_dir.join("song.m4a")).unwrap_err();
+        assert_eq!(error.kind, gengfi_model::ErrorKind::StreamExpired);
+        answer.join().unwrap();
+        assert_eq!(host.ytm.stream_resolver().names(), [names[1].clone(), names[0].clone()]);
         host.engine.shutdown();
         let _ = std::fs::remove_dir_all(paths.data_dir.parent().unwrap_or(&paths.data_dir));
     }

@@ -245,13 +245,16 @@ pub fn load_video_id(request: &LoadRequest) -> Option<&VideoId> {
 }
 
 /// Resolver returning fake AAC streams (valid for 6 hours, loudness +3 dB).
-/// Ids in `failing` fail with `Unavailable`, ids in `panicking` panic, and
-/// ids in `held` wait until released.
+/// Ids in `failing` fail with `Unavailable`, ids in `panicking` panic, ids in
+/// `held` wait until released and ids in `ending` get an address at its end.
 #[derive(Default)]
 pub struct MockResolver {
     pub failing: Mutex<HashSet<VideoId>>,
     pub panicking: Mutex<HashSet<VideoId>>,
     pub held: Mutex<HashSet<VideoId>>,
+    pub ending: Mutex<HashSet<VideoId>>,
+    /// The streams it was told the media server refuses.
+    pub refused: Mutex<Vec<VideoId>>,
     calls: Mutex<HashMap<VideoId, u32>>,
 }
 
@@ -309,6 +312,7 @@ impl StreamResolver for MockResolver {
         if self.failing.lock().contains(id) {
             return Err(GengfiError::unavailable(format!("{id} is unavailable")));
         }
+        let lifetime = if self.ending.lock().contains(id) { 0 } else { 6 * 3600 };
         Ok(StreamInfo {
             video_id: id.clone(),
             url: format!("https://mock.invalid/{id}?n={n}"),
@@ -321,9 +325,13 @@ impl StreamResolver for MockResolver {
             sample_rate: Some(44_100),
             channels: Some(2),
             loudness_db: Some(3.0),
-            expires_at: Some(now_secs() + 6 * 3600),
+            expires_at: Some(now_secs() + lifetime),
             resolver: "mock".into(),
             ..Default::default()
         })
+    }
+
+    fn refused(&self, stream: &StreamInfo) {
+        self.refused.lock().push(stream.video_id.clone());
     }
 }

@@ -74,6 +74,11 @@ spec the implementation follows. Raw material: `innertube_player_clients.js`
   deviceMake Apple, deviceModel iPhone16,2, osName iPhone, osVersion 18.3.2.22D82): OK, direct urls for
   139/140 only, random-offset ranges work, `playerConfig.audioConfig.loudnessDb` 7.29. **Fallback client.**
 - ANDROID_VR: urls returned but **403 after the first 1 MiB** (GVS PO token enforcement) → not usable.
+- **Addresses refused halfway** (seen on 2026-12-22; it comes and goes): with some visitor data (5 new ones
+  out of 23 one morning, none out of 30 that afternoon), VISIONOS addresses gave the first 1 MiB, then 403,
+  just like ANDROID_VR. IOS_PRODUCER addresses for the same visitor data worked to the end. So a 403 before
+  `expire` puts the resolver of that address last for 6 h (`StreamResolver::refused`, `ChainResolver`): the
+  rest of the song and the next ones come from another resolver.
 - WEB_REMIX / MWEB / TVHTML5 / TVHTML5_SIMPLY need `signatureTimestamp` from the player JS and
   return ciphered/SABR-only formats → not usable without a JS engine. WEB_EMBEDDED_PLAYER: error.
 - Age-restricted video → `LOGIN_REQUIRED "Sign in to confirm your age"` (needs cookies → yt-dlp fallback).

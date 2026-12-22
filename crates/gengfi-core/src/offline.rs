@@ -45,6 +45,10 @@ impl StreamResolver for OfflineResolver {
             None => self.inner.resolve(id, prefs),
         }
     }
+
+    fn refused(&self, stream: &StreamInfo) {
+        self.inner.refused(stream);
+    }
 }
 
 #[cfg(test)]
@@ -52,6 +56,15 @@ mod tests {
     use super::*;
     use crate::testing::MockResolver;
     use gengfi_model::offline::OfflineFile;
+
+    #[test]
+    fn the_network_resolver_is_told_of_a_refused_stream() {
+        let inner = MockResolver::new();
+        let resolver = OfflineResolver::new(inner.clone(), std::env::temp_dir().join("gengfi-no-offline-copies"));
+        let id = VideoId::new("aaaaaaaaaaa");
+        resolver.refused(&StreamInfo { video_id: id.clone(), ..Default::default() });
+        assert_eq!(*inner.refused.lock(), [id]);
+    }
 
     #[test]
     fn local_copies_first_then_the_network() {

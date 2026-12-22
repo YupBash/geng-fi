@@ -46,10 +46,16 @@ impl StreamCache {
         }
     }
 
-    pub fn remove(&mut self, id: &VideoId) {
-        if self.entries.remove(id).is_some() {
-            self.order.retain(|x| x != id);
-        }
+    pub fn remove(&mut self, id: &VideoId) -> Option<StreamInfo> {
+        let stream = self.entries.remove(id)?;
+        self.order.retain(|x| x != id);
+        Some(stream)
+    }
+
+    /// Forgets every stream that `resolver` gave.
+    pub fn remove_all_from(&mut self, resolver: &str) {
+        self.entries.retain(|_, s| s.resolver != resolver);
+        self.order.retain(|id| self.entries.contains_key(id));
     }
 
     /// Forgets every stream.
