@@ -597,6 +597,15 @@ impl MobileApp {
         self.net.command(command);
     }
 
+    /// Goes to `position_ms` in the song; shown at once, before the engine answers.
+    pub fn seek(&mut self, position_ms: u64) {
+        if let Some(state) = self.state.as_mut() {
+            state.position_ms = position_ms;
+            self.state_at = Instant::now();
+        }
+        self.command(Command::Seek { position_ms });
+    }
+
     /// Changes one playback setting.
     pub fn set_settings(&mut self, change: impl FnOnce(&mut gengfi_model::settings::PlaybackSettings)) {
         let Some(state) = self.state.as_mut() else { return };
@@ -1269,6 +1278,18 @@ mod tests {
     }
 
     #[test]
+    fn letting_the_seek_bar_go_moves_the_song_at_once() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        phone.app.go(Screen::Player);
+        phone.frame(vec![]);
+        // To the middle of the screen, halfway through the song.
+        phone.swipe(pos2(100.0, 710.0), vec2(106.0, 0.0));
+        let sent = phone.sent();
+        assert!(matches!(sent[..], [Command::Seek { position_ms: 100_000..=113_000 }]), "{sent:?}");
+        assert!((100_000..=115_000).contains(&phone.app.position_ms()), "before the engine answers");
+    }
+
+    #[test]
     fn scrolling_the_lyrics_keeps_the_player_open() {
         let mut phone = Phone::playing(song("v1", "Aerials"));
         let text = (0..80).map(|i| format!("Line {i}")).collect::<Vec<_>>().join("\n");
@@ -1280,8 +1301,8 @@ mod tests {
         assert_eq!(phone.app.screen(), &Screen::Player);
     }
 
-    #[test]
-    fn a_sheet_closes_when_its_top_is_pulled_down() {
+    /// The player open on a queue of 40 songs.
+    fn with_queue() -> Phone {
         let mut phone = Phone::playing(song("v1", "Aerials"));
         let items = (0..40).map(|i| gengfi_model::QueueItem {
             id: i,
@@ -1294,6 +1315,27 @@ mod tests {
         phone.app.sheet = Some(Sheet::Queue);
         phone.frame(vec![]);
         phone.frame(vec![]);
+        phone
+    }
+
+    #[test]
+    fn a_finger_stopping_the_queue_plays_nothing() {
+        let mut phone = with_queue();
+        let finger = phone.place("Queue").center() + vec2(0.0, 300.0);
+        phone.swipe(finger, vec2(0.0, -200.0));
+        for _ in 0..3 {
+            phone.frame(vec![]);
+        }
+        phone.tap(finger);
+        assert_eq!(phone.sent(), vec![], "it only stopped the queue");
+        phone.wait(1.0);
+        phone.tap(finger);
+        assert_eq!(phone.sent().len(), 1, "a tap on a queue at rest plays the song");
+    }
+
+    #[test]
+    fn a_sheet_closes_when_its_top_is_pulled_down() {
+        let mut phone = with_queue();
         let title = phone.place("Queue").center();
         phone.swipe(title + vec2(0.0, 300.0), vec2(0.0, -200.0));
         assert!(phone.app.sheet.is_some() && !phone.reads("Song 0"), "the list scrolled");

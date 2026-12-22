@@ -108,11 +108,16 @@ impl Phone {
 
     /// A finger going down on `from` and lifting `by` further.
     pub fn swipe(&mut self, from: Pos2, by: Vec2) {
+        self.drag(from, by);
+        self.lift(from + by);
+    }
+
+    /// The same, the finger staying there.
+    pub fn drag(&mut self, from: Pos2, by: Vec2) {
         self.press(from);
         for step in 1..=8 {
             self.frame(vec![Event::PointerMoved(from + by * step as f32 / 8.0)]);
         }
-        self.lift(from + by);
     }
 
     /// Where `text` is painted; the test fails when it isn't.
@@ -141,7 +146,10 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 
 fn texts(shape: &egui::Shape, found: &mut Vec<(String, Rect)>) {
     match shape {
-        egui::Shape::Text(t) => found.push((t.galley.text().to_owned(), t.visual_bounding_rect())),
+        // As it reads on the screen: all of its rows, or cut short.
+        egui::Shape::Text(t) => {
+            found.push((t.galley.rows.iter().map(|r| r.text()).collect(), t.visual_bounding_rect()));
+        }
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, found)),
         _ => {}
     }

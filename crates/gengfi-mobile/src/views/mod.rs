@@ -1,6 +1,7 @@
 //! Screens and the pieces they share, sized for fingers.
 
 pub mod library;
+pub mod lyrics;
 pub mod more;
 pub mod pages;
 pub mod player;
@@ -217,9 +218,26 @@ fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
         });
 }
 
+/// A list moved by hand, between two frames.
+#[derive(Clone, Default)]
+struct Touch {
+    /// The finger's recent heights, with their times (s).
+    trail: Vec<(f64, f32)>,
+    /// Glide speed after the finger lifted (points per second).
+    speed: f32,
+    /// When the last glide step was drawn.
+    at: f64,
+    /// The glide a new touch stopped: a swipe the same way adds to it.
+    carry: f32,
+    /// The last step, and where it left the list.
+    step: f32,
+    offset: f32,
+}
+
 /// How far to scroll a list in `area` this frame, by hand: follows the
 /// finger, then glides. egui won't drag a list from a finger on a button,
-/// and most of a list is buttons (songs, cards).
+/// and most of a list is buttons (songs, cards): call [`touch_scrolled`]
+/// once they are drawn.
 pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect) -> f32 {
     touch_scroll_except(ui, key, area, None)
 }
@@ -234,17 +252,6 @@ fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, are
     /// enough for a slow phone's frames.
     const WINDOW: f64 = 0.15;
     let id = ui.make_persistent_id(key);
-    #[derive(Clone, Default)]
-    struct Touch {
-        /// The finger's recent heights, with their times (s).
-        trail: Vec<(f64, f32)>,
-        /// Glide speed after the finger lifted (points per second).
-        speed: f32,
-        /// When the last glide step was drawn.
-        at: f64,
-        /// The glide a new touch stopped: a swipe the same way adds to it.
-        carry: f32,
-    }
     let mut t: Touch = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let (now, pressed, released, down, origin, pos, delta) = ui.input(|i| {
         let p = &i.pointer;
@@ -307,8 +314,28 @@ fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, are
         }
         ui.ctx().request_repaint();
     }
+    t.step = step;
     ui.data_mut(|d| d.insert_temp(id, t));
     step
+}
+
+/// To call once a list scrolled by [`touch_scroll`] is drawn, `offset` being
+/// how far down it is: a finger on a gliding list only stops it, whatever is
+/// underneath, and the glide ends with the list.
+pub fn touch_scrolled(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect, offset: f32) {
+    /// Slow enough to aim at a song (points per second): a tap counts again.
+    const SLOW: f32 = 100.0;
+    let id = ui.make_persistent_id(key);
+    let mut t: Touch = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    if t.step != 0.0 && offset == t.offset {
+        t.speed = 0.0;
+    }
+    t.offset = offset;
+    if t.speed.abs() > SLOW {
+        // Above the list: it takes the next touch.
+        ui.interact(area, id.with("gliding"), Sense::click());
+    }
+    ui.data_mut(|d| d.insert_temp(id, t));
 }
 
 /// The fast-scroll handle of a long page, between two frames.
@@ -397,6 +424,7 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     let view = out.inner_rect.height();
     let max = (out.content_size.y - view).max(0.0);
     let offset = out.state.clamped_offset().y.clamp(0.0, max);
+    touch_scrolled(ui, ("fling", &key), app.reach, offset);
     fast.long = max > view * 3.0;
     fast.max = max;
     if (offset - fast.last).abs() > 0.5 {
