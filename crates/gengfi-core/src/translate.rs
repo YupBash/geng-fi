@@ -83,6 +83,8 @@ fn non_blank_chunks(lines: &[String], full: impl Fn(&str, usize) -> bool) -> Vec
 pub enum Answer {
     /// The translated text and the language it was read as, when given.
     Text(String, Option<String>),
+    /// The text already is in the language asked for.
+    Same,
     /// The day's free allowance is used up.
     Quota,
 }
@@ -95,7 +97,9 @@ pub fn parse(body: &str) -> Option<Answer> {
         return Some(Answer::Quota);
     }
     if status != Some(200) {
-        return None;
+        // "PLEASE SELECT TWO DISTINCT LANGUAGES"
+        let details = v.get("responseDetails").and_then(|d| d.as_str()).unwrap_or_default();
+        return details.contains("DISTINCT LANGUAGES").then_some(Answer::Same);
     }
     let data = v.get("responseData")?;
     let text = unescape(data.get("translatedText")?.as_str()?);
@@ -420,6 +424,7 @@ impl Translator {
                         tracing::debug!("translation: line count changed");
                     }
                 }
+                Some(Answer::Same) => {}
                 Some(Answer::Quota) => return Err(Failure::Quota),
                 None => {
                     return Err(GengfiError::network(format!("MyMemory: unreadable answer (HTTP {status})")).into());
@@ -606,6 +611,39 @@ mod tests {
         assert_eq!(fr.lines[0].as_deref(), Some("Un"));
         assert!(log.lock()[1].contains("&de=me%40example.com"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MyMemory's answer to a text already in the language asked for.
+    const MM_SAME: &str = r#"{"responseData":{"translatedText":"PLEASE SELECT TWO DISTINCT LANGUAGES"},"quotaFinished":null,"responseDetails":"PLEASE SELECT TWO DISTINCT LANGUAGES","responseStatus":"403"}"#;
+
+    #[test]
+    fn lyrics_already_in_the_language_are_no_failure() {
+        let (t, log) = translator((200, MM_SAME), (200, DEEPL_OK));
+        let song = lyrics(&["Un", "Deux"]);
+        assert!(t.translate(&song, "fr").unwrap().same_language());
+        // Kept like a translation: not asked again.
+        t.translate(&song, "fr").unwrap();
+        assert_eq!(log.lock().len(), 1);
+    }
+
+    /// A song in two languages: the part to translate still is.
+    #[test]
+    fn a_part_already_in_the_language_leaves_the_rest_translated() {
+        let http: Http = Box::new(|req| {
+            let own = req.url.contains("Quelques");
+            Ok((200, if own { MM_SAME } else { MM_OK }.to_owned()))
+        });
+        let t = Translator::with_http("http://mm.test/get", None, http);
+        let own = "Quelques mots ".repeat(35);
+        for order in [["One", "Two", &own], [&own, "One", "Two"]] {
+            let fr = t.translate(&lyrics(&order), "fr").unwrap();
+            let expected = order.map(|l| match l {
+                "One" => Some("Un".to_owned()),
+                "Two" => Some("Deux".to_owned()),
+                _ => None,
+            });
+            assert_eq!(fr.lines, expected);
+        }
     }
 
     #[test]
