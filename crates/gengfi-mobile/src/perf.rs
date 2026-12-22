@@ -92,6 +92,8 @@ pub fn base_fonts() -> egui::FontDefinitions {
         fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
         fonts.families.insert(egui::FontFamily::Name(name.into()), vec![name.to_owned()]);
     }
+    // For the signs the text font lacks, like the note of instrumental songs.
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".to_owned());
     fonts
 }
 
@@ -99,5 +101,22 @@ pub fn base_fonts() -> egui::FontDefinitions {
 pub fn fonts_for_value(ctx: &egui::Context, value: &impl serde::Serialize) {
     if let Ok(text) = serde_json::to_string(value) {
         fonts_for(ctx, &text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_note_of_instrumental_songs_can_be_drawn() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(base_fonts());
+        let mut drawn = false;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            drawn = ui.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(16.0), '♪'));
+        });
+        out.textures_delta.clear();
+        assert!(drawn);
     }
 }

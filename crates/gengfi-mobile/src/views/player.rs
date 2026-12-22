@@ -27,7 +27,7 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
         && let Some(f) = app.seek_drag.take()
         && duration > 0
     {
-        app.command(Command::Seek { position_ms: (f as f64 * duration as f64) as u64 });
+        app.seek((f as f64 * duration as f64) as u64);
     }
     let f = app.seek_drag.unwrap_or(if duration > 0 { app.position_ms() as f32 / duration as f32 } else { 0.0 });
     let track = Rect::from_center_size(rect.center(), vec2(rect.width(), thick));
@@ -130,7 +130,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     let Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art } = places;
     if app.show_lyrics {
         app.want_lyrics();
-        lyrics(ui, app, Rect::from_min_max(pos2(left, cover_top), pos2(left + w, title_y - 12.0)));
+        super::lyrics::show(ui, app, Rect::from_min_max(pos2(left, cover_top), pos2(left + w, title_y - 12.0)));
     } else {
         // A sideways swipe on the cover changes the song.
         let cr = ui.interact(art, ui.scope_id().with("cover-swipe"), Sense::click_and_drag());
@@ -547,175 +547,6 @@ fn spectrum(ui: &mut Ui, app: &mut MobileApp, rect: Rect, tint: Color32) {
     }
 }
 
-/// The song's words; the line being sung lit and kept in the middle.
-fn lyrics(ui: &mut Ui, app: &mut MobileApp, rect: Rect) {
-    let lyr = match app.lyrics.as_ref().map(|(_, l)| l.clone()) {
-        Some(Loadable::Ready(l)) => l,
-        Some(Loadable::Failed(_)) => return centered(ui, rect, tr("No lyrics for this song")),
-        _ => return centered(ui, rect, "…"),
-    };
-    let Some(lyr) = lyr.as_ref() else { return centered(ui, rect, tr("No lyrics for this song")) };
-    app.want_translation();
-    ui.painter().rect_filled(rect, 18.0, Color32::from_black_alpha(60));
-    // Room at the top for the "Translate" button.
-    let inner =
-        Rect::from_min_max(pos2(rect.min.x + 18.0, rect.min.y + 44.0), pos2(rect.max.x - 18.0, rect.max.y - 16.0));
-    let translation = match (&app.translation, app.look.lyrics_translate) {
-        (Some((id, Loadable::Ready(t))), true) if app.current().is_some_and(|c| &c.video_id == id) => {
-            Some(t.clone()).filter(|t| !t.same_language())
-        }
-        _ => None,
-    };
-    let translated = |i: usize| translation.as_ref().and_then(|t| t.lines.get(i).cloned().flatten());
-    let size = app.look.lyrics_points();
-    let center = app.look.lyrics_center;
-    let painter = ui
-        .painter()
-        .with_clip_rect(Rect::from_min_max(pos2(rect.min.x + 4.0, rect.min.y + 40.0), rect.max - vec2(4.0, 4.0)));
-    // A line's left edge: at the left, or centered.
-    let x_for = |width: f32| if center { inner.center().x - width / 2.0 } else { inner.min.x };
-    if !lyr.synced.is_empty() {
-        let pos = app.position_ms() as i64 + lyr.offset_ms as i64;
-        let now = lyr.synced.iter().rposition(|l| l.start_ms as i64 <= pos).unwrap_or(0);
-        // Glides to the current line.
-        let shown = ui.ctx().animate_value_with_time(ui.scope_id().with("lyrics-line"), now as f32, 0.35);
-        // Japanese read in Latin letters, then the translation, go under their line.
-        let romaji = lyr.synced.iter().any(|l| l.romaji.is_some());
-        let any_translation = (0..lyr.synced.len()).any(|i| translated(i).is_some());
-        let sub = size * 0.78;
-        let line_h = size * 2.2 + if romaji { sub * 1.3 } else { 0.0 } + if any_translation { sub * 1.3 } else { 0.0 };
-        for (i, line) in lyr.synced.iter().enumerate() {
-            let y = inner.center().y + (i as f32 - shown) * line_h;
-            if y < rect.min.y - line_h || y > rect.max.y + line_h {
-                continue;
-            }
-            let lit = i == now;
-            let color = if lit {
-                TEXT
-            } else if i < now {
-                TEXT.gamma_multiply(0.35)
-            } else {
-                TEXT.gamma_multiply(0.55)
-            };
-            let font = FontId::proportional(if lit { size + 3.0 } else { size });
-            let galley = ui.fonts_mut(|f| {
-                let mut job = if lit && !line.words.is_empty() {
-                    // Karaoke: sung words lit, the one being sung filling up.
-                    let mut job = egui::text::LayoutJob::default();
-                    for (word, progress) in line.word_progress(pos.max(0) as u64) {
-                        let c = super::lerp_color(TEXT.gamma_multiply(0.4), TEXT, progress);
-                        job.append(&word.text, 0.0, egui::TextFormat::simple(font.clone(), c));
-                    }
-                    job
-                } else {
-                    egui::text::LayoutJob::single_section(line.text.clone(), egui::TextFormat::simple(font, color))
-                };
-                job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width());
-                f.layout_job(job)
-            });
-            let mut subs: Vec<(String, bool)> = Vec::new();
-            if let Some(latin) = line.romaji.clone() {
-                subs.push((latin, false));
-            }
-            if let Some(t) = translated(i) {
-                subs.push((t, true));
-            }
-            let block = galley.size().y + subs.len() as f32 * sub * 1.3;
-            let mut top = y - block / 2.0;
-            painter.galley(pos2(x_for(galley.size().x), top), galley.clone(), color);
-            top += galley.size().y;
-            for (text, italic) in subs {
-                let galley = ui.fonts_mut(|f| {
-                    let mut format = egui::TextFormat::simple(FontId::proportional(sub), color.gamma_multiply(0.7));
-                    format.italics = italic;
-                    let mut job = egui::text::LayoutJob::single_section(text, format);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width());
-                    f.layout_job(job)
-                });
-                painter.galley(pos2(x_for(galley.size().x), top + sub * 0.15), galley, color);
-                top += sub * 1.3;
-            }
-        }
-        let word_timed = lyr.synced.get(now).is_some_and(|l| !l.words.is_empty());
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(if word_timed { 40 } else { 100 }));
-    } else {
-        let step = super::touch_scroll(ui, "lyrics-scroll", rect);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-        let mut job = egui::text::LayoutJob {
-            halign: if center { egui::Align::Center } else { egui::Align::LEFT },
-            ..Default::default()
-        };
-        for (i, line) in lyr.text.lines().enumerate() {
-            let mut main = egui::TextFormat::simple(FontId::proportional(size), TEXT);
-            main.line_height = Some(size * 1.55);
-            job.append(line, 0.0, main);
-            job.append("\n", 0.0, egui::TextFormat::simple(FontId::proportional(size), TEXT));
-            if let Some(t) = translated(i) {
-                let mut format = egui::TextFormat::simple(FontId::proportional(size * 0.8), DIM);
-                format.italics = true;
-                job.append(&t, 0.0, format);
-                job.append("\n", 0.0, egui::TextFormat::simple(FontId::proportional(size * 0.8), DIM));
-            }
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("lyrics")
-            .animated(step == 0.0)
-            .scroll_source(egui::scroll_area::ScrollSource {
-                drag: egui::scroll_area::DragScroll::Never,
-                ..Default::default()
-            })
-            .show(&mut child, |ui| {
-                if step != 0.0 {
-                    ui.scroll_with_delta_animation(vec2(0.0, step), egui::style::ScrollAnimation::none());
-                }
-                ui.set_width(inner.width());
-                ui.label(job);
-            });
-    }
-    translate_button(ui, app, rect);
-}
-
-/// "Translate", at the top right of the lyrics, with what came of it.
-fn translate_button(ui: &mut Ui, app: &mut MobileApp, rect: Rect) {
-    let on = app.look.lyrics_translate;
-    let loading = on && matches!(app.translation, Some((_, Loadable::Loading)));
-    let label = if loading { tr("Translating…") } else { tr("Translate") };
-    let font = FontId::proportional(13.5);
-    let width = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), TEXT).size().x) + 24.0;
-    let button = Rect::from_min_size(pos2(rect.max.x - width - 10.0, rect.min.y + 10.0), vec2(width, 28.0));
-    let r = ui.interact(button, ui.scope_id().with("lyrics-translate"), Sense::click());
-    let (fill, text) = if on { (accent(), Color32::BLACK) } else { (Color32::from_white_alpha(28), TEXT) };
-    ui.painter().rect_filled(button, 14.0, fill);
-    ui.painter().text(button.center(), egui::Align2::CENTER_CENTER, label, font, text);
-    if r.clicked() {
-        let look = crate::look::Look { lyrics_translate: !on, ..app.look.clone() };
-        let ctx = ui.ctx().clone();
-        app.set_look(&ctx, look);
-    }
-    let note = match &app.translation {
-        _ if !on => None,
-        Some((_, Loadable::Ready(t))) if t.same_language() => Some(tr("Already in your language")),
-        Some((_, Loadable::Failed(e))) if e.message.contains("allowance") => {
-            Some(tr("Free translations used up for today"))
-        }
-        Some((_, Loadable::Failed(_))) => Some(tr("Translation unavailable")),
-        _ => None,
-    };
-    if let Some(note) = note {
-        ui.painter().text(
-            pos2(rect.min.x + 18.0, button.center().y),
-            egui::Align2::LEFT_CENTER,
-            note,
-            FontId::proportional(12.5),
-            DIM,
-        );
-    }
-}
-
-fn centered(ui: &Ui, rect: Rect, text: &str) {
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(16.0), DIM);
-}
-
 /// The output in use: the one picked, else what Android picks for music
 /// (something plugged or paired rather than the speaker).
 fn current_output(outputs: &[gengfi_audio::output::OutputChoice]) -> Option<String> {
@@ -885,7 +716,7 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
     let area = ui.available_rect_before_wrap();
     let step = super::touch_scroll(ui, "queue-scroll", area);
     let current = queue.current_index;
-    egui::ScrollArea::vertical()
+    let out = egui::ScrollArea::vertical()
         .id_salt("queue")
         .animated(step == 0.0)
         .auto_shrink([false, false])
@@ -950,6 +781,7 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
             }
             ui.add_space(24.0);
         });
+    super::touch_scrolled(ui, "queue-scroll", area, out.state.clamped_offset().y);
 }
 
 /// The playing song's cover in the chosen style.

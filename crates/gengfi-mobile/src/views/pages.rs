@@ -697,6 +697,45 @@ mod tests {
         assert_eq!(all.sections.iter().map(|s| s.items.len()).sum::<usize>(), 40);
     }
 
+    /// All the songs found, `count` of them, in one list.
+    fn songs(count: usize) -> Phone {
+        let mut phone = searching();
+        phone.tap_text("Show all");
+        let sections = vec![section(Some(SearchFilter::Songs), "Songs", 0..count)];
+        phone.app.net.answer(results(SearchFilter::Songs, None, SearchResults { sections, ..Default::default() }));
+        phone.frame(vec![]);
+        phone
+    }
+
+    #[test]
+    fn a_finger_stopping_a_list_opens_nothing() {
+        let mut phone = songs(200);
+        let finger = pos2(200.0, 600.0);
+        phone.swipe(finger, vec2(0.0, -200.0));
+        phone.tap(finger);
+        assert_eq!(phone.sent(), vec![], "it only stopped the list");
+        let still = phone.texts().join(" ");
+        phone.wait(1.0);
+        assert_eq!(phone.texts().join(" "), still, "stopped");
+        phone.tap(finger);
+        assert_eq!(phone.sent().len(), 1, "a tap on a list at rest plays the song");
+    }
+
+    /// The end of a list stops it: a tap right after counts.
+    #[test]
+    fn a_list_thrown_to_its_end_takes_a_tap_at_once() {
+        let mut phone = songs(12);
+        phone.swipe(pos2(200.0, 700.0), vec2(0.0, -650.0));
+        for _ in 0..3 {
+            phone.frame(vec![]);
+        }
+        let last = phone.place("Song 11");
+        phone.frame(vec![]);
+        assert_eq!(phone.place("Song 11"), last, "at its end");
+        phone.tap(last.center());
+        assert_eq!(phone.sent().len(), 1);
+    }
+
     #[test]
     fn a_new_search_starts_with_every_kind() {
         let mut phone = searching();
