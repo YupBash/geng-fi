@@ -1581,8 +1581,14 @@ impl Runner {
         self.dirty = false;
         self.position_dirty = false;
         self.last_save = Instant::now();
+        let mut queue = self.queue.lock().to_state();
+        // A song found in the search comes without its length, known since it
+        // was loaded: kept for the seek bar of the next start.
+        if let Some(playing) = queue.current.and_then(|i| queue.items.get_mut(i)) {
+            playing.track.duration_ms = playing.track.duration_ms.or(self.snap.duration_ms);
+        }
         let session = Session {
-            queue: self.queue.lock().to_state(),
+            queue,
             position_ms: self.snap.position_ms,
             volume: self.snap.volume,
             muted: self.snap.muted,
