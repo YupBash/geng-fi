@@ -463,6 +463,25 @@ fn session_roundtrip() {
 }
 
 #[test]
+fn the_length_of_a_song_survives_a_restart() {
+    let root = temp_root("session-length");
+    let cfg = EngineConfig { restore_session: true, ..test_config() };
+    {
+        let r = rig_with("session-length", cfg.clone(), Some(root.clone()));
+        // The search gives songs without their length.
+        let songs: Vec<Track> = tracks(&["v1", "v2"]).into_iter().map(|t| Track { duration_ms: None, ..t }).collect();
+        r.engine.dispatch(Command::PlayTracks { tracks: songs, start_index: 0, origin_title: None }).unwrap();
+        wait_for("length", || r.engine.snapshot().duration_ms == Some(200_000));
+        r.engine.shutdown();
+        std::mem::forget(r); // keep the directory for the second engine
+    }
+    let r = rig_with("session-length", cfg, Some(root));
+    wait_for("restored", || r.engine.snapshot().queue_len == 2);
+    assert_eq!(r.engine.snapshot().duration_ms, Some(200_000));
+    assert_eq!(r.engine.queue().items[1].track.duration_ms, None, "the next song's length isn't known yet");
+}
+
+#[test]
 fn paused_load_does_not_autoplay() {
     let r = rig("paused-load");
     r.engine
