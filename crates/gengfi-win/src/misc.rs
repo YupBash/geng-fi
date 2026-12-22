@@ -332,7 +332,16 @@ mod imp {
         (!base.is_empty() && base != "C").then_some(base)
     }
 
-    /// Same as [`user_locale`] outside Windows.
+    /// The language macOS is in: `LANG` is only set in terminals, not for an
+    /// app opened from the Dock.
+    #[cfg(target_os = "macos")]
+    pub fn user_ui_language() -> Option<String> {
+        let first = objc2_foundation::NSLocale::preferredLanguages().firstObject();
+        first.map(|l| l.to_string()).or_else(user_locale)
+    }
+
+    /// Same as [`user_locale`] outside Windows and macOS.
+    #[cfg(not(target_os = "macos"))]
     pub fn user_ui_language() -> Option<String> {
         user_locale()
     }
@@ -345,9 +354,18 @@ mod imp {
         None
     }
 
-    /// UTC offset is unknown off Windows (UTC is assumed).
+    /// Offset of local time from UTC, in minutes (daylight saving included).
     pub fn utc_offset_minutes() -> i32 {
-        0
+        // SAFETY: `time` takes a null pointer, `tm` is plain data (zeroes are
+        // valid) and both pointers live through the call that fills it.
+        unsafe {
+            let now = libc::time(std::ptr::null_mut());
+            let mut local: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&now, &mut local).is_null() {
+                return 0;
+            }
+            i32::try_from(local.tm_gmtoff / 60).unwrap_or(0)
+        }
     }
 
     /// Opens `url` with `xdg-open` / `open`.
@@ -368,8 +386,13 @@ mod imp {
 mod unix_tests {
     use super::*;
 
+    /// A program started while the instance lock is held inherits it for an
+    /// instant: these tests take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn one_instance_at_a_time_and_the_second_can_wake_the_first() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let name = format!("gengfi-test-{}", std::process::id());
         let first = SingleInstance::acquire(&name).unwrap();
         assert!(first.is_some());
@@ -381,6 +404,27 @@ mod unix_tests {
         drop(first);
         assert!(SingleInstance::acquire(&name).unwrap().is_some(), "free again");
         assert!(!ShowSignal::send(&format!("{name}-nobody")));
+    }
+
+    fn output(program: &str, args: &[&str]) -> String {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let out = std::process::Command::new(program).args(args).output().expect(program);
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn utc_offset_is_the_one_of_this_computer() {
+        let offset: i32 = output("date", &["+%z"]).parse().expect("+hhmm");
+        assert_eq!(super::utc_offset_minutes(), offset / 100 * 60 + offset % 100);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_language_is_the_one_of_this_mac() {
+        // `LANG` is only set in terminals, not for an app opened from the Dock.
+        let languages = output("defaults", &["read", "-g", "AppleLanguages"]);
+        let first = languages.split(['"', ',', '\n']).map(str::trim).find(|l| l.len() > 1);
+        assert_eq!(super::user_ui_language().as_deref(), first);
     }
 }
 

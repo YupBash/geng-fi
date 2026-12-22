@@ -253,12 +253,23 @@ fn start_api(cfg: &Config, host: &Arc<DaemonHost>, paths: &AppPaths) -> Option<A
     Some(api)
 }
 
+/// The language to ask YouTube's texts in. "auto" is the system's, which the
+/// YouTube crate can't tell on a Mac: it reads `LANG`, and an app opened from
+/// the Dock has none.
+fn content_language(configured: &str, system: Option<String>) -> String {
+    let auto = matches!(configured.trim().to_ascii_lowercase().as_str(), "" | "auto");
+    system.filter(|_| auto).unwrap_or_else(|| configured.to_owned())
+}
+
 fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     let cfg = load_config(args, paths);
     let (shutdown, shutdown_rx) = ShutdownSignal::new();
     signals::install(shutdown.clone());
 
-    let ytm = YtMusic::new(cfg.youtube.clone(), paths, secrets::platform_store(paths.credentials_file()))?;
+    let mut youtube = cfg.youtube.clone();
+    let system = if cfg!(target_os = "macos") { gengfi_win::user_ui_language() } else { None };
+    youtube.language = content_language(&youtube.language, system);
+    let ytm = YtMusic::new(youtube, paths, secrets::platform_store(paths.credentials_file()))?;
     let resolver = ytm.stream_resolver();
     tracing::info!(resolver = resolver.name(), "YouTube Music backend ready");
     // Tracks kept offline (offline extension) play from disk.
@@ -350,6 +361,13 @@ mod tests {
         assert_eq!(a.port, Some(0));
         assert!(a.null_audio && a.no_desktop && a.console && !a.print_default_config);
         assert!(Args::try_parse_from(["geng-fi-service", "--port", "x"]).is_err());
+    }
+
+    #[test]
+    fn youtube_speaks_the_language_of_the_mac() {
+        assert_eq!(content_language("auto", Some("fr-BE".into())), "fr-BE");
+        assert_eq!(content_language("de", Some("fr-BE".into())), "de", "chosen in the config file");
+        assert_eq!(content_language("auto", None), "auto", "left to the YouTube crate");
     }
 
     #[test]
