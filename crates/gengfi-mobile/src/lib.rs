@@ -11,11 +11,14 @@ mod buddy;
 mod i18n;
 mod icons;
 mod look;
+mod messages;
 mod net;
 mod offline;
 mod perf;
 pub mod platform;
 mod spectrum;
+#[cfg(test)]
+mod testing;
 mod update;
 mod views;
 mod whats_new;

@@ -168,20 +168,33 @@ pub fn progress_text(p: &OfflinePlaylist) -> String {
 /// The download error as shown: without network, a plain sentence rather
 /// than the resolver's technical message.
 pub fn error_text(error: &str) -> &str {
-    let e = error.to_ascii_lowercase();
-    let no_network = ["lookup address", "dns", "network is unreachable", "connection refused", "timed out"]
-        .iter()
-        .any(|k| e.contains(k));
-    if no_network { tr("No network: the downloads go on when you're back online.") } else { error }
+    if crate::messages::no_network(error) {
+        tr("No network: the downloads go on when you're back online.")
+    } else {
+        error
+    }
 }
 
-/// Human size in MB / GB.
+/// Human size in MB / GB, the way the user's language writes it.
 pub fn size_text(bytes: u64) -> String {
-    if bytes >= 1_000_000_000 {
-        format!("{:.1} GB", bytes as f64 / 1e9)
+    size_in(crate::i18n::code(), bytes)
+}
+
+fn size_in(lang: &str, bytes: u64) -> String {
+    let (number, unit) = if bytes >= 1_000_000_000 {
+        (format!("{:.1}", bytes as f64 / 1e9), "GB")
     } else {
-        format!("{} MB", (bytes + 500_000) / 1_000_000)
-    }
+        (((bytes + 500_000) / 1_000_000).to_string(), "MB")
+    };
+    let number = if lang == "en" { number } else { number.replace('.', ",") };
+    let unit = match (lang, unit) {
+        ("fr", "GB") => "Go",
+        ("fr", _) => "Mo",
+        ("ru", "GB") => "ГБ",
+        ("ru", _) => "МБ",
+        _ => unit,
+    };
+    format!("{number} {unit}")
 }
 
 #[cfg(test)]
@@ -208,5 +221,16 @@ mod tests {
         let dns = "Couldn't download X: native:ios: io: failed to lookup address information";
         assert_eq!(error_text(dns), "No network: the downloads go on when you're back online.");
         assert_eq!(error_text("disk full"), "disk full");
+    }
+
+    #[test]
+    fn sizes_are_written_like_the_user_s_language() {
+        assert_eq!(size_in("en", 41_200_000), "41 MB");
+        assert_eq!(size_in("en", 2_340_000_000), "2.3 GB");
+        assert_eq!(size_in("fr", 41_200_000), "41 Mo");
+        assert_eq!(size_in("fr", 2_340_000_000), "2,3 Go");
+        assert_eq!(size_in("de", 2_340_000_000), "2,3 GB");
+        assert_eq!(size_in("ru", 41_200_000), "41 МБ");
+        assert_eq!(size_in("ru", 2_340_000_000), "2,3 ГБ");
     }
 }

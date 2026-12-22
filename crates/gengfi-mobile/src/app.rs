@@ -2,6 +2,7 @@
 
 use crate::art::Art;
 use crate::i18n::tr;
+use crate::messages;
 use crate::net::{Msg, Net};
 use crate::platform;
 use crate::views;
@@ -10,9 +11,9 @@ use gengfi_client::Client;
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::AuthStatus;
 use gengfi_model::{
-    AlbumId, AlbumSummary, ArtistId, ArtistSummary, Command, HistorySection, Lyrics, PlaybackStatus, PlayerSnapshot,
-    PlaylistId, PlaylistSummary, QueueSnapshot, SearchResults, Shelf, StatsRange, StatsReport, Thumbnail, Track,
-    VideoId,
+    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Command, GengfiError, HistorySection, Lyrics, Page,
+    PlaybackStatus, PlayerSnapshot, Playlist, PlaylistId, PlaylistSummary, QueueSnapshot, SearchFilter, SearchResults,
+    Shelf, StatsRange, StatsReport, Thumbnail, Track, VideoId,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,7 +34,7 @@ pub enum Loadable<T> {
     Idle,
     Loading,
     Ready(Arc<T>),
-    Failed(String),
+    Failed(GengfiError),
 }
 
 impl<T> Clone for Loadable<T> {
@@ -49,7 +50,7 @@ impl<T> Clone for Loadable<T> {
 
 impl<T> Loadable<T> {
     fn from(r: gengfi_model::Result<T>) -> Self {
-        r.map_or_else(|e| Self::Failed(e.message), |v| Self::Ready(Arc::new(v)))
+        r.map_or_else(Self::Failed, |v| Self::Ready(Arc::new(v)))
     }
 
     pub fn is_failed(&self) -> bool {
@@ -71,7 +72,7 @@ pub enum DetailKey {
 }
 
 /// A list of songs with its header.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Detail {
     pub title: String,
     pub subtitle: String,
@@ -79,6 +80,44 @@ pub struct Detail {
     pub tracks: Vec<Track>,
     /// An artist's albums.
     pub albums: Vec<AlbumSummary>,
+}
+
+impl From<Playlist> for Detail {
+    fn from(p: Playlist) -> Self {
+        Detail {
+            subtitle: p.author.map(|a| a.name).unwrap_or_default(),
+            title: p.title,
+            thumbnails: p.thumbnails,
+            tracks: p.tracks,
+            albums: Vec::new(),
+        }
+    }
+}
+
+impl From<Album> for Detail {
+    fn from(a: Album) -> Self {
+        let artists = a.summary.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
+        let year = a.summary.year.clone().unwrap_or_default();
+        Detail {
+            title: a.summary.title,
+            subtitle: [artists, year].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+            thumbnails: a.summary.thumbnails,
+            tracks: a.tracks,
+            albums: Vec::new(),
+        }
+    }
+}
+
+impl From<Artist> for Detail {
+    fn from(a: Artist) -> Self {
+        Detail {
+            title: a.summary.name,
+            subtitle: a.summary.subtitle.unwrap_or_default(),
+            thumbnails: a.summary.thumbnails,
+            tracks: a.top_songs,
+            albums: a.albums,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +146,8 @@ pub enum Sheet {
     Sound,
     Timer,
     WhatsNew,
+    /// What can be done with a song.
+    Song(Box<Track>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -151,6 +192,14 @@ pub struct MobileApp {
     pub moved: (Instant, Move),
     pub shelves: Loadable<Vec<Shelf>>,
     pub search_query: String,
+    /// The kind of results shown.
+    pub search_filter: SearchFilter,
+    /// The page of results asked for last, after the first one; and whether
+    /// it failed (the user may ask again).
+    search_next: Option<String>,
+    pub search_stuck: bool,
+    /// Where a finger moves the page.
+    pub reach: egui::Rect,
     /// What is typed in the search field, and when it last changed.
     pub search_draft: String,
     pub search_typed: Option<Instant>,
@@ -195,8 +244,9 @@ pub struct MobileApp {
     /// Likes known for sure (asked, or just changed here).
     likes: std::collections::HashMap<VideoId, gengfi_model::LikeStatus>,
     pub spectrum: crate::spectrum::Spectrum,
-    pub detail: Loadable<Detail>,
-    pub detail_key: Option<DetailKey>,
+    /// The playlists, albums and artists opened lately, the last one at the
+    /// end: going back to one of them shows it at once.
+    details: Vec<(DetailKey, Loadable<Detail>)>,
     toast: Option<(String, Instant)>,
     login_checked: Option<Instant>,
     /// Position being dragged on the seek bar (0..=1).
@@ -243,16 +293,23 @@ impl MobileApp {
 
     pub fn new(cc: &eframe::CreationContext<'_>, home: PathBuf, files: PathBuf) -> Self {
         crate::i18n::init(platform::language().as_deref());
-        let look = crate::look::Look::load(&home);
-        look.apply();
-        views::style(&cc.egui_ctx);
-        cc.egui_ctx.set_fonts(crate::perf::base_fonts());
-        cc.egui_ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
         let whats_new =
             crate::whats_new::after_update(&home, &files).map(|seen| crate::whats_new::fetch(&cc.egui_ctx, seen));
+        let app = Self { whats_new, ..Self::start(&cc.egui_ctx, home, files) };
+        crate::update::check(app.update.clone(), cc.egui_ctx.clone());
+        app
+    }
+
+    /// The app before anything is asked to the engine or to GitHub.
+    pub(crate) fn start(ctx: &egui::Context, home: PathBuf, files: PathBuf) -> Self {
+        let look = crate::look::Look::load(&home);
+        look.apply();
+        views::style(ctx);
+        ctx.set_fonts(crate::perf::base_fonts());
+        ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
         Self {
             look,
-            net: Net::new(cc.egui_ctx.clone()),
+            net: Net::new(ctx.clone()),
             art: Art::default(),
             home,
             files,
@@ -272,6 +329,10 @@ impl MobileApp {
             moved: (Instant::now(), Move::Tab),
             shelves: Loadable::Idle,
             search_query: String::new(),
+            search_filter: SearchFilter::All,
+            search_next: None,
+            search_stuck: false,
+            reach: egui::Rect::NOTHING,
             search_draft: String::new(),
             search_typed: None,
             sheet: match std::env::var("GENGFI_MOBILE_SHEET").as_deref() {
@@ -280,11 +341,7 @@ impl MobileApp {
                 _ => None,
             },
             sheet_at: Instant::now(),
-            update: {
-                let shared = crate::update::Shared::default();
-                crate::update::check(shared.clone(), cc.egui_ctx.clone());
-                shared
-            },
+            update: Default::default(),
             search: Loadable::Idle,
             playlists: Loadable::Idle,
             albums: Loadable::Idle,
@@ -292,7 +349,7 @@ impl MobileApp {
             history: Loadable::Idle,
             lib_tab: LibTab::Playlists,
             lib_sort: LibSort::Recent,
-            whats_new,
+            whats_new: None,
             whats_new_opened: false,
             track_sort: gengfi_model::TrackSort::Playlist,
             sorted: gengfi_model::SortedTracks::default(),
@@ -313,8 +370,7 @@ impl MobileApp {
             local_polled: None,
             likes: Default::default(),
             spectrum: Default::default(),
-            detail: Loadable::Idle,
-            detail_key: None,
+            details: Vec::new(),
             toast: None,
             login_checked: None,
             seek_drag: None,
@@ -350,6 +406,12 @@ impl MobileApp {
             let how = if self.screen() == &Screen::Player { Move::Down } else { Move::Back };
             self.moved = (Instant::now(), how);
             self.stack.pop();
+            // A page opened too long ago to be kept, or that had failed.
+            if let Screen::Detail(key) = self.screen().clone()
+                && !self.detail(&key).is_settled()
+            {
+                self.load_detail(key);
+            }
         }
     }
 
@@ -366,7 +428,7 @@ impl MobileApp {
             Screen::Home if matches!(self.shelves, Loadable::Idle | Loadable::Failed(_)) => self.load_home(),
             Screen::Library => self.load_library(false),
             Screen::Stats => self.load_stats(),
-            Screen::Detail(key) => self.open_detail(key.clone()),
+            Screen::Detail(key) => self.load_detail(key.clone()),
             Screen::More => self.net.fetch(|c| Msg::Auth(c.auth_status())),
             _ => {}
         }
@@ -407,29 +469,18 @@ impl MobileApp {
             LibTab::Playlists => {
                 self.playlists = Loadable::Loading;
                 self.net.fetch(|c| {
-                    Msg::Playlists(c.library_playlists(None).map(|mut page| {
-                        // Every playlist, not only the first page.
-                        for _ in 0..20 {
-                            let Some(next) = page.continuation.take() else { break };
-                            match c.library_playlists(Some(&next)) {
-                                Ok(more) if !more.items.is_empty() => {
-                                    page.items.extend(more.items);
-                                    page.continuation = more.continuation;
-                                }
-                                _ => break,
-                            }
-                        }
-                        page
-                    }))
+                    Msg::Playlists(every_page(c.library_playlists(None), |next| c.library_playlists(Some(next))))
                 });
             }
             LibTab::Albums => {
                 self.albums = Loadable::Loading;
-                self.net.fetch(|c| Msg::Albums(c.library_albums(None)));
+                self.net
+                    .fetch(|c| Msg::Albums(every_page(c.library_albums(None), |next| c.library_albums(Some(next)))));
             }
             LibTab::Artists => {
                 self.artists = Loadable::Loading;
-                self.net.fetch(|c| Msg::Artists(c.library_artists(None)));
+                self.net
+                    .fetch(|c| Msg::Artists(every_page(c.library_artists(None), |next| c.library_artists(Some(next)))));
             }
             LibTab::History => {
                 self.history = Loadable::Loading;
@@ -442,7 +493,7 @@ impl MobileApp {
     pub fn load_stats(&mut self) {
         let range = self.stats_range;
         self.stats = Loadable::Loading;
-        self.net.fetch(move |c| Msg::Stats(c.stats(range)));
+        self.net.fetch(move |c| Msg::Stats(range, c.stats(range)));
     }
 
     pub fn load_queue(&mut self) {
@@ -461,30 +512,85 @@ impl MobileApp {
         if query.is_empty() {
             return;
         }
-        self.search_query = query.clone();
+        self.search_query = query;
+        self.filter_search(SearchFilter::All);
+    }
+
+    /// Searches again for one kind of results, or for every kind.
+    pub fn filter_search(&mut self, filter: SearchFilter) {
+        self.search_filter = filter;
         self.search = Loadable::Loading;
+        self.load_results(None);
+    }
+
+    /// The end of the results is near: asks for the next ones, once.
+    pub fn more_results(&mut self) {
+        let Loadable::Ready(results) = &self.search else { return };
+        let next = results.continuation.clone();
+        if next.is_some() && next != self.search_next {
+            self.load_results(next);
+        }
+    }
+
+    fn load_results(&mut self, next: Option<String>) {
+        self.search_next = next.clone();
+        self.search_stuck = false;
+        let (query, filter) = (self.search_query.clone(), self.search_filter);
         self.net.fetch(move |c| {
-            let result = c.search(&query, gengfi_model::SearchFilter::All, None);
-            Msg::Search { query, result }
+            let result = c.search(&query, filter, next.as_deref()).map(Box::new);
+            Msg::Search { query, filter, next, result }
         });
     }
 
-    fn open_detail(&mut self, key: DetailKey) {
-        if self.detail_key.as_ref() == Some(&key) && matches!(self.detail, Loadable::Ready(_)) {
+    /// Adds the page of results `next` after the ones on screen.
+    fn append_results(&mut self, next: String, result: gengfi_model::Result<Box<SearchResults>>) {
+        let Loadable::Ready(shown) = &mut self.search else { return };
+        if shown.continuation.as_ref() != Some(&next) {
             return;
         }
-        self.detail_key = Some(key.clone());
-        self.detail = Loadable::Loading;
-        match key {
-            DetailKey::Playlist(id) => self.net.fetch(move |c| {
-                Msg::Playlist(whole_playlist(c.playlist(&id, None), |next| c.playlist(&id, Some(next))))
-            }),
-            DetailKey::Liked => {
-                self.net.fetch(|c| Msg::Liked(whole_playlist(c.liked_songs(None), |next| c.liked_songs(Some(next)))))
+        match result {
+            Ok(more) => {
+                let shown = Arc::make_mut(shown);
+                shown.continuation = more.continuation.filter(|n| *n != next && !more.sections.is_empty());
+                shown.sections.extend(more.sections);
             }
-            DetailKey::Album(id) => self.net.fetch(move |c| Msg::Album(c.album(&id))),
-            DetailKey::Artist(id) => self.net.fetch(move |c| Msg::Artist(c.artist(&id))),
+            Err(_) => self.search_stuck = true,
         }
+    }
+
+    /// The page of `key`, as far as it is loaded.
+    pub fn detail(&self, key: &DetailKey) -> Loadable<Detail> {
+        self.details.iter().find(|(k, _)| k == key).map_or(Loadable::Idle, |(_, page)| page.clone())
+    }
+
+    /// Asks for the page of `key`. One already there stays on screen until
+    /// the answer comes.
+    pub fn load_detail(&mut self, key: DetailKey) {
+        /// Pages kept: a long way back.
+        const KEPT: usize = 8;
+        let page = match self.detail(&key) {
+            Loadable::Loading => return,
+            Loadable::Ready(page) => Loadable::Ready(page),
+            _ => Loadable::Loading,
+        };
+        self.details.retain(|(k, _)| *k != key);
+        self.details.push((key.clone(), page));
+        if self.details.len() > KEPT {
+            self.details.remove(0);
+        }
+        self.net.fetch(move |c| {
+            let result = match &key {
+                DetailKey::Playlist(id) => {
+                    whole_playlist(c.playlist(id, None), |next| c.playlist(id, Some(next))).map(Detail::from)
+                }
+                DetailKey::Liked => {
+                    whole_playlist(c.liked_songs(None), |next| c.liked_songs(Some(next))).map(Detail::from)
+                }
+                DetailKey::Album(id) => c.album(id).map(Detail::from),
+                DetailKey::Artist(id) => c.artist(id).map(Detail::from),
+            };
+            Msg::Detail { key, result }
+        });
     }
 
     pub fn command(&mut self, command: Command) {
@@ -545,6 +651,7 @@ impl MobileApp {
         self.artists = Loadable::Idle;
         self.history = Loadable::Idle;
         self.shelves = Loadable::Idle;
+        self.details.clear();
         self.load_home();
         self.net.fetch(|c| Msg::Auth(c.auth_status()));
     }
@@ -727,22 +834,30 @@ impl MobileApp {
             Msg::Albums(Ok(v)) => f(ctx, &v.items),
             Msg::Artists(Ok(v)) => f(ctx, &v.items),
             Msg::History(Ok(v)) => f(ctx, v),
-            Msg::Stats(Ok(v)) => f(ctx, v),
+            Msg::Stats(_, Ok(v)) => f(ctx, v),
             Msg::Queue(Ok(v)) => f(ctx, v),
             Msg::Lyrics { result: Ok(v), .. } => f(ctx, v),
-            Msg::Liked(Ok(v)) | Msg::Playlist(Ok(v)) => f(ctx, v),
-            Msg::Album(Ok(v)) => f(ctx, v),
-            Msg::Artist(Ok(v)) => f(ctx, v),
+            Msg::Detail { result: Ok(v), .. } => f(ctx, v),
             _ => {}
         }
     }
 
-    fn handle(&mut self, ctx: &egui::Context) {
+    pub(crate) fn handle(&mut self, ctx: &egui::Context) {
         for msg in self.net.poll() {
             self.fonts_for(ctx, &msg);
             match msg {
                 Msg::State(Ok(s)) => {
                     let queue_moved = self.queue_version.is_some_and(|v| v != s.queue_version);
+                    let old = self.state.as_ref();
+                    if let Some(error) = &s.error
+                        && old.and_then(|old| old.error.as_ref()) != Some(error)
+                    {
+                        // The player may have gone to the next song already.
+                        let song = s.current.as_ref();
+                        let same = song.map(|i| i.id) == old.and_then(|old| old.current.as_ref()).map(|i| i.id);
+                        let title = song.filter(|_| same).map(|i| i.track.title.as_str());
+                        self.toast(messages::playback_error(error, title));
+                    }
                     self.state = Some(*s);
                     self.state_at = Instant::now();
                     self.ask_like();
@@ -752,16 +867,23 @@ impl MobileApp {
                 }
                 Msg::State(Err(_)) => {}
                 Msg::Home(r) => self.shelves = Loadable::from(r),
-                Msg::Search { query, result } => {
-                    if query == self.search_query {
-                        self.search = Loadable::from(result);
+                Msg::Search { query, filter, next, result } => {
+                    if query == self.search_query && filter == self.search_filter {
+                        match next {
+                            None => self.search = Loadable::from(result.map(|r| *r)),
+                            Some(next) => self.append_results(next, result),
+                        }
                     }
                 }
                 Msg::Playlists(r) => self.playlists = Loadable::from(r.map(|p| p.items)),
                 Msg::Albums(r) => self.albums = Loadable::from(r.map(|p| p.items)),
                 Msg::Artists(r) => self.artists = Loadable::from(r.map(|p| p.items)),
                 Msg::History(r) => self.history = Loadable::from(r),
-                Msg::Stats(r) => self.stats = Loadable::from(r),
+                Msg::Stats(range, r) => {
+                    if range == self.stats_range {
+                        self.stats = Loadable::from(r);
+                    }
+                }
                 Msg::Queue(r) => self.queue = Loadable::from(r),
                 Msg::Lyrics { id, result } => {
                     if self.lyrics.as_ref().is_some_and(|(v, _)| v == &id) {
@@ -798,54 +920,18 @@ impl MobileApp {
                         self.likes.insert(id, status);
                     }
                 }
-                Msg::Liked(r) => {
-                    if let Ok(p) = &r {
-                        for t in &p.tracks {
+                Msg::Detail { key, result } => {
+                    if let (DetailKey::Liked, Ok(liked)) = (&key, &result) {
+                        for t in &liked.tracks {
                             self.likes.insert(t.video_id.clone(), gengfi_model::LikeStatus::Like);
                         }
                     }
-                    self.detail = Loadable::from(r.map(|p| Detail {
-                        subtitle: p.author.map(|a| a.name).unwrap_or_default(),
-                        title: p.title,
-                        thumbnails: p.thumbnails,
-                        tracks: p.tracks,
-                        albums: Vec::new(),
-                    }));
-                }
-                Msg::Playlist(r) => {
-                    self.detail = Loadable::from(r.map(|p| Detail {
-                        subtitle: p.author.map(|a| a.name).unwrap_or_default(),
-                        title: p.title,
-                        thumbnails: p.thumbnails,
-                        tracks: p.tracks,
-                        albums: Vec::new(),
-                    }));
-                }
-                Msg::Album(r) => {
-                    self.detail = Loadable::from(r.map(|a| {
-                        let artists = a.summary.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
-                        let year = a.summary.year.clone().unwrap_or_default();
-                        Detail {
-                            title: a.summary.title,
-                            subtitle: [artists, year]
-                                .into_iter()
-                                .filter(|s| !s.is_empty())
-                                .collect::<Vec<_>>()
-                                .join(" · "),
-                            thumbnails: a.summary.thumbnails,
-                            tracks: a.tracks,
-                            albums: Vec::new(),
-                        }
-                    }));
-                }
-                Msg::Artist(r) => {
-                    self.detail = Loadable::from(r.map(|a| Detail {
-                        title: a.summary.name,
-                        subtitle: a.summary.subtitle.unwrap_or_default(),
-                        thumbnails: a.summary.thumbnails,
-                        tracks: a.top_songs,
-                        albums: a.albums,
-                    }));
+                    // Not for the page on screen when the user moved on since.
+                    if let Some((_, page)) = self.details.iter_mut().find(|(k, _)| *k == key)
+                        && (result.is_ok() || !matches!(page, Loadable::Ready(_)))
+                    {
+                        *page = Loadable::from(result);
+                    }
                 }
                 Msg::Auth(Ok(a)) => {
                     let was = self.signed_in();
@@ -865,11 +951,11 @@ impl MobileApp {
                             self.load_library(true);
                         }
                         Ok(a) => self.toast(a.error.unwrap_or_else(|| tr("Sign-in failed").to_owned())),
-                        Err(e) => self.toast(e.message),
+                        Err(e) => self.toast(messages::error(&e)),
                     }
                 }
                 Msg::Art { url, size, image } => self.art.apply(ctx, url, size, image),
-                Msg::Done(Err(e)) => self.toast(e.message),
+                Msg::Done(Err(e)) => self.toast(messages::error(&e)),
                 Msg::Done(Ok(())) => {}
             }
         }
@@ -949,6 +1035,26 @@ impl eframe::App for MobileApp {
     }
 }
 
+/// A list of the library with all its pages: YouTube Music sends it by parts.
+/// A page that fails keeps what came before.
+fn every_page<T>(
+    first: gengfi_model::Result<Page<T>>,
+    mut more: impl FnMut(&str) -> gengfi_model::Result<Page<T>>,
+) -> gengfi_model::Result<Page<T>> {
+    let mut list = first?;
+    for _ in 0..40 {
+        let Some(next) = list.continuation.take() else { break };
+        match more(&next) {
+            Ok(page) if !page.items.is_empty() => {
+                list.items.extend(page.items);
+                list.continuation = page.continuation.filter(|n| *n != next);
+            }
+            _ => break,
+        }
+    }
+    Ok(list)
+}
+
 /// A playlist with all its songs: YouTube Music sends them 100 at a time.
 /// A page that fails keeps what came before (up to 10,000 songs).
 fn whole_playlist(
@@ -1002,5 +1108,198 @@ mod whole_playlist_tests {
     fn a_failing_page_keeps_the_rest() {
         let p = whole_playlist(Ok(page(0, 100, Some("a"))), |_| Err(gengfi_model::GengfiError::network("x"))).unwrap();
         assert_eq!(p.tracks.len(), 100);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Phone, song};
+    use egui::{pos2, vec2};
+
+    fn page(title: &str) -> Detail {
+        Detail { title: title.into(), tracks: vec![song(title, &format!("A song of {title}"))], ..Default::default() }
+    }
+
+    fn open(phone: &mut Phone, key: DetailKey) {
+        phone.app.go(Screen::Detail(key));
+        phone.frame(vec![]);
+    }
+
+    fn answer(phone: &mut Phone, key: DetailKey, result: gengfi_model::Result<Detail>) {
+        phone.app.net.answer(Msg::Detail { key, result });
+        phone.frame(vec![]);
+    }
+
+    #[test]
+    fn going_back_from_an_album_shows_its_artist_again() {
+        let (artist, album) = (DetailKey::Artist("UC1".into()), DetailKey::Album("MPRE1".into()));
+        let mut phone = Phone::new();
+        open(&mut phone, artist.clone());
+        answer(&mut phone, artist, Ok(page("Ada")));
+        assert!(phone.reads("Ada"));
+        open(&mut phone, album.clone());
+        assert!(!phone.reads("Ada"), "the album is loading");
+        answer(&mut phone, album, Ok(page("Aerials")));
+        assert!(phone.reads("Aerials"));
+        phone.app.back();
+        phone.frame(vec![]);
+        assert!(phone.reads("Ada") && !phone.reads("Aerials"), "{:?}", phone.texts());
+    }
+
+    #[test]
+    fn a_late_answer_does_not_replace_the_page_on_screen() {
+        let (slow, quick) = (DetailKey::Playlist("PLslow".into()), DetailKey::Album("MPRE1".into()));
+        let mut phone = Phone::new();
+        open(&mut phone, slow.clone());
+        phone.app.back();
+        open(&mut phone, quick.clone());
+        answer(&mut phone, quick, Ok(page("Aerials")));
+        answer(&mut phone, slow, Ok(page("Slow list")));
+        assert!(phone.reads("Aerials") && !phone.reads("Slow list"), "{:?}", phone.texts());
+    }
+
+    #[test]
+    fn a_page_that_failed_can_be_asked_again() {
+        let key = DetailKey::Album("MPRE1".into());
+        let mut phone = Phone::new();
+        open(&mut phone, key.clone());
+        answer(
+            &mut phone,
+            key.clone(),
+            Err(gengfi_model::GengfiError::network("io: Connection refused (os error 61)")),
+        );
+        assert!(phone.texts().iter().all(|t| !t.contains("os error")), "{:?}", phone.texts());
+        phone.tap_text("Try again");
+        assert!(!phone.reads("Try again"), "loading");
+        answer(&mut phone, key, Ok(page("Aerials")));
+        assert!(phone.reads("Aerials"));
+    }
+
+    #[test]
+    fn a_song_that_cannot_play_says_why() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        let mut state = phone.app.state.clone().unwrap();
+        state.error = Some("android_vr: UNPLAYABLE: This video is not available in your country".into());
+        for _ in 0..2 {
+            phone.app.net.answer(Msg::State(Ok(Box::new(state.clone()))));
+            phone.frame(vec![]);
+        }
+        let said = phone.app.toast.as_ref().map(|(text, _)| text.clone());
+        assert_eq!(said.as_deref(), Some("“Aerials” isn't available in your country."));
+        // Said once, not at each answer of the player.
+        phone.app.toast = None;
+        phone.app.net.answer(Msg::State(Ok(Box::new(state))));
+        phone.frame(vec![]);
+        assert!(phone.app.toast.is_none());
+    }
+
+    #[test]
+    fn the_period_chosen_last_is_the_one_shown() {
+        let mut phone = Phone::new();
+        let report = |plays| StatsReport { plays, ..Default::default() };
+        phone.app.go(Screen::Stats);
+        phone.app.stats_range = StatsRange::Week;
+        phone.app.load_stats();
+        phone.app.net.answer(Msg::Stats(StatsRange::Week, Ok(report(7))));
+        phone.app.net.answer(Msg::Stats(StatsRange::Month, Ok(report(30))));
+        phone.frame(vec![]);
+        assert!(matches!(&phone.app.stats, Loadable::Ready(r) if r.plays == 7), "the month came late");
+    }
+
+    #[test]
+    fn every_page_of_the_library_is_read() {
+        let page = |from: u32, next: Option<&str>| Page {
+            items: (from..from + 25).collect(),
+            continuation: next.map(str::to_owned),
+        };
+        let all = every_page(Ok(page(0, Some("a"))), |next| match next {
+            "a" => Ok(page(25, Some("b"))),
+            _ => Ok(page(50, None)),
+        });
+        assert_eq!(all.unwrap().items, (0..75).collect::<Vec<_>>());
+        let cut = every_page(Ok(page(0, Some("a"))), |_| Err(GengfiError::network("x")));
+        assert_eq!(cut.unwrap().items.len(), 25);
+    }
+
+    #[test]
+    fn swiping_the_mini_player_leaves_the_page_still() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        let shelf = |i: u32| Shelf { title: format!("Shelf {i}"), items: Vec::new(), ..Default::default() };
+        phone.app.shelves = Loadable::Ready(Arc::new((0..60).map(shelf).collect()));
+        phone.frame(vec![]);
+        let title = phone.place("Shelf 3").top();
+        // Too short to open the player, long enough to scroll.
+        phone.swipe(phone.place("Aerials").center(), vec2(0.0, -18.0));
+        assert_eq!(phone.app.screen(), &Screen::Home);
+        assert_eq!(phone.place("Shelf 3").top(), title);
+        phone.swipe(pos2(200.0, 500.0), vec2(0.0, -180.0));
+        assert!(!phone.reads("Shelf 3") || phone.place("Shelf 3").top() < title - 100.0, "the page itself scrolls");
+    }
+
+    #[test]
+    fn swiping_the_mini_player_changes_the_song_or_opens_it() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        let card = phone.place("Aerials").center();
+        phone.swipe(card, vec2(-120.0, 5.0));
+        assert_eq!(phone.sent(), vec![Command::Next]);
+        phone.swipe(card, vec2(120.0, 5.0));
+        assert_eq!(phone.sent(), vec![Command::Previous]);
+        phone.swipe(card, vec2(-25.0, 0.0));
+        assert_eq!(phone.sent(), vec![], "too short");
+        assert_eq!(phone.app.screen(), &Screen::Home);
+        phone.swipe(card, vec2(5.0, -150.0));
+        assert_eq!(phone.app.screen(), &Screen::Player);
+    }
+
+    #[test]
+    fn swiping_the_player_changes_the_song_or_closes_it() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        phone.app.go(Screen::Player);
+        phone.frame(vec![]);
+        let cover = pos2(206.0, 330.0);
+        phone.swipe(cover, vec2(-150.0, 5.0));
+        assert_eq!(phone.sent(), vec![Command::Next]);
+        phone.swipe(cover, vec2(5.0, 200.0));
+        assert_eq!(phone.app.screen(), &Screen::Home, "down on the cover");
+        phone.app.go(Screen::Player);
+        phone.frame(vec![]);
+        phone.swipe(phone.place("Aerials").center(), vec2(5.0, 150.0));
+        assert_eq!(phone.app.screen(), &Screen::Home, "down on the title");
+    }
+
+    #[test]
+    fn scrolling_the_lyrics_keeps_the_player_open() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        let text = (0..80).map(|i| format!("Line {i}")).collect::<Vec<_>>().join("\n");
+        phone.app.lyrics = Some(("v1".into(), Loadable::Ready(Arc::new(Some(Lyrics { text, ..Default::default() })))));
+        phone.app.show_lyrics = true;
+        phone.app.go(Screen::Player);
+        phone.frame(vec![]);
+        phone.swipe(pos2(206.0, 250.0), vec2(5.0, 250.0));
+        assert_eq!(phone.app.screen(), &Screen::Player);
+    }
+
+    #[test]
+    fn a_sheet_closes_when_its_top_is_pulled_down() {
+        let mut phone = Phone::playing(song("v1", "Aerials"));
+        let items = (0..40).map(|i| gengfi_model::QueueItem {
+            id: i,
+            track: song(&format!("v{i}"), &format!("Song {i}")),
+            origin: None,
+        });
+        let queue = QueueSnapshot { items: items.collect(), current_index: Some(0), ..Default::default() };
+        phone.app.queue = Loadable::Ready(Arc::new(queue));
+        phone.app.go(Screen::Player);
+        phone.app.sheet = Some(Sheet::Queue);
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        let title = phone.place("Queue").center();
+        phone.swipe(title + vec2(0.0, 300.0), vec2(0.0, -200.0));
+        assert!(phone.app.sheet.is_some() && !phone.reads("Song 0"), "the list scrolled");
+        phone.swipe(title + vec2(0.0, 100.0), vec2(0.0, 150.0));
+        assert!(phone.app.sheet.is_some(), "scrolling back up doesn't close it");
+        phone.swipe(title, vec2(0.0, 150.0));
+        assert!(phone.app.sheet.is_none());
     }
 }

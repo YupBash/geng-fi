@@ -4,13 +4,14 @@ pub mod library;
 pub mod more;
 pub mod pages;
 pub mod player;
+pub mod song_menu;
 pub mod stats;
 
-use crate::app::{DIM, MobileApp, Move, RAISED, SURFACE, Screen, TEXT, accent, bg};
+use crate::app::{DIM, MobileApp, Move, RAISED, SURFACE, Screen, Sheet, TEXT, accent, bg};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, Response, RichText, Sense, Ui, pos2, vec2};
-use gengfi_model::{Command, MediaItem, Track};
+use gengfi_model::{Command, GengfiError, MediaItem, Track};
 
 pub const NAV_HEIGHT: f32 = 62.0;
 pub const MINI_HEIGHT: f32 = 60.0;
@@ -355,7 +356,13 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
     // Where a finger takes the handle: the thumb, a little taller, across the strip.
     let top = thumb_top(fast.last, fast.max);
     let grip = Rect::from_min_max(pos2(track.min.x, top - 14.0), pos2(track.max.x, top + FAST_THUMB + 14.0));
-    let step = touch_scroll_except(ui, ("fling", &key), rect, shown.then_some(grip));
+    // Neither on the mini player, which has its own swipes, nor under a sheet.
+    app.reach = match app.sheet {
+        Some(_) => Rect::NOTHING,
+        None if mini => Rect::from_min_max(rect.min, rect.max - vec2(0.0, MINI_HEIGHT + MINI_GAP)),
+        None => rect,
+    };
+    let step = touch_scroll_except(ui, ("fling", &key), app.reach, shown.then_some(grip));
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("page", &key))
         .auto_shrink([false, false])
@@ -381,7 +388,7 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
             Screen::Library => library::show(ui, app),
             Screen::Stats => stats::show(ui, app),
             Screen::More => more::show(ui, app),
-            Screen::Detail(_) => pages::detail(ui, app),
+            Screen::Detail(key) => pages::detail(ui, app, key),
             Screen::Player => {}
         }
         // Room to scroll the last items above the mini player.
@@ -526,6 +533,25 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> Respon
     r
 }
 
+/// A section's title with "Show all" at its end: true when it is tapped.
+pub fn section_with_all(ui: &mut Ui, title: &str) -> bool {
+    ui.add_space(10.0);
+    let mut all = false;
+    ui.horizontal(|ui| {
+        ui.add_space(PAD);
+        ui.label(RichText::new(title).font(FontId::proportional(20.0)).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(PAD);
+            let text = RichText::new(tr("Show all")).size(14.0).color(accent());
+            let label = ui.label(text);
+            // Room for a finger around the words.
+            let touch = label.rect.expand2(vec2(PAD, 13.0));
+            all = ui.interact(touch, label.id.with("all"), Sense::click()).clicked();
+        });
+    });
+    all
+}
+
 pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -538,6 +564,41 @@ pub fn dim(ui: &mut Ui, text: &str) {
     padded(ui, |ui| {
         ui.label(RichText::new(text).color(DIM));
     });
+}
+
+/// What went wrong, and "Try again": true once pressed.
+pub fn failure(ui: &mut Ui, error: &GengfiError) -> bool {
+    dim(ui, &crate::messages::error(error));
+    ui.add_space(6.0);
+    pages::big_button(ui, tr("Try again")).clicked()
+}
+
+/// A finger dragging something.
+pub struct Swipe {
+    /// Where it went down, and how far it has gone since.
+    pub from: egui::Pos2,
+    pub by: egui::Vec2,
+    /// It has just lifted.
+    pub done: bool,
+}
+
+/// The finger dragging `r`, if any, from start to end (`drag_delta` only
+/// tells the last frame's part of the way, and nothing once lifted).
+pub fn swipe(r: &Response) -> Option<Swipe> {
+    let id = r.id.with("swipe-from");
+    let (origin, now) = r.ctx.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos()));
+    let done = r.drag_stopped();
+    let from = if done { r.ctx.data_mut(|d| d.remove_temp(id)) } else { origin.filter(|_| r.dragged()) }?;
+    if !done {
+        r.ctx.data_mut(|d| d.insert_temp(id, from));
+    }
+    Some(Swipe { from, by: now? - from, done })
+}
+
+/// The command of a swipe sideways, when it went far enough.
+pub fn skip(by: egui::Vec2, enough: f32) -> Option<Command> {
+    let sideways = by.x.abs() > enough && by.x.abs() > by.y.abs();
+    sideways.then_some(if by.x < 0.0 { Command::Next } else { Command::Previous })
 }
 
 /// Content kept [`PAD`] away from both sides of the screen, wrapped lines too.
@@ -566,6 +627,42 @@ pub fn row(
     round: bool,
     current: bool,
 ) -> Response {
+    let color = if current { accent() } else { TEXT };
+    line(ui, app, (thumbs, round), (title, color), subtitle, PAD)
+}
+
+/// A song's line: true when it is tapped. Its dots, or a long press, open
+/// its menu.
+pub fn song_row(ui: &mut Ui, app: &mut MobileApp, track: &Track, current: bool) -> bool {
+    const DOTS: f32 = 52.0;
+    let color = if current { accent() } else { TEXT };
+    let r = line(ui, app, (&track.thumbnails, false), (&track.title, color), &artists(track), DOTS);
+    if !ui.is_rect_visible(r.rect) {
+        return false;
+    }
+    let dots = Rect::from_min_max(pos2(r.rect.max.x - DOTS, r.rect.min.y), r.rect.max);
+    let more = ui.interact(dots, r.id.with("menu"), Sense::click());
+    if more.is_pointer_button_down_on() {
+        ui.painter().circle_filled(dots.center(), 20.0, Color32::from_white_alpha(18));
+    }
+    icons::paint(ui.painter(), Rect::from_center_size(dots.center(), vec2(24.0, 24.0)), Icon::More, DIM);
+    if more.clicked() || more.secondary_clicked() || r.secondary_clicked() {
+        app.open_sheet(Sheet::Song(Box::new(track.clone())));
+        return false;
+    }
+    r.clicked()
+}
+
+/// The line itself: its cover (round or not), its title and color, and the
+/// room kept free on the right.
+fn line(
+    ui: &mut Ui,
+    app: &mut MobileApp,
+    (thumbs, round): (&[gengfi_model::Thumbnail], bool),
+    (title, color): (&str, Color32),
+    subtitle: &str,
+    right: f32,
+) -> Response {
     let w = ui.available_width();
     let (rect, r) = ui.allocate_exact_size(vec2(w, 64.0), Sense::click());
     // Off screen: nothing to lay out (long lists stay fast while scrolling).
@@ -578,8 +675,7 @@ pub fn row(
     let art = Rect::from_min_size(pos2(rect.min.x + PAD, rect.min.y + 6.0), vec2(52.0, 52.0));
     app.art.paint(ui, &app.net, art, thumbs, if round { 26.0 } else { 6.0 });
     let x = art.max.x + 12.0;
-    let width = rect.max.x - x - PAD;
-    let color = if current { accent() } else { TEXT };
+    let width = rect.max.x - x - right;
     text_line(ui, pos2(x, rect.min.y + 12.0), title, 16.0, color, width);
     text_line(ui, pos2(x, rect.min.y + 35.0), subtitle, 14.0, DIM, width);
     r
@@ -619,8 +715,7 @@ pub fn tracks(ui: &mut Ui, app: &mut MobileApp, tracks: &[Track], play: impl Fn(
     };
     skip(ui, first);
     for (i, t) in tracks.iter().enumerate().take(last).skip(first) {
-        let here = current.as_ref() == Some(&t.video_id);
-        if row(ui, app, &t.thumbnails, &t.title, &artists(t), false, here).clicked() {
+        if song_row(ui, app, t, current.as_ref() == Some(&t.video_id)) {
             app.command(play(i));
         }
     }
@@ -718,7 +813,8 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
     let r = ui.interact(card, egui::Id::unique("mini"), Sense::click_and_drag());
     let tint = app.art.accent(&track.thumbnails).map_or(RAISED, |c| deepen(c, 70.0));
     let pressed = r.is_pointer_button_down_on();
-    let slide = if r.dragged() { r.drag_delta().x.clamp(-40.0, 40.0) } else { 0.0 };
+    let swipe = swipe(&r);
+    let slide = swipe.as_ref().filter(|s| !s.done).map_or(0.0, |s| s.by.x.clamp(-40.0, 40.0));
     let shown = card.translate(vec2(slide, 0.0));
     ui.painter().rect_filled(shown, 14.0, if pressed { tint.gamma_multiply(0.85) } else { tint });
     let art = Rect::from_min_size(shown.min + vec2(8.0, 8.0), vec2(44.0, 44.0));
@@ -753,9 +849,13 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
         app.command(Command::TogglePlay);
     } else if hr.clicked() {
         app.toggle_like(track);
-    } else if r.drag_stopped() && r.drag_delta().x.abs() > 60.0 && r.drag_delta().x.abs() > r.drag_delta().y.abs() {
-        app.command(if r.drag_delta().x < 0.0 { Command::Next } else { Command::Previous });
-    } else if r.clicked() || r.drag_stopped() && r.drag_delta().y < -20.0 {
+    } else if let Some(swipe) = swipe.filter(|s| s.done) {
+        if let Some(command) = skip(swipe.by, 60.0) {
+            app.command(command);
+        } else if swipe.by.y < -20.0 {
+            app.go(Screen::Player);
+        }
+    } else if r.clicked() {
         app.go(Screen::Player);
     }
     if r.dragged() {

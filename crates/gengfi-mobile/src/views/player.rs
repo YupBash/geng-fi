@@ -64,8 +64,8 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
 
 /// The full-screen player: the cover's color fills the page, the cover (or
 /// the lyrics), the sound's spectrum, title and artist with the like button,
-/// the seek bar, the controls, then the output, sound mode, lyrics, timer and
-/// queue buttons. With `flying`, the cover is left out: the transition from
+/// the seek bar, the controls, then the sound mode, lyrics, visualizer, timer,
+/// queue and menu buttons. With `flying`, the cover is left out: the transition from
 /// the mini player draws it on its way.
 pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     let rect = ui.max_rect();
@@ -86,9 +86,13 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         deepen(tint, 105.0),
         crate::app::bg(),
     );
-    // A swipe down closes the player.
-    let swipe = ui.interact(rect, ui.scope_id().with("player-swipe"), Sense::drag());
-    if swipe.drag_stopped() && swipe.drag_delta().y > 80.0 && swipe.drag_delta().y > swipe.drag_delta().x.abs() {
+    let places = layout(rect);
+    // A swipe down closes the player; over the lyrics, it scrolls them.
+    let lyrics_at = Rect::from_min_max(pos2(rect.min.x, places.cover_top), pos2(rect.max.x, places.title_y - 12.0));
+    let swipe = super::swipe(&ui.interact(rect, ui.scope_id().with("player-swipe"), Sense::drag()));
+    if swipe.is_some_and(|s| {
+        s.done && s.by.y > 80.0 && s.by.y > s.by.x.abs() && !(app.show_lyrics && lyrics_at.contains(s.from))
+    }) {
         app.back();
     }
     let pad = 24.0;
@@ -123,14 +127,15 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     });
     ui.painter().galley(pos2(rect.center().x - galley.size().x / 2.0, top + 25.0), galley, TEXT);
 
-    let Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art } = layout(rect);
+    let Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art } = places;
     if app.show_lyrics {
         app.want_lyrics();
         lyrics(ui, app, Rect::from_min_max(pos2(left, cover_top), pos2(left + w, title_y - 12.0)));
     } else {
         // A sideways swipe on the cover changes the song.
         let cr = ui.interact(art, ui.scope_id().with("cover-swipe"), Sense::click_and_drag());
-        let slide = if cr.dragged() { cr.drag_delta().x.clamp(-60.0, 60.0) } else { 0.0 };
+        let swipe = super::swipe(&cr);
+        let slide = swipe.as_ref().filter(|s| !s.done).map_or(0.0, |s| s.by.x.clamp(-60.0, 60.0));
         if cr.dragged() {
             ui.ctx().request_repaint();
         }
@@ -139,10 +144,12 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         } else if !flying {
             cover(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, 10.0);
         }
-        if cr.drag_stopped() && cr.drag_delta().x.abs() > 70.0 && cr.drag_delta().x.abs() > cr.drag_delta().y.abs() {
-            app.command(if cr.drag_delta().x < 0.0 { Command::Next } else { Command::Previous });
-        } else if cr.drag_stopped() && cr.drag_delta().y > 80.0 {
-            app.back();
+        if let Some(swipe) = swipe.filter(|s| s.done) {
+            if let Some(command) = super::skip(swipe.by, 70.0) {
+                app.command(command);
+            } else if swipe.by.y > 80.0 {
+                app.back();
+            }
         }
         // The spectrum, under the cover (not in economy mode).
         if !crate::perf::economy() && !app.look.visualizer {
@@ -217,7 +224,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         }
     }
 
-    // Sound mode, lyrics, sleep timer, queue.
+    // Sound mode, lyrics, sleep timer, queue, the song's menu.
     let effect = app.state.as_ref().is_some_and(|s| s.settings.sound != gengfi_model::settings::SoundEffect::None);
     let timer = app.state.as_ref().is_some_and(|s| s.sleep_timer.is_some());
     let tools = [
@@ -226,11 +233,12 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         (Icon::Visualizer, app.look.visualizer && !app.show_lyrics, 4),
         (Icon::Moon, timer, 2),
         (Icon::Queue, false, 3),
+        (Icon::More, false, 5),
     ];
     let gap = w / tools.len() as f32;
     for (slot, (icon, on, i)) in tools.into_iter().enumerate() {
         let c = pos2(left + gap * (slot as f32 + 0.5), tools_y);
-        let hit = Rect::from_center_size(c, vec2(56.0, 44.0));
+        let hit = Rect::from_center_size(c, vec2(gap.min(56.0), 44.0));
         let r = ui.interact(hit, ui.scope_id().with(("tool", i)), Sense::click());
         if on {
             ui.painter().rect_filled(Rect::from_center_size(c, vec2(48.0, 34.0)), 17.0, accent().gamma_multiply(0.25));
@@ -241,6 +249,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
                 0 => app.open_sheet(Sheet::Sound),
                 1 => app.show_lyrics = !app.show_lyrics,
                 2 => app.open_sheet(Sheet::Timer),
+                5 => app.open_sheet(Sheet::Song(Box::new(track.clone()))),
                 4 => {
                     // Over the lyrics, a tap brings the visualizer back.
                     let on = !app.look.visualizer || app.show_lyrics;
@@ -686,7 +695,9 @@ fn translate_button(ui: &mut Ui, app: &mut MobileApp, rect: Rect) {
     let note = match &app.translation {
         _ if !on => None,
         Some((_, Loadable::Ready(t))) if t.same_language() => Some(tr("Already in your language")),
-        Some((_, Loadable::Failed(e))) if e.contains("allowance") => Some(tr("Free translations used up for today")),
+        Some((_, Loadable::Failed(e))) if e.message.contains("allowance") => {
+            Some(tr("Free translations used up for today"))
+        }
         Some((_, Loadable::Failed(_))) => Some(tr("Translation unavailable")),
         _ => None,
     };
@@ -717,6 +728,8 @@ fn current_output(outputs: &[gengfi_audio::output::OutputChoice]) -> Option<Stri
 /// The open sheet, sliding up over a dimmed screen. A tap above it, the
 /// back button or a swipe down on its handle closes it.
 pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
+    /// The height of a sheet's handle and title.
+    const SHEET_TOP: f32 = 72.0;
     let Some(kind) = app.sheet.clone() else { return };
     let t = eased(app.sheet_at, 0.26);
     if t < 1.0 {
@@ -728,6 +741,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
         Sheet::Sound => 470.0_f32.min(screen.height() * 0.85),
         Sheet::Timer => 230.0,
         Sheet::WhatsNew => screen.height() * 0.75,
+        Sheet::Song(track) => super::song_menu::height(track),
     };
     let mut close = false;
     egui::Area::new(egui::Id::unique("sheet")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -738,9 +752,10 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
             pos2(screen.max.x, screen.max.y + (1.0 - t) * height),
         );
         ui.painter().rect_filled(shown, egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 }, SURFACE);
-        // Taps on the sheet itself don't close it; its handle drags it down.
+        // Taps on the sheet itself don't close it; its top drags it down
+        // (lower, a finger scrolls what the sheet lists).
         let body = ui.interact(shown, ui.scope_id().with("body"), Sense::drag());
-        if body.drag_stopped() && body.drag_delta().y > 60.0 {
+        if super::swipe(&body).is_some_and(|s| s.done && s.by.y > 60.0 && s.from.y < shown.min.y + SHEET_TOP) {
             close = true;
         }
         ui.painter().rect_filled(
@@ -761,6 +776,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
             }),
             Sheet::Timer => padded_body(&mut child, tr("Sleep timer"), |ui| super::more::sleep_timer(ui, app)),
             Sheet::WhatsNew => close |= crate::whats_new::body(&mut child, app),
+            Sheet::Song(track) => close |= super::song_menu::body(&mut child, app, &track),
         }
         if veil.clicked() {
             close = true;
@@ -858,7 +874,12 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
     }
     let queue = match app.queue.clone() {
         Loadable::Ready(q) => q,
-        Loadable::Failed(e) => return super::dim(ui, &e),
+        Loadable::Failed(e) => {
+            if super::failure(ui, &e) {
+                app.queue = Loadable::Idle;
+            }
+            return;
+        }
         _ => return super::loading(ui),
     };
     let area = ui.available_rect_before_wrap();

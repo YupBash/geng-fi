@@ -12,28 +12,38 @@ fn duration(ms: u64) -> String {
     if min >= 60 { format!("{} h {:02}", min / 60, min % 60) } else { format!("{min} min") }
 }
 
+fn plays(n: u32) -> String {
+    if n == 1 { tr("1 play").to_owned() } else { tr("{plays} plays").replace("{plays}", &n.to_string()) }
+}
+
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     glow(ui, accent(), 220.0);
     header(ui, app, tr("Stats"), false);
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(PAD);
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        for (range, label) in [
-            (StatsRange::Week, tr("7 days")),
-            (StatsRange::Month, tr("30 days")),
-            (StatsRange::Year, tr("12 months")),
-            (StatsRange::All, tr("All time")),
-        ] {
-            if chip(ui, label, app.stats_range == range).clicked() && app.stats_range != range {
-                app.stats_range = range;
-                app.load_stats();
+    super::padded(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for (range, label) in [
+                (StatsRange::Week, tr("7 days")),
+                (StatsRange::Month, tr("30 days")),
+                (StatsRange::Year, tr("12 months")),
+                (StatsRange::All, tr("All time")),
+            ] {
+                if chip(ui, label, app.stats_range == range).clicked() && app.stats_range != range {
+                    app.stats_range = range;
+                    app.load_stats();
+                }
             }
-        }
+        });
     });
     ui.add_space(10.0);
     let report = match app.stats.clone() {
         Loadable::Ready(r) => r,
-        Loadable::Failed(e) => return dim(ui, &e),
+        Loadable::Failed(e) => {
+            if super::failure(ui, &e) {
+                app.load_stats();
+            }
+            return;
+        }
         _ => return loading(ui),
     };
     if report.plays == 0 {
@@ -43,9 +53,9 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     // Four numbers, two by two.
     let tiles = [
         (duration(report.total_played_ms), tr("listened")),
-        (report.plays.to_string(), tr("plays")),
-        (report.distinct_tracks.to_string(), tr("songs")),
-        (report.distinct_artists.to_string(), tr("artists")),
+        (report.plays.to_string(), if report.plays == 1 { tr("play") } else { tr("plays") }),
+        (report.distinct_tracks.to_string(), if report.distinct_tracks == 1 { tr("song") } else { tr("songs") }),
+        (report.distinct_artists.to_string(), if report.distinct_artists == 1 { tr("artist") } else { tr("artists") }),
     ];
     let gap = 10.0;
     let w = (ui.available_width() - PAD * 2.0 - gap) / 2.0;
@@ -73,11 +83,11 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         card(ui, |ui| hours(ui, &report.by_hour_ms));
     }
     if !report.top_tracks.is_empty() {
-        section(ui, tr("Top songs"));
+        section(ui, tr("Top tracks"));
         for (i, t) in report.top_tracks.iter().take(10).enumerate() {
             let thumbs: Vec<Thumbnail> =
                 t.thumbnail.iter().map(|url| Thumbnail { url: url.clone(), width: 120, height: 120 }).collect();
-            let sub = format!("{} · {} {}", t.artist, t.plays, tr("plays"));
+            let sub = format!("{} · {}", t.artist, plays(t.plays));
             if ranked(ui, app, i + 1, &thumbs, &t.title, &sub).clicked() {
                 app.command(gengfi_model::Command::PlayVideo { video_id: t.video_id.clone() });
             }
@@ -86,7 +96,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     if !report.top_artists.is_empty() {
         section(ui, tr("Top artists"));
         for (i, a) in report.top_artists.iter().take(10).enumerate() {
-            let sub = format!("{} · {}", duration(a.played_ms), format_args!("{} {}", a.plays, tr("plays")));
+            let sub = format!("{} · {}", duration(a.played_ms), plays(a.plays));
             let r = ranked(ui, app, i + 1, &[], &a.name, &sub);
             if r.clicked()
                 && let Some(id) = &a.id
@@ -156,4 +166,56 @@ fn ranked(
     text_line(ui, pos2(x, rect.min.y + 10.0), title, 16.0, TEXT, rect.max.x - x - PAD);
     text_line(ui, pos2(x, rect.min.y + 33.0), sub, 13.5, DIM, rect.max.x - x - PAD);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Screen;
+    use crate::net::Msg;
+    use crate::testing::Phone;
+    use gengfi_model::StatsReport;
+    use gengfi_model::stats::{TopArtist, TopTrack};
+
+    fn listened(plays: u32) -> Phone {
+        let mut phone = Phone::new();
+        phone.app.go(Screen::Stats);
+        let report = StatsReport {
+            plays,
+            distinct_tracks: plays,
+            distinct_artists: plays,
+            total_played_ms: 600_000,
+            top_tracks: vec![TopTrack { title: "Aerials".into(), artist: "Ada".into(), plays, ..Default::default() }],
+            top_artists: vec![TopArtist { name: "Ada".into(), plays, played_ms: 600_000, ..Default::default() }],
+            ..Default::default()
+        };
+        phone.app.net.answer(Msg::Stats(phone.app.stats_range, Ok(report)));
+        phone.frame(vec![]);
+        phone
+    }
+
+    #[test]
+    fn one_play_is_not_several() {
+        let one = listened(1);
+        for text in ["play", "song", "artist", "Ada · 1 play", "10 min · 1 play"] {
+            assert!(one.reads(text), "{text}: {:?}", one.texts());
+        }
+        let two = listened(2);
+        for text in ["plays", "songs", "artists", "Ada · 2 plays", "10 min · 2 plays"] {
+            assert!(two.reads(text), "{text}: {:?}", two.texts());
+        }
+    }
+
+    #[test]
+    fn the_periods_stay_in_the_page() {
+        let mut phone = listened(2);
+        // A small phone (or a language with longer words).
+        phone.size.x = 360.0;
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        for label in ["7 days", "30 days", "12 months", "All time"] {
+            let at = phone.place(label);
+            assert!(at.left() >= PAD && at.right() + 15.0 <= phone.size.x - PAD, "{label} at {at:?}");
+        }
+    }
 }
