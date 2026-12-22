@@ -372,6 +372,10 @@ impl StreamResolver for LocalResolver {
     fn resolve(&self, id: &VideoId, prefs: &StreamPreferences) -> Result<StreamInfo> {
         if is_local(id) { self.library.stream(id) } else { self.inner.resolve(id, prefs) }
     }
+
+    fn refused(&self, stream: &StreamInfo) {
+        self.inner.refused(stream);
+    }
 }
 
 /// The catalog with the local files: their tracks come from the library, and
@@ -550,6 +554,16 @@ mod tests {
         assert_eq!(library.rescan().unwrap().tracks, 1);
         assert!(library.set_folders(vec![PathBuf::from("relative")]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_network_resolver_is_told_of_a_refused_stream() {
+        let (info, cover) = fake_reader();
+        let inner = crate::testing::MockResolver::new();
+        let resolver = LocalResolver::new(inner.clone(), Arc::new(LocalLibrary::new(None, info, cover)));
+        let id = VideoId::new("aaaaaaaaaaa");
+        resolver.refused(&StreamInfo { video_id: id.clone(), ..Default::default() });
+        assert_eq!(*inner.refused.lock(), [id]);
     }
 
     #[test]

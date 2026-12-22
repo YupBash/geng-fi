@@ -1056,13 +1056,29 @@ impl Runner {
         }
     }
 
+    /// The media server refused the address of `video_id`, never to be used
+    /// again. When it should still have worked, the others obtained the same way
+    /// are no better: the resolver is told, to find the next ones another way.
+    fn on_address_refused(&mut self, video_id: &VideoId) {
+        let Some(stream) = self.stream_cache.remove(video_id) else { return };
+        if stream.is_expired(now_secs(), 0) {
+            return;
+        }
+        self.resolver.refused(&stream);
+        self.stream_cache.remove_all_from(&stream.resolver);
+        self.forget_preload();
+        self.prefetch_requested = None;
+    }
+
     fn on_audio_error(&mut self, error: GengfiError, position_ms: u64) {
         let expired = error.kind == ErrorKind::StreamExpired || error.message.contains("403");
         let Some(load) = self.load.take() else { return };
+        if expired {
+            self.on_address_refused(&load.video_id);
+        }
         if expired && self.expiry_retries < MAX_EXPIRY_RETRIES {
             self.expiry_retries += 1;
-            tracing::info!("stream URL of {} expired, re-resolving", load.video_id);
-            self.stream_cache.remove(&load.video_id);
+            tracing::info!("stream URL of {} refused, re-resolving", load.video_id);
             self.snap.position_ms = position_ms;
             if self.want_play {
                 self.set_status(PlaybackStatus::Loading);

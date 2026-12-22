@@ -242,6 +242,9 @@ pub trait StreamResolver: Send + Sync {
     /// Short identifier (`native`, `yt-dlp`, `chain`).
     fn name(&self) -> &str;
     fn resolve(&self, id: &VideoId, prefs: &StreamPreferences) -> Result<StreamInfo>;
+    /// The media server refuses `stream`, whose address should still work: the
+    /// next ones are better obtained another way, when there is one.
+    fn refused(&self, _stream: &StreamInfo) {}
 }
 
 // ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@
 //! whose build script carries the Windows link workaround for this graph.
 
 use gengfi_model::paths::AppPaths;
-use gengfi_model::service::Catalog;
+use gengfi_model::service::{Catalog, StreamResolver};
 use gengfi_model::{AudioCodec, MediaItem, SearchFilter, StreamPreferences};
 use gengfi_ytm::{FileSecretStore, YtDlpMode, YtMusic, YtmConfig};
 

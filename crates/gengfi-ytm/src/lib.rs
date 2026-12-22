@@ -66,6 +66,8 @@ pub struct YtMusic {
     recheck: Mutex<Option<Instant>>,
     /// Told when an automatic check changes the account status.
     auth_listener: OnceLock<account::AuthListener>,
+    /// See [`YtMusic::stream_resolver`].
+    resolver: OnceLock<Arc<ChainResolver>>,
     /// Weak self reference (handed to background threads).
     this: Weak<YtMusic>,
 }
@@ -107,6 +109,7 @@ impl YtMusic {
                 cookies_cleared: AtomicBool::new(false),
                 recheck: Mutex::new(None),
                 auth_listener: OnceLock::new(),
+                resolver: OnceLock::new(),
                 this: this.clone(),
             }
         }))
@@ -127,9 +130,14 @@ impl YtMusic {
         self.transport.network_stats()
     }
 
-    /// Builds the configured resolver chain: one native resolver per
+    /// The configured resolver chain: one native resolver per
     /// `config.stream_clients` entry, then yt-dlp according to `config.use_ytdlp`.
-    pub fn stream_resolver(self: &Arc<Self>) -> Arc<dyn StreamResolver> {
+    /// Always the same one: what it learns about refused streams serves everybody.
+    pub fn stream_resolver(self: &Arc<Self>) -> Arc<ChainResolver> {
+        self.resolver.get_or_init(|| Arc::new(self.build_resolver())).clone()
+    }
+
+    fn build_resolver(self: &Arc<Self>) -> ChainResolver {
         let mut chain: Vec<Arc<dyn StreamResolver>> = self
             .config
             .stream_clients
@@ -150,7 +158,7 @@ impl YtMusic {
             chain.push(Arc::new(YtDlpResolver::new(exe, cookies, self.data_dir.clone())));
         }
         tracing::debug!(resolvers = ?chain.iter().map(|r| r.name().to_owned()).collect::<Vec<_>>(), "stream resolver chain");
-        Arc::new(ChainResolver::new(chain))
+        ChainResolver::new(chain)
     }
 
     /// Cookie header of the stored browser credentials, if any.
@@ -196,6 +204,21 @@ mod tests {
         assert_eq!(ytm.browser_login_status().unwrap().state, gengfi_model::service::BrowserLoginPhase::Idle);
         assert_eq!(ytm.browser_login_cancel().unwrap().state, gengfi_model::service::BrowserLoginPhase::Idle);
         ytm.logout().unwrap();
+        let _ = std::fs::remove_dir_all(paths.data_dir.parent().unwrap_or(&paths.data_dir));
+    }
+
+    /// What playback finds out serves the offline downloads too, and the other
+    /// way round.
+    #[test]
+    fn a_refused_stream_counts_for_every_user_of_the_resolver() {
+        let paths = temp_paths("refused");
+        let store = FileSecretStore::new(paths.credentials_file());
+        let cfg = YtmConfig { use_ytdlp: YtDlpMode::Never, ..Default::default() };
+        let ytm = YtMusic::new(cfg, &paths, Box::new(store)).unwrap();
+        assert_eq!(ytm.stream_resolver().names(), ["native:visionos", "native:ios_producer"]);
+        let stream = gengfi_model::StreamInfo { resolver: "native:visionos".into(), ..Default::default() };
+        ytm.stream_resolver().refused(&stream);
+        assert_eq!(ytm.stream_resolver().names(), ["native:ios_producer", "native:visionos"]);
         let _ = std::fs::remove_dir_all(paths.data_dir.parent().unwrap_or(&paths.data_dir));
     }
 

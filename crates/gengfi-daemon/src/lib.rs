@@ -271,7 +271,7 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     youtube.language = content_language(&youtube.language, system);
     let ytm = YtMusic::new(youtube, paths, secrets::platform_store(paths.credentials_file()))?;
     let resolver = ytm.stream_resolver();
-    tracing::info!(resolver = resolver.name(), "YouTube Music backend ready");
+    tracing::info!(resolvers = ?resolver.names(), "YouTube Music backend ready");
     // Tracks kept offline (offline extension) play from disk.
     let resolver = gengfi_core::OfflineResolver::new(resolver, paths.offline_dir());
     // The user's own music files play from disk too.

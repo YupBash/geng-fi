@@ -49,6 +49,8 @@ pub struct MockHost {
     pub downloads: Mutex<Vec<String>>,
     /// Video ids whose download fails.
     pub failing_downloads: Mutex<Vec<String>>,
+    /// How many of the next downloads the media server refuses (HTTP 403).
+    pub refused_downloads: Mutex<u32>,
     /// Lyrics choices saved through `set_lyrics_choice`, in order.
     pub lyrics_choices: Mutex<Vec<(VideoId, LyricsChoice)>>,
 }
@@ -68,6 +70,7 @@ impl MockHost {
             ext_http_requests: Mutex::new(Vec::new()),
             downloads: Mutex::new(Vec::new()),
             failing_downloads: Mutex::new(Vec::new()),
+            refused_downloads: Mutex::new(0),
             lyrics_choices: Mutex::new(Vec::new()),
         })
     }
@@ -113,6 +116,11 @@ impl Host for MockHost {
         self.downloads.lock().push(id.clone());
         if self.failing_downloads.lock().contains(&id) {
             return Err(GengfiError::network("mock download failed"));
+        }
+        let mut refused = self.refused_downloads.lock();
+        if *refused > 0 {
+            *refused -= 1;
+            return Err(GengfiError::new(gengfi_model::ErrorKind::StreamExpired, "HTTP 403"));
         }
         std::fs::write(dest, b"data")?;
         Ok(4)

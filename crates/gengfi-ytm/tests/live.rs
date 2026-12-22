@@ -5,7 +5,7 @@
 //! tests through a common data directory, requests are spaced by the rate limiter).
 
 use gengfi_model::paths::AppPaths;
-use gengfi_model::service::Catalog;
+use gengfi_model::service::{Catalog, StreamResolver};
 use gengfi_model::{MediaItem, SearchFilter, StreamPreferences, Track};
 use gengfi_ytm::{FileSecretStore, YtDlpMode, YtMusic, YtmConfig};
 use std::sync::Arc;
