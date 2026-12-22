@@ -5,7 +5,7 @@ use gengfi_innertube::parse;
 use gengfi_model::*;
 use serde_json::{Value, json};
 
-const FIXTURES: [&str; 21] = [
+const FIXTURES: [&str; 22] = [
     "album",
     "artist",
     "artist_albums",
@@ -25,6 +25,7 @@ const FIXTURES: [&str; 21] = [
     "search_songs_continuation",
     "search_videos",
     "suggestions",
+    "suggestions_shelf",
     "user_channel",
     "yt_search",
 ];
@@ -272,6 +273,21 @@ fn suggestions_text_and_rich_items() {
             assert!(t.artists.iter().any(|a| a.name == "Daft Punk"));
             assert_eq!(x.text, t.title);
         }
+    }
+}
+
+/// Some visitors get the suggestions inside a `sectionListRenderer` >
+/// `musicShelfRenderer` (seen 2026-12-22) instead of the usual sections.
+#[test]
+fn suggestions_in_a_shelf() {
+    let s = parse::suggestions(&load("suggestions_shelf")).unwrap();
+    let plain: Vec<_> = s.iter().filter(|x| x.item.is_none()).map(|x| x.text.as_str()).collect();
+    assert_eq!(plain, ["stromae", "stromae fleur", "stromae alors on danse"]);
+    let rich: Vec<_> = s.iter().filter_map(|x| x.item.as_ref()).collect();
+    assert_eq!(rich.len(), 3);
+    assert!(rich.iter().any(|i| matches!(i, MediaItem::Artist(a) if a.id.as_str().starts_with("UC"))));
+    for t in rich.iter().filter_map(|i| if let MediaItem::Track(t) = i { Some(t) } else { None }) {
+        assert_track_ok(t);
     }
 }
 

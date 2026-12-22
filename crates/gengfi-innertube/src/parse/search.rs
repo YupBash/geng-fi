@@ -226,26 +226,36 @@ fn collect_videos(c: &Value, out: &mut Vec<Track>) {
 
 /// Autocomplete suggestions: plain text suggestions (`searchSuggestionRenderer`,
 /// `historySuggestionRenderer`) and rich items (`musicResponsiveListItemRenderer`).
+/// The entries sit in `searchSuggestionsSectionRenderer`s or, for some visitors,
+/// in the `musicShelfRenderer`s of a `sectionListRenderer`.
 pub fn suggestions(v: &Value) -> Result<Vec<SearchSuggestion>> {
     let mut out = Vec::new();
     for section in arr(v, &["contents"]) {
-        for c in arr(section, &["searchSuggestionsSectionRenderer", "contents"]) {
-            let plain = c
-                .get("searchSuggestionRenderer")
-                .map(|r| (r, false))
-                .or_else(|| c.get("historySuggestionRenderer").map(|r| (r, true)));
-            if let Some((r, from_history)) = plain {
-                let text = string_at(r, &["navigationEndpoint", "searchEndpoint", "query"])
-                    .or_else(|| text_at(r, &["suggestion"]));
-                if let Some(text) = text {
-                    out.push(SearchSuggestion { text, from_history, item: None });
-                }
-            } else if let Some(p) = parse_item(c, ItemCtx::LABELLED) {
-                out.push(SearchSuggestion { text: p.item.title().to_owned(), from_history: false, item: Some(p.item) });
-            }
+        suggestion_entries(arr(section, &["searchSuggestionsSectionRenderer", "contents"]), &mut out);
+        for shelf in arr(section, &["sectionListRenderer", "contents"]) {
+            suggestion_entries(arr(shelf, &["musicShelfRenderer", "contents"]), &mut out);
         }
     }
     Ok(out)
+}
+
+/// Reads one group of suggestions.
+fn suggestion_entries(entries: &[Value], out: &mut Vec<SearchSuggestion>) {
+    for c in entries {
+        let plain = c
+            .get("searchSuggestionRenderer")
+            .map(|r| (r, false))
+            .or_else(|| c.get("historySuggestionRenderer").map(|r| (r, true)));
+        if let Some((r, from_history)) = plain {
+            let text = string_at(r, &["navigationEndpoint", "searchEndpoint", "query"])
+                .or_else(|| text_at(r, &["suggestion"]));
+            if let Some(text) = text {
+                out.push(SearchSuggestion { text, from_history, item: None });
+            }
+        } else if let Some(p) = parse_item(c, ItemCtx::LABELLED) {
+            out.push(SearchSuggestion { text: p.item.title().to_owned(), from_history: false, item: Some(p.item) });
+        }
+    }
 }
 
 #[cfg(test)]
