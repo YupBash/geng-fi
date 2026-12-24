@@ -158,6 +158,9 @@ pub fn sound_modes(ui: &mut Ui, app: &mut MobileApp) {
                 SoundEffect::Nightcore => tr("Nightcore"),
                 SoundEffect::BassBoost => tr("Bass Boosted"),
                 SoundEffect::EightD => tr("8D audio"),
+                SoundEffect::Underwater => tr("Underwater"),
+                SoundEffect::LoFi => tr("Lo-fi"),
+                SoundEffect::Telephone => tr("Telephone"),
             };
             if chip(ui, label, current == e).clicked() {
                 app.set_settings(|x| x.sound = e);

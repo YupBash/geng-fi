@@ -11,6 +11,7 @@ use crate::messages;
 use crate::nav::{NavHistory, Route};
 use crate::net::{Msg, Net};
 use crate::paging;
+use crate::places::{Place, PlaceKind};
 use crate::prefs::GuiPrefs;
 use crate::shortcuts::{self, Action};
 use crate::state::{LikeOverrides, PlayerState};
@@ -125,6 +126,9 @@ pub struct GengfiApp {
     /// The user's playlists, for "Add to playlist" (follows the library page).
     my_playlists: crate::state::Loadable<Vec<gengfi_model::PlaylistSummary>>,
     background: Option<((String, egui::Color32), Option<egui::TextureHandle>)>,
+    glass: crate::glass::Glass,
+    /// When the page on screen opened: it fades in.
+    page_since: Instant,
     pages: Pages,
     fonts: FontReport,
     intents: Vec<Intent>,
@@ -142,6 +146,18 @@ pub struct GengfiApp {
 impl GengfiApp {
     /// Creates the app, applies the theme and starts connecting to the daemon.
     pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        prefs: GuiPrefs,
+        prefs_path: Option<PathBuf>,
+        update: crate::updater::UpdateState,
+    ) -> Self {
+        let app = Self::unconnected(cc, prefs, prefs_path, update);
+        app.net.connect();
+        app
+    }
+
+    /// The app before it looks for the daemon.
+    fn unconnected(
         cc: &eframe::CreationContext<'_>,
         mut prefs: GuiPrefs,
         prefs_path: Option<PathBuf>,
@@ -166,7 +182,6 @@ impl GengfiApp {
             config_file: AppPaths::discover().ok().map(|p| p.config_file().display().to_string()),
             ..Default::default()
         };
-        net.connect();
         let app = Self {
             ctx,
             net,
@@ -191,6 +206,8 @@ impl GengfiApp {
             palette: Transition::new(initial),
             artwork_accent: palette::GHOST,
             background: None,
+            glass: Default::default(),
+            page_since: Instant::now(),
             my_playlists: Default::default(),
             pages: Pages::default(),
             fonts,
@@ -275,8 +292,10 @@ impl GengfiApp {
             Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
             Msg::Spectrum(result) => self.pages.visualizer.apply(result),
             Msg::Room(result) => self.pages.together.apply(result),
-            Msg::PlaylistEdited(result) => match result {
+            Msg::PlaylistEdited { id, title, result } => match result {
                 Ok(text) => {
+                    crate::places::playlist_edited(&mut self.prefs, id.as_str(), title.as_deref());
+                    self.save_prefs();
                     self.toast(ToastKind::Info, text);
                     self.pages.library.reload(Shelf::Playlists, &self.net);
                     self.playlist_changed(None);
@@ -635,6 +654,28 @@ impl GengfiApp {
         self.net.command(command);
     }
 
+    /// The album, playlist or artist `command` starts, when its page is loaded.
+    fn place_started(&self, command: &Command) -> Option<Place> {
+        let (kind, id) = crate::places::started(command)?;
+        let p = &self.pages;
+        let place = match kind {
+            PlaceKind::Album => p.album.place(),
+            PlaceKind::Playlist => p.playlist.place(),
+            PlaceKind::Artist => p.artist.place(),
+        };
+        place.filter(|place| place.is(kind, id))
+    }
+
+    fn remember(&mut self, place: Place) {
+        crate::places::remember(&mut self.prefs, place);
+        self.save_prefs();
+    }
+
+    fn play_place(&mut self, place: Place) {
+        self.command(place.play(false));
+        self.remember(place);
+    }
+
     fn toggle_like_current(&mut self) {
         if let Some(track) = self.player.current_track().cloned() {
             self.intents.push(Intent::ToggleLike(Box::new(track)));
@@ -660,6 +701,12 @@ impl GengfiApp {
                 Action::VolumeUp => self.command(Command::ChangeVolume { delta: VOLUME_STEP }),
                 Action::VolumeDown => self.command(Command::ChangeVolume { delta: -VOLUME_STEP }),
                 Action::ToggleLike => self.toggle_like_current(),
+                Action::PlayPin(n) => {
+                    if let Some(place) = self.prefs.pinned.get(usize::from(n)).cloned() {
+                        self.toast(ToastKind::Info, trf("Playing {title}", &[("title", &place.title)]));
+                        self.play_place(place);
+                    }
+                }
                 Action::ToggleQueue => self.queue_open = !self.queue_open,
                 Action::ToggleMini => self.set_mini(!self.mini),
                 Action::Back => self.back(),
@@ -699,7 +746,25 @@ impl GengfiApp {
                 Intent::Navigate(route) => self.navigate(route),
                 Intent::Back => self.back(),
                 Intent::Forward => self.forward(),
-                Intent::Command(cmd) => self.command(cmd),
+                Intent::Command(cmd) => {
+                    if let Some(place) = self.place_started(&cmd) {
+                        self.remember(place);
+                    }
+                    self.command(cmd);
+                }
+                Intent::PlayPlace(place) => self.play_place(place),
+                Intent::Remember(place) => self.remember(place),
+                Intent::ForgetPlace(place) => {
+                    self.prefs.recent_places.retain(|p| !p.same(&place));
+                    self.save_prefs();
+                }
+                Intent::SetPinned { place, pinned } => {
+                    if crate::places::set_pinned(&mut self.prefs, place, pinned) {
+                        self.save_prefs();
+                    } else {
+                        self.toast(ToastKind::Info, tr("The sidebar is full: unpin something first"));
+                    }
+                }
                 Intent::ToggleLike(track) if track.video_id.is_local() => {
                     self.toast(ToastKind::Info, tr("A file of this computer can't be liked on YouTube Music"));
                 }
@@ -707,6 +772,7 @@ impl GengfiApp {
                     let rating = self.likes.toggled(&track);
                     self.likes.set(track.video_id.clone(), rating);
                     let message = if rating == gengfi_model::LikeStatus::Like {
+                        self.bar.liked_at = Some(Instant::now());
                         tr("Added to liked songs")
                     } else {
                         tr("Removed from liked songs")
@@ -885,6 +951,7 @@ impl GengfiApp {
                     self.prefs.cover_style = look.cover_style;
                     self.prefs.seek_shape = look.seek_shape;
                     self.prefs.ambient = look.ambient;
+                    self.prefs.glass = look.glass;
                     self.prefs.lyrics_size = look.lyrics_size;
                     self.prefs.lyrics_center = look.lyrics_center;
                     self.prefs.motion = look.motion;
@@ -1009,6 +1076,9 @@ impl GengfiApp {
         if self.prefs.dynamic_theme && self.player.current_track().is_some() && accent != palette::GHOST {
             target.tint(accent);
         }
+        if self.prefs.glass {
+            target.glass();
+        }
         self.palette.retarget(target, now);
         let shown = self.palette.at(now);
         if shown != palette::current() {
@@ -1055,6 +1125,7 @@ impl GengfiApp {
         let route = self.nav.current().clone();
         if std::mem::take(&mut self.route_changed) {
             self.page_scroll.go_to(self.nav.scroll(), Instant::now());
+            self.page_since = Instant::now();
         }
         let queue_visible = self.queue_open || route == Route::Queue;
         if queue_visible {
@@ -1113,23 +1184,49 @@ impl GengfiApp {
             return;
         }
 
-        // No frames: panels are separated by hairlines (the bar by its slur).
+        let glass = self.prefs.glass;
+        if glass {
+            let track = cx.player.current_track();
+            self.glass.paint(ui, cx.art, track, background.as_ref());
+        }
+        // Glass: rounded panes with room around them. Otherwise no frames:
+        // panels are separated by hairlines (the bar by its slur).
+        let pane_frame = |margin: Margin| Frame::new().inner_margin(margin);
+        let gap = crate::glass::GAP;
+        let glass_width = if glass { f32::from(gap) + 6.0 } else { 0.0 };
         let hairline = Stroke::new(1.0, palette::hairline());
         Panel::bottom("player-bar")
-            .exact_size(player_bar::HEIGHT)
+            .exact_size(player_bar::HEIGHT + if glass { f32::from(gap) } else { 0.0 })
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(palette::panel()))
-            .show(ui, |ui| player_bar::show(ui, &mut cx, &mut self.bar, queue_open, route == Route::Visualizer));
+            .frame(if glass {
+                pane_frame(Margin { left: gap, right: gap, top: 0, bottom: gap })
+            } else {
+                Frame::new().fill(palette::panel())
+            })
+            .show(ui, |ui| {
+                if glass {
+                    crate::glass::pane(ui, ui.max_rect());
+                }
+                player_bar::show(ui, &mut cx, &mut self.bar, queue_open, route == Route::Visualizer)
+            });
         let (sidebar_width, folded) = sidebar::animated_width(ui.ctx(), compact);
         Panel::left("sidebar")
-            .exact_size(sidebar_width)
+            .exact_size(sidebar_width + glass_width)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(8, 0)))
+            .frame(if glass {
+                pane_frame(Margin { left: gap + 7, right: 7, top: gap, bottom: gap })
+            } else {
+                Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(8, 0))
+            })
             .show(ui, |ui| {
                 let r = ui.max_rect();
-                ui.painter().vline(r.right() + 7.5, r.y_range(), hairline);
+                if glass {
+                    crate::glass::pane(ui, r.expand2(egui::vec2(7.0, 0.0)));
+                } else {
+                    ui.painter().vline(r.right() + 7.5, r.y_range(), hairline);
+                }
                 sidebar::show(ui, &mut cx, &route, account.as_deref(), &photo, folded, auto_compact);
             });
         // The queue panel slides in and out (dragging it narrow closes it).
@@ -1139,10 +1236,18 @@ impl GengfiApp {
             .default_size(340.0)
             .size_range(280.0..=520.0)
             .show_separator_line(false)
-            .frame(Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(16, 18)))
+            .frame(if glass {
+                pane_frame(Margin { left: 14, right: 14 + gap, top: 14 + gap, bottom: 14 + gap })
+            } else {
+                Frame::new().fill(palette::panel()).inner_margin(Margin::symmetric(16, 18))
+            })
             .show_collapsible(ui, &mut queue_shown, |ui| {
                 let r = ui.max_rect();
-                ui.painter().vline(r.left() - 15.5, (r.top() - 18.0)..=(r.bottom() + 18.0), hairline);
+                if glass {
+                    crate::glass::pane(ui, r.expand(14.0));
+                } else {
+                    ui.painter().vline(r.left() - 15.5, (r.top() - 18.0)..=(r.bottom() + 18.0), hairline);
+                }
                 pages.queue.show(ui, &mut cx, true);
             });
         if queue_shown != queue_open {
@@ -1151,9 +1256,11 @@ impl GengfiApp {
         // The visualizer draws its own backdrop: the wallpaper showing through it
         // whenever the cover changes size or loads made it flicker.
         let background = background.filter(|_| route != Route::Visualizer);
-        let page_fill = if background.is_some() { egui::Color32::TRANSPARENT } else { palette::bg() };
+        let page_fill = if glass || background.is_some() { egui::Color32::TRANSPARENT } else { palette::bg() };
         CentralPanel::default().frame(Frame::new().fill(page_fill)).show(ui, |ui| {
-            if let Some(texture) = &background {
+            if glass {
+                // The backdrop is behind the whole window already.
+            } else if let Some(texture) = &background {
                 paint_background(ui, texture);
             } else if cx.prefs.ambient
                 && let Some(track) = cx.player.current_track()
@@ -1162,6 +1269,13 @@ impl GengfiApp {
                 paint_ambient(ui, color);
             }
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
+            // A page fades in when it opens.
+            let fade = crate::custom::anim(0.18);
+            let shown = self.page_since.elapsed().as_secs_f32();
+            if shown < fade {
+                ui.set_opacity((shown / fade).clamp(0.05, 1.0));
+                ui.ctx().request_repaint();
+            }
             let margin = Margin { left: theme::PAGE_MARGIN, right: theme::PAGE_MARGIN, top: 4, bottom: 28 };
             if route == Route::Visualizer {
                 // Full page, no scrolling.
@@ -1590,6 +1704,9 @@ fn remove_from_playlist(
     }
     Err(error)
 }
+
+#[cfg(test)]
+mod preview;
 
 #[cfg(test)]
 mod tests {

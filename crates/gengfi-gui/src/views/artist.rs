@@ -3,6 +3,7 @@
 use crate::i18n::tr;
 use crate::nav::Route;
 use crate::net::{Msg, Net};
+use crate::places::{Place, PlaceKind};
 use crate::recent::Recent;
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
@@ -33,6 +34,12 @@ struct LeftArtist {
 }
 
 impl ArtistPage {
+    /// The artist on the page, once loaded.
+    pub fn place(&self) -> Option<Place> {
+        let s = &self.data.ready()?.summary;
+        Place::new(PlaceKind::Artist, s.id.as_str(), &s.name, &s.thumbnails)
+    }
+
     pub fn open(&mut self, id: &ArtistId, net: &Net) {
         if self.id.as_ref() == Some(id) && !self.data.needs_load() {
             return;
@@ -122,6 +129,7 @@ impl ArtistPage {
                             shuffle: false,
                         });
                     }
+                    crate::widgets::places::pin_button(ui, cx, self.place());
                 });
             });
         });

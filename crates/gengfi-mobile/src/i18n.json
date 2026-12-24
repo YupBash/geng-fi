@@ -719,6 +719,14 @@
   "it": "Brani piaciuti",
   "ru": "Понравившиеся"
  },
+ "Lo-fi": {
+  "fr": "Lo-fi",
+  "es": "Lo-fi",
+  "de": "Lo-fi",
+  "pt": "Lo-fi",
+  "it": "Lo-fi",
+  "ru": "Лоу-фай"
+ },
  "Loading the whole playlist to sort it…": {
   "fr": "Chargement de toute la playlist pour la trier…",
   "es": "Cargando toda la lista para ordenarla…",
@@ -1543,6 +1551,14 @@
   "it": "Si ferma tra",
   "ru": "Остановится через"
  },
+ "Telephone": {
+  "fr": "Téléphone",
+  "es": "Teléfono",
+  "de": "Telefon",
+  "pt": "Telefone",
+  "it": "Telefono",
+  "ru": "Телефон"
+ },
  "Text size": {
   "fr": "Taille du texte",
   "es": "Tamaño del texto",
@@ -1702,6 +1718,14 @@
   "pt": "Tentar novamente",
   "it": "Riprova",
   "ru": "Повторить"
+ },
+ "Underwater": {
+  "fr": "Sous l'eau",
+  "es": "Bajo el agua",
+  "de": "Unter Wasser",
+  "pt": "Debaixo d'água",
+  "it": "Sott'acqua",
+  "ru": "Под водой"
  },
  "Update": {
   "fr": "Mettre à jour",

@@ -33,6 +33,8 @@ pub enum Action {
     SelectDown,
     Refresh,
     ShowShortcuts,
+    /// Play what is pinned at this rank (from 0).
+    PlayPin(u8),
 }
 
 impl Action {
@@ -52,6 +54,7 @@ impl Action {
                 | Action::FocusSearch
                 | Action::Refresh
                 | Action::ShowShortcuts
+                | Action::PlayPin(_)
         )
     }
 
@@ -163,6 +166,11 @@ pub struct Shortcut {
 impl Shortcut {
     /// Translated keys of the line, e.g. "Ctrl+Left / Ctrl+Right".
     pub fn keys_label(&self) -> String {
+        if let [first, _, .., last] = self.bindings
+            && !self.alternatives
+        {
+            return format!("{} … {}", first.label(), last.label());
+        }
         let sep = if self.alternatives { format!("  {}  ", tr("or")) } else { " / ".to_owned() };
         self.bindings.iter().map(Binding::label).collect::<Vec<_>>().join(&sep)
     }
@@ -221,6 +229,20 @@ pub const SHORTCUTS: &[Shortcut] = &[
     pair(&[bind(Key::S, Mods::Ctrl, A::ToggleShuffle, true)], crate::n_!("Shuffle on / off")),
     pair(&[bind(Key::R, Mods::Ctrl, A::CycleRepeat, true)], crate::n_!("Repeat: off, all, one")),
     pair(&[bind(Key::L, Mods::Ctrl, A::ToggleLike, true)], crate::n_!("Like / unlike the current track")),
+    pair(
+        &[
+            bind(Key::Num1, Mods::Ctrl, A::PlayPin(0), true),
+            bind(Key::Num2, Mods::Ctrl, A::PlayPin(1), true),
+            bind(Key::Num3, Mods::Ctrl, A::PlayPin(2), true),
+            bind(Key::Num4, Mods::Ctrl, A::PlayPin(3), true),
+            bind(Key::Num5, Mods::Ctrl, A::PlayPin(4), true),
+            bind(Key::Num6, Mods::Ctrl, A::PlayPin(5), true),
+            bind(Key::Num7, Mods::Ctrl, A::PlayPin(6), true),
+            bind(Key::Num8, Mods::Ctrl, A::PlayPin(7), true),
+            bind(Key::Num9, Mods::Ctrl, A::PlayPin(8), true),
+        ],
+        crate::n_!("Play what is pinned in the sidebar"),
+    ),
     pair(&[bind(Key::Q, Mods::Ctrl, A::ToggleQueue, true)], crate::n_!("Show / hide the queue panel")),
     pair(&[bind(Key::M, Mods::Ctrl, A::ToggleMini, true)], crate::n_!("Mini player")),
     pair(
@@ -269,6 +291,14 @@ pub fn map_key(key: Key, mods: Modifiers, text_focused: bool) -> Option<Action> 
         .map(|b| b.action)
 }
 
+/// The digit of the top row pressed with Ctrl, wherever the layout puts the
+/// digits: on AZERTY these keys type `&`, `é`, `-`…
+fn digit_key(physical: Option<Key>, mods: Modifiers) -> Option<Key> {
+    use Key::*;
+    let digits = [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9];
+    physical.filter(|key| Mods::Ctrl.matches(mods) && digits.contains(key))
+}
+
 /// Reads this frame's key presses, consumes the ones bound to an action (so
 /// widgets do not also react to them) and returns the actions in order.
 ///
@@ -283,8 +313,9 @@ pub fn collect(ctx: &egui::Context) -> Vec<Action> {
         let mut actions = Vec::new();
         let mut consumed = Vec::new();
         for event in &input.events {
-            let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event else { continue };
-            let Some(action) = map_key(*key, *modifiers, text_focused) else { continue };
+            let egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers } = event else { continue };
+            let meant = digit_key(*physical_key, *modifiers).unwrap_or(*key);
+            let Some(action) = map_key(meant, *modifiers, text_focused) else { continue };
             let page_only = !action.works_over_dialogs();
             let plain = action == Action::Escape || *modifiers == Modifiers::NONE;
             if (dialog || menu) && page_only && plain {
@@ -404,6 +435,18 @@ mod tests {
         assert_eq!(map_key(Key::F5, NONE, false), Some(Action::Refresh));
         assert_eq!(map_key(Key::Space, CTRL, false), None);
         assert_eq!(map_key(Key::A, NONE, false), None);
+    }
+
+    #[test]
+    fn pins_have_the_digits_on_every_layout() {
+        assert_eq!(map_key(Key::Num1, CTRL, true), Some(Action::PlayPin(0)));
+        assert_eq!(map_key(Key::Num9, CTRL, false), Some(Action::PlayPin(8)));
+        assert_eq!(map_key(Key::Num1, NONE, false), None);
+        // The sixth key of the row types "-" on a French keyboard.
+        assert_eq!(digit_key(Some(Key::Num6), CTRL), Some(Key::Num6));
+        assert_eq!(digit_key(Some(Key::Num6), NONE), None);
+        assert_eq!(digit_key(Some(Key::Q), CTRL), None);
+        assert_eq!(keys_on(&keys_for(Action::PlayPin(3)), "Ctrl", false), keys("Ctrl+1 … Ctrl+9"));
     }
 
     #[test]

@@ -1463,6 +1463,19 @@ fn look_card(ui: &mut Ui, cx: &mut Cx<'_>) {
                 }
             });
             ui.end_row();
+            ui.label(RichText::new(tr("Glass look")).color(palette::text_dim()));
+            ui.horizontal(|ui| {
+                if buttons::switch(ui, prefs.glass, tr("Glass look")).clicked() {
+                    look.glass = !prefs.glass;
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(tr("Rounded see-through panels over the blurred cover of the song"))
+                        .font(theme::regular(theme::size::CAPTION))
+                        .color(palette::text_faint()),
+                );
+            });
+            ui.end_row();
             ui.label(RichText::new(tr("Ambient background")).color(palette::text_dim()));
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
@@ -1738,6 +1751,10 @@ fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
             ))
             .color(palette::text_dim()),
         );
+        ui.add_space(8.0);
+        if buttons::pill_button(ui, Some(Icon::Diagnostics), tr("Diagnostics"), false).clicked() {
+            cx.navigate(crate::nav::Route::Diagnostics);
+        }
         ui.add_space(8.0);
         copy_row(ui, cx, tr("API base URL"), &daemon.base_url);
         copy_row(ui, cx, tr("Overlay URL"), &daemon.overlay_url);

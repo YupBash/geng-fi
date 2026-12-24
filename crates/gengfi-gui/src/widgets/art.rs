@@ -10,13 +10,27 @@ const FULL_UV: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
 
 /// Paints artwork into `rect`: the cached texture when available, else a placeholder.
 pub fn paint(ui: &Ui, art: &mut ArtworkCache, rect: Rect, thumbnails: &[Thumbnail], radius: u8, seed: &str) {
+    paint_zoomed(ui, art, rect, thumbnails, radius, seed, 1.0);
+}
+
+/// [`paint`], the image `zoom` times bigger inside the same frame.
+pub fn paint_zoomed(
+    ui: &Ui,
+    art: &mut ArtworkCache,
+    rect: Rect,
+    thumbnails: &[Thumbnail],
+    radius: u8,
+    seed: &str,
+    zoom: f32,
+) {
     if !ui.is_rect_visible(rect) {
         return;
     }
+    let uv = Rect::from_center_size(FULL_UV.center(), FULL_UV.size() / zoom.max(1.0));
     let corner = CornerRadius::same(radius);
     match art.texture(thumbnails, rect.width().max(rect.height())) {
         Some(texture) => {
-            ui.painter().add(RectShape::filled(rect, corner, Color32::WHITE).with_texture(texture, FULL_UV));
+            ui.painter().add(RectShape::filled(rect, corner, Color32::WHITE).with_texture(texture, uv));
         }
         None => {
             ui.painter().rect_filled(rect, corner, theme::placeholder_color(seed));
@@ -57,6 +71,37 @@ pub fn square(
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
     paint(ui, art, rect, thumbnails, radius, seed);
     response
+}
+
+/// Light around the playing song's cover, in its colors, swelling on each
+/// beat. Returns the cover's rectangle: a new song's cover springs into place.
+pub fn stage_light(ui: &Ui, cx: &mut crate::views::Cx<'_>, rect: Rect, track: &gengfi_model::Track) -> Rect {
+    let lively = crate::custom::motion() != crate::custom::Motion::Off;
+    let snap = &cx.player.snapshot;
+    let playing = cx.player.is_playing();
+    let beat = snap.tempo.filter(|_| playing && lively && cx.visible).map(|t| {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        // Up at once on the beat, then down slowly.
+        (1.0 - t.phase_over(snap.position_at(cx.now_ms), 1)).powi(2)
+    });
+    let color = cx.art.accent(&track.thumbnails).flatten().unwrap_or_else(palette::accent);
+    let strength = if playing { 0.30 + 0.22 * beat.unwrap_or(0.0) } else { 0.14 };
+    let radius = if cx.prefs.cover_style == crate::custom::CoverStyle::Square { theme::radius_art() } else { 255 };
+    let blur = if playing { 44.0 + 14.0 * beat.unwrap_or(0.0) } else { 36.0 };
+    let light = egui::Shadow { offset: [0, 6], blur: blur as u8, spread: 2, color: color.gamma_multiply(strength) };
+    ui.painter().add(light.as_shape(rect, CornerRadius::same(radius)));
+
+    let id = egui::Id::unique("cover-arrival");
+    let now = ui.input(|i| i.time);
+    let song = egui::Id::unique(("cover-song", track.video_id.as_str()));
+    let (_, since) = ui.data(|d| d.get_temp::<(egui::Id, f64)>(id)).filter(|(s, _)| *s == song).unwrap_or((song, now));
+    ui.data_mut(|d| d.insert_temp(id, (song, since)));
+    let secs = crate::custom::anim(0.35);
+    let t = if secs > 0.0 { ((now - since) as f32 / secs).min(1.0) } else { 1.0 };
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    Rect::from_center_size(rect.center(), rect.size() * (0.92 + 0.08 * crate::color::pop(t)))
 }
 
 /// The playing song's cover in the chosen style: square (rounded by the

@@ -476,6 +476,9 @@ pub(crate) fn sound_label(e: gengfi_model::settings::SoundEffect) -> &'static st
         S::Nightcore => tr("Nightcore"),
         S::BassBoost => tr("Bass Boosted"),
         S::EightD => tr("8D audio"),
+        S::Underwater => tr("Underwater"),
+        S::LoFi => tr("Lo-fi"),
+        S::Telephone => tr("Telephone"),
     }
 }
 

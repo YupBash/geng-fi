@@ -7,6 +7,7 @@ use crate::nav::Route;
 use crate::net::{After, Msg, Net};
 use crate::offline::OfflineAction;
 use crate::paging::More;
+use crate::places::{Place, PlaceKind};
 use crate::recent::Recent;
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
@@ -48,6 +49,8 @@ pub struct Header<'a> {
     pub round: bool,
     /// Offline button: `None` = not offered, `Some(pinned)`.
     pub offline: Option<bool>,
+    /// What the pin button keeps in the sidebar.
+    pub place: Option<Place>,
 }
 
 /// Draws a detail header and returns the button pressed.
@@ -134,6 +137,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
                         action = HeaderAction::Offline;
                     }
                 }
+                crate::widgets::places::pin_button(ui, cx, h.place.clone());
             });
         });
     });
@@ -211,6 +215,14 @@ impl PlaylistSort {
 }
 
 impl PlaylistPage {
+    /// The playlist on the page, once loaded.
+    pub fn place(&self) -> Option<Place> {
+        let p = self.data.ready()?;
+        let first = || p.tracks.first().map(|t| t.thumbnails.as_slice()).unwrap_or_default();
+        let cover = if p.thumbnails.is_empty() { first() } else { &p.thumbnails };
+        Place::new(PlaceKind::Playlist, p.id.as_str(), &p.title, cover)
+    }
+
     /// Shows playlist `id`, loading it if it is not the one already shown.
     pub fn open(&mut self, id: &PlaylistId, net: &Net) {
         let same = self.id.as_ref() == Some(id);
@@ -408,6 +420,9 @@ pub fn playlist_body(
             description: playlist.description.as_deref(),
             round: false,
             offline: cx.offline.doc.is_some().then(|| cx.offline.pinned(&playlist.id)),
+            place: (kind != tr("Liked songs"))
+                .then(|| Place::new(PlaceKind::Playlist, playlist.id.as_str(), title, &cover))
+                .flatten(),
         },
     );
     match action {
@@ -594,6 +609,12 @@ pub struct AlbumPage {
 }
 
 impl AlbumPage {
+    /// The album on the page, once loaded.
+    pub fn place(&self) -> Option<Place> {
+        let s = &self.data.ready()?.summary;
+        Place::new(PlaceKind::Album, s.id.as_str(), &s.title, &s.thumbnails)
+    }
+
     pub fn open(&mut self, id: &AlbumId, net: &Net) {
         if self.id.as_ref() == Some(id) && !self.data.needs_load() {
             return;
@@ -678,6 +699,7 @@ impl AlbumPage {
                 description: album.description.as_deref(),
                 round: false,
                 offline: None,
+                place: self.place(),
             },
         );
         match action {

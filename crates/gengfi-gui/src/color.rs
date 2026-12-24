@@ -162,9 +162,22 @@ pub fn dominant_accent(rgba: &[u8]) -> Option<Color32> {
     Some(Color32::from_rgb(ch(bin.r), ch(bin.g), ch(bin.b)))
 }
 
+/// Size at `t` (0 to 1) of something that pops up: a little too big near the
+/// end, then settled.
+pub fn pop(t: f32) -> f32 {
+    let u = t.clamp(0.0, 1.0) - 1.0;
+    1.0 + 2.7 * u * u * u + 1.7 * u * u
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pop_starts_from_nothing_overshoots_and_settles() {
+        assert!(pop(0.0).abs() < 1e-4 && (pop(1.0) - 1.0).abs() < 1e-4);
+        assert!((0..=20).map(|i| pop(i as f32 / 20.0)).fold(0.0, f32::max) > 1.05);
+    }
 
     fn image(pixels: impl Fn(usize) -> [u8; 3]) -> Vec<u8> {
         let n = (ACCENT_SAMPLE * ACCENT_SAMPLE) as usize;

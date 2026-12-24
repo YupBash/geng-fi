@@ -13,6 +13,7 @@ mod custom;
 mod debounce;
 mod format;
 mod game_mode;
+mod glass;
 mod i18n;
 mod import;
 mod lru;
@@ -24,6 +25,7 @@ mod page_scroll;
 mod paging;
 #[cfg(all(test, windows))]
 mod pecheck;
+mod places;
 mod prefs;
 mod recent;
 mod shortcut;

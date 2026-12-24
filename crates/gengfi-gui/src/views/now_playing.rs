@@ -271,6 +271,7 @@ impl NowPlayingPage {
             ui.vertical(|ui| {
                 ui.set_width(art_side);
                 let (art_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(art_side), Sense::hover());
+                let art_rect = art::stage_light(ui, cx, art_rect, &track);
                 let playing = cx.player.is_playing();
                 art::paint_styled(ui, cx.art, art_rect, &track.thumbnails, cx.prefs.cover_style, playing, &track.title);
                 ui.add_space(20.0);

@@ -223,17 +223,32 @@ pub enum SoundEffect {
     /// "8D": the song turns slowly around the listener's head (headphones).
     #[serde(rename = "8d")]
     EightD,
+    /// Muffled and slowly swaying, as heard from under the water.
+    Underwater,
+    /// A worn tape: soft highs, a little wobble and crackle.
+    LoFi,
+    /// Through the small speaker of an old telephone.
+    Telephone,
 }
 
 impl SoundEffect {
-    pub const ALL: [SoundEffect; 5] = [Self::None, Self::SlowedReverb, Self::Nightcore, Self::BassBoost, Self::EightD];
+    pub const ALL: [SoundEffect; 8] = [
+        Self::None,
+        Self::SlowedReverb,
+        Self::Nightcore,
+        Self::BassBoost,
+        Self::EightD,
+        Self::Underwater,
+        Self::LoFi,
+        Self::Telephone,
+    ];
 
     /// Playback speed in thousandths (the pitch follows, like a record).
     pub fn speed_permille(self) -> u32 {
         match self {
             Self::SlowedReverb => 850,
             Self::Nightcore => 1_250,
-            Self::None | Self::BassBoost | Self::EightD => 1_000,
+            Self::None | Self::BassBoost | Self::EightD | Self::Underwater | Self::LoFi | Self::Telephone => 1_000,
         }
     }
 }

@@ -41,6 +41,9 @@ const MAX_DOWNLOAD_PX: u32 = 4096;
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(60);
 const PENDING_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Stands for the blurred copy of a cover among the sizes.
+const BACKDROP: u32 = 1;
+
 /// Smallest decoded size covering `px` physical pixels.
 pub fn bucket(px: f32) -> u32 {
     SIZES.iter().copied().find(|&s| s as f32 >= px).unwrap_or(SIZES[SIZES.len() - 1])
@@ -66,6 +69,11 @@ impl Key {
         let mut h = DefaultHasher::new();
         url.hash(&mut h);
         Self { url_hash: h.finish(), size }
+    }
+
+    /// Size to download.
+    fn wanted_px(self) -> u32 {
+        if self.size == BACKDROP { 120 } else { self.size }
     }
 }
 
@@ -144,6 +152,8 @@ pub struct ArtworkCache {
     small: Lru<Key, TextureHandle>,
     medium: Lru<Key, TextureHandle>,
     large: Lru<Key, TextureHandle>,
+    /// Blurred covers (about 9 KB each).
+    backdrops: Lru<Key, TextureHandle>,
     pending: HashMap<Key, Instant>,
     failed: Lru<Key, Instant>,
     /// Accent per image URL (`None` = greyscale art).
@@ -165,6 +175,7 @@ impl ArtworkCache {
             small: Lru::new(SMALL_CAPACITY),
             medium: Lru::new(MEDIUM_CAPACITY),
             large: Lru::new(LARGE_CAPACITY),
+            backdrops: Lru::new(8),
             pending: HashMap::new(),
             failed: Lru::new(256),
             accents: Lru::new(ACCENT_CAPACITY),
@@ -181,6 +192,7 @@ impl ArtworkCache {
 
     fn lru_for(&mut self, size: u32) -> &mut Lru<Key, TextureHandle> {
         match tier(size) {
+            _ if size == BACKDROP => &mut self.backdrops,
             0 => &mut self.small,
             1 => &mut self.medium,
             _ => &mut self.large,
@@ -193,7 +205,7 @@ impl ArtworkCache {
         while let Ok(Loaded { key, texture, accent }) = self.results.try_recv() {
             any = true;
             self.pending.remove(&key);
-            if texture.is_some() {
+            if texture.is_some() && key.size != BACKDROP {
                 self.accents.insert(key.url_hash, accent);
             }
             match texture {
@@ -237,6 +249,18 @@ impl ArtworkCache {
         })
     }
 
+    /// The cover blurred, for the Glass look; `None` while it loads.
+    pub fn backdrop(&mut self, thumbnails: &[Thumbnail]) -> Option<TextureHandle> {
+        // From a size the other views ask for: often there without a download.
+        let thumb = pick_thumbnail(thumbnails, 120).filter(|t| !t.url.is_empty())?;
+        let key = Key::new(&thumb.url, BACKDROP);
+        if let Some(t) = self.backdrops.get(&key) {
+            return Some(t.clone());
+        }
+        self.request(key, &thumb.url);
+        None
+    }
+
     /// Accent of the artwork of `thumbnails` once any of its sizes was
     /// decoded: `Some(None)` means greyscale art, `None` not loaded yet.
     pub fn accent(&mut self, thumbnails: &[Thumbnail]) -> Option<Option<Color32>> {
@@ -255,7 +279,7 @@ impl ArtworkCache {
             return;
         }
         self.pending.insert(key, now);
-        let request = Request { key, url: resize_thumbnail_url(url, key.size) };
+        let request = Request { key, url: resize_thumbnail_url(url, key.wanted_px()) };
         let mut items = self.queue.items.lock();
         items.push_front(request);
         while items.len() > MAX_QUEUED {
@@ -310,9 +334,12 @@ fn spawn_loader(index: usize, queue: Arc<Queue>, slot: ClientSlot, results: Send
                 // Custom covers are files on this PC; everything else goes through the service.
                 let bytes = match crate::views::playlist_edit::read_local(&request.url) {
                     Some(local) => local.ok(),
-                    None => client.and_then(|c| c.artwork(&request.url, Some(key.size)).ok()),
+                    None => client.and_then(|c| c.artwork(&request.url, Some(key.wanted_px())).ok()),
                 };
-                let decoded = bytes.and_then(|bytes| decode_square(&bytes, key.size).ok());
+                let decoded = bytes.and_then(|bytes| match key.size {
+                    BACKDROP => crate::glass::blur(&bytes).ok(),
+                    size => decode_square(&bytes, size).ok(),
+                });
                 let (texture, accent) = match decoded {
                     Some(image) => {
                         let accent = image_accent(&image);
