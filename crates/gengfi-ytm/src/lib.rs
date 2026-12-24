@@ -158,7 +158,7 @@ impl YtMusic {
             chain.push(Arc::new(YtDlpResolver::new(exe, cookies, self.data_dir.clone())));
         }
         tracing::debug!(resolvers = ?chain.iter().map(|r| r.name().to_owned()).collect::<Vec<_>>(), "stream resolver chain");
-        ChainResolver::new(chain)
+        ChainResolver::new(chain).remembered_in(self.data_dir.join(resolver::chain::REFUSED_FILE_NAME))
     }
 
     /// Cookie header of the stored browser credentials, if any.
@@ -218,6 +218,11 @@ mod tests {
         assert_eq!(ytm.stream_resolver().names(), ["native:visionos", "native:ios_producer"]);
         let stream = gengfi_model::StreamInfo { resolver: "native:visionos".into(), ..Default::default() };
         ytm.stream_resolver().refused(&stream);
+        assert_eq!(ytm.stream_resolver().names(), ["native:ios_producer", "native:visionos"]);
+        // The next start of the app, with the same visitor data, knows it too.
+        let store = FileSecretStore::new(paths.credentials_file());
+        let cfg = YtmConfig { use_ytdlp: YtDlpMode::Never, ..Default::default() };
+        let ytm = YtMusic::new(cfg, &paths, Box::new(store)).unwrap();
         assert_eq!(ytm.stream_resolver().names(), ["native:ios_producer", "native:visionos"]);
         let _ = std::fs::remove_dir_all(paths.data_dir.parent().unwrap_or(&paths.data_dir));
     }

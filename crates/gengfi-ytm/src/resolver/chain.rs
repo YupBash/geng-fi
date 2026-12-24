@@ -1,14 +1,19 @@
 //! Resolver chain: tries resolvers in order until one succeeds.
 
 use crate::sync::Mutex;
+use gengfi_model::paths::write_atomic;
 use gengfi_model::service::StreamResolver;
+use gengfi_model::time::now_ms;
 use gengfi_model::{ErrorKind, GengfiError, Result, StreamInfo, StreamPreferences, VideoId};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// A resolver whose streams the media server refuses comes after the others
 /// for this long: as long as an address lasts.
-const REFUSED_FOR: Duration = Duration::from_secs(6 * 3600);
+const REFUSED_FOR_MS: u64 = 6 * 3600 * 1000;
+/// File name of what [`ChainResolver::remembered_in`] keeps in the data directory.
+pub const REFUSED_FILE_NAME: &str = "refused_streams.json";
 
 /// Tries each resolver in order. Moves on to the next one on `Unavailable`,
 /// `Parse`, `Network` and `Http` errors; any other error (e.g. `NotFound`) stops
@@ -18,22 +23,45 @@ const REFUSED_FOR: Duration = Duration::from_secs(6 * 3600);
 /// (see `docs/research/FINDINGS.md`): told so, the chain tries the others first.
 pub struct ChainResolver {
     resolvers: Vec<Arc<dyn StreamResolver>>,
-    /// When a stream of each resolver was last refused.
-    refused: Mutex<Vec<Option<Instant>>>,
+    /// When a stream of each resolver was last refused (Unix time, ms).
+    refused: Mutex<Vec<Option<u64>>>,
+    /// Where the refusals are kept for the next start.
+    file: Option<PathBuf>,
 }
 
 impl ChainResolver {
     /// Chain over `resolvers` (in priority order).
     pub fn new(resolvers: Vec<Arc<dyn StreamResolver>>) -> Self {
         let refused = Mutex::new(vec![None; resolvers.len()]);
-        Self { resolvers, refused }
+        Self { resolvers, refused, file: None }
+    }
+
+    /// Keeps the refusals in `file`, and takes up those of the last run: the
+    /// media server refuses the same visitor again after a restart.
+    pub fn remembered_in(mut self, file: PathBuf) -> Self {
+        let kept: BTreeMap<String, u64> =
+            std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        *self.refused.lock() = self.resolvers.iter().map(|r| kept.get(r.name()).copied()).collect();
+        self.file = Some(file);
+        self
+    }
+
+    /// Best effort: without the file, the next start finds out by itself.
+    fn save(&self, refused: &[Option<u64>]) {
+        let Some(file) = &self.file else { return };
+        let kept: BTreeMap<&str, u64> =
+            self.resolvers.iter().zip(refused).filter_map(|(r, at)| Some((r.name(), (*at)?))).collect();
+        let saved = serde_json::to_vec(&kept).map_err(Into::into).and_then(|bytes| write_atomic(file, &bytes));
+        if let Err(e) = saved {
+            tracing::debug!("refused streams not saved: {e}");
+        }
     }
 
     /// The resolvers in the order to try them at `now`: those refused lately
     /// come last, the oldest refusal first.
-    fn order(&self, now: Instant) -> Vec<&Arc<dyn StreamResolver>> {
+    fn order(&self, now: u64) -> Vec<&Arc<dyn StreamResolver>> {
         let refused = self.refused.lock();
-        let lately = |at: &Option<Instant>| at.filter(|at| now.duration_since(*at) < REFUSED_FOR);
+        let lately = |at: &Option<u64>| at.filter(|at| lasts(*at, now));
         let mut order: Vec<_> = self.resolvers.iter().zip(refused.iter().map(lately)).collect();
         order.sort_by_key(|(_, at)| *at);
         order.into_iter().map(|(resolver, _)| resolver).collect()
@@ -41,8 +69,14 @@ impl ChainResolver {
 
     /// Names of the chained resolvers, in the order they are tried now.
     pub fn names(&self) -> Vec<String> {
-        self.order(Instant::now()).iter().map(|r| r.name().to_owned()).collect()
+        self.order(now_ms()).iter().map(|r| r.name().to_owned()).collect()
     }
+}
+
+/// Whether a refusal of `at` still counts at `now`. One from the future (the
+/// clock was set back) doesn't, but for the moment `refused` may add.
+fn lasts(at: u64, now: u64) -> bool {
+    at <= now + 1000 && now.saturating_sub(at) < REFUSED_FOR_MS
 }
 
 fn skippable(kind: ErrorKind) -> bool {
@@ -56,7 +90,7 @@ impl StreamResolver for ChainResolver {
 
     fn resolve(&self, id: &VideoId, prefs: &StreamPreferences) -> Result<StreamInfo> {
         let mut errors: Vec<(String, GengfiError)> = Vec::new();
-        for r in self.order(Instant::now()) {
+        for r in self.order(now_ms()) {
             match r.resolve(id, prefs) {
                 Ok(s) => {
                     if !errors.is_empty() {
@@ -87,7 +121,12 @@ impl StreamResolver for ChainResolver {
     fn refused(&self, stream: &StreamInfo) {
         if let Some(i) = self.resolvers.iter().position(|r| r.name() == stream.resolver) {
             tracing::warn!(resolver = %stream.resolver, "the media server refuses its streams: trying the others first");
-            self.refused.lock()[i] = Some(Instant::now());
+            let now = now_ms();
+            let mut refused = self.refused.lock();
+            // After the others, even within the same millisecond.
+            let last = refused.iter().flatten().filter(|at| lasts(**at, now)).max();
+            refused[i] = Some(last.map_or(now, |last| now.max(last + 1)));
+            self.save(&refused);
         }
     }
 }
@@ -172,8 +211,38 @@ mod tests {
         let chain = ChainResolver::new(vec![fake("a", Ok(stream_of("a"))), fake("b", Ok(stream_of("b")))]);
         chain.refused(&stream_of("a"));
         let first = |at| chain.order(at)[0].name().to_owned();
-        assert_eq!(first(Instant::now()), "b");
-        assert_eq!(first(Instant::now() + REFUSED_FOR), "a");
+        assert_eq!(first(now_ms()), "b");
+        assert_eq!(first(now_ms() + REFUSED_FOR_MS), "a");
+    }
+
+    /// The visitor data outlives the app, so does the refusal: the first song
+    /// after a restart must not stumble again.
+    #[test]
+    fn a_refusal_is_remembered_after_a_restart() {
+        let file = std::env::temp_dir().join(format!("gengfi-chain-{}", std::process::id())).join(REFUSED_FILE_NAME);
+        let _ = std::fs::remove_file(&file);
+        let start = |names: &[&'static str]| {
+            ChainResolver::new(names.iter().map(|n| fake(n, Ok(stream_of(n))) as Arc<dyn StreamResolver>).collect())
+                .remembered_in(file.clone())
+        };
+        assert_eq!(answers(&start(&["a", "b", "c"])), "a", "no file yet");
+        start(&["a", "b", "c"]).refused(&stream_of("a"));
+        let again = start(&["a", "b", "c"]);
+        assert_eq!(again.names(), ["b", "c", "a"]);
+        // The ones of the last run are kept along with the new ones.
+        again.refused(&stream_of("b"));
+        assert_eq!(start(&["a", "b", "c"]).names(), ["c", "a", "b"]);
+        // By name: another list of resolvers changes nothing.
+        assert_eq!(start(&["b", "c"]).names(), ["c", "b"]);
+
+        let write = |text: String| std::fs::write(&file, text).unwrap();
+        write(format!(r#"{{"a":{}}}"#, now_ms() - REFUSED_FOR_MS));
+        assert_eq!(answers(&start(&["a", "b"])), "a", "too old");
+        write(format!(r#"{{"a":{}}}"#, now_ms() + 60_000));
+        assert_eq!(answers(&start(&["a", "b"])), "a", "the clock was set back");
+        write("nonsense".into());
+        assert_eq!(answers(&start(&["a", "b"])), "a");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     /// Copies kept offline, for instance.

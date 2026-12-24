@@ -9,7 +9,7 @@ use gengfi_core::OfflineResolver;
 use gengfi_model::offline::{OfflineFile, OfflineIndex, file_name_for};
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::{Catalog, StreamResolver};
-use gengfi_model::{MediaItem, SearchFilter, StreamPreferences};
+use gengfi_model::{ErrorKind, MediaItem, SearchFilter, StreamPreferences};
 use gengfi_ytm::{FileSecretStore, YtDlpMode, YtMusic, YtmConfig};
 use std::time::Duration;
 
@@ -49,14 +49,23 @@ fn live_offline_download_plays_from_disk() {
         })
         .expect("a song");
     let network = ytm.stream_resolver();
-    let s = network.resolve(&t.video_id, &StreamPreferences::default()).expect("resolve");
+    let mut s = network.resolve(&t.video_id, &StreamPreferences::default()).expect("resolve");
     let dir = paths.offline_dir();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let name = file_name_for(&s);
+    let mut name = file_name_for(&s);
     let started = std::time::Instant::now();
     let loader = gengfi_audio::LoaderContext::new(&gengfi_audio::AudioConfig::default());
-    let bytes = loader.download_to(&s, &dir.join(&name), Duration::from_secs(300)).expect("download");
+    let mut download = loader.download_to(&s, &dir.join(&name), Duration::from_secs(300));
+    if download.as_ref().is_err_and(|e| e.kind == ErrorKind::StreamExpired) {
+        // As the app does (see `live_refused.rs`).
+        println!("{} refused, asking another resolver", s.resolver);
+        network.refused(&s);
+        s = network.resolve(&t.video_id, &StreamPreferences::default()).expect("resolve again");
+        name = file_name_for(&s);
+        download = loader.download_to(&s, &dir.join(&name), Duration::from_secs(300));
+    }
+    let bytes = download.expect("download");
     println!("{} ({name}): {bytes} bytes in {:?}", t.display_line(), started.elapsed());
     assert_eq!(Some(bytes), s.content_length);
 

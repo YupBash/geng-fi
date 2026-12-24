@@ -78,7 +78,9 @@ spec the implementation follows. Raw material: `innertube_player_clients.js`
   out of 23 one morning, none out of 30 that afternoon), VISIONOS addresses gave the first 1 MiB, then 403,
   just like ANDROID_VR. IOS_PRODUCER addresses for the same visitor data worked to the end. So a 403 before
   `expire` puts the resolver of that address last for 6 h (`StreamResolver::refused`, `ChainResolver`): the
-  rest of the song and the next ones come from another resolver.
+  rest of the song and the next ones come from another resolver. Back on 2026-12-24 (4 visitors out of 6),
+  even from the first byte; IOS_PRODUCER made up for it each time. As the visitor data outlives the app, the
+  refusals are kept in `<data>/refused_streams.json`. `tests/live_refused.rs` (daemon) shows today's state.
 - WEB_REMIX / MWEB / TVHTML5 / TVHTML5_SIMPLY need `signatureTimestamp` from the player JS and
   return ciphered/SABR-only formats → not usable without a JS engine. WEB_EMBEDDED_PLAYER: error.
 - Age-restricted video → `LOGIN_REQUIRED "Sign in to confirm your age"` (needs cookies → yt-dlp fallback).
