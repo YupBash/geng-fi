@@ -3,6 +3,7 @@
 use crate::format;
 use crate::i18n::tr;
 use crate::nav::Route;
+use crate::places::{Place, PlaceKind};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Collection, Cx, Intent, PlayContext, enqueue_command, play_command};
@@ -83,6 +84,11 @@ impl<'a> CardData<'a> {
         Self { thumbnails: &p.thumbnails, title: &p.title, subtitle, target: CardTarget::Playlist(&p.id) }
     }
 
+    /// What Home and the sidebar may keep of it.
+    fn place(&self) -> Option<Place> {
+        Place::of_card(self.target, self.title, self.thumbnails)
+    }
+
     fn round(&self) -> bool {
         matches!(self.target, CardTarget::Artist(_))
     }
@@ -99,6 +105,24 @@ fn open(cx: &mut Cx<'_>, target: CardTarget<'_>) {
     }
 }
 
+/// Plays the card, and remembers its album, playlist or artist for Home.
+fn play_card(cx: &mut Cx<'_>, target: CardTarget<'_>, place: Option<&Place>, shuffle: bool) {
+    if let Some(place) = place {
+        cx.emit(Intent::Remember(place.clone()));
+    }
+    play(cx, target, shuffle);
+}
+
+/// The menu of an album, playlist or artist kept at hand.
+pub fn place_menu(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place) {
+    let id = place.id.as_str();
+    match place.kind {
+        PlaceKind::Album => context_menu(ui, cx, CardTarget::Album(&id.into()), &place.title, Some(place)),
+        PlaceKind::Playlist => context_menu(ui, cx, CardTarget::Playlist(&id.into()), &place.title, Some(place)),
+        PlaceKind::Artist => context_menu(ui, cx, CardTarget::Artist(&id.into()), &place.title, Some(place)),
+    }
+}
+
 fn play(cx: &mut Cx<'_>, target: CardTarget<'_>, shuffle: bool) -> Option<()> {
     let cmd = match target {
         CardTarget::Album(id) => Command::PlayAlbum { album_id: id.clone(), start_index: 0, shuffle },
@@ -110,9 +134,9 @@ fn play(cx: &mut Cx<'_>, target: CardTarget<'_>, shuffle: bool) -> Option<()> {
     Some(())
 }
 
-fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &str) {
+fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &str, place: Option<&Place>) {
     if ui.button(tr("Play")).clicked() {
-        play(cx, target, false);
+        play_card(cx, target, place, false);
     }
     match target {
         CardTarget::Track(t) => {
@@ -146,10 +170,13 @@ fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &st
                 }
             }
             if ui.button(tr("Shuffle play")).clicked() {
-                play(cx, target, true);
+                play_card(cx, target, place, true);
             }
             if ui.button(tr("Open")).clicked() {
                 open(cx, target);
+            }
+            if let Some(place) = place {
+                crate::widgets::places::pin_entry(ui, cx, place);
             }
         }
     }
@@ -215,11 +242,13 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
         );
     }
     let radius = if data.round() { (width / 2.0).min(255.0) as u8 } else { theme::radius_art() };
-    art::paint(ui, cx.art, art_rect, data.thumbnails, radius, data.title);
-    if hovered {
+    let t = ui.ctx().animate_bool_with_time(response.id, hovered, crate::custom::anim(0.16));
+    art::paint_zoomed(ui, cx.art, art_rect, data.thumbnails, radius, data.title, 1.0 + 0.06 * t);
+    if t > 0.0 {
+        let size = crate::color::pop(t);
         let fill = if play_response.hovered() { p.accent_hover } else { p.accent };
-        ui.painter().circle_filled(play_rect.center(), 20.0, fill);
-        common::paint_icon(ui, play_rect.center() + vec2(1.0, 0.0), Icon::Play, 15.0, p.on_accent);
+        ui.painter().circle_filled(play_rect.center(), 20.0 * size, fill);
+        common::paint_icon(ui, play_rect.center() + vec2(1.0, 0.0), Icon::Play, 15.0, p.on_accent.gamma_multiply(t));
     }
     let title_color = if hovered { p.text } else { crate::color::lerp(p.text_dim, p.text, 0.8) };
     let text_x = rect.left() + 1.0;
@@ -242,13 +271,15 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     );
 
     if play_response.clicked() {
-        play(cx, data.target, false);
+        play_card(cx, data.target, data.place().as_ref(), false);
     } else if response.clicked() {
         open(cx, data.target);
     }
     buttons::speak(&response, egui::Role::Button, data.title);
     buttons::speak(&play_response, egui::Role::Button, &format!("{}: {}", tr("Play"), data.title));
-    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| context_menu(ui, cx, data.target, data.title));
+    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| {
+        context_menu(ui, cx, data.target, data.title, data.place().as_ref());
+    });
     play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Play"));
 }
 

@@ -44,6 +44,16 @@ use gengfi_model::{AlbumId, Command, EnqueuePosition, MediaItem, PlaylistId, Tra
 #[derive(Clone, Debug)]
 pub enum Intent {
     Navigate(Route),
+    /// Play an album, playlist or artist kept at hand.
+    PlayPlace(crate::places::Place),
+    /// This one was just started: remember it for Home.
+    Remember(crate::places::Place),
+    /// Take it off Home.
+    ForgetPlace(crate::places::Place),
+    SetPinned {
+        place: crate::places::Place,
+        pinned: bool,
+    },
     /// Load the user's playlists (for "Add to playlist").
     LoadMyPlaylists,
     /// Add a song to one of the user's playlists.

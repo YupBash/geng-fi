@@ -6,6 +6,7 @@ use crate::n_;
 use crate::nav::Route;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
+use crate::widgets::places::pin_row;
 use crate::widgets::{buttons, common, slur};
 use egui::{Align2, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
@@ -17,7 +18,7 @@ pub const COMPACT_WIDTH: f32 = 64.0;
 pub const AUTO_COMPACT_BELOW: f32 = 900.0;
 const ITEM_HEIGHT: f32 = 34.0;
 /// Rows close up to this height before the list scrolls.
-const LOW_ITEM_HEIGHT: f32 = 28.0;
+const LOW_ITEM_HEIGHT: f32 = 26.0;
 
 /// One page of the list.
 type Item = (Icon, &'static str, Route);
@@ -53,13 +54,12 @@ const GROUPS: [(Option<&str>, &[Item]); 4] = [
     ),
     (
         None,
-        &[
-            (Icon::Settings, n_!("Settings"), Route::Settings),
-            (Icon::Extensions, n_!("Extensions"), Route::Extensions),
-            (Icon::Diagnostics, n_!("Diagnostics"), Route::Diagnostics),
-        ],
+        &[(Icon::Settings, n_!("Settings"), Route::Settings), (Icon::Extensions, n_!("Extensions"), Route::Extensions)],
     ),
 ];
+
+/// The group the pins come after.
+const LIBRARY: usize = 1;
 
 fn items() -> usize {
     GROUPS.iter().map(|(_, items)| items.len()).sum()
@@ -67,8 +67,18 @@ fn items() -> usize {
 
 /// Height of a row when the list has `room` points and its groups take `rest`:
 /// a little less than usual when that shows every page without scrolling.
-fn row_height(room: f32, rest: f32) -> f32 {
-    ((room - rest) / items() as f32).floor().clamp(LOW_ITEM_HEIGHT, ITEM_HEIGHT)
+fn row_height(room: f32, rest: f32, rows: usize) -> f32 {
+    ((room - rest) / rows as f32).floor().clamp(LOW_ITEM_HEIGHT, ITEM_HEIGHT)
+}
+
+/// Pinned covers on a line, when their names have no room.
+const PINS_PER_LINE: usize = 5;
+const PIN_COVER: f32 = 36.0;
+
+/// The pins show as covers side by side: with a row each, the last pages
+/// (the settings) would no longer be on screen.
+fn covers_only(room: f32, rest: f32, pins: usize) -> bool {
+    pins > 0 && rest + LOW_ITEM_HEIGHT * (items() + pins) as f32 > room
 }
 
 /// `true` when the sidebar shows icons only.
@@ -210,9 +220,20 @@ pub fn show(
     let bottom_height = 60.0 + HINT_HEIGHT;
     let scroll_height = (ui.available_height() - bottom_height).max(60.0);
     // What the groups took last time: their label follows the font.
-    let rest_id = ui.scope_id().with(("sidebar-rest", compact));
-    let rest = ui.data(|d| d.get_temp(rest_id)).unwrap_or(74.0);
-    let row = row_height(scroll_height, rest);
+    let base_id = ui.scope_id();
+    let rest_id = |covers: bool| base_id.with(("sidebar-rest", compact, covers));
+    let mut rest = ui.data(|d| d.get_temp(rest_id(false))).unwrap_or(74.0);
+    // `prefs` outlives `cx`: the pins stay readable while it draws them.
+    let pins = &cx.prefs.pinned;
+    let side_by_side = !compact && covers_only(scroll_height, rest, pins.len());
+    if side_by_side {
+        rest = ui.data(|d| d.get_temp(rest_id(true))).unwrap_or(rest);
+    }
+    let rest_id = rest_id(side_by_side);
+    let pin_lines = if side_by_side { pins.len().div_ceil(PINS_PER_LINE) } else { 0 };
+    let covers_height = pin_lines as f32 * PIN_COVER;
+    let rows = if side_by_side { items() } else { items() + pins.len() };
+    let row = row_height(scroll_height - covers_height, rest, rows);
     let list = egui::ScrollArea::vertical().id_salt("sidebar").max_height(scroll_height).auto_shrink([false, false]);
     let shown = list.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -223,9 +244,32 @@ pub fn show(
             for entry in *items {
                 item(ui, cx, entry, current, compact, row);
             }
+            if i == LIBRARY && !pins.is_empty() {
+                if side_by_side {
+                    // Covers speak for themselves: no label.
+                    ui.add_space(6.0);
+                    let width = ui.available_width() / PINS_PER_LINE as f32;
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for (line, places) in pins.chunks(PINS_PER_LINE).enumerate() {
+                        ui.horizontal(|ui| {
+                            for (i, place) in places.iter().enumerate() {
+                                ui.allocate_ui(vec2(width, PIN_COVER), |ui| {
+                                    let n = line * PINS_PER_LINE + i;
+                                    pin_row(ui, cx, place, n, *current == place.route(), true, PIN_COVER);
+                                });
+                            }
+                        });
+                    }
+                } else {
+                    group(ui, Some(tr("Pinned")), compact);
+                    for (n, place) in pins.iter().enumerate() {
+                        pin_row(ui, cx, place, n, *current == place.route(), compact, row);
+                    }
+                }
+            }
         }
     });
-    ui.data_mut(|d| d.insert_temp(rest_id, shown.content_size.y - row * items() as f32));
+    ui.data_mut(|d| d.insert_temp(rest_id, shown.content_size.y - row * rows as f32 - covers_height));
 
     shortcuts_hint(ui, cx, compact, bottom_height);
     account_chip(ui, cx, account, photo, compact, bottom_height - HINT_HEIGHT);
@@ -356,9 +400,13 @@ mod tests {
     #[test]
     fn every_page_shows_in_the_default_window() {
         // The list has 524 points there, 74 of them for the groups.
-        let row = row_height(524.0, 74.0);
+        let row = row_height(524.0, 74.0, items());
         assert!(74.0 + row * items() as f32 <= 524.0, "{row}");
-        assert_eq!(row_height(900.0, 74.0), ITEM_HEIGHT, "a tall window keeps the usual rows");
-        assert_eq!(row_height(300.0, 74.0), LOW_ITEM_HEIGHT, "a low one scrolls");
+        // With pins, whose group takes 36 points more: covers side by side.
+        assert!(!covers_only(524.0, 74.0, 0) && covers_only(524.0, 110.0, 3) && !covers_only(900.0, 110.0, 8));
+        let row = row_height(524.0 - PIN_COVER, 80.0, items());
+        assert!(80.0 + PIN_COVER + row * items() as f32 <= 524.0, "{row}");
+        assert_eq!(row_height(900.0, 74.0, items()), ITEM_HEIGHT, "a tall window keeps the usual rows");
+        assert_eq!(row_height(300.0, 74.0, items()), LOW_ITEM_HEIGHT, "a low one scrolls");
     }
 }

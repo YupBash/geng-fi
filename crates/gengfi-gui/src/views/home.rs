@@ -3,7 +3,7 @@
 use crate::i18n::tr;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
-use crate::theme::Icon;
+use crate::theme::{self, Icon};
 use crate::views::{Cx, Intent};
 use crate::widgets::card::{self, CardData};
 use crate::widgets::common;
@@ -31,7 +31,15 @@ impl HomePage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        common::page_title(ui, tr("Home"), Some(tr("Fresh picks from YouTube Music")));
+        let hello = crate::places::greeting(crate::places::local_hour(cx.now_ms));
+        if cx.prefs.recent_places.is_empty() {
+            common::page_title(ui, hello, Some(tr("Fresh picks from YouTube Music")));
+        } else {
+            // One's own music first, there at once whatever YouTube Music does.
+            common::page_title(ui, hello, None);
+            ui.scope(|ui| crate::widgets::places::tiles(ui, cx));
+            ui.add_space(theme::GAP);
+        }
         match &self.shelves {
             Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading your home page…")),
             Loadable::Failed(e) => {

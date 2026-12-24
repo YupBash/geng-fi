@@ -95,7 +95,10 @@ impl EditDialog {
             let title = self.valid_title().unwrap_or_default().to_owned();
             let id = self.request.id.clone();
             let done = trf("Renamed to \"{title}\"", &[("title", &title)]);
-            cx.net.fetch(move |c| Msg::PlaylistEdited(c.rename_playlist(&id, &title).map(|()| done)));
+            cx.net.fetch(move |c| {
+                let result = c.rename_playlist(&id, &title).map(|()| done);
+                Msg::PlaylistEdited { id, title: Some(title), result }
+            });
             return false;
         }
         !cancel
@@ -119,7 +122,10 @@ impl EditDialog {
         if delete {
             let id = self.request.id.clone();
             let done = trf("Deleted \"{title}\"", &[("title", &self.request.title)]);
-            cx.net.fetch(move |c| Msg::PlaylistEdited(c.delete_playlist(&id).map(|()| done)));
+            cx.net.fetch(move |c| {
+                let result = c.delete_playlist(&id).map(|()| done);
+                Msg::PlaylistEdited { id, title: None, result }
+            });
             cx.emit(Intent::SetPlaylistImage { id: self.request.id.as_str().to_owned(), path: None });
             return false;
         }

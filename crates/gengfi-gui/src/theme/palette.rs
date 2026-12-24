@@ -357,6 +357,43 @@ impl Palette {
         self.set_accent(accent);
     }
 
+    /// The Glass look: see-through fills, and text readable on the brightest
+    /// (or, in a light theme, the darkest) backdrop there can be.
+    pub fn glass(&mut self) {
+        use crate::glass::{BRIGHTEST, DARKEST};
+        let light = self.kind.is_light();
+        if self.is_true_black() {
+            // Hovered things are filled here, unlike on a black page.
+            self.kind = ThemeKind::Dark;
+            self.raised = Color32::from_rgb(0x1C, 0x1C, 0x22);
+        }
+        let behind = Color32::from_gray(if light { DARKEST } else { BRIGHTEST });
+        if light {
+            self.surface = Color32::from_white_alpha(110);
+            self.hover = Color32::from_black_alpha(16);
+            self.active = Color32::from_black_alpha(30);
+            self.field = Color32::from_white_alpha(130);
+            self.hairline = Color32::from_black_alpha(26);
+            self.hairline_strong = Color32::from_black_alpha(80);
+            self.text_dim = Color32::from_gray(0x46);
+            self.text_faint = Color32::from_gray(0x62);
+        } else {
+            self.surface = white(14);
+            self.hover = white(20);
+            self.active = white(38);
+            self.field = Color32::from_black_alpha(80);
+            self.hairline = white(28);
+            self.hairline_strong = white(66);
+            self.text_dim = Color32::from_gray(0xC6);
+            self.text_faint = Color32::from_gray(0xA2);
+        }
+        self.text = color::ensure_contrast(self.text, behind, 7.0);
+        let accent = color::ensure_contrast(self.accent, behind, ACCENT_MIN_CONTRAST);
+        self.accent = accent;
+        self.accent_hover = color::lighten(accent, 0.08);
+        self.accent_soft = accent.gamma_multiply(0.2);
+    }
+
     /// Component-wise interpolation (theme and accent cross-fades).
     pub fn lerp(&self, to: &Palette, t: f32) -> Palette {
         let t = t.clamp(0.0, 1.0);

@@ -34,6 +34,8 @@ const VOLUME_SEND_INTERVAL: Duration = Duration::from_millis(120);
 #[derive(Debug, Default)]
 pub struct BarState {
     last_volume_sent: Option<Instant>,
+    /// A song was just liked: hearts fly from its button.
+    pub liked_at: Option<Instant>,
     wheel: Wheel,
 }
 
@@ -271,18 +273,39 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, 
     if let Some(track) = cx.player.current_track().cloned() {
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
-        if buttons::icon_toggle(
-            ui,
-            icon,
-            15.0,
-            false,
-            &keys(if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") }),
-        )
-        .clicked()
-        {
+        let tip = keys(if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") });
+        let heart = buttons::icon_toggle(ui, icon, 15.0, false, &tip);
+        if let Some(at) = state.liked_at {
+            let t = at.elapsed().as_secs_f32() / crate::custom::anim(HEARTS_SECS).max(0.001);
+            if t < 1.0 {
+                hearts(ui, heart.rect.center(), t);
+            } else {
+                state.liked_at = None;
+            }
+        }
+        if heart.clicked() {
             cx.emit(Intent::ToggleLike(Box::new(track)));
         }
     }
+}
+
+const HEARTS_SECS: f32 = 0.9;
+
+/// Hearts flying up from `from`, at `t` (0 to 1) of their way.
+fn hearts(ui: &Ui, from: egui::Pos2, t: f32) {
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("hearts"));
+    let painter = ui.ctx().layer_painter(layer);
+    let out = 1.0 - (1.0 - t).powi(3);
+    for i in 0..9 {
+        // Each its own way: a fan, some further and bigger than others.
+        let lean = (i as f32 - 4.0) / 4.0;
+        let far = 46.0 + 13.0 * ((i * 5) % 4) as f32;
+        let at = from + vec2(lean * 34.0 * out + (t * 9.0 + i as f32).sin() * 3.0, -far * out);
+        let size = theme::fonts::snap_coarse(9.0 + 3.0 * ((i * 7) % 3) as f32);
+        let color = palette::accent().gamma_multiply((1.0 - t).powf(0.7));
+        painter.text(at, Align2::CENTER_CENTER, Icon::HeartFilled.glyph(), theme::icon_font(size), color);
+    }
+    ui.ctx().request_repaint();
 }
 
 /// What a narrow window has no room for; lit when one of them is on.

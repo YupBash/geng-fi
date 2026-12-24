@@ -30,6 +30,8 @@ enum Shape {
     LowShelf,
     Peak,
     HighShelf,
+    LowPass,
+    HighPass,
 }
 
 impl Coefs {
@@ -39,6 +41,16 @@ impl Coefs {
         let w0 = 2.0 * std::f64::consts::PI * freq / rate;
         let (sin, cos) = w0.sin_cos();
         let (b0, b1, b2, a0, a1, a2) = match shape {
+            Shape::LowPass | Shape::HighPass => {
+                // Butterworth: flat up to the corner, 12 dB per octave after it.
+                let alpha = sin * std::f64::consts::FRAC_1_SQRT_2;
+                let (edge, b1) = if matches!(shape, Shape::LowPass) {
+                    ((1.0 - cos) / 2.0, 1.0 - cos)
+                } else {
+                    ((1.0 + cos) / 2.0, -1.0 - cos)
+                };
+                (edge, b1, edge, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+            }
             Shape::Peak => {
                 let alpha = sin / (2.0 * PEAK_Q);
                 (1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a)
@@ -267,6 +279,115 @@ struct SoundFx {
     wet: f32,
     /// 8D: where the sound is around the head, in turns.
     turn: Option<f64>,
+    /// What Underwater, Lo-fi and Telephone do before the reverb.
+    voice: Option<Voice>,
+}
+
+/// Filters one after the other, with the movement and the wear around them.
+#[derive(Debug)]
+struct Voice {
+    filters: Vec<Biquad>,
+    /// Seconds played, for the slow movements.
+    time: f64,
+    /// Lo-fi: the last milliseconds (interleaved), read back at a wavering
+    /// distance like a tired tape.
+    tape: Vec<f32>,
+    pos: usize,
+    /// Lo-fi: random state and the click dying out.
+    seed: u32,
+    click: f64,
+}
+
+/// Longest way back on the tape, in seconds.
+const TAPE_SECS: f64 = 0.012;
+
+impl Voice {
+    fn new(effect: SoundEffect, rate: u32, channels: usize) -> Option<Self> {
+        let filters: &[(Shape, f64)] = match effect {
+            SoundEffect::Underwater => &[(Shape::LowPass, 520.0), (Shape::LowPass, 700.0)],
+            SoundEffect::LoFi => &[(Shape::HighPass, 70.0), (Shape::LowPass, 3_800.0)],
+            SoundEffect::Telephone => &[
+                (Shape::HighPass, 420.0),
+                (Shape::HighPass, 420.0),
+                (Shape::LowPass, 2_900.0),
+                (Shape::LowPass, 2_900.0),
+            ],
+            _ => return None,
+        };
+        let rate = f64::from(rate.max(1));
+        let filters = filters
+            .iter()
+            .map(|&(shape, hz)| Biquad {
+                band: 0,
+                c: Coefs::design(shape, hz.min(rate * MAX_FREQ_RATIO), 0.0, rate),
+                z: vec![[0.0; 2]; channels],
+            })
+            .collect();
+        let tape = if effect == SoundEffect::LoFi { ((TAPE_SECS * rate) as usize + 2) * channels } else { 0 };
+        Some(Self { filters, time: 0.0, tape: vec![0.0; tape], pos: 0, seed: 0x9E37_79B9, click: 0.0 })
+    }
+
+    /// Next random number, from 0 to 1 (xorshift).
+    fn random(&mut self) -> f64 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        f64::from(self.seed) / f64::from(u32::MAX)
+    }
+
+    fn filter(&mut self, ch: usize, x: f64) -> f64 {
+        self.filters.iter_mut().fold(x, |x, f| f.run(ch, x))
+    }
+
+    fn process(&mut self, effect: SoundEffect, samples: &mut [f32], channels: usize, rate: u32) {
+        let rate = f64::from(rate.max(1));
+        let wave = |hz: f64, time: f64| (time * hz * std::f64::consts::TAU).sin();
+        for frame in samples.chunks_exact_mut(channels) {
+            match effect {
+                SoundEffect::Underwater => {
+                    // The current rocks the sound, slowly.
+                    let sway = 1.35 + 0.15 * wave(0.17, self.time);
+                    for (c, s) in frame.iter_mut().enumerate() {
+                        *s = (self.filter(c, f64::from(*s)) * sway) as f32;
+                    }
+                }
+                SoundEffect::Telephone => {
+                    // One small, overdriven speaker.
+                    let mid = frame.iter().map(|s| f64::from(*s)).sum::<f64>() / channels as f64;
+                    let y = ((self.filter(0, mid) * 2.6).tanh() * 0.6) as f32;
+                    frame.fill(y);
+                }
+                _ => self.tape_frame(
+                    frame,
+                    channels,
+                    rate,
+                    0.0045 + 0.0016 * wave(0.6, self.time) + 0.00012 * wave(6.1, self.time),
+                ),
+            }
+            self.time += 1.0 / rate;
+        }
+    }
+
+    /// One Lo-fi frame, read `back` seconds behind.
+    fn tape_frame(&mut self, frame: &mut [f32], channels: usize, rate: f64, back: f64) {
+        let len = self.tape.len() / channels;
+        // A few clicks a second, each one different, over a faint hiss.
+        if self.random() < 5.0 / rate {
+            self.click = (self.random() - 0.5) * 0.11;
+        }
+        let dust = self.click + (self.random() - 0.5) * 0.003;
+        self.click *= 1.0 - (900.0 / rate).min(1.0);
+        let distance = (back * rate).clamp(1.0, (len - 2) as f64);
+        let (whole, part) = (distance as usize, distance.fract());
+        for (c, s) in frame.iter_mut().enumerate() {
+            self.tape[self.pos * channels + c] = *s;
+            let at = |n: usize| f64::from(self.tape[((self.pos + len - n) % len) * channels + c]);
+            let x = at(whole) * (1.0 - part) + at(whole + 1) * part;
+            let y = self.filter(c, x);
+            *s = ((y * 1.5).tanh() * 0.72 + dust) as f32;
+        }
+        self.pos = (self.pos + 1) % len;
+    }
 }
 
 /// One turn of the 8D effect around the head, in seconds.
@@ -303,8 +424,13 @@ impl SoundFx {
                 fx.bass = Some(Biquad { band: 0, c, z: vec![[0.0; 2]; channels] });
                 fx.bass_gain = 10f64.powf(-BASS_DB * 0.6 / 20.0);
             }
-            SoundEffect::None | SoundEffect::Nightcore => {}
+            SoundEffect::Underwater => {
+                fx.reverb = reverb(channels);
+                fx.wet = 0.45;
+            }
+            SoundEffect::None | SoundEffect::Nightcore | SoundEffect::LoFi | SoundEffect::Telephone => {}
         }
+        fx.voice = Voice::new(effect, rate, channels);
         fx
     }
 
@@ -320,6 +446,9 @@ impl SoundFx {
                     *s = b.run(c, f64::from(*s) * self.bass_gain) as f32;
                 }
             }
+        }
+        if let Some(voice) = self.voice.as_mut() {
+            voice.process(self.effect, samples, ch, self.rate);
         }
         if !self.reverb.is_empty() {
             for frame in samples.chunks_exact_mut(ch) {
@@ -504,6 +633,64 @@ mod tests {
         let peak = |v: &[f32]| v[24_000..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!(peak(&low) > peak(&high) * 1.8, "bass louder than treble");
         assert!(peak(&low) < 1.0, "no clipping");
+    }
+
+    /// Peak of a `hz` tone (at 0.3) through `effect`, once settled.
+    fn tone_through(effect: SoundEffect, hz: f32) -> f32 {
+        let mut fx = SoundFx::new(effect, 48_000, 2);
+        let wave = |i: usize| (i as f32 * hz * std::f32::consts::TAU / 48_000.0).sin() * 0.3;
+        let mut sound: Vec<f32> = (0..96_000).map(|i| wave(i / 2)).collect();
+        // In uneven pieces, as the decoder gives them.
+        sound.chunks_mut(1_234).for_each(|piece| fx.process(piece));
+        assert!(sound.iter().all(|s| s.is_finite() && s.abs() < 1.2), "{effect:?} at {hz} Hz");
+        // The middle of the peaks: Lo-fi's clicks don't count.
+        let mut peaks: Vec<f32> =
+            sound[48_000..].chunks(2_400).map(|c| c.iter().fold(0.0, |m: f32, s| m.max(s.abs()))).collect();
+        peaks.sort_by(f32::total_cmp);
+        peaks[peaks.len() / 2]
+    }
+
+    #[test]
+    fn underwater_muffles_everything_but_the_bass() {
+        let tone = |hz| tone_through(SoundEffect::Underwater, hz);
+        assert!(tone(120.0) > 0.2 && tone(4_000.0) < 0.02, "{} {}", tone(120.0), tone(4_000.0));
+    }
+
+    #[test]
+    fn a_telephone_only_carries_the_voice() {
+        let tone = |hz| tone_through(SoundEffect::Telephone, hz);
+        assert!(tone(1_000.0) > 0.25, "{}", tone(1_000.0));
+        assert!(tone(80.0) < 0.05 && tone(10_000.0) < 0.05, "{} {}", tone(80.0), tone(10_000.0));
+        // One speaker: both ears hear the same.
+        let mut fx = SoundFx::new(SoundEffect::Telephone, 48_000, 2);
+        let mut left_only: Vec<f32> = (0..9_600).map(|i| if i % 4 == 0 { 0.5 } else { 0.0 }).collect();
+        fx.process(&mut left_only);
+        assert!(left_only.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
+    }
+
+    #[test]
+    fn lofi_softens_the_highs_and_crackles() {
+        let tone = |hz| tone_through(SoundEffect::LoFi, hz);
+        assert!(tone(500.0) > 0.2 && tone(12_000.0) < tone(500.0) / 4.0, "{} {}", tone(500.0), tone(12_000.0));
+        let mut fx = SoundFx::new(SoundEffect::LoFi, 48_000, 2);
+        let mut silence = vec![0.0f32; 48_000 * 4];
+        fx.process(&mut silence);
+        let loudest = silence.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!((0.01..0.08).contains(&loudest), "heard, never loud: {loudest}");
+    }
+
+    #[test]
+    fn every_effect_takes_any_format() {
+        for effect in SoundEffect::ALL {
+            for (rate, channels) in [(8_000, 1), (44_100, 2), (96_000, 6)] {
+                let mut fx = SoundFx::new(effect, rate, channels);
+                let mut sound = vec![0.5f32; channels * 4_000];
+                fx.process(&mut sound);
+                fx.reset();
+                fx.process(&mut sound);
+                assert!(sound.iter().all(|s| s.is_finite() && s.abs() < 3.0), "{effect:?} {rate} {channels}");
+            }
+        }
     }
     use gengfi_model::Equalizer as Settings;
 

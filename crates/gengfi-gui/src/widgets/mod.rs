@@ -8,6 +8,7 @@ pub mod common;
 pub mod custom_buddy;
 pub mod eq;
 pub mod logo;
+pub mod places;
 pub mod slider;
 pub mod slur;
 pub mod toast;

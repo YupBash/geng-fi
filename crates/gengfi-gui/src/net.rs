@@ -48,7 +48,12 @@ pub enum Msg {
     /// A background request failed; shown as a toast.
     Failure(String),
     /// A playlist was renamed or deleted: the confirmation text, or the error.
-    PlaylistEdited(Result<String>),
+    /// A playlist was renamed (`title`) or deleted (`None`); the text says so.
+    PlaylistEdited {
+        id: PlaylistId,
+        title: Option<String>,
+        result: Result<String>,
+    },
     /// Songs of the blindtest's playlist.
     BlindtestTracks(Result<Vec<gengfi_model::Track>>),
     /// A song was added to a playlist (its title, for the message).
