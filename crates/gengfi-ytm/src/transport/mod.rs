@@ -336,14 +336,16 @@ impl InnerTubeClient {
         let hl = self.session.read().hl.clone();
         match self.fetch_ytcfg(&hl) {
             Ok((cfg, sts)) => {
-                let snapshot = {
-                    let mut s = self.session.write();
-                    s.apply_ytcfg(&cfg, self.gl_override.as_deref(), now);
-                    if sts.is_some() {
-                        s.signature_timestamp = sts;
-                    }
-                    s.clone()
-                };
+                let current = self.session.read().clone();
+                let mut snapshot = current.renewed(&cfg, self.gl_override.as_deref(), now, force, |state| {
+                    self.ask_visitor_data(state)
+                        .inspect_err(|e| tracing::warn!("no visitor data from YouTube Music: {e}"))
+                        .ok()
+                });
+                if sts.is_some() {
+                    snapshot.signature_timestamp = sts;
+                }
+                *self.session.write() = snapshot.clone();
                 tracing::debug!(
                     version = %snapshot.music_client_version,
                     gl = %snapshot.gl,
@@ -351,7 +353,7 @@ impl InnerTubeClient {
                     "InnerTube session bootstrapped"
                 );
                 self.persist(&snapshot);
-                true
+                snapshot.visitor_data.is_some()
             }
             Err(e) => {
                 tracing::warn!("InnerTube session bootstrap failed, using fallback values: {e}");
@@ -366,6 +368,16 @@ impl InnerTubeClient {
         {
             tracing::warn!("cannot persist InnerTube state: {e}");
         }
+    }
+
+    /// Visitor data of a newcomer, from the answer to a home request sent with
+    /// `state`. Not through [`Self::execute`], which may bootstrap.
+    fn ask_visitor_data(&self, state: &SessionState) -> Result<String> {
+        let req = build_request(&gengfi_innertube::request::home(None), state, None);
+        let v = self.post_json(&req.url, &req.headers, &req.body)?;
+        parse::visitor_data(&v)
+            .filter(|vd| session::usable_visitor_data(vd))
+            .ok_or_else(|| GengfiError::parse("the home answer has no usable visitor data"))
     }
 
     fn fetch_ytcfg(&self, hl: &str) -> Result<(gengfi_innertube::YtCfg, Option<u32>)> {
@@ -425,7 +437,7 @@ impl InnerTubeClient {
     }
 
     fn capture_visitor_data(&self, v: &Value) {
-        let Some(vd) = parse::visitor_data(v) else { return };
+        let Some(vd) = parse::visitor_data(v).filter(|vd| session::usable_visitor_data(vd)) else { return };
         let snapshot = {
             let mut s = self.session.write();
             if s.visitor_data.as_deref() == Some(vd.as_str()) {

@@ -35,10 +35,14 @@ spec the implementation follows. Raw material: `innertube_player_clients.js`
   `POST https://www.youtube.com/youtubei/v1/search`, clientName `WEB`, clientVersion `2.20261125.00.00`, X-YouTube-Client-Name 1.
 - **EU consent:** `GET https://music.youtube.com/` from Belgium answers **302 → consent page**.
   `GET https://music.youtube.com/?hl=en&ucbcb=1` answers 200. The page embeds
-  `ytcfg.set({...})` with `INNERTUBE_CLIENT_VERSION`, `VISITOR_DATA` (fallbacks:
-  `EOM_VISITOR_DATA`, `INNERTUBE_CONTEXT.client.visitorData`), `INNERTUBE_API_KEY`, `GL`, `HL`.
-  Visitor data is also returned in every response at `responseContext.visitorData`.
-  The client version changes often: scrape it at startup (cache ~1 day), fallback to the constant above.
+  `ytcfg.set({...})` with `INNERTUBE_CLIENT_VERSION`, `INNERTUBE_API_KEY`, `GL`, `HL`.
+- **Visitor data:** take it from `responseContext.visitorData` of an InnerTube answer (about 90 characters),
+  not from the page. On 2026-12-25 the page had no `VISITOR_DATA` any more, only `EOM_VISITOR_DATA` (same
+  value in `INNERTUBE_CONTEXT.client.visitorData`), a token of 568 characters. On a Windows PC the player
+  refused it with "not a bot", even brand new, while a short one was accepted from the same IP; on a Mac
+  the same day it still accepted both. So the bootstrap sends a `FEmusic_home` browse without visitor data
+  and keeps the one of the answer; anything over 256 characters is dropped, also from the saved state.
+- The client version changes often: scrape it at startup (cache ~1 day), fallback to the constant above.
 - Continuations (all verified 200):
   - search (filtered) → query params `&ctoken=<tok>&continuation=<tok>&type=next` on `search`, body = context only.
   - playlist (`browse`) → body `{"continuation": tok}` **or** the ctoken query-param form.
