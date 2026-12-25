@@ -85,3 +85,18 @@ fn live_resolve_and_range() {
     assert_eq!(&resp.body[4..8], b"ftyp");
     println!("stats: {:?}", ytm.network_stats());
 }
+
+/// A burned visitor is replaced at once, and the new one plays.
+#[test]
+#[ignore = "network"]
+fn live_burned_visitor_is_replaced() {
+    let ytm = backend();
+    let (old, _) = ytm.transport().visitor_data().expect("visitor");
+    ytm.transport().burn_visitor_data(&old);
+    // Refused from a Windows PC on 2026-12-25, not from a Mac.
+    let song = gengfi_model::VideoId::new("tfvG0TIE5js");
+    let s = ytm.stream_resolver().resolve(&song, &StreamPreferences::default()).expect("resolve");
+    let (now, new) = ytm.transport().visitor_data().expect("visitor");
+    println!("{} via {}, visitor of {} characters", song, s.resolver, now.len());
+    assert!(now != old && !new);
+}

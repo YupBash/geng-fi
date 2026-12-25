@@ -42,6 +42,10 @@ spec the implementation follows. Raw material: `innertube_player_clients.js`
   refused it with "not a bot", even brand new, while a short one was accepted from the same IP; on a Mac
   the same day it still accepted both. So the bootstrap sends a `FEmusic_home` browse without visitor data
   and keeps the one of the answer; anything over 256 characters is dropped, also from the saved state.
+- **A bot check burns the visitor** (same PC, same day): with a brand new visitor the player refused
+  `tfvG0TIE5js` (VISIONOS and IOS_PRODUCER) and accepted `ghEpW5vgCJc`, but after that one refusal the same
+  visitor was refused for `ghEpW5vgCJc` too. From a Mac, three new visitors out of three played both songs. So a refused visitor is dropped at once, also from the saved state; the song is tried once more with
+  a new one, then left to yt-dlp for 5 minutes; at most 6 new visitors are asked for per minute.
 - The client version changes often: scrape it at startup (cache ~1 day), fallback to the constant above.
 - Continuations (all verified 200):
   - search (filtered) → query params `&ctoken=<tok>&continuation=<tok>&type=next` on `search`, body = context only.
