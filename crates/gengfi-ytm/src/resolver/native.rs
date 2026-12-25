@@ -5,7 +5,7 @@ use super::player::{PlayerContext, PlayerFailure, parse_player_response};
 use crate::transport::{InnerTubeClient, YOUTUBE_ORIGIN};
 use gengfi_model::service::StreamResolver;
 use gengfi_model::time::now_secs;
-use gengfi_model::{GengfiError, Result, StreamInfo, StreamPreferences, VideoId};
+use gengfi_model::{Result, StreamInfo, StreamPreferences, VideoId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -167,31 +167,70 @@ impl StreamResolver for NativeResolver {
     }
 
     fn resolve(&self, id: &VideoId, prefs: &StreamPreferences) -> Result<StreamInfo> {
-        let visitor = self
-            .client
-            .visitor_data()
-            .ok_or_else(|| GengfiError::unavailable("no YouTube visitor data (session bootstrap failed)"))?;
-        match self.attempt(id, prefs, &visitor) {
-            Ok(s) => Ok(s),
+        ask_player(&*self.client, id, |visitor| self.attempt(id, prefs, visitor))
+    }
+}
+
+/// Where the visitors come from (the transport, but in tests).
+trait VisitorSource {
+    /// A visitor, and whether it is brand new.
+    fn visitor(&self) -> Result<(String, bool)>;
+    fn burn(&self, visitor: &str);
+    fn refuse_song(&self, song: &VideoId);
+    fn is_song_refused(&self, song: &VideoId) -> bool;
+}
+
+impl VisitorSource for InnerTubeClient {
+    fn visitor(&self) -> Result<(String, bool)> {
+        self.visitor_data()
+    }
+    fn burn(&self, visitor: &str) {
+        self.burn_visitor_data(visitor);
+    }
+    fn refuse_song(&self, song: &VideoId) {
+        InnerTubeClient::refuse_song(self, song);
+    }
+    fn is_song_refused(&self, song: &VideoId) -> bool {
+        InnerTubeClient::is_song_refused(self, song)
+    }
+}
+
+/// Asks the player for `song`, a second time with another visitor after a bot
+/// check. A visitor refused once is refused for every song: it is never used
+/// again. A song refused to a brand new one is left to the resolvers that need
+/// no visitor (yt-dlp) for a few minutes.
+fn ask_player<T>(
+    source: &impl VisitorSource,
+    song: &VideoId,
+    mut attempt: impl FnMut(&str) -> Result<T, PlayerFailure>,
+) -> Result<T> {
+    let mut last = "this song was refused to a new visitor lately".to_owned();
+    for _ in 0..2 {
+        if source.is_song_refused(song) {
+            break;
+        }
+        let (visitor, new) = source.visitor()?;
+        match attempt(&visitor) {
+            Ok(found) => return Ok(found),
             Err(PlayerFailure::BotCheck(reason)) => {
-                tracing::info!(resolver = %self.name, "bot check ({reason}): refreshing visitor data");
-                if !self.client.refresh_session() {
-                    return Err(PlayerFailure::BotCheck(reason).into_error());
+                tracing::info!(video = %song.as_str(), new, "bot check ({reason}): dropping this visitor");
+                source.burn(&visitor);
+                if new {
+                    source.refuse_song(song);
                 }
-                let visitor = self
-                    .client
-                    .visitor_data()
-                    .ok_or_else(|| GengfiError::unavailable("no YouTube visitor data after refresh"))?;
-                self.attempt(id, prefs, &visitor).map_err(PlayerFailure::into_error)
+                last = reason;
             }
-            Err(e) => Err(e.into_error()),
+            Err(e) => return Err(e.into_error()),
         }
     }
+    Err(PlayerFailure::BotCheck(last).into_error())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashSet;
 
     #[test]
     fn player_request_matches_findings() {
@@ -219,6 +258,78 @@ mod tests {
         let ios = PlayerClientSpec::ios_producer();
         assert_eq!(ios.client_id, 92);
         assert_eq!(ios.client_context("en")["osName"], "iPhone");
+    }
+
+    /// YouTube as seen from a Windows PC on 2026-12-25: some songs are refused
+    /// to any visitor, who is then refused for all songs.
+    #[derive(Default)]
+    struct Suspicious {
+        current: RefCell<Option<String>>,
+        given: Cell<u32>,
+        distrusted: RefCell<HashSet<String>>,
+        songs: RefCell<HashSet<String>>,
+        asked: Cell<u32>,
+    }
+
+    impl VisitorSource for Suspicious {
+        fn visitor(&self) -> Result<(String, bool)> {
+            if let Some(v) = self.current.borrow().clone() {
+                return Ok((v, false));
+            }
+            self.given.set(self.given.get() + 1);
+            let v = format!("v{}", self.given.get());
+            *self.current.borrow_mut() = Some(v.clone());
+            Ok((v, true))
+        }
+        fn burn(&self, visitor: &str) {
+            self.current.borrow_mut().take_if(|v| v == visitor);
+        }
+        fn refuse_song(&self, song: &VideoId) {
+            self.songs.borrow_mut().insert(song.as_str().to_owned());
+        }
+        fn is_song_refused(&self, song: &VideoId) -> bool {
+            self.songs.borrow().contains(song.as_str())
+        }
+    }
+
+    impl Suspicious {
+        fn play(&self, song: &str) -> Result<()> {
+            ask_player(self, &VideoId::new(song), |visitor| {
+                self.asked.set(self.asked.get() + 1);
+                if song == "bad" {
+                    self.distrusted.borrow_mut().insert(visitor.to_owned());
+                }
+                if self.distrusted.borrow().contains(visitor) {
+                    return Err(PlayerFailure::BotCheck("not a bot".into()));
+                }
+                Ok(())
+            })
+        }
+    }
+
+    #[test]
+    fn a_refused_song_does_not_spoil_the_next_ones() {
+        let youtube = Suspicious::default();
+        youtube.play("good").unwrap();
+        let e = youtube.play("bad").unwrap_err();
+        assert!(e.message.contains("bot check"), "{e}");
+        assert_eq!((youtube.given.get(), youtube.asked.get()), (2, 3), "tried with the old visitor, then a new one");
+        // The next client, then the user trying again: no more visitor wasted.
+        assert!(youtube.play("bad").unwrap_err().message.contains("bot check"));
+        assert_eq!((youtube.given.get(), youtube.asked.get()), (2, 3));
+        youtube.play("good").unwrap();
+        youtube.play("other").unwrap();
+        assert_eq!((youtube.given.get(), youtube.asked.get()), (3, 5));
+    }
+
+    #[test]
+    fn a_visitor_burned_earlier_costs_one_more_try_only() {
+        let youtube = Suspicious::default();
+        youtube.play("good").unwrap();
+        youtube.distrusted.borrow_mut().insert("v1".into());
+        youtube.play("good").unwrap();
+        assert_eq!((youtube.given.get(), youtube.asked.get()), (2, 3));
+        assert!(!youtube.is_song_refused(&VideoId::new("good")));
     }
 
     #[test]

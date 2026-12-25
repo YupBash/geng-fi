@@ -57,11 +57,9 @@ impl Default for SessionState {
 }
 
 impl SessionState {
-    /// `true` when the state was bootstrapped less than [`SESSION_MAX_AGE_SECS`] ago
-    /// and has visitor data (nothing plays without it).
+    /// `true` when the state was bootstrapped less than [`SESSION_MAX_AGE_SECS`] ago.
     pub fn is_fresh(&self, now_secs: u64) -> bool {
-        self.visitor_data.is_some()
-            && self.fetched_at != 0
+        self.fetched_at != 0
             && self.fetched_at <= now_secs + 300
             && now_secs.saturating_sub(self.fetched_at) < SESSION_MAX_AGE_SECS
     }
@@ -175,7 +173,6 @@ mod tests {
         s.apply_ytcfg(&cfg, None, 1000);
         assert_eq!(s.music_client_version, "1.20261213.16.00");
         assert_eq!(s.visitor_data, None);
-        assert!(!s.is_fresh(1001), "a session without visitor data can't play anything");
     }
 
     #[test]
@@ -186,7 +183,6 @@ mod tests {
         let s = SessionState::load(&path).unwrap();
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(s.visitor_data, None);
-        assert!(!s.is_fresh(1001), "asks for another one at once");
     }
 
     #[test]

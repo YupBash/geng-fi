@@ -4,6 +4,7 @@
 
 pub mod ratelimit;
 pub mod session;
+pub mod visitors;
 
 pub use session::SessionState;
 
@@ -14,12 +15,13 @@ use crate::util::{truncate, url_encode};
 use gengfi_innertube::{ApiHost, RequestSpec, parse};
 use gengfi_model::diagnostics::NetworkStats;
 use gengfi_model::time::now_secs;
-use gengfi_model::{ErrorKind, GengfiError, Result};
+use gengfi_model::{ErrorKind, GengfiError, Result, VideoId};
 use ratelimit::TokenBucket;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use visitors::Visitors;
 
 /// Desktop browser User-Agent used for music.youtube.com / www.youtube.com.
 pub const BROWSER_USER_AGENT: &str =
@@ -213,6 +215,8 @@ pub struct InnerTubeClient {
     session: RwLock<SessionState>,
     /// Time of the last bootstrap attempt; the mutex also serializes bootstraps.
     bootstrap: Mutex<Option<Instant>>,
+    /// Locked before `session` when both are.
+    visitors: Mutex<Visitors>,
     state_path: Option<PathBuf>,
     gl_override: Option<String>,
     stats: Mutex<NetworkStats>,
@@ -269,6 +273,7 @@ impl InnerTubeClient {
             limiter: TokenBucket::new(config.max_requests_per_second),
             session: RwLock::new(state),
             bootstrap: Mutex::new(None),
+            visitors: Mutex::default(),
             state_path,
             gl_override,
             stats: Mutex::new(NetworkStats::default()),
@@ -311,12 +316,58 @@ impl InnerTubeClient {
         self.session.read().clone()
     }
 
-    /// Visitor data of the session (bootstrapping when needed).
-    pub fn visitor_data(&self) -> Option<String> {
-        self.session().visitor_data
+    /// Visitor data to ask the player with, and whether it was just obtained:
+    /// the session's, else that of a newcomer (a few per minute at most).
+    pub fn visitor_data(&self) -> Result<(String, bool)> {
+        if let Some(vd) = self.session().visitor_data {
+            return Ok((vd, false));
+        }
+        // One renewal at a time: the others wait for it, then share its visitor.
+        let _renewing = self.bootstrap.lock();
+        let state = self.session.read().clone();
+        if let Some(vd) = state.visitor_data {
+            return Ok((vd, false));
+        }
+        if !self.visitors.lock().may_renew(Instant::now()) {
+            return Err(GengfiError::unavailable("YouTube bot check: too many visitors refused lately"));
+        }
+        let vd = self.ask_visitor_data(&state)?;
+        let snapshot = {
+            let mut s = self.session.write();
+            s.visitor_data = Some(vd.clone());
+            s.clone()
+        };
+        self.persist(&snapshot);
+        Ok((vd, true))
     }
 
-    /// Forces a new bootstrap (e.g. after a "not a bot" check). Returns `true` when
+    /// The player took this visitor for a robot: it is never used again, nor kept
+    /// for the next start.
+    pub fn burn_visitor_data(&self, visitor: &str) {
+        let snapshot = {
+            let mut visitors = self.visitors.lock();
+            visitors.burn(visitor);
+            let mut s = self.session.write();
+            if s.visitor_data.as_deref() != Some(visitor) {
+                return;
+            }
+            s.visitor_data = None;
+            s.clone()
+        };
+        self.persist(&snapshot);
+    }
+
+    /// Remembers for a while that `song` was refused to a brand new visitor.
+    pub fn refuse_song(&self, song: &VideoId) {
+        self.visitors.lock().refuse_song(song, Instant::now());
+    }
+
+    /// Whether `song` was refused to a brand new visitor lately.
+    pub fn is_song_refused(&self, song: &VideoId) -> bool {
+        self.visitors.lock().is_song_refused(song, Instant::now())
+    }
+
+    /// Forces a new bootstrap (YouTube rejected a request as malformed). Returns `true` when
     /// a fresh state was obtained.
     pub fn refresh_session(&self) -> bool {
         self.bootstrap(true)
@@ -439,6 +490,11 @@ impl InnerTubeClient {
     fn capture_visitor_data(&self, v: &Value) {
         let Some(vd) = parse::visitor_data(v).filter(|vd| session::usable_visitor_data(vd)) else { return };
         let snapshot = {
+            // The answer to a request sent before its visitor was refused.
+            let visitors = self.visitors.lock();
+            if visitors.is_burned(&vd) {
+                return;
+            }
             let mut s = self.session.write();
             if s.visitor_data.as_deref() == Some(vd.as_str()) {
                 return;
@@ -748,6 +804,28 @@ mod tests {
         client.report_cookies(url, &signed, &[]);
         client.report_cookies(url, &signed, &set);
         assert_eq!(*seen.lock(), vec![("music.youtube.com".to_owned(), "SAPISID=a".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn a_burned_visitor_is_forgotten_and_does_not_come_back() {
+        let dir = std::env::temp_dir().join(format!("gengfi-ytm-burned-{}", std::process::id()));
+        let path = dir.join(session::STATE_FILE_NAME);
+        SessionState { fetched_at: now_secs(), ..state() }.save(&path).unwrap();
+        let client = InnerTubeClient::new(&YtmConfig::default(), Some(path.clone())).unwrap();
+        assert_eq!(client.visitor_data().unwrap(), ("VD123".to_owned(), false));
+        client.burn_visitor_data("another");
+        assert_eq!(client.session().visitor_data.as_deref(), Some("VD123"));
+
+        client.burn_visitor_data("VD123");
+        assert_eq!(client.session().visitor_data, None);
+        assert_eq!(SessionState::load(&path).unwrap().visitor_data, None, "nor on disk");
+        let answer = |vd: &str| json!({"responseContext": {"visitorData": vd}});
+        client.capture_visitor_data(&answer("VD123"));
+        assert_eq!(client.session().visitor_data, None);
+        client.capture_visitor_data(&answer("NEW"));
+        assert_eq!(client.visitor_data().unwrap(), ("NEW".to_owned(), false));
+        assert_eq!(client.network_stats().requests, 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
