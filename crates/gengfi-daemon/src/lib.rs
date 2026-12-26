@@ -26,10 +26,10 @@ use crate::host::{DaemonHost, HostParts, ShutdownReason, ShutdownSignal};
 use clap::Parser;
 use gengfi_api::{ApiServer, ApiServerHandle};
 use gengfi_audio::{AudioEngine, OutputKind};
-use gengfi_core::{ArtworkCache, ArtworkConfig, Engine, ExtensionHost, StatsRecorder, StatsStore};
+use gengfi_core::{ArtworkCache, ArtworkConfig, Engine, EngineHandle, ExtensionHost, StatsRecorder, StatsStore};
 use gengfi_model::paths::{AppPaths, HOME_ENV};
 use gengfi_model::service::{AccountService, AuthMethod};
-use gengfi_model::{Event, GengfiError, Result};
+use gengfi_model::{Command, Event, GengfiError, Result};
 use gengfi_plugin::{ExtensionFactory, Host};
 use gengfi_ytm::YtMusic;
 use std::path::PathBuf;
@@ -294,6 +294,9 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
         Arc::new(gengfi_core::local::LocalCatalog::new(ytm.clone(), local.clone()));
     let audio = SharedAudio::new(start_audio(&cfg)?);
     let engine = Engine::spawn(cfg.playback.clone(), catalog.clone(), resolver, Box::new(audio.clone()), paths.clone());
+    if cfg!(target_os = "android") {
+        full_volume(&engine)?;
+    }
     let stats = StatsStore::new(paths.data_dir.join("stats"));
     let stats_thread =
         StatsRecorder::new(stats.clone(), Arc::new(gengfi_win::utc_offset_minutes)).spawn(engine.subscribe());
@@ -341,9 +344,42 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
     if engine.is_stopped() { Ok(()) } else { Err(GengfiError::internal("the engine did not stop")) }
 }
 
+/// On a phone the volume keys set the system's volume and the app has no slider
+/// of its own: the engine plays at full level, whatever the default volume or
+/// the restored session says (60 % would be 13 dB below the other apps).
+fn full_volume(engine: &EngineHandle) -> Result<()> {
+    engine.dispatch(Command::SetVolume { volume: 100 })?;
+    engine.dispatch(Command::SetMuted { muted: false })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gengfi_core::EngineConfig;
+    use gengfi_core::testing::{MockAudio, MockResolver};
+    use gengfi_ytm::{FileSecretStore, YtDlpMode, YtmConfig};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_phone_plays_at_full_level_even_after_a_quieter_session() {
+        let root = std::env::temp_dir().join(format!("geng-fi-service-volume-{}", std::process::id()));
+        let paths = AppPaths::portable(root.clone());
+        paths.ensure().unwrap();
+        std::fs::write(paths.session_file(), r#"{"volume": 60, "muted": true}"#).unwrap();
+        let cfg = YtmConfig { use_ytdlp: YtDlpMode::Never, ..Default::default() };
+        let catalog = YtMusic::new(cfg, &paths, Box::new(FileSecretStore::new(paths.credentials_file()))).unwrap();
+        let (audio, _control) = MockAudio::new(true);
+        let engine = Engine::spawn(EngineConfig::default(), catalog, MockResolver::new(), Box::new(audio), paths);
+        assert_eq!((engine.snapshot().volume, engine.snapshot().muted), (60, true), "session restored");
+        full_volume(&engine).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (engine.snapshot().volume, engine.snapshot().muted) != (100, false) {
+            assert!(Instant::now() < deadline, "still at {}", engine.snapshot().volume);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn cli_flags_parse() {
