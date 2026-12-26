@@ -79,6 +79,14 @@
   "it": "Account",
   "ru": "Аккаунт"
  },
+ "Add to a playlist": {
+  "fr": "Ajouter à une playlist",
+  "es": "Añadir a una playlist",
+  "de": "Zu Playlist hinzufügen",
+  "pt": "Adicionar a uma playlist",
+  "it": "Aggiungi a una playlist",
+  "ru": "Добавить в плейлист"
+ },
  "Add to liked songs": {
   "fr": "Ajouter aux titres likés",
   "es": "Añadir a canciones que me gustan",
@@ -110,6 +118,14 @@
   "pt": "Adicionado à fila",
   "it": "Aggiunto alla coda",
   "ru": "Добавлено в очередь"
+ },
+ "Added to “{title}”": {
+  "fr": "Ajouté à « {title} »",
+  "es": "Añadida a «{title}»",
+  "de": "Zu „{title}“ hinzugefügt",
+  "pt": "Adicionada a “{title}”",
+  "it": "Aggiunto a “{title}”",
+  "ru": "Добавлено в «{title}»"
  },
  "Album": {
   "fr": "Album",
@@ -311,6 +327,14 @@
   "it": "Ricerca di nuovi brani nelle playlist",
   "ru": "Поиск новых треков в плейлистах"
  },
+ "Choose a picture": {
+  "fr": "Choisir une image",
+  "es": "Elegir una imagen",
+  "de": "Bild auswählen",
+  "pt": "Escolher uma imagem",
+  "it": "Scegli un'immagine",
+  "ru": "Выбрать картинку"
+ },
  "Clear": {
   "fr": "Vider",
   "es": "Vaciar",
@@ -359,6 +383,14 @@
   "it": "Copertina del brano in riproduzione",
   "ru": "Обложка текущей песни"
  },
+ "Create": {
+  "fr": "Créer",
+  "es": "Crear",
+  "de": "Erstellen",
+  "pt": "Criar",
+  "it": "Crea",
+  "ru": "Создать"
+ },
  "Crossfade": {
   "fr": "Fondu enchaîné",
   "es": "Fundido",
@@ -390,6 +422,22 @@
   "pt": "Chave do DeepL",
   "it": "Chiave DeepL",
   "ru": "Ключ DeepL"
+ },
+ "Delete": {
+  "fr": "Supprimer",
+  "es": "Eliminar",
+  "de": "Löschen",
+  "pt": "Excluir",
+  "it": "Elimina",
+  "ru": "Удалить"
+ },
+ "Delete the playlist?": {
+  "fr": "Supprimer la playlist ?",
+  "es": "¿Eliminar la playlist?",
+  "de": "Playlist löschen?",
+  "pt": "Excluir a playlist?",
+  "it": "Eliminare la playlist?",
+  "ru": "Удалить плейлист?"
  },
  "Dino": {
   "fr": "Dino",
@@ -783,6 +831,22 @@
   "it": "Altro",
   "ru": "Ещё"
  },
+ "Name": {
+  "fr": "Nom",
+  "es": "Nombre",
+  "de": "Name",
+  "pt": "Nome",
+  "it": "Nome",
+  "ru": "Название"
+ },
+ "New playlist": {
+  "fr": "Nouvelle playlist",
+  "es": "Nueva playlist",
+  "de": "Neue Playlist",
+  "pt": "Nova playlist",
+  "it": "Nuova playlist",
+  "ru": "Новый плейлист"
+ },
  "New version": {
   "fr": "Nouvelle version",
   "es": "Nueva versión",
@@ -1047,6 +1111,38 @@
   "it": "Personalizzazione",
   "ru": "Персонализация"
  },
+ "Picture changed on this phone. YouTube Music keeps its own.": {
+  "fr": "Image changée sur ce téléphone. YouTube Music garde la sienne.",
+  "es": "Imagen cambiada en este teléfono. YouTube Music mantiene la suya.",
+  "de": "Bild auf diesem Handy geändert. YouTube Music behält seins.",
+  "pt": "Imagem alterada neste celular. O YouTube Music mantém a dele.",
+  "it": "Immagine cambiata su questo telefono. YouTube Music mantiene la sua.",
+  "ru": "Картинка изменена на этом телефоне. В YouTube Music останется прежняя."
+ },
+ "Pin": {
+  "fr": "Épingler",
+  "es": "Fijar",
+  "de": "Anheften",
+  "pt": "Fixar",
+  "it": "Fissa",
+  "ru": "Закрепить"
+ },
+ "Pinned": {
+  "fr": "Épinglés",
+  "es": "Fijados",
+  "de": "Angeheftet",
+  "pt": "Fixados",
+  "it": "Fissati",
+  "ru": "Закреплённые"
+ },
+ "Pinned to Home and Library": {
+  "fr": "Épinglée à l'accueil et dans la bibliothèque",
+  "es": "Fijada en Inicio y en la biblioteca",
+  "de": "An Startseite und Bibliothek angeheftet",
+  "pt": "Fixada no Início e na Biblioteca",
+  "it": "Fissata nella Home e nella libreria",
+  "ru": "Закреплён на главной и в медиатеке"
+ },
  "Play": {
   "fr": "Lecture",
   "es": "Reproducir",
@@ -1175,6 +1271,14 @@
   "it": "Rimuovi dai brani che ti piacciono",
   "ru": "Убрать из понравившихся"
  },
+ "Remove from this playlist": {
+  "fr": "Retirer de cette playlist",
+  "es": "Quitar de esta playlist",
+  "de": "Aus dieser Playlist entfernen",
+  "pt": "Remover desta playlist",
+  "it": "Rimuovi da questa playlist",
+  "ru": "Удалить из этого плейлиста"
+ },
  "Remove the key": {
   "fr": "Retirer la clé",
   "es": "Quitar la clave",
@@ -1198,6 +1302,38 @@
   "pt": "Removida do offline",
   "it": "Rimossa dall'offline",
   "ru": "Убрано из офлайна"
+ },
+ "Removed from the playlist": {
+  "fr": "Retiré de la playlist",
+  "es": "Quitado de la playlist",
+  "de": "Aus der Playlist entfernt",
+  "pt": "Removido da playlist",
+  "it": "Rimosso dalla playlist",
+  "ru": "Удалено из плейлиста"
+ },
+ "Rename": {
+  "fr": "Renommer",
+  "es": "Renombrar",
+  "de": "Umbenennen",
+  "pt": "Renomear",
+  "it": "Rinomina",
+  "ru": "Переименовать"
+ },
+ "Rename the playlist": {
+  "fr": "Renommer la playlist",
+  "es": "Renombrar la playlist",
+  "de": "Playlist umbenennen",
+  "pt": "Renomear a playlist",
+  "it": "Rinomina la playlist",
+  "ru": "Переименовать плейлист"
+ },
+ "Renamed to “{title}”": {
+  "fr": "Renommée en « {title} »",
+  "es": "Renombrada como «{title}»",
+  "de": "Umbenannt in „{title}“",
+  "pt": "Renomeada para “{title}”",
+  "it": "Rinominata in “{title}”",
+  "ru": "Переименован в «{title}»"
  },
  "Reverse order": {
   "fr": "Ordre inverse",
@@ -1326,6 +1462,14 @@
   "pt": "Entre no YouTube Music para curtir músicas.",
   "it": "Accedi a YouTube Music per mettere mi piace ai brani.",
   "ru": "Войдите в YouTube Music, чтобы отмечать треки."
+ },
+ "Sign in to YouTube Music to manage playlists.": {
+  "fr": "Connectez-vous à YouTube Music pour gérer vos playlists.",
+  "es": "Inicia sesión en YouTube Music para gestionar tus playlists.",
+  "de": "Melde dich bei YouTube Music an, um Playlists zu verwalten.",
+  "pt": "Entre no YouTube Music para gerenciar suas playlists.",
+  "it": "Accedi a YouTube Music per gestire le playlist.",
+  "ru": "Войдите в YouTube Music, чтобы управлять плейлистами."
  },
  "Sign in to YouTube Music to see your playlists and liked songs.": {
   "fr": "Connectez-vous à YouTube Music pour voir vos playlists et vos titres likés.",
@@ -1631,6 +1775,14 @@
   "it": "Questo telefono",
   "ru": "Этот телефон"
  },
+ "This picture can't be used. Try another one.": {
+  "fr": "Cette image ne peut pas être utilisée. Essayez-en une autre.",
+  "es": "No se puede usar esta imagen. Prueba con otra.",
+  "de": "Dieses Bild kann nicht verwendet werden. Versuch ein anderes.",
+  "pt": "Não dá para usar esta imagem. Tente outra.",
+  "it": "Questa immagine non si può usare. Provane un'altra.",
+  "ru": "Эту картинку нельзя использовать. Попробуйте другую."
+ },
  "This song": {
   "fr": "Ce titre",
   "es": "Esta canción",
@@ -1646,6 +1798,14 @@
   "pt": "Título",
   "it": "Titolo",
   "ru": "Название"
+ },
+ "Too many pins: unpin a playlist first.": {
+  "fr": "Trop d'épingles : désépinglez d'abord une playlist.",
+  "es": "Demasiadas playlists fijadas: desfija una primero.",
+  "de": "Zu viele angeheftet: Löse zuerst eine Playlist.",
+  "pt": "Playlists fixadas demais: desafixe uma primeiro.",
+  "it": "Troppe playlist fissate: rimuovine prima una.",
+  "ru": "Слишком много закреплённых: сначала открепите плейлист."
  },
  "Top artists": {
   "fr": "Artistes les plus écoutés",
@@ -1727,6 +1887,22 @@
   "it": "Sott'acqua",
   "ru": "Под водой"
  },
+ "Unpin": {
+  "fr": "Désépingler",
+  "es": "Desfijar",
+  "de": "Lösen",
+  "pt": "Desafixar",
+  "it": "Rimuovi dai fissati",
+  "ru": "Открепить"
+ },
+ "Unpinned": {
+  "fr": "Désépinglée",
+  "es": "Desfijada",
+  "de": "Gelöst",
+  "pt": "Desafixada",
+  "it": "Rimossa dai fissati",
+  "ru": "Откреплён"
+ },
  "Update": {
   "fr": "Mettre à jour",
   "es": "Actualizar",
@@ -1734,6 +1910,14 @@
   "pt": "Atualizar",
   "it": "Aggiorna",
   "ru": "Обновить"
+ },
+ "Use the original cover": {
+  "fr": "Reprendre l'image d'origine",
+  "es": "Usar la portada original",
+  "de": "Originalcover verwenden",
+  "pt": "Usar a capa original",
+  "it": "Usa la copertina originale",
+  "ru": "Вернуть исходную обложку"
  },
  "Videos": {
   "fr": "Vidéos",
@@ -2006,5 +2190,29 @@
   "pt": "“{title}”",
   "it": "“{title}”",
   "ru": "«{title}»"
+ },
+ "“{title}” created": {
+  "fr": "« {title} » créée",
+  "es": "«{title}» creada",
+  "de": "„{title}“ erstellt",
+  "pt": "“{title}” criada",
+  "it": "“{title}” creata",
+  "ru": "«{title}» создан"
+ },
+ "“{title}” deleted": {
+  "fr": "« {title} » supprimée",
+  "es": "«{title}» eliminada",
+  "de": "„{title}“ gelöscht",
+  "pt": "“{title}” excluída",
+  "it": "“{title}” eliminata",
+  "ru": "«{title}» удалён"
+ },
+ "“{title}” will be deleted from your YouTube Music account. This can't be undone.": {
+  "fr": "« {title} » sera supprimée de votre compte YouTube Music. C'est définitif.",
+  "es": "«{title}» se eliminará de tu cuenta de YouTube Music. No se puede deshacer.",
+  "de": "„{title}“ wird aus deinem YouTube-Music-Konto gelöscht. Das lässt sich nicht rückgängig machen.",
+  "pt": "“{title}” será excluída da sua conta do YouTube Music. Isso não pode ser desfeito.",
+  "it": "“{title}” verrà eliminata dal tuo account YouTube Music. Non si può annullare.",
+  "ru": "«{title}» будет удалён из вашего аккаунта YouTube Music. Это нельзя отменить."
  }
 }

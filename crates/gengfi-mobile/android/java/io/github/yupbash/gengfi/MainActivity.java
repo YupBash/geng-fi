@@ -142,6 +142,98 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    private static final int PICK_COVER = 3;
+    /** Largest side of a playlist cover, in pixels. */
+    private static final int COVER_SIDE = 1024;
+
+    /** Lets the user pick a picture; Rust reads what {@link #coverDone} leaves. */
+    public void pickCover() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            try {
+                startActivityForResult(i, PICK_COVER);
+            } catch (Exception e) {
+                coverDone("failed");
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_COVER) {
+            return;
+        }
+        Uri picture = result == RESULT_OK && data != null ? data.getData() : null;
+        if (picture == null) {
+            coverDone("cancelled");
+            return;
+        }
+        new Thread(() -> coverDone(saveCover(picture) ? "ok" : "failed")).start();
+    }
+
+    /** Copies a picture, made smaller, to files/cover-picked.jpg. */
+    private boolean saveCover(Uri picture) {
+        try {
+            android.graphics.Bitmap image = readPicture(picture);
+            if (image == null) {
+                return false;
+            }
+            try (java.io.OutputStream out = new java.io.FileOutputStream(
+                    new java.io.File(getFilesDir(), "cover-picked.jpg"))) {
+                return image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
+            }
+        } catch (Exception | OutOfMemoryError e) {
+            android.util.Log.w("gengfi", "cover: " + e);
+            return false;
+        }
+    }
+
+    private android.graphics.Bitmap readPicture(Uri picture) throws java.io.IOException {
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Turns a photo the right way up, and reads HEIC.
+            return android.graphics.ImageDecoder.decodeBitmap(
+                    android.graphics.ImageDecoder.createSource(getContentResolver(), picture),
+                    (decoder, info, source) -> {
+                        decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                        int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                        float k = Math.min(1f, (float) COVER_SIDE / Math.min(w, h));
+                        // A very long picture (a panorama) stays within reason.
+                        k = Math.min(k, 4f * COVER_SIDE / Math.max(w, h));
+                        decoder.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+                    });
+        }
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (java.io.InputStream in = getContentResolver().openInputStream(picture)) {
+            android.graphics.BitmapFactory.decodeStream(in, null, o);
+        }
+        o.inJustDecodeBounds = false;
+        o.inSampleSize = 1;
+        while (Math.min(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= COVER_SIDE) {
+            o.inSampleSize *= 2;
+        }
+        try (java.io.InputStream in = getContentResolver().openInputStream(picture)) {
+            return android.graphics.BitmapFactory.decodeStream(in, null, o);
+        }
+    }
+
+    /** Written last and in one go: Rust reads it as soon as it is there. */
+    private void coverDone(String result) {
+        java.io.File part = new java.io.File(getFilesDir(), "cover-done.part");
+        try (java.io.OutputStream out = new java.io.FileOutputStream(part)) {
+            out.write(result.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            android.util.Log.w("gengfi", "cover: " + e);
+            return;
+        }
+        if (!part.renameTo(new java.io.File(getFilesDir(), "cover-done.txt"))) {
+            android.util.Log.w("gengfi", "cover: not renamed");
+        }
+    }
+
     /** An update waiting for "install unknown apps" to be allowed. */
     private boolean updatePending;
 

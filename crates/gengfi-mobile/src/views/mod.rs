@@ -5,6 +5,7 @@ pub mod lyrics;
 pub mod more;
 pub mod pages;
 pub mod player;
+pub mod playlist_menu;
 pub mod song_menu;
 pub mod stats;
 
@@ -670,15 +671,31 @@ pub fn song_row(ui: &mut Ui, app: &mut MobileApp, track: &Track, current: bool) 
     }
     let dots = Rect::from_min_max(pos2(r.rect.max.x - DOTS, r.rect.min.y), r.rect.max);
     let more = ui.interact(dots, r.id.with("menu"), Sense::click());
-    if more.is_pointer_button_down_on() {
-        ui.painter().circle_filled(dots.center(), 20.0, Color32::from_white_alpha(18));
-    }
-    icons::paint(ui.painter(), Rect::from_center_size(dots.center(), vec2(24.0, 24.0)), Icon::More, DIM);
+    playlist_menu::dots(ui, dots, &more);
     if more.clicked() || more.secondary_clicked() || r.secondary_clicked() {
         app.open_sheet(Sheet::Song(Box::new(track.clone())));
         return false;
     }
     r.clicked()
+}
+
+/// A playlist's line, with its dots like a song's: a tap opens it.
+pub fn playlist_row(ui: &mut Ui, app: &mut MobileApp, playlist: &gengfi_model::PlaylistSummary) {
+    const DOTS: f32 = 52.0;
+    let thumbs = app.mine.cover(&playlist.id).unwrap_or(&playlist.thumbnails).to_vec();
+    let sub = playlist.subtitle.clone().or_else(|| playlist.author.clone()).unwrap_or_default();
+    let r = line(ui, app, (&thumbs, false), (&playlist.title, TEXT), &sub, DOTS);
+    if !ui.is_rect_visible(r.rect) {
+        return;
+    }
+    let dots = Rect::from_min_max(pos2(r.rect.max.x - DOTS, r.rect.min.y), r.rect.max);
+    let more = ui.interact(dots, r.id.with("menu"), Sense::click());
+    playlist_menu::dots(ui, dots, &more);
+    if more.clicked() || more.secondary_clicked() || r.secondary_clicked() {
+        app.playlist_menu(playlist.into());
+    } else if r.clicked() {
+        app.go(Screen::Detail(crate::app::DetailKey::Playlist(playlist.id.clone())));
+    }
 }
 
 /// The line itself: its cover (round or not), its title and color, and the
