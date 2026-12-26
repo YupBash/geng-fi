@@ -5,7 +5,9 @@ use crate::i18n::tr;
 use crate::messages;
 use crate::net::{Msg, Net};
 use crate::platform;
+use crate::playlists::{self, Change, Mine, Picked, Target};
 use crate::views;
+use crate::views::playlist_menu::Naming;
 use egui::{Color32, Ui};
 use gengfi_client::Client;
 use gengfi_model::paths::AppPaths;
@@ -25,6 +27,8 @@ pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x22, 0x29);
 pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF7);
 pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xA3, 0xAE);
 
+/// Between two looks for what an Android page left (sign-in, picture).
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 const CONNECT_POLL: Duration = Duration::from_millis(600);
 
 /// Something loaded from the engine. Shared, so drawing it each frame copies nothing.
@@ -80,6 +84,8 @@ pub struct Detail {
     pub tracks: Vec<Track>,
     /// An artist's albums.
     pub albums: Vec<AlbumSummary>,
+    /// The user's own playlist.
+    pub editable: bool,
 }
 
 impl From<Playlist> for Detail {
@@ -90,6 +96,7 @@ impl From<Playlist> for Detail {
             thumbnails: p.thumbnails,
             tracks: p.tracks,
             albums: Vec::new(),
+            editable: p.editable,
         }
     }
 }
@@ -103,7 +110,7 @@ impl From<Album> for Detail {
             subtitle: [artists, year].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
             thumbnails: a.summary.thumbnails,
             tracks: a.tracks,
-            albums: Vec::new(),
+            ..Default::default()
         }
     }
 }
@@ -116,6 +123,7 @@ impl From<Artist> for Detail {
             thumbnails: a.summary.thumbnails,
             tracks: a.top_songs,
             albums: a.albums,
+            editable: false,
         }
     }
 }
@@ -148,6 +156,12 @@ pub enum Sheet {
     WhatsNew,
     /// What can be done with a song.
     Song(Box<Track>),
+    /// What can be done with a playlist.
+    Playlist(Target),
+    NamePlaylist(Naming),
+    DeletePlaylist(Target),
+    /// The playlists a song can go to.
+    AddTo(Box<Track>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -257,6 +271,12 @@ pub struct MobileApp {
     /// Window size (points) and focus when the insets were last read.
     insets_for: (egui::Vec2, bool),
     pub look: crate::look::Look,
+    /// Pinned playlists and their custom covers.
+    pub mine: Mine,
+    /// The playlist name being typed.
+    pub name_draft: String,
+    /// Android's picture picker is open: its answer is looked for often.
+    picking: bool,
 }
 
 /// What went wrong saving the translation settings, in the phone's language.
@@ -309,6 +329,9 @@ impl MobileApp {
         ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
         Self {
             look,
+            mine: Mine::load(&home),
+            name_draft: String::new(),
+            picking: false,
             net: Net::new(ctx.clone()),
             art: Art::default(),
             home,
@@ -467,10 +490,7 @@ impl MobileApp {
         }
         match tab {
             LibTab::Playlists => {
-                self.playlists = Loadable::Loading;
-                self.net.fetch(|c| {
-                    Msg::Playlists(every_page(c.library_playlists(None), |next| c.library_playlists(Some(next))))
-                });
+                self.load_playlists();
             }
             LibTab::Albums => {
                 self.albums = Loadable::Loading;
@@ -488,6 +508,160 @@ impl MobileApp {
             }
             LibTab::Local | LibTab::Offline => {}
         }
+    }
+
+    pub fn load_playlists(&mut self) {
+        self.playlists = Loadable::Loading;
+        self.net
+            .fetch(|c| Msg::Playlists(every_page(c.library_playlists(None), |next| c.library_playlists(Some(next)))));
+    }
+
+    /// Whether the user may rename or delete a playlist: known for sure once
+    /// it was opened; before, one of the library's.
+    pub fn can_edit(&self, id: &PlaylistId) -> bool {
+        if !self.signed_in() || id.as_str() == PlaylistId::LIKED_MUSIC {
+            return false;
+        }
+        if let Loadable::Ready(page) = self.detail(&DetailKey::Playlist(id.clone())) {
+            return page.editable;
+        }
+        matches!(&self.playlists, Loadable::Ready(list) if list.iter().any(|p| playlists::same(&p.id, id)))
+    }
+
+    /// Opens a playlist's menu.
+    pub fn playlist_menu(&mut self, target: Target) {
+        // Whether it is the user's own: the library tells.
+        if self.signed_in() && !self.playlists.is_settled() {
+            self.load_playlists();
+        }
+        self.open_sheet(Sheet::Playlist(target));
+    }
+
+    /// Asks which playlist `track` goes to.
+    pub fn choose_playlist(&mut self, track: &Track) {
+        if !self.signed_in() {
+            self.toast(tr("Sign in to YouTube Music to manage playlists."));
+            return;
+        }
+        if !self.playlists.is_settled() {
+            self.load_playlists();
+        }
+        self.open_sheet(Sheet::AddTo(Box::new(track.clone())));
+    }
+
+    /// Changes a playlist of the account; shown once YouTube Music did it.
+    fn change_playlist(
+        &self,
+        id: &PlaylistId,
+        change: Change,
+        job: impl FnOnce(&Client, &PlaylistId) -> gengfi_model::Result<()> + Send + 'static,
+    ) {
+        let id = id.clone();
+        self.net.fetch(move |c| Msg::PlaylistChanged(job(c, &id).map(|()| (id, change))));
+    }
+
+    pub fn rename_playlist(&self, id: &PlaylistId, title: String) {
+        self.change_playlist(id, Change::Renamed(title.clone()), move |c, id| c.rename_playlist(id, &title));
+    }
+
+    pub fn delete_playlist(&self, id: &PlaylistId, title: String) {
+        self.change_playlist(id, Change::Deleted(title), |c, id| c.delete_playlist(id));
+    }
+
+    pub fn add_song(&self, id: &PlaylistId, title: String, song: VideoId) {
+        self.change_playlist(id, Change::Added(title), move |c, id| c.add_to_playlist(id, &[song]));
+    }
+
+    pub fn remove_song(&self, id: &PlaylistId, item: gengfi_model::service::PlaylistItemRef) {
+        self.change_playlist(id, Change::Removed(item.clone()), move |c, id| playlists::remove_song(c, id, &item));
+    }
+
+    pub fn create_playlist(&self, title: String, song: Option<VideoId>) {
+        self.net.fetch(move |c| {
+            Msg::PlaylistChanged(playlists::create(c, &title, song).map(|id| (id, Change::Created(title))))
+        });
+    }
+
+    /// Opens Android's picture picker for a playlist's cover.
+    pub fn pick_cover(&mut self, id: &PlaylistId) {
+        match Mine::pick_for(&self.files, id) {
+            Ok(()) => {
+                self.picking = true;
+                platform::pick_cover();
+            }
+            Err(e) => self.toast(e.to_string()),
+        }
+    }
+
+    fn check_picked(&mut self) {
+        let Some(picked) = self.mine.picked(&self.files) else { return };
+        self.picking = false;
+        match picked {
+            Picked::Set => self.toast(tr("Picture changed on this phone. YouTube Music keeps its own.")),
+            Picked::Failed => self.toast(tr("This picture can't be used. Try another one.")),
+            Picked::Cancelled => {}
+        }
+    }
+
+    /// Shows a change made on the account. The lists on screen are changed in
+    /// place: YouTube Music takes a while to give them up to date.
+    fn playlist_changed(&mut self, id: &PlaylistId, change: Change) {
+        let ours = |key: &DetailKey| matches!(key, DetailKey::Playlist(p) if playlists::same(p, id));
+        let mut nothing = Vec::new();
+        let library = match &mut self.playlists {
+            Loadable::Ready(list) => Arc::make_mut(list),
+            _ => &mut nothing,
+        };
+        let page = self.details.iter_mut().find(|(key, _)| ours(key)).and_then(|(_, page)| match page {
+            Loadable::Ready(page) => Some(Arc::make_mut(page)),
+            _ => None,
+        });
+        let said = match change {
+            Change::Renamed(title) => {
+                library.iter_mut().filter(|p| playlists::same(&p.id, id)).for_each(|p| p.title.clone_from(&title));
+                if let Some(page) = page {
+                    page.title.clone_from(&title);
+                }
+                self.mine.renamed(id, &title);
+                tr("Renamed to “{title}”").replace("{title}", &title)
+            }
+            Change::Deleted(title) => {
+                library.retain(|p| !playlists::same(&p.id, id));
+                self.details.retain(|(key, _)| !ours(key));
+                self.mine.deleted(id);
+                if self.offline.pinned(id) {
+                    self.offline.send(&self.net, crate::offline::OfflineAction::Unpin(id.clone()));
+                }
+                if matches!(self.screen(), Screen::Detail(key) if ours(key)) {
+                    self.back();
+                }
+                self.stack.retain(|s| !matches!(s, Screen::Detail(key) if ours(key)));
+                tr("“{title}” deleted").replace("{title}", &title)
+            }
+            Change::Created(title) => {
+                let new = PlaylistSummary { id: id.clone(), title: title.clone(), ..Default::default() };
+                library.insert(0, new);
+                tr("“{title}” created").replace("{title}", &title)
+            }
+            Change::Added(title) => {
+                // Read again the next time it is opened, or now.
+                self.details.retain(|(key, _)| !ours(key));
+                if let Screen::Detail(key) = self.screen().clone()
+                    && ours(&key)
+                {
+                    self.load_detail(key);
+                }
+                tr("Added to “{title}”").replace("{title}", &title)
+            }
+            Change::Removed(item) => {
+                if let Some(page) = page {
+                    page.tracks.retain(|t| t.set_video_id.as_ref() != Some(&item.set_video_id));
+                }
+                tr("Removed from the playlist").to_owned()
+            }
+        };
+        self.sorted = Default::default();
+        self.toast(said);
     }
 
     pub fn load_stats(&mut self) {
@@ -814,10 +988,11 @@ impl MobileApp {
 
     /// The sign-in page left the session's cookies in a file.
     fn check_login(&mut self) {
-        if self.login_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if self.login_checked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
             return;
         }
         self.login_checked = Some(Instant::now());
+        self.check_picked();
         let file = self.files.join("login-cookies.txt");
         if let Ok(text) = std::fs::read_to_string(&file) {
             let _ = std::fs::remove_file(&file);
@@ -884,7 +1059,14 @@ impl MobileApp {
                         }
                     }
                 }
-                Msg::Playlists(r) => self.playlists = Loadable::from(r.map(|p| p.items)),
+                Msg::Playlists(r) => {
+                    if let Ok(list) = &r {
+                        list.items.iter().for_each(|p| self.mine.seen(&p.id, &p.title, &p.thumbnails));
+                    }
+                    self.playlists = Loadable::from(r.map(|p| p.items));
+                }
+                Msg::PlaylistChanged(Ok((id, change))) => self.playlist_changed(&id, change),
+                Msg::PlaylistChanged(Err(e)) => self.toast(messages::error(&e)),
                 Msg::Albums(r) => self.albums = Loadable::from(r.map(|p| p.items)),
                 Msg::Artists(r) => self.artists = Loadable::from(r.map(|p| p.items)),
                 Msg::History(r) => self.history = Loadable::from(r),
@@ -934,6 +1116,9 @@ impl MobileApp {
                         for t in &liked.tracks {
                             self.likes.insert(t.video_id.clone(), gengfi_model::LikeStatus::Like);
                         }
+                    }
+                    if let (DetailKey::Playlist(id), Ok(page)) = (&key, &result) {
+                        self.mine.seen(id, &page.title, &page.thumbnails);
                     }
                     // Not for the page on screen when the user moved on since.
                     if let Some((_, page)) = self.details.iter_mut().find(|(k, _)| *k == key)
@@ -1001,6 +1186,9 @@ impl eframe::App for MobileApp {
             (true, false) => Duration::from_millis(1000),
             (false, _) => Duration::from_secs(5),
         });
+        if self.picking {
+            ctx.request_repaint_after(LOOK_EVERY);
+        }
         // Android's back button (seen by the activity, or as a key by egui).
         let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
         if (platform::take_back() || key) && self.last_back.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {

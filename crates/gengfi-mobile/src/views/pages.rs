@@ -4,6 +4,7 @@ use super::{PAD, TEXT, deepen, dim, glow, gradient, header, loading, open_item, 
 use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, Sheet, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
+use crate::playlists::Target;
 use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{Command, MediaItem, PlaylistId, SearchFilter, SearchSection, TrackSort};
 
@@ -11,6 +12,11 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     glow(ui, accent(), 260.0);
     header(ui, app, tr("Home"), false);
     update_card(ui, app);
+    let pins: Vec<MediaItem> = app.mine.pinned().iter().cloned().map(MediaItem::Playlist).collect();
+    if !pins.is_empty() {
+        section(ui, tr("Pinned"));
+        shelf_row(ui, app, usize::MAX, &pins);
+    }
     let shelves = match app.shelves.clone() {
         Loadable::Idle | Loadable::Loading => return loading(ui),
         Loadable::Failed(e) => {
@@ -52,7 +58,7 @@ fn quick_grid(ui: &mut Ui, app: &mut MobileApp, items: &[MediaItem]) {
         let fill = if r.is_pointer_button_down_on() { SURFACE } else { RAISED };
         ui.painter().rect_filled(tile, 8.0, fill);
         let art = Rect::from_min_size(tile.min, vec2(h, h));
-        app.art.paint(ui, &app.net, art, item.thumbnails(), 8.0);
+        app.art.paint(ui, &app.net, art, app.mine.thumbnails(item), 8.0);
         text_line(ui, pos2(art.max.x + 10.0, tile.center().y - 9.0), item.title(), 14.0, TEXT, w - h - 16.0);
         if r.clicked() {
             open_item(app, item);
@@ -61,12 +67,15 @@ fn quick_grid(ui: &mut Ui, app: &mut MobileApp, items: &[MediaItem]) {
     }
 }
 
-/// A long press on a song's card opens its menu.
+/// A long press on the card of a song or of a playlist opens its menu.
 fn held(app: &mut MobileApp, item: &MediaItem, r: &egui::Response) {
-    if let MediaItem::Track(track) = item
-        && r.secondary_clicked()
-    {
-        app.open_sheet(Sheet::Song(Box::new(track.clone())));
+    if !r.secondary_clicked() {
+        return;
+    }
+    match item {
+        MediaItem::Track(track) => app.open_sheet(Sheet::Song(Box::new(track.clone()))),
+        MediaItem::Playlist(playlist) => app.playlist_menu(playlist.into()),
+        _ => {}
     }
 }
 
@@ -95,7 +104,7 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
                     }
                     let press = if r.is_pointer_button_down_on() { 4.0 } else { 0.0 };
                     let art = Rect::from_min_size(rect.min, vec2(150.0, 150.0)).shrink(press);
-                    app.art.paint(ui, &app.net, art, item.thumbnails(), if round { 75.0 } else { 10.0 });
+                    app.art.paint(ui, &app.net, art, app.mine.thumbnails(item), if round { 75.0 } else { 10.0 });
                     text_line(ui, pos2(rect.min.x, rect.min.y + 158.0), item.title(), 14.0, TEXT, 150.0);
                     text_line(ui, pos2(rect.min.x, rect.min.y + 178.0), &super::item_subtitle(item), 12.5, DIM, 150.0);
                     if r.clicked() {
@@ -273,6 +282,7 @@ fn found(ui: &mut Ui, app: &mut MobileApp, item: &MediaItem) {
         MediaItem::Track(track) => {
             super::song_row(ui, app, track, app.current().is_some_and(|t| t.video_id == track.video_id))
         }
+        MediaItem::Playlist(playlist) => return super::playlist_row(ui, app, playlist),
         _ => {
             let round = matches!(item, MediaItem::Artist(_));
             row(ui, app, item.thumbnails(), item.title(), &super::item_subtitle(item), round, false).clicked()
@@ -298,8 +308,10 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
             return loading(ui);
         }
     };
+    let own = if let DetailKey::Playlist(id) = key { app.mine.cover(id) } else { None };
+    let thumbnails = own.unwrap_or(&detail.thumbnails).to_vec();
     // The cover's color behind the top of the page.
-    let tint = app.art.accent(&detail.thumbnails).unwrap_or(accent());
+    let tint = app.art.accent(&thumbnails).unwrap_or(accent());
     let top = ui.max_rect();
     gradient(ui, Rect::from_min_size(top.min, vec2(top.width(), 420.0)), deepen(tint, 120.0), Color32::TRANSPARENT);
     header(ui, app, "", true);
@@ -307,7 +319,7 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
     ui.vertical_centered(|ui| {
         let side = (ui.available_width() * 0.62).min(250.0);
         let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-        app.art.paint(ui, &app.net, rect, &detail.thumbnails, if round { side / 2.0 } else { 10.0 });
+        app.art.paint(ui, &app.net, rect, &thumbnails, if round { side / 2.0 } else { 10.0 });
     });
     ui.add_space(14.0);
     super::padded(ui, |ui| {
@@ -365,6 +377,16 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
             if super::icon_button(ui, Icon::Shuffle, 48.0, TEXT).clicked() {
                 let c = play(true, 0).unwrap_or_else(|| list_play(0, true));
                 app.command(c);
+            }
+            if let DetailKey::Playlist(id) = key
+                && id.as_str() != PlaylistId::LIKED_MUSIC
+                && super::icon_button(ui, Icon::More, 48.0, TEXT).clicked()
+            {
+                app.playlist_menu(Target {
+                    id: id.clone(),
+                    title: detail.title.clone(),
+                    thumbnails: detail.thumbnails.clone(),
+                });
             }
         });
     });

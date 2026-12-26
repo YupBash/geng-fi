@@ -98,6 +98,11 @@ mod imp {
         call_void("installUpdate", "()V", &[]);
     }
 
+    /// Opens Android's picture picker (see `playlists::Mine::picked`).
+    pub fn pick_cover() {
+        call_void("pickCover", "()V", &[]);
+    }
+
     /// Whether the app may read the phone's music files.
     pub fn has_music_access() -> bool {
         with_activity(|env, a| env.call_method(a, "hasMusicAccess", "()Z", &[])?.z()).unwrap_or(false)
@@ -143,6 +148,7 @@ mod imp {
     pub fn clear_login() {}
     pub fn start_playback(_base: &str, _token: &str) {}
     pub fn install_update() {}
+    pub fn pick_cover() {}
     pub fn open_url(_url: &str) {}
     /// Desktop preview: the user's Music folder.
     pub fn has_music_access() -> bool {

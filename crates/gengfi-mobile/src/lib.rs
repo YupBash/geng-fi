@@ -16,6 +16,7 @@ mod net;
 mod offline;
 mod perf;
 pub mod platform;
+mod playlists;
 mod spectrum;
 #[cfg(test)]
 mod testing;

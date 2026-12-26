@@ -2,7 +2,7 @@
 //! as you like.
 
 use super::{PAD, chip, dim, glow, header, loading, row, section};
-use crate::app::{DIM, DetailKey, LibSort, LibTab, Loadable, MobileApp, Screen, TEXT, accent};
+use crate::app::{DIM, DetailKey, LibSort, LibTab, Loadable, MobileApp, Screen, Sheet, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
@@ -72,7 +72,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                 LibSort::Az => tr("A to Z"),
                 LibSort::Za => tr("Z to A"),
             };
-            let (rect, r) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::click());
+            let (rect, r) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::click());
             icons::paint(
                 ui.painter(),
                 Rect::from_center_size(pos2(rect.min.x + 16.0, rect.center().y), vec2(18.0, 18.0)),
@@ -93,6 +93,15 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                     LibSort::Za => LibSort::Recent,
                 };
             }
+            if app.lib_tab == LibTab::Playlists {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(PAD);
+                    if chip(ui, tr("New playlist"), false).clicked() {
+                        app.name_draft.clear();
+                        app.open_sheet(Sheet::NamePlaylist(super::playlist_menu::Naming::New(None)));
+                    }
+                });
+            }
         });
     }
     ui.add_space(4.0);
@@ -100,13 +109,13 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     match app.lib_tab {
         LibTab::Playlists => {
             liked_row(ui, app);
+            pinned(ui, app);
             match app.playlists.clone() {
                 Loadable::Ready(list) if list.is_empty() => dim(ui, tr("No playlists yet")),
                 Loadable::Ready(list) => {
                     for p in sorted(&list, sort, |p| &p.title) {
-                        let sub = p.subtitle.clone().or_else(|| p.author.clone()).unwrap_or_default();
-                        if row(ui, app, &p.thumbnails, &p.title, &sub, false, false).clicked() {
-                            app.go(Screen::Detail(DetailKey::Playlist(p.id.clone())));
+                        if !app.mine.is_pinned(&p.id) {
+                            super::playlist_row(ui, app, p);
                         }
                     }
                 }
@@ -260,6 +269,19 @@ fn offline(ui: &mut Ui, app: &mut MobileApp) {
             app.offline.send(&app.net, OfflineAction::Sync);
         }
     });
+}
+
+/// The pinned playlists, before the others.
+fn pinned(ui: &mut Ui, app: &mut MobileApp) {
+    let pins = app.mine.pinned().to_vec();
+    if pins.is_empty() {
+        return;
+    }
+    section(ui, tr("Pinned"));
+    for p in &pins {
+        super::playlist_row(ui, app, p);
+    }
+    section(ui, tr("Playlists"));
 }
 
 /// "Liked songs" first, on a tile in the accent color.

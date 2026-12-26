@@ -73,6 +73,8 @@ pub enum Msg {
         result: Result<crate::offline::OfflineDoc>,
     },
     LocalTracks(Result<Vec<gengfi_model::Track>>),
+    /// A playlist of the account was changed.
+    PlaylistChanged(Result<(gengfi_model::PlaylistId, crate::playlists::Change)>),
 }
 
 pub struct Net {

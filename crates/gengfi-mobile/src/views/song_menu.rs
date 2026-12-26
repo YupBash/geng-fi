@@ -5,7 +5,8 @@ use crate::app::{DIM, DetailKey, MobileApp, Screen, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
-use gengfi_model::{AlbumId, ArtistId, Command, EnqueuePosition, Track};
+use gengfi_model::service::PlaylistItemRef;
+use gengfi_model::{AlbumId, ArtistId, Command, EnqueuePosition, PlaylistId, Track};
 
 /// The heights of the song shown at the top, and of a line.
 const HEAD: f32 = 70.0;
@@ -16,18 +17,28 @@ enum Entry {
     Queue,
     Like,
     Radio,
+    AddTo,
+    /// Out of the user's playlist on screen.
+    Remove(PlaylistId, PlaylistItemRef),
     Album(AlbumId, String),
     Artist(ArtistId, String),
 }
 
 /// What `track` offers. A file of the phone is not on YouTube Music: it can
 /// only go to the queue.
-fn entries(track: &Track) -> Vec<Entry> {
+fn entries(app: &MobileApp, track: &Track) -> Vec<Entry> {
     let mut all = vec![Entry::Next, Entry::Queue];
     if track.video_id.is_local() {
         return all;
     }
-    all.extend([Entry::Like, Entry::Radio]);
+    all.extend([Entry::Like, Entry::Radio, Entry::AddTo]);
+    if let Screen::Detail(DetailKey::Playlist(id)) = app.screen()
+        && let Some(set_video_id) = &track.set_video_id
+        && app.can_edit(id)
+    {
+        let item = PlaylistItemRef { video_id: track.video_id.clone(), set_video_id: set_video_id.clone() };
+        all.push(Entry::Remove(id.clone(), item));
+    }
     if let Some(album) = &track.album
         && let Some(id) = &album.id
     {
@@ -38,8 +49,8 @@ fn entries(track: &Track) -> Vec<Entry> {
 }
 
 /// The height of the sheet, its handle included.
-pub fn height(track: &Track) -> f32 {
-    26.0 + HEAD + LINE * entries(track).len() as f32 + 20.0
+pub fn height(app: &MobileApp, track: &Track) -> f32 {
+    26.0 + HEAD + LINE * entries(app, track).len() as f32 + 20.0
 }
 
 /// The menu; true once something was chosen.
@@ -54,7 +65,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
     text_line(ui, pos2(x, art.min.y + 4.0), &track.title, 16.5, TEXT, room);
     text_line(ui, pos2(x, art.min.y + 27.0), &artists(track), 13.5, DIM, room);
     let mut chosen = false;
-    for entry in entries(track) {
+    for entry in entries(app, track) {
         let (rect, r) = ui.allocate_exact_size(vec2(width, LINE), Sense::click());
         if r.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
@@ -82,6 +93,14 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
                 icon(Icon::Visualizer, TEXT);
                 tr("Start radio").to_owned()
             }
+            Entry::AddTo => {
+                icon(Icon::Library, TEXT);
+                tr("Add to a playlist").to_owned()
+            }
+            Entry::Remove(..) => {
+                icon(Icon::Close, TEXT);
+                tr("Remove from this playlist").to_owned()
+            }
             Entry::Album(_, name) => {
                 disc(ui.painter(), at);
                 tr("Go to album: {name}").replace("{name}", name)
@@ -93,8 +112,9 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
         };
         text_line(ui, pos2(rect.min.x + 86.0, at.y - 10.0), &label, 16.0, TEXT, rect.width() - 110.0);
         if r.clicked() {
+            // Choosing a playlist takes this sheet's place.
+            chosen = !matches!(entry, Entry::AddTo) || !app.signed_in();
             act(app, track, entry);
-            chosen = true;
         }
     }
     chosen
@@ -114,6 +134,8 @@ fn act(app: &mut MobileApp, track: &Track, entry: Entry) {
         }
         Entry::Like => app.toggle_like(track),
         Entry::Radio => app.command(Command::StartRadio { video_id: track.video_id.clone() }),
+        Entry::AddTo => app.choose_playlist(track),
+        Entry::Remove(playlist, item) => app.remove_song(&playlist, item),
         Entry::Album(id, _) => app.go(Screen::Detail(DetailKey::Album(id))),
         Entry::Artist(id, _) => app.go(Screen::Detail(DetailKey::Artist(id))),
     }

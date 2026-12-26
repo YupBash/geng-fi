@@ -218,7 +218,12 @@ fn start_workers(net: &Net) -> Arc<Queue> {
                         jobs = queue.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
                     }
                 };
-                let image = client.artwork(&url, Some(size)).ok().and_then(|bytes| decode(&bytes, size));
+                // The user's own cover of a playlist is a file of the phone.
+                let bytes = match crate::playlists::local_file(&url) {
+                    Some(file) => std::fs::read(file).ok(),
+                    None => client.artwork(&url, Some(size)).ok(),
+                };
+                let image = bytes.and_then(|bytes| decode(&bytes, size));
                 if tx.send(Msg::Art { url, size, image }).is_err() {
                     return;
                 }
