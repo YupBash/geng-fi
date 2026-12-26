@@ -47,12 +47,21 @@ pub fn grid(ui: &mut Ui) {
     });
 }
 
-/// The keys of one line as keycaps, separated by "or" or "/".
+/// The keys of one line as keycaps, separated by "or" or "/". A long run
+/// (Ctrl+1 to Ctrl+9) shows its two ends: all of them would leave no room for
+/// the descriptions.
 fn keys(ui: &mut Ui, shortcut: &Shortcut) {
     ui.spacing_mut().item_spacing.x = 6.0;
-    for (i, binding) in shortcut.bindings.iter().enumerate() {
+    let ends;
+    let (bindings, sep) = match shortcut.bindings {
+        [first, _, .., last] if !shortcut.alternatives => {
+            ends = [*first, *last];
+            (&ends[..], "…")
+        }
+        all => (all, if shortcut.alternatives { tr("or") } else { "/" }),
+    };
+    for (i, binding) in bindings.iter().enumerate() {
         if i > 0 {
-            let sep = if shortcut.alternatives { tr("or") } else { "/" };
             ui.label(RichText::new(sep).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
         }
         keycap(ui, &binding.label());
@@ -68,4 +77,26 @@ fn keycap(ui: &mut Ui, text: &str) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).font(theme::regular(theme::size::SECONDARY)).color(palette::text()));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Stage;
+
+    #[test]
+    fn descriptions_keep_room_beside_the_keys() {
+        let mut stage = Stage::new(vec2(720.0, 2000.0));
+        for _ in 0..4 {
+            stage.frame(Vec::new(), &mut |ui, _| {
+                ui.set_width(600.0);
+                grid(ui);
+            });
+        }
+        for shortcut in shortcuts::SHORTCUTS {
+            let place = stage.place(tr(shortcut.what));
+            assert!(place.height() < 30.0, "{:?} is squeezed: {place:?}", shortcut.what);
+            assert!(place.right() <= 620.0, "{:?} sticks out: {place:?}", shortcut.what);
+        }
+    }
 }
