@@ -30,6 +30,8 @@ pub struct ServerOptions {
     pub forbid_from: Option<u64>,
     /// Ignore Range headers (always 200 with the whole body).
     pub no_ranges: bool,
+    /// While set, connections are dropped instead of answered (an outage).
+    pub down: Arc<AtomicBool>,
 }
 
 /// Serves one byte vector over HTTP/1.1 with Range support.
@@ -117,6 +119,9 @@ fn serve(stream: TcpStream, data: &[u8], opts: &ServerOptions, stop: &AtomicBool
             }
         }
         reqs.fetch_add(1, Ordering::Relaxed);
+        if opts.down.load(Ordering::Relaxed) {
+            return;
+        }
         let range = head.iter().find_map(|h| {
             let (k, v) = h.split_once(':')?;
             if !k.eq_ignore_ascii_case("range") {
@@ -154,7 +159,7 @@ fn serve(stream: TcpStream, data: &[u8], opts: &ServerOptions, stop: &AtomicBool
             return;
         }
         for piece in data[start as usize..end as usize].chunks(16 * 1024) {
-            if stop.load(Ordering::Relaxed) || out.write_all(piece).is_err() {
+            if stop.load(Ordering::Relaxed) || opts.down.load(Ordering::Relaxed) || out.write_all(piece).is_err() {
                 return;
             }
             if let Some(d) = opts.slow {

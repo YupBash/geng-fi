@@ -74,6 +74,25 @@ fn random_seeks_while_downloading() {
 }
 
 #[test]
+fn a_short_outage_does_not_lose_the_download() {
+    let data = random_bytes(1_000_000, 5);
+    let opts = ServerOptions { slow: Some(Duration::from_millis(10)), ..Default::default() };
+    let down = opts.down.clone();
+    let server = TestServer::start(data.clone(), opts);
+    let info = stream_info("outage", server.url("a"), Container::Mp4, Some(data.len() as u64));
+    let loader = StreamLoader::open(&info, &config(None, 0)).unwrap();
+    let mut reader = loader.reader().unwrap();
+    let mut head = vec![0u8; 100_000];
+    reader.read_exact(&mut head).unwrap();
+    down.store(true, Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(2_500));
+    down.store(false, Ordering::Relaxed);
+    let mut rest = Vec::new();
+    reader.read_to_end(&mut rest).expect("the download goes on");
+    assert!(rest[..] == data[100_000..]);
+}
+
+#[test]
 fn forbidden_means_stream_expired() {
     let data = random_bytes(1_000_000, 4);
     let server = TestServer::start(data.clone(), ServerOptions { forbid_from: Some(300_000), ..Default::default() });

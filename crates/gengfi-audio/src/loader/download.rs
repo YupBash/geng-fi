@@ -6,12 +6,17 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Network attempts per range before the download fails.
 const MAX_ATTEMPTS: u32 = 3;
 /// First retry delay (doubled for each further attempt).
 const BACKOFF_BASE: Duration = Duration::from_millis(300);
+/// Longest retry delay.
+const BACKOFF_MAX: Duration = Duration::from_secs(2);
+/// A lost connection is tried again for at least this long: a Wi-Fi drop then
+/// goes unheard while buffered audio plays.
+const OUTAGE_BUDGET: Duration = Duration::from_secs(20);
 /// Size of the copy buffer between the socket and the file.
 const COPY_BUF: usize = 32 * 1024;
 
@@ -66,8 +71,10 @@ pub(crate) fn make_agent(proxy: Option<&str>) -> ureq::Agent {
 }
 
 enum FetchError {
-    /// Transient failure (network, 5xx): retry with backoff.
+    /// Transient answer (5xx, 429): retry with backoff.
     Retry(GengfiError),
+    /// No answer at all: retry with backoff for up to [`OUTAGE_BUDGET`].
+    Offline(GengfiError),
     /// Permanent failure (expired URL, 4xx, disk error).
     Fatal(GengfiError),
     Cancelled,
@@ -91,6 +98,7 @@ pub(crate) fn run(job: Job) {
     let mut buf = vec![0u8; COPY_BUF];
     let mut ranges_supported = true;
     let mut failures = 0u32;
+    let mut failing_since = Instant::now();
     loop {
         if job.shared.is_cancelled() {
             return;
@@ -101,6 +109,7 @@ pub(crate) fn run(job: Job) {
             Next::Range(start, end) => fetch(&job, &mut file, Some((start, end)), &mut buf, &mut ranges_supported),
             Next::Whole => fetch(&job, &mut file, None, &mut buf, &mut ranges_supported),
         };
+        let offline = matches!(result, Err(FetchError::Offline(_)));
         match result {
             Ok(n) if n > 0 => failures = 0,
             Ok(_) => {
@@ -111,17 +120,19 @@ pub(crate) fn run(job: Job) {
             }
             Err(FetchError::Cancelled) => return,
             Err(FetchError::Fatal(e)) => return fail(&job.shared, e),
-            Err(FetchError::Retry(e)) => {
+            Err(FetchError::Retry(e) | FetchError::Offline(e)) => {
+                if failures == 0 {
+                    failing_since = Instant::now();
+                }
                 failures += 1;
-                if failures >= MAX_ATTEMPTS {
+                if failures >= MAX_ATTEMPTS && (!offline || failing_since.elapsed() >= OUTAGE_BUDGET) {
                     return fail(&job.shared, e);
                 }
                 tracing::debug!(error = %e, attempt = failures, "audio download: retrying");
-                let delay = BACKOFF_BASE * 2u32.pow(failures - 1);
+                let until = Instant::now() + (BACKOFF_BASE * 2u32.pow((failures - 1).min(8))).min(BACKOFF_MAX);
                 let mut st = job.shared.state.lock();
-                if !job.shared.is_cancelled() {
-                    job.shared.cond.wait_for(&mut st, delay);
-                }
+                // Readers notify the condition too: they do not shorten the delay.
+                while !job.shared.is_cancelled() && !job.shared.cond.wait_until(&mut st, until).timed_out() {}
             }
         }
     }
@@ -233,7 +244,7 @@ fn fetch(
             Err(e) => {
                 let err = GengfiError::network(format!("reading media body: {e}"));
                 // Progress is kept; the next request resumes from the first missing byte.
-                return if pos > offset { Ok(pos - offset) } else { Err(FetchError::Retry(err)) };
+                return if pos > offset { Ok(pos - offset) } else { Err(FetchError::Offline(err)) };
             }
         };
         file.write_all(&buf[..n])
@@ -291,7 +302,7 @@ fn classify_ureq(e: ureq::Error) -> FetchError {
             FetchError::Fatal(GengfiError::invalid(format!("bad media URL: {e}")))
         }
         E::TooManyRedirects | E::RedirectFailed => FetchError::Fatal(GengfiError::network(e.to_string())),
-        other => FetchError::Retry(GengfiError::network(other.to_string())),
+        other => FetchError::Offline(GengfiError::network(other.to_string())),
     }
 }
 
