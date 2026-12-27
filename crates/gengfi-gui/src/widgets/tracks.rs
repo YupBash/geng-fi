@@ -451,13 +451,17 @@ pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id:
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing.x = 0.0;
     for (i, artist) in track.artists.iter().enumerate() {
+        // The last one that fits is cut with an ellipsis.
+        if child.available_width() < 16.0 {
+            break;
+        }
         if i > 0 {
             child.label(RichText::new(", ").font(font.clone()).color(palette::text_dim()));
         }
         let text = RichText::new(&artist.name).font(font.clone()).color(palette::text_dim());
         match &artist.id {
             Some(artist_id) => {
-                let r = child.add(egui::Label::new(text).sense(Sense::click()));
+                let r = child.add(egui::Label::new(text).truncate().sense(Sense::click()));
                 if r.hovered() {
                     child.painter().hline(
                         r.rect.x_range(),
@@ -471,7 +475,7 @@ pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id:
                 r.on_hover_cursor(CursorIcon::PointingHand);
             }
             None => {
-                child.label(text);
+                child.add(egui::Label::new(text).truncate());
             }
         }
     }

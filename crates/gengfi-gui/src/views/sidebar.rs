@@ -238,7 +238,10 @@ pub fn show(
     }
     ui.spacing_mut().item_spacing.y = 0.0;
     let height = item_height(ui.available_height() - 2.0 * space::S - ACCOUNT_HEIGHT);
-    let bottom = APP.len() as f32 * height + 2.0 * space::S + ACCOUNT_HEIGHT;
+    let app_rows = APP.len() as f32 * height + 2.0 * space::S;
+    // A window with no room for both groups scrolls through them as one.
+    let one_list = ui.available_height() - app_rows - ACCOUNT_HEIGHT < LISTEN.len() as f32 * height;
+    let bottom = ACCOUNT_HEIGHT + if one_list { 0.0 } else { app_rows };
     let room = (ui.available_height() - bottom).max(height);
     let list = egui::ScrollArea::vertical().id_salt("sidebar").max_height(room).auto_shrink([false, false]);
     list.show(ui, |ui| {
@@ -250,8 +253,18 @@ pub fn show(
             item(ui, cx, entry, current, compact, height);
         }
         own_places(ui, cx, current, compact);
+        if one_list {
+            group(ui, None, compact);
+            for entry in &APP {
+                item(ui, cx, entry, current, compact, height);
+            }
+        }
         ui.add_space(space::S);
     });
+    if one_list {
+        account_line(ui, cx, account, photo, compact);
+        return;
+    }
     let max = ui.max_rect();
     let rows = Rect::from_min_max(pos2(max.left(), max.bottom() - bottom), max.right_bottom());
     ui.painter().hline(rows.x_range(), rows.top(), Stroke::new(1.0, palette::hairline()));

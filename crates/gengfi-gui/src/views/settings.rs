@@ -552,6 +552,12 @@ impl SettingsPage {
         form.block(ui, &[tr("Lyrics translation"), "DeepL", "MyMemory"], |ui| self.translation.show(ui, cx));
     }
 
+    /// Looks for `query`, as if typed.
+    #[cfg(test)]
+    pub fn search(&mut self, query: &str) {
+        self.query = query.to_owned();
+    }
+
     /// Scrolls to `section` the next time the page is drawn.
     pub fn reveal(&mut self, section: Section) {
         self.reveal = Some(section);

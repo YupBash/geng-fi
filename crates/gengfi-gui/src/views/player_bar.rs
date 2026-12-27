@@ -100,20 +100,32 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool
     slur_progress(ui, cx, strip, "seek", rise);
 
     let row = Rect::from_min_max(pos2(rect.left(), strip.bottom() + SLUR_GAP), rect.max);
-    // Both sides stop before the transport, in the middle.
-    let slot = Rect::from_center_size(row.center(), vec2(transport_width(true), row.height()));
+    // Both sides stop before the transport: in the middle, or as far to the left
+    // as the buttons on its right need.
+    let modes = row.width() >= MODES_FROM;
+    let badge = cx.game_mode.lowered().is_some();
+    let width = transport_width(modes);
+    let center = row.center().x.min(row.right() - 2.0 * MARGIN - Room::least(badge) - width / 2.0);
+    let slot = Rect::from_center_size(pos2(center, row.center().y), vec2(width, row.height()));
     let left = Rect::from_min_max(row.min + vec2(MARGIN, 0.0), pos2(slot.left() - MARGIN, row.bottom()));
     let right = Rect::from_min_max(pos2(slot.right() + MARGIN, row.top()), row.max - vec2(MARGIN, 0.0));
-    now_playing(ui, cx, left);
+    // The cover, and the title if some words fit.
+    if left.width() >= ART {
+        now_playing(ui, cx, left);
+    }
     let mut c = child(ui, slot, Layout::left_to_right(Align::Center));
-    transport(&mut c, cx, true);
-    let room = Room::share(right.width(), cx.game_mode.lowered().is_some());
+    transport(&mut c, cx, modes);
+    let room = Room { modes, ..Room::share(right.width(), badge) };
     let mut r = child(ui, right, Layout::right_to_left(Align::Center));
     extras(&mut r, cx, state, queue_open, visualizer_open, room);
 }
 
 /// Margin of the bar, also kept between its three parts.
 const MARGIN: f32 = 18.0;
+/// Narrower, shuffle and repeat go in a menu.
+const MODES_FROM: f32 = 640.0;
+/// Shortest useful volume slider: without room for it, only the speaker shows.
+const SHORTEST_VOLUME: f32 = 20.0;
 /// Length of the volume slider when there is room for it.
 const VOLUME_LENGTH: f32 = 96.0;
 /// Width of [`extras`] without its slider: everything, or part of it in a menu.
@@ -125,7 +137,9 @@ const FOLDED_EXTRAS_WIDTH: f32 = 169.0;
 struct Room {
     /// The visualizer, the sleep timer and the sound effects go in a menu.
     folded: bool,
-    /// Length of the volume slider.
+    /// Shuffle and repeat are next to the transport, not in the menu.
+    modes: bool,
+    /// Length of the volume slider, 0 for none.
     slider: f32,
 }
 
@@ -135,7 +149,13 @@ impl Room {
         let width = if badge { width - BADGE_WIDTH - 4.0 } else { width };
         let folded = width < EXTRAS_WIDTH + VOLUME_LENGTH;
         let rest = if folded { FOLDED_EXTRAS_WIDTH } else { EXTRAS_WIDTH };
-        Self { folded, slider: (width - rest).min(VOLUME_LENGTH) }
+        let slider = (width - rest).min(VOLUME_LENGTH);
+        Self { folded, modes: true, slider: if slider < SHORTEST_VOLUME { 0.0 } else { slider } }
+    }
+
+    /// The least room [`extras`] need.
+    fn least(badge: bool) -> f32 {
+        FOLDED_EXTRAS_WIDTH + if badge { BADGE_WIDTH + 4.0 } else { 0.0 }
     }
 }
 
@@ -229,14 +249,18 @@ fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
         cx.command(Command::Next);
     }
     if with_modes {
-        let (icon, tip) = match repeat {
-            RepeatMode::Off => (Icon::Repeat, tr("Repeat: off")),
-            RepeatMode::All => (Icon::Repeat, tr("Repeat: all")),
-            RepeatMode::One => (Icon::RepeatOne, tr("Repeat: one")),
-        };
-        if buttons::icon_toggle(ui, icon, 13.0, repeat != RepeatMode::Off, tip).clicked() {
+        let icon = if repeat == RepeatMode::One { Icon::RepeatOne } else { Icon::Repeat };
+        if buttons::icon_toggle(ui, icon, 13.0, repeat != RepeatMode::Off, repeat_label(repeat)).clicked() {
             cx.command(Command::CycleRepeat);
         }
+    }
+}
+
+fn repeat_label(repeat: RepeatMode) -> &'static str {
+    match repeat {
+        RepeatMode::Off => tr("Repeat: off"),
+        RepeatMode::All => tr("Repeat: all"),
+        RepeatMode::One => tr("Repeat: one"),
     }
 }
 
@@ -250,7 +274,7 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, 
         cx.emit(Intent::ToggleQueuePanel);
     }
     if room.folded {
-        more_menu(ui, cx, visualizer_open);
+        more_menu(ui, cx, visualizer_open, room.modes);
     } else {
         if buttons::icon_toggle(ui, Icon::Stats, 14.0, visualizer_open, tr("Visualizer")).clicked() {
             cx.emit(Intent::ToggleVisualizer);
@@ -304,11 +328,22 @@ fn hearts(ui: &Ui, from: egui::Pos2, t: f32) {
 }
 
 /// What a narrow window has no room for; lit when one of them is on.
-fn more_menu(ui: &mut Ui, cx: &mut Cx<'_>, visualizer_open: bool) {
-    let sleep = cx.player.snapshot.sleep_timer.is_some();
+fn more_menu(ui: &mut Ui, cx: &mut Cx<'_>, visualizer_open: bool, modes: bool) {
+    let snap = &cx.player.snapshot;
+    let (shuffle, repeat) = (snap.shuffle, snap.repeat);
+    let sleep = snap.sleep_timer.is_some();
     let sound = cx.player.snapshot.settings.sound != SoundEffect::None;
     let button = buttons::icon_toggle(ui, Icon::More, 14.0, visualizer_open || sleep || sound, tr("More actions"));
     egui::Popup::menu(&button).show(|ui| {
+        if !modes {
+            if ui.selectable_label(shuffle, tr("Shuffle")).clicked() {
+                cx.command(Command::ToggleShuffle);
+            }
+            if ui.selectable_label(repeat != RepeatMode::Off, repeat_label(repeat)).clicked() {
+                cx.command(Command::CycleRepeat);
+            }
+            ui.separator();
+        }
         if ui.button(tr("Visualizer")).clicked() {
             cx.emit(Intent::ToggleVisualizer);
         }
@@ -351,7 +386,10 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     let shown = if muted { 0.0 } else { f32::from(volume) / 100.0 };
     let zone = ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let (change, preview, on_slider) = thin_slider(ui, "volume", shown, width, tr("Volume"));
+        let (change, preview, on_slider) = match width {
+            0.0 => (None, shown, false),
+            _ => thin_slider(ui, "volume", shown, width, tr("Volume")),
+        };
         let slider = ui.min_rect();
         mute_button(ui, cx, 14.0);
         game_badge(ui, cx);
@@ -365,7 +403,7 @@ fn volume(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, width: f32) {
     if on_slider || hovered {
         // The value above the slider while the pointer is on the volume.
         let text = if change.is_some() { volume_label(to_volume(preview), false) } else { volume_label(volume, muted) };
-        let x = (slider.left() + slider.width() * preview).clamp(slider.left() + 12.0, slider.right() - 12.0);
+        let x = (slider.left() + slider.width() * preview).min(slider.right() - 12.0).max(slider.left() + 12.0);
         ui.painter().text(
             pos2(x, slider.top() - 2.0),
             Align2::CENTER_BOTTOM,
@@ -704,10 +742,12 @@ mod width_tests {
                 let room = Room::share(width as f32, badge);
                 let rest = if room.folded { FOLDED_EXTRAS_WIDTH } else { EXTRAS_WIDTH };
                 let used = rest + room.slider + if badge { BADGE_WIDTH + 4.0 } else { 0.0 };
-                assert!(used <= width as f32 && (20.0..=VOLUME_LENGTH).contains(&room.slider), "{width}: {room:?}");
+                assert!(used <= width as f32 || room.slider == 0.0, "{width}: {room:?}");
+                assert!(room.slider == 0.0 || (SHORTEST_VOLUME..=VOLUME_LENGTH).contains(&room.slider), "{room:?}");
             }
         }
-        assert_eq!(Room::share(700.0, false), Room { folded: false, slider: VOLUME_LENGTH });
+        assert_eq!(Room::share(700.0, false), Room { folded: false, modes: true, slider: VOLUME_LENGTH });
+        assert_eq!(Room::share(Room::least(true), true).slider, 0.0);
     }
 
     #[test]
@@ -721,6 +761,15 @@ mod width_tests {
         assert!(stage.reads("Loading…") && !stage.reads("Nothing playing"), "{:?}", stage.texts);
     }
 
+    #[test]
+    fn shuffle_and_repeat_stay_reachable_in_the_smallest_window() {
+        let mut tiny = stage(480.0);
+        tiny.frame(vec![], &mut draw);
+        assert!(!tiny.shows("Shuffle"));
+        tiny.click("More actions", &mut draw);
+        assert!(tiny.shows("Shuffle") && tiny.shows("Repeat: off"));
+    }
+
     /// The controls under the seek bar.
     fn controls(stage: &Stage) -> Vec<Item> {
         let control =
@@ -730,11 +779,12 @@ mod width_tests {
 
     #[test]
     fn no_control_covers_another() {
-        for width in (720..=1600).step_by(40) {
+        // From the smallest window with the interface at 200 %.
+        for width in (360..=1600).step_by(40) {
             let mut stage = stage(width as f32);
             stage.frame(vec![], &mut draw);
             let all = controls(&stage);
-            assert!(all.len() >= 9, "{width}: {all:?}");
+            assert!(all.len() >= 8, "{width}: {all:?}");
             for (i, a) in all.iter().enumerate() {
                 assert!(a.rect.left() >= 0.0 && a.rect.right() <= width as f32, "{width}: {a:?} is cut");
                 for b in &all[i + 1..] {

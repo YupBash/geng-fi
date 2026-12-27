@@ -105,6 +105,12 @@ pub fn section_title(ui: &mut Ui, title: &str) {
     section_title_with(ui, title, |_| {});
 }
 
+/// Lets the section that follows start right under the header of the page,
+/// which already leaves room below itself.
+pub fn first_section(ui: &mut Ui) {
+    ui.add_space(-space::XL);
+}
+
 /// Section heading followed by `more` on its line (a "Show all" link).
 pub fn section_title_with(ui: &mut Ui, title: &str, more: impl FnOnce(&mut Ui)) {
     ui.add_space(space::XL);

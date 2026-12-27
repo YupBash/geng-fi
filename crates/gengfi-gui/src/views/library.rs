@@ -352,6 +352,7 @@ impl LibraryPages {
                         }
                     }
                     Loadable::Ready(sections) => {
+                        common::first_section(ui);
                         for (i, section) in sections.iter().enumerate() {
                             if section.tracks.is_empty() {
                                 continue;

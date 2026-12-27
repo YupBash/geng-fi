@@ -612,6 +612,8 @@ impl SearchPage {
                     .color(palette::text_dim()),
             );
             ui.add_space(8.0);
+        } else {
+            common::first_section(ui);
         }
         if let Some(top) = &view.top {
             common::section_title(ui, tr("Top result"));
