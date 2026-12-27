@@ -183,6 +183,14 @@
   "it": "Già nella tua lingua",
   "ru": "Уже на вашем языке"
  },
+ "Approve Geng-fi on the Last.fm page that opened; this card updates by itself.": {
+  "fr": "Autorisez Geng-fi sur la page Last.fm qui s'est ouverte ; cette carte se met à jour toute seule.",
+  "es": "Autoriza Geng-fi en la página de Last.fm que se abrió; esta tarjeta se actualiza sola.",
+  "de": "Erlaube Geng-fi auf der geöffneten Last.fm-Seite; diese Karte aktualisiert sich von selbst.",
+  "pt": "Autorize o Geng-fi na página do Last.fm que abriu; este cartão se atualiza sozinho.",
+  "it": "Autorizza Geng-fi nella pagina di Last.fm che si è aperta; questa scheda si aggiorna da sola.",
+  "ru": "Разрешите доступ Geng-fi на открывшейся странице Last.fm; эта карточка обновится сама."
+ },
  "Artist": {
   "fr": "Artiste",
   "es": "Artista",
@@ -270,6 +278,22 @@
   "pt": "Preto",
   "it": "Nero",
   "ru": "Чёрный"
+ },
+ "Blocked": {
+  "fr": "Bloqués",
+  "es": "Bloqueados",
+  "de": "Blockiert",
+  "pt": "Bloqueados",
+  "it": "Bloccati",
+  "ru": "Заблокированные"
+ },
+ "Blocked. To undo it: More, then Blocked.": {
+  "fr": "Bloqué. Pour annuler : Plus, puis Bloqués.",
+  "es": "Bloqueado. Para deshacerlo: Más y luego Bloqueados.",
+  "de": "Blockiert. Rückgängig machen: Mehr, dann Blockiert.",
+  "pt": "Bloqueado. Para desfazer: Mais, depois Bloqueados.",
+  "it": "Bloccato. Per annullare: Altro, poi Bloccati.",
+  "ru": "Заблокировано. Отменить: «Ещё», затем «Заблокированные»."
  },
  "Bunny": {
   "fr": "Lapin",
@@ -367,6 +391,14 @@
   "it": "Svuota",
   "ru": "Очистить"
  },
+ "Clear the searches": {
+  "fr": "Effacer les recherches",
+  "es": "Borrar las búsquedas",
+  "de": "Suchverlauf löschen",
+  "pt": "Limpar as buscas",
+  "it": "Cancella le ricerche",
+  "ru": "Очистить запросы"
+ },
  "Community playlists": {
   "fr": "Playlists de la communauté",
   "es": "Playlists de la comunidad",
@@ -390,6 +422,38 @@
   "pt": "Confirme com “Atualizar” na janela aberta pelo Android.",
   "it": "Conferma con «Aggiorna» nella finestra aperta da Android.",
   "ru": "Подтвердите «Обновить» в окне Android."
+ },
+ "Connect": {
+  "fr": "Connecter",
+  "es": "Conectar",
+  "de": "Verbinden",
+  "pt": "Conectar",
+  "it": "Collega",
+  "ru": "Подключить"
+ },
+ "Connect Last.fm": {
+  "fr": "Connecter Last.fm",
+  "es": "Conectar Last.fm",
+  "de": "Last.fm verbinden",
+  "pt": "Conectar Last.fm",
+  "it": "Collega Last.fm",
+  "ru": "Подключить Last.fm"
+ },
+ "Connected as {user}": {
+  "fr": "Connecté en tant que {user}",
+  "es": "Conectado como {user}",
+  "de": "Verbunden als {user}",
+  "pt": "Conectado como {user}",
+  "it": "Collegato come {user}",
+  "ru": "Подключено как {user}"
+ },
+ "Copy a YouTube or YouTube Music link first.": {
+  "fr": "Copiez d'abord un lien YouTube ou YouTube Music.",
+  "es": "Copia primero un enlace de YouTube o YouTube Music.",
+  "de": "Kopiere zuerst einen Link von YouTube oder YouTube Music.",
+  "pt": "Copie primeiro um link do YouTube ou do YouTube Music.",
+  "it": "Copia prima un link di YouTube o YouTube Music.",
+  "ru": "Сначала скопируйте ссылку на YouTube или YouTube Music."
  },
  "Cover of the playing song": {
   "fr": "Pochette du titre en cours",
@@ -463,6 +527,14 @@
   "it": "Dino",
   "ru": "Дино"
  },
+ "Disconnect": {
+  "fr": "Déconnecter",
+  "es": "Desconectar",
+  "de": "Trennen",
+  "pt": "Desconectar",
+  "it": "Scollega",
+  "ru": "Отключить"
+ },
  "Discover": {
   "fr": "Découverte",
   "es": "Descubrir",
@@ -470,6 +542,30 @@
   "pt": "Descobrir",
   "it": "Scoperta",
   "ru": "Открытия"
+ },
+ "Dislike": {
+  "fr": "Je n'aime pas",
+  "es": "No me gusta",
+  "de": "Mag ich nicht",
+  "pt": "Não gostei",
+  "it": "Non mi piace",
+  "ru": "Не нравится"
+ },
+ "Dislike taken back": {
+  "fr": "« Je n'aime pas » retiré",
+  "es": "«No me gusta» quitado",
+  "de": "„Mag ich nicht“ zurückgenommen",
+  "pt": "“Não gostei” removido",
+  "it": "“Non mi piace” tolto",
+  "ru": "«Не нравится» убрано"
+ },
+ "Disliked: YouTube Music will suggest less of it": {
+  "fr": "Noté : YouTube Music en proposera moins",
+  "es": "Anotado: YouTube Music sugerirá menos de esto",
+  "de": "Notiert: YouTube Music schlägt weniger davon vor",
+  "pt": "Anotado: o YouTube Music vai sugerir menos disso",
+  "it": "Fatto: YouTube Music ne proporrà di meno",
+  "ru": "Учтено: YouTube Music будет предлагать такое реже"
  },
  "Download failed": {
   "fr": "Échec du téléchargement",
@@ -655,6 +751,14 @@
   "it": "Ottieni una chiave DeepL gratuita",
   "ru": "Получить бесплатный ключ DeepL"
  },
+ "Get my token": {
+  "fr": "Obtenir mon jeton",
+  "es": "Obtener mi token",
+  "de": "Mein Token holen",
+  "pt": "Obter meu token",
+  "it": "Ottieni il mio token",
+  "ru": "Получить мой токен"
+ },
  "Ghost": {
   "fr": "Fantôme",
   "es": "Fantasma",
@@ -751,6 +855,14 @@
   "it": "Tenuta offline",
   "ru": "Сохранено офлайн"
  },
+ "Kept on this phone only": {
+  "fr": "Gardées sur ce téléphone seulement",
+  "es": "Se guardan solo en este teléfono",
+  "de": "Nur auf diesem Telefon gespeichert",
+  "pt": "Guardadas só neste telefone",
+  "it": "Salvate solo su questo telefono",
+  "ru": "Хранятся только на этом телефоне"
+ },
  "Large": {
   "fr": "Grandes",
   "es": "Grande",
@@ -758,6 +870,14 @@
   "pt": "Grande",
   "it": "Grande",
   "ru": "Крупно"
+ },
+ "Last.fm isn't available in this version.": {
+  "fr": "Last.fm n'est pas disponible dans cette version.",
+  "es": "Last.fm no está disponible en esta versión.",
+  "de": "Last.fm ist in dieser Version nicht verfügbar.",
+  "pt": "O Last.fm não está disponível nesta versão.",
+  "it": "Last.fm non è disponibile in questa versione.",
+  "ru": "Last.fm недоступен в этой версии."
  },
  "Library": {
   "fr": "Bibliothèque",
@@ -862,6 +982,22 @@
   "pt": "Nome",
   "it": "Nome",
   "ru": "Название"
+ },
+ "Never play this song": {
+  "fr": "Ne jamais lire ce titre",
+  "es": "No reproducir nunca esta canción",
+  "de": "Diesen Titel nie abspielen",
+  "pt": "Nunca tocar esta música",
+  "it": "Non riprodurre mai questo brano",
+  "ru": "Никогда не включать этот трек"
+ },
+ "Never play {name}": {
+  "fr": "Ne jamais lire {name}",
+  "es": "No reproducir nunca a {name}",
+  "de": "{name} nie abspielen",
+  "pt": "Nunca tocar {name}",
+  "it": "Non riprodurre mai {name}",
+  "ru": "Никогда не включать: {name}"
  },
  "New playlist": {
   "fr": "Nouvelle playlist",
@@ -982,6 +1118,14 @@
   "pt": "Sem silêncio entre as faixas de um álbum",
   "it": "Nessun silenzio tra i brani di un album",
   "ru": "Без тишины между треками альбома"
+ },
+ "No song of that name here.": {
+  "fr": "Aucun titre de ce nom ici.",
+  "es": "No hay ninguna canción con ese nombre aquí.",
+  "de": "Hier gibt es keinen Titel mit diesem Namen.",
+  "pt": "Nenhuma música com esse nome aqui.",
+  "it": "Nessun brano con questo nome qui.",
+  "ru": "Здесь нет такого трека."
  },
  "No spectrum, no animations, lighter covers": {
   "fr": "Sans spectre ni animations, pochettes allégées",
@@ -1119,6 +1263,22 @@
   "it": "Apri una playlist e tocca «Tieni offline»: i suoi brani si scaricano in background, poi suonano anche senza rete.",
   "ru": "Откройте плейлист и нажмите «Сохранить офлайн»: треки скачаются в фоне и будут играть даже без сети."
  },
+ "Open the page again": {
+  "fr": "Rouvrir la page",
+  "es": "Abrir la página otra vez",
+  "de": "Seite erneut öffnen",
+  "pt": "Abrir a página de novo",
+  "it": "Riapri la pagina",
+  "ru": "Открыть страницу снова"
+ },
+ "Opening the link…": {
+  "fr": "Ouverture du lien…",
+  "es": "Abriendo el enlace…",
+  "de": "Link wird geöffnet…",
+  "pt": "Abrindo o link…",
+  "it": "Apertura del link…",
+  "ru": "Открываем ссылку…"
+ },
  "Optional": {
   "fr": "Facultatif",
   "es": "Opcional",
@@ -1134,6 +1294,14 @@
   "pt": "Panda",
   "it": "Panda",
   "ru": "Панда"
+ },
+ "Paste a link": {
+  "fr": "Coller un lien",
+  "es": "Pegar un enlace",
+  "de": "Link einfügen",
+  "pt": "Colar um link",
+  "it": "Incolla un link",
+  "ru": "Вставить ссылку"
  },
  "Pause the music after a while.": {
   "fr": "Met la musique en pause au bout d'un moment.",
@@ -1319,6 +1487,14 @@
   "it": "Lettura della playlist…",
   "ru": "Чтение плейлиста…"
  },
+ "Recent searches": {
+  "fr": "Recherches récentes",
+  "es": "Búsquedas recientes",
+  "de": "Letzte Suchen",
+  "pt": "Buscas recentes",
+  "it": "Ricerche recenti",
+  "ru": "Недавние запросы"
+ },
  "Recently added": {
   "fr": "Ajouts récents",
   "es": "Añadidos recientemente",
@@ -1455,6 +1631,14 @@
   "it": "Analizza di nuovo",
   "ru": "Сканировать снова"
  },
+ "Scrobbling": {
+  "fr": "Scrobbling",
+  "es": "Scrobbling",
+  "de": "Scrobbling",
+  "pt": "Scrobbling",
+  "it": "Scrobbling",
+  "ru": "Скробблинг"
+ },
  "Search": {
   "fr": "Rechercher",
   "es": "Buscar",
@@ -1478,6 +1662,14 @@
   "pt": "Companheiro da barra",
   "it": "Compagno della barra",
   "ru": "Спутник на полосе"
+ },
+ "Sends the songs you listen to to your Last.fm or ListenBrainz profile, once you've heard half of them (or 4 minutes).": {
+  "fr": "Envoie les titres que vous écoutez sur votre profil Last.fm ou ListenBrainz, une fois que vous en avez entendu la moitié (ou 4 minutes).",
+  "es": "Envía las canciones que escuchas a tu perfil de Last.fm o ListenBrainz, cuando has oído la mitad (o 4 minutos).",
+  "de": "Sendet die gehörten Titel an dein Last.fm- oder ListenBrainz-Profil, sobald du die Hälfte (oder 4 Minuten) gehört hast.",
+  "pt": "Envia as músicas que você ouve para seu perfil do Last.fm ou ListenBrainz, depois que você ouviu metade delas (ou 4 minutos).",
+  "it": "Invia i brani che ascolti al tuo profilo Last.fm o ListenBrainz, quando ne hai sentito metà (o 4 minuti).",
+  "ru": "Отправляет прослушанные треки в ваш профиль Last.fm или ListenBrainz, когда вы прослушали половину (или 4 минуты)."
  },
  "Settings": {
   "fr": "Paramètres",
@@ -1518,6 +1710,14 @@
   "pt": "Entrar",
   "it": "Accedi",
   "ru": "Войти"
+ },
+ "Sign in to YouTube Music to dislike songs.": {
+  "fr": "Connectez-vous à YouTube Music pour noter des titres.",
+  "es": "Inicia sesión en YouTube Music para valorar canciones.",
+  "de": "Melde dich bei YouTube Music an, um Titel zu bewerten.",
+  "pt": "Entre no YouTube Music para avaliar músicas.",
+  "it": "Accedi a YouTube Music per valutare i brani.",
+  "ru": "Войдите в YouTube Music, чтобы оценивать треки."
  },
  "Sign in to YouTube Music to like songs.": {
   "fr": "Connectez-vous à YouTube Music pour liker des titres.",
@@ -1759,6 +1959,14 @@
   "it": "Si ferma tra",
   "ru": "Остановится через"
  },
+ "Take the dislike back": {
+  "fr": "Retirer « Je n'aime pas »",
+  "es": "Quitar «No me gusta»",
+  "de": "„Mag ich nicht“ zurücknehmen",
+  "pt": "Remover “Não gostei”",
+  "it": "Togli “Non mi piace”",
+  "ru": "Убрать «Не нравится»"
+ },
  "Telephone": {
   "fr": "Téléphone",
   "es": "Teléfono",
@@ -1823,6 +2031,14 @@
   "it": "Aggiornamento non riuscito",
   "ru": "Обновление не удалось"
  },
+ "There is no YouTube link in what was shared.": {
+  "fr": "Il n'y a pas de lien YouTube dans ce qui a été partagé.",
+  "es": "No hay ningún enlace de YouTube en lo compartido.",
+  "de": "Im Geteilten ist kein YouTube-Link.",
+  "pt": "Não há link do YouTube no que foi compartilhado.",
+  "it": "In ciò che è stato condiviso non c'è un link di YouTube.",
+  "ru": "В отправленном нет ссылки на YouTube."
+ },
  "This DeepL key is not valid": {
   "fr": "Cette clé DeepL n'est pas valide",
   "es": "Esta clave de DeepL no es válida",
@@ -1870,6 +2086,14 @@
   "pt": "Título",
   "it": "Titolo",
   "ru": "Название"
+ },
+ "Title, artist or album": {
+  "fr": "Titre, artiste ou album",
+  "es": "Título, artista o álbum",
+  "de": "Titel, Künstler oder Album",
+  "pt": "Título, artista ou álbum",
+  "it": "Titolo, artista o album",
+  "ru": "Название, исполнитель или альбом"
  },
  "Too many pins: unpin a playlist first.": {
   "fr": "Trop d'épingles : désépinglez d'abord une playlist.",
@@ -1951,6 +2175,14 @@
   "it": "Riprova",
   "ru": "Повторить"
  },
+ "Unblock": {
+  "fr": "Débloquer",
+  "es": "Desbloquear",
+  "de": "Freigeben",
+  "pt": "Desbloquear",
+  "it": "Sblocca",
+  "ru": "Разблокировать"
+ },
  "Underwater": {
   "fr": "Sous l'eau",
   "es": "Bajo el agua",
@@ -1990,6 +2222,14 @@
   "pt": "Usar a capa original",
   "it": "Usa la copertina originale",
   "ru": "Вернуть исходную обложку"
+ },
+ "User token": {
+  "fr": "Jeton utilisateur",
+  "es": "Token de usuario",
+  "de": "Benutzertoken",
+  "pt": "Token de usuário",
+  "it": "Token utente",
+  "ru": "Токен пользователя"
  },
  "Videos": {
   "fr": "Vidéos",
@@ -2174,6 +2414,22 @@
   "pt": "músicas",
   "it": "brani",
   "ru": "треков"
+ },
+ "{count} songs sent since Geng-fi started.": {
+  "fr": "{count} titres envoyés depuis le démarrage de Geng-fi.",
+  "es": "{count} canciones enviadas desde que se inició Geng-fi.",
+  "de": "{count} Titel seit dem Start von Geng-fi gesendet.",
+  "pt": "{count} músicas enviadas desde que o Geng-fi abriu.",
+  "it": "{count} brani inviati dall'avvio di Geng-fi.",
+  "ru": "Отправлено треков с запуска Geng-fi: {count}."
+ },
+ "{count} waiting for a connection.": {
+  "fr": "{count} en attente de connexion.",
+  "es": "{count} esperando conexión.",
+  "de": "{count} warten auf eine Verbindung.",
+  "pt": "{count} esperando conexão.",
+  "it": "{count} in attesa di connessione.",
+  "ru": "Ждут подключения: {count}."
  },
  "{downloaded} of {tracks} songs offline": {
   "fr": "{downloaded} titres sur {tracks} hors ligne",

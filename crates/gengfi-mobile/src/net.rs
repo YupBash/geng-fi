@@ -72,6 +72,11 @@ pub enum Msg {
         result: Result<crate::offline::OfflineDoc>,
     },
     LocalTracks(Result<Vec<gengfi_model::Track>>),
+    /// The song of a link that was shared or pasted.
+    Shared(Result<Box<gengfi_model::Track>>),
+    /// The songs and artists never to play.
+    Blocked(Result<gengfi_model::Blocklist>),
+    Scrobble(Result<crate::views::scrobble::ScrobbleDoc>),
     /// A playlist of the account was changed.
     PlaylistChanged(Result<(gengfi_model::PlaylistId, crate::playlists::Change)>),
 }

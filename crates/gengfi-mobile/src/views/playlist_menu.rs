@@ -2,7 +2,7 @@
 //! one, and the choice of a playlist to add a song to.
 
 use super::field::{self, Field};
-use super::{PAD, pages::big_button, pages::pill, text_line};
+use super::{PAD, RED, pages::big_button, pages::pill, text_line};
 use crate::app::{DIM, Loadable, MobileApp, Sheet, TEXT};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
@@ -13,7 +13,6 @@ use gengfi_model::{PlaylistId, Track};
 /// The heights of the playlist shown at the top, and of a line.
 const HEAD: f32 = 70.0;
 const LINE: f32 = 54.0;
-const RED: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x7A);
 
 /// What the sheet asking for a name is for.
 #[derive(Clone, Debug)]

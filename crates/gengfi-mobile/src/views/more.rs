@@ -7,8 +7,8 @@ use crate::app::{DIM, Loadable, MobileApp, TEXT, accent};
 use crate::i18n::tr;
 use crate::platform;
 use egui::{FontId, Rect, RichText, Sense, Ui, pos2, vec2};
-use gengfi_model::Command;
 use gengfi_model::settings::{AutoplayMode, EQ_BANDS_HZ, EQ_MAX_DB, EQ_PRESETS, SoundEffect};
+use gengfi_model::{BlockTarget, Command};
 
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     header(ui, app, tr("More"), false);
@@ -21,8 +21,24 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         ui.add_space(4.0);
         card(ui, |ui| sleep_timer(ui, app));
     }
+    blocked(ui, app);
+    super::scrobble::show(ui, app);
     personalization(ui, app);
     translation(ui, app);
+    section(ui, tr("Search"));
+    ui.add_space(4.0);
+    card(ui, |ui| {
+        let on = app.look.recent_searches;
+        if toggle_row(ui, tr("Recent searches"), tr("Kept on this phone only"), on) {
+            if on {
+                app.searches.clear();
+                app.save_searches();
+            }
+            let look = crate::look::Look { recent_searches: !on, ..app.look.clone() };
+            let ctx = ui.ctx().clone();
+            app.set_look(&ctx, look);
+        }
+    });
     section(ui, tr("Performance"));
     ui.add_space(4.0);
     card(ui, |ui| {
@@ -51,6 +67,52 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         ui.add_space(6.0);
         if chip(ui, tr("Website"), false).clicked() {
             platform::open_url("https://github.com/YupBash/geng-fi");
+        }
+    });
+}
+
+/// The songs and artists never to play, and the way back.
+fn blocked(ui: &mut Ui, app: &mut MobileApp) {
+    /// Entries listed: far more than anyone scrolls through.
+    const LISTED: usize = 100;
+    app.want_blocked();
+    if app.blocked.0 == 0 {
+        return;
+    }
+    section(ui, tr("Blocked"));
+    ui.add_space(4.0);
+    card(ui, |ui| {
+        let list = match app.blocked.1.clone() {
+            Loadable::Ready(list) => list,
+            Loadable::Failed(e) => {
+                ui.label(RichText::new(crate::messages::error(&e)).color(DIM));
+                return;
+            }
+            _ => {
+                ui.spinner();
+                return;
+            }
+        };
+        let artists = list
+            .artists
+            .iter()
+            .map(|a| (a.name.as_str(), tr("Artist"), BlockTarget::Artist { id: a.id.clone(), name: a.name.clone() }));
+        let songs = list.tracks.iter().map(|t| {
+            let target =
+                BlockTarget::Track { video_id: t.video_id.clone(), title: t.title.clone(), artist: t.artist.clone() };
+            (t.title.as_str(), t.artist.as_str(), target)
+        });
+        for (name, under, target) in artists.chain(songs).take(LISTED) {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if chip(ui, tr("Unblock"), false).clicked() {
+                        app.command(Command::Unblock { target });
+                    }
+                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TOUCH), Sense::hover());
+                    super::text_line(ui, rect.min + vec2(0.0, 4.0), name, 16.0, TEXT, rect.width());
+                    super::text_line(ui, rect.min + vec2(0.0, 26.0), under, 13.0, DIM, rect.width());
+                });
+            });
         }
     });
 }

@@ -285,9 +285,28 @@ pub struct MobileApp {
     pub typing: Option<views::field::Typing>,
     /// The keyboard's height, in points from the bottom of the screen.
     pub keyboard: f32,
+    /// The last searches, the latest first.
+    pub searches: Vec<String>,
+    /// A link shared by another app, until the engine is ready; and the song
+    /// of the last one.
+    link: Option<crate::links::Link>,
+    pub shared: Option<VideoId>,
+    /// What is looked for in the playlist on screen.
+    pub find: Option<(DetailKey, String)>,
+    /// What is never played, as listed in the settings (of that many entries).
+    pub blocked: (usize, Loadable<gengfi_model::Blocklist>),
+    pub scrobble: views::scrobble::Scrobble,
     /// When the sign-in page was opened, and since when the app is in front.
     login_opened: Option<Instant>,
     in_front: Option<Instant>,
+}
+
+/// The file of the last searches.
+const SEARCHES: &str = "searches.json";
+
+fn read_searches(home: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(home.join(SEARCHES)).ok();
+    text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 /// What went wrong saving the translation settings, in the phone's language.
@@ -341,11 +360,17 @@ impl MobileApp {
         ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
         Self {
             look,
+            searches: read_searches(&home),
             mine: Mine::load(&home),
             name_draft: String::new(),
             picking: false,
             typing: None,
             keyboard: 0.0,
+            link: None,
+            shared: None,
+            find: None,
+            blocked: Default::default(),
+            scrobble: Default::default(),
             login_opened: None,
             in_front: None,
             net: Net::new(ctx.clone()),
@@ -697,6 +722,70 @@ impl MobileApp {
         self.net.fetch(|c| Msg::Queue(c.queue()));
     }
 
+    /// Keeps the search on screen among the last ones: it was of use.
+    pub fn keep_search(&mut self) {
+        const KEPT: usize = 10;
+        let query = self.search_query.clone();
+        if !self.look.recent_searches || query.is_empty() || self.searches.first() == Some(&query) {
+            return;
+        }
+        self.searches.retain(|s| *s != query);
+        self.searches.insert(0, query);
+        self.searches.truncate(KEPT);
+        self.save_searches();
+    }
+
+    pub fn save_searches(&self) {
+        let file = self.home.join(SEARCHES);
+        if self.searches.is_empty() {
+            let _ = std::fs::remove_file(file);
+        } else if let Ok(text) = serde_json::to_string(&self.searches) {
+            let _ = std::fs::write(file, text);
+        }
+    }
+
+    /// Opens a link to YouTube: the song's menu, or the playlist.
+    pub fn open_link(&mut self, link: crate::links::Link) {
+        use crate::links::Link;
+        if self.net.client.is_none() && !cfg!(test) {
+            self.link = Some(link);
+            return;
+        }
+        match link {
+            Link::Song(id) => {
+                self.toast(tr("Opening the link…"));
+                self.net.fetch(move |c| Msg::Shared(c.track(&id).map(Box::new)));
+            }
+            Link::Playlist(id) => self.go(Screen::Detail(DetailKey::Playlist(id))),
+        }
+    }
+
+    /// What another app shared to Geng-fi.
+    fn check_shared(&mut self) {
+        if let Some(text) = platform::take_shared() {
+            match crate::links::find(&text) {
+                Some(link) => self.open_link(link),
+                None => self.toast(tr("There is no YouTube link in what was shared.")),
+            }
+        } else if self.net.client.is_some()
+            && let Some(link) = self.link.take()
+        {
+            self.open_link(link);
+        }
+    }
+
+    /// The list of what is never played, again when it changed.
+    pub fn want_blocked(&mut self) {
+        let count = self.state.as_ref().map_or(0, |s| s.blocked_count);
+        if count != self.blocked.0 || (count > 0 && matches!(self.blocked.1, Loadable::Idle)) {
+            self.blocked.0 = count;
+            if !matches!(self.blocked.1, Loadable::Ready(_)) {
+                self.blocked.1 = Loadable::Loading;
+            }
+            self.net.fetch(|c| Msg::Blocked(c.blocklist()));
+        }
+    }
+
     /// Moves a song of the queue; shown at once, before the engine answers.
     pub fn move_queued(&mut self, item_id: u64, from: usize, to: usize) {
         if from == to {
@@ -925,6 +1014,24 @@ impl MobileApp {
         self.toast(if liked { tr("Removed from liked songs") } else { tr("Added to liked songs") });
     }
 
+    pub fn disliked(&self, track: &Track) -> bool {
+        self.likes.get(&track.video_id).copied().or(track.like_status) == Some(gengfi_model::LikeStatus::Dislike)
+    }
+
+    /// Tells YouTube Music to play less of this, or takes it back.
+    pub fn toggle_dislike(&mut self, track: &Track) {
+        use gengfi_model::LikeStatus;
+        if !self.signed_in() {
+            self.toast(tr("Sign in to YouTube Music to dislike songs."));
+            return;
+        }
+        let was = self.disliked(track);
+        let rating = if was { LikeStatus::Indifferent } else { LikeStatus::Dislike };
+        self.likes.insert(track.video_id.clone(), rating);
+        self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
+        self.toast(if was { tr("Dislike taken back") } else { tr("Disliked: YouTube Music will suggest less of it") });
+    }
+
     /// Songs started from the home page or a search come without their
     /// like: ask YouTube Music once per song.
     fn ask_like(&mut self) {
@@ -1098,6 +1205,8 @@ impl MobileApp {
             Msg::Queue(Ok(v)) => f(ctx, v),
             Msg::Lyrics { result: Ok(v), .. } => f(ctx, v),
             Msg::Detail { result: Ok(v), .. } => f(ctx, v),
+            Msg::Shared(Ok(v)) => f(ctx, v),
+            Msg::Blocked(Ok(v)) => f(ctx, v),
             _ => {}
         }
     }
@@ -1135,6 +1244,14 @@ impl MobileApp {
                         }
                     }
                 }
+                Msg::Shared(Ok(track)) => {
+                    self.toast = None;
+                    self.shared = Some(track.video_id.clone());
+                    self.open_sheet(Sheet::Song(track));
+                }
+                Msg::Shared(Err(e)) => self.toast(messages::error(&e)),
+                Msg::Blocked(r) => self.blocked.1 = Loadable::from(r),
+                Msg::Scrobble(r) => self.scrobble.doc = Loadable::from(r),
                 Msg::Playlists(r) => {
                     if let Ok(list) = &r {
                         list.items.iter().for_each(|p| self.mine.seen(&p.id, &p.title, &p.thumbnails));
@@ -1255,6 +1372,7 @@ impl eframe::App for MobileApp {
         self.connect();
         self.handle(&ctx);
         self.check_login();
+        self.check_shared();
         self.net.drawn();
         // Redrawn only for what moves: the position while playing (often in
         // the player, where the time shows), else now and then.

@@ -6,13 +6,15 @@ use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use egui::{Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use gengfi_model::service::PlaylistItemRef;
-use gengfi_model::{AlbumId, ArtistId, Command, EnqueuePosition, PlaylistId, Track};
+use gengfi_model::{AlbumId, ArtistId, BlockTarget, Command, EnqueuePosition, PlaylistId, Track};
 
 /// The heights of the song shown at the top, and of a line.
 const HEAD: f32 = 70.0;
 const LINE: f32 = 54.0;
 
 enum Entry {
+    /// The song of a link: not in any list to be tapped in.
+    Play,
     Next,
     Queue,
     Like,
@@ -22,12 +24,18 @@ enum Entry {
     Remove(PlaylistId, PlaylistItemRef),
     Album(AlbumId, String),
     Artist(ArtistId, String),
+    Dislike,
+    /// Never again in radio, autoplay and playlists.
+    Block(BlockTarget),
 }
 
 /// What `track` offers. A file of the phone is not on YouTube Music: it can
 /// only go to the queue.
 fn entries(app: &MobileApp, track: &Track) -> Vec<Entry> {
     let mut all = vec![Entry::Next, Entry::Queue];
+    if app.shared.as_ref() == Some(&track.video_id) {
+        all.insert(0, Entry::Play);
+    }
     if track.video_id.is_local() {
         return all;
     }
@@ -45,6 +53,15 @@ fn entries(app: &MobileApp, track: &Track) -> Vec<Entry> {
         all.push(Entry::Album(id.clone(), album.name.clone()));
     }
     all.extend(track.artists.iter().filter_map(|a| Some(Entry::Artist(a.id.clone()?, a.name.clone()))).take(3));
+    all.push(Entry::Dislike);
+    all.push(Entry::Block(BlockTarget::Track {
+        video_id: track.video_id.clone(),
+        title: track.title.clone(),
+        artist: artists(track),
+    }));
+    if let Some(artist) = track.artists.first() {
+        all.push(Entry::Block(BlockTarget::Artist { id: artist.id.clone(), name: artist.name.clone() }));
+    }
     all
 }
 
@@ -73,6 +90,10 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
         let at = pos2(rect.min.x + 44.0, rect.center().y);
         let icon = |icon, color| icons::paint(ui.painter(), Rect::from_center_size(at, vec2(26.0, 26.0)), icon, color);
         let label = match &entry {
+            Entry::Play => {
+                icon(Icon::Play, TEXT);
+                tr("Play").to_owned()
+            }
             Entry::Next => {
                 icon(Icon::Next, TEXT);
                 tr("Play next").to_owned()
@@ -109,6 +130,21 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
                 person(ui.painter(), at);
                 tr("Go to artist: {name}").replace("{name}", name)
             }
+            Entry::Dislike => {
+                let on = app.disliked(track);
+                icon(Icon::Heart, if on { accent() } else { TEXT });
+                strike(ui.painter(), at, if on { accent() } else { TEXT });
+                if on { tr("Take the dislike back") } else { tr("Dislike") }.to_owned()
+            }
+            Entry::Block(target) => {
+                ui.painter().circle_stroke(at, 9.0, pen());
+                let across = vec2(6.4, -6.4);
+                ui.painter().line_segment([at - across, at + across], pen());
+                match target {
+                    BlockTarget::Artist { name, .. } => tr("Never play {name}").replace("{name}", name),
+                    BlockTarget::Track { .. } => tr("Never play this song").to_owned(),
+                }
+            }
         };
         text_line(ui, pos2(rect.min.x + 86.0, at.y - 10.0), &label, 16.0, TEXT, rect.width() - 110.0);
         if r.clicked() {
@@ -123,6 +159,9 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
 fn act(app: &mut MobileApp, track: &Track, entry: Entry) {
     let enqueue = |position| Command::Enqueue { tracks: vec![track.clone()], position };
     match entry {
+        Entry::Play => {
+            app.command(Command::PlayTracks { tracks: vec![track.clone()], start_index: 0, origin_title: None })
+        }
         Entry::Next => {
             let playing = app.current().is_some();
             app.command(enqueue(EnqueuePosition::Next));
@@ -138,7 +177,18 @@ fn act(app: &mut MobileApp, track: &Track, entry: Entry) {
         Entry::Remove(playlist, item) => app.remove_song(&playlist, item),
         Entry::Album(id, _) => app.go(Screen::Detail(DetailKey::Album(id))),
         Entry::Artist(id, _) => app.go(Screen::Detail(DetailKey::Artist(id))),
+        Entry::Dislike => app.toggle_dislike(track),
+        Entry::Block(target) => {
+            app.command(Command::Block { target });
+            app.toast(tr("Blocked. To undo it: More, then Blocked."));
+        }
     }
+}
+
+/// A line across an icon: not that.
+fn strike(p: &Painter, c: Pos2, color: Color32) {
+    let across = vec2(10.0, -10.0);
+    p.line_segment([c - across, c + across], Stroke::new(1.6, color));
 }
 
 /// The line of what the icon fonts lack: a disc, a person.

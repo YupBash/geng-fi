@@ -84,21 +84,34 @@ mod imp {
         });
     }
 
-    pub fn stop_typing() {
-        call_void("stopTyping", "()V", &[]);
-    }
-
-    /// What was typed since the last call, if anything.
-    pub fn typed() -> Option<super::Typed> {
+    fn text_of(method: &str) -> Option<String> {
         with_activity(|env, a| {
-            let s = env.call_method(a, "typed", "()Ljava/lang/String;", &[])?.l()?;
+            let s = env.call_method(a, method, "()Ljava/lang/String;", &[])?.l()?;
             if s.is_null() {
                 return Ok(None);
             }
             env.get_string(&JString::from(s)).map(|s| Some(String::from(s)))
         })
         .flatten()
-        .and_then(|said| super::Typed::read(&said))
+    }
+
+    /// The text another app shared to Geng-fi, once.
+    pub fn take_shared() -> Option<String> {
+        text_of("takeShared")
+    }
+
+    /// The text that was copied last.
+    pub fn clipboard() -> Option<String> {
+        text_of("clipboard")
+    }
+
+    pub fn stop_typing() {
+        call_void("stopTyping", "()V", &[]);
+    }
+
+    /// What was typed since the last call, if anything.
+    pub fn typed() -> Option<super::Typed> {
+        text_of("typed").and_then(|said| super::Typed::read(&said))
     }
 
     /// The activity `ptr` is gone (the music may go on without it). Another
@@ -242,6 +255,12 @@ mod imp {
     }
     pub fn set_screen(_ctx: &egui::Context) {}
     pub fn stop_typing() {}
+    pub fn take_shared() -> Option<String> {
+        None
+    }
+    pub fn clipboard() -> Option<String> {
+        None
+    }
     pub fn font_scale() -> f32 {
         1.0
     }

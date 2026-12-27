@@ -7,6 +7,7 @@ pub mod more;
 pub mod pages;
 pub mod player;
 pub mod playlist_menu;
+pub mod scrobble;
 pub mod song_menu;
 pub mod stats;
 
@@ -25,6 +26,8 @@ pub const PAD: f32 = 16.0;
 pub const SMALL: f32 = 6.0;
 pub const MEDIUM: f32 = 8.0;
 pub const LARGE: f32 = 12.0;
+/// What went wrong, and what can't be undone.
+pub const RED: Color32 = Color32::from_rgb(0xF0, 0x5D, 0x5D);
 /// The words on the accent color.
 pub const INK: Color32 = Color32::BLACK;
 /// The least height and width of what a finger taps.
@@ -410,6 +413,28 @@ pub fn touch_scrolled(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area
         ui.interact(area, id.with("gliding"), Sense::click());
     }
     ui.data_mut(|d| d.insert_temp(id, t));
+}
+
+/// What a sheet lists, scrolled by hand when it is taller than the sheet.
+pub fn scrolled<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let area = ui.available_rect_before_wrap();
+    let step = touch_scroll(ui, key, area);
+    let out = egui::ScrollArea::vertical()
+        .id_salt(key)
+        .animated(step == 0.0)
+        .auto_shrink([false, false])
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
+        .show(ui, |ui| {
+            if step != 0.0 {
+                ui.scroll_with_delta_animation(vec2(0.0, step), egui::style::ScrollAnimation::none());
+            }
+            add(ui)
+        });
+    touch_scrolled(ui, key, area, out.state.clamped_offset().y);
+    out.inner
 }
 
 /// The fast-scroll handle of a long page, between two frames.

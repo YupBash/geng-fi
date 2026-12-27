@@ -148,11 +148,24 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         );
         let field = Rect::from_min_max(
             pos2(rect.min.x + 48.0, rect.center().y - 11.0),
-            pos2(rect.max.x - 16.0, rect.center().y + 11.0),
+            pos2(rect.max.x - 52.0, rect.center().y + 11.0),
         );
+        // × empties the field, and leaves the keyboard open.
+        let cross = Rect::from_center_size(pos2(rect.max.x - 24.0, rect.center().y), vec2(TOUCH, TOUCH));
+        let mut open = r.clicked();
+        if !app.search_draft.is_empty() || !app.search_query.is_empty() {
+            icons::paint(ui.painter(), cross.shrink(15.0), Icon::Close, DIM);
+            if ui.interact(cross, ui.scope_id().with("search-clear"), Sense::click()).clicked() {
+                app.search_draft.clear();
+                app.search_query.clear();
+                app.search = Loadable::Idle;
+                app.search_typed = None;
+                open = true;
+            }
+        }
         let mut draft = std::mem::take(&mut app.search_draft);
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(field));
-        let asked = Field { open: r.clicked(), ..Field::new("search", tr("Songs, artists, albums…")) };
+        let asked = Field { open, ..Field::new("search", tr("Songs, artists, albums…")) };
         let said = field::show(&mut inner, app, &mut draft, asked);
         app.search_draft = draft;
         if said.changed {
@@ -161,9 +174,17 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         let entered = said.entered;
         let paused = app.search_typed.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(600));
         let draft = app.search_draft.trim().to_owned();
-        if (entered || paused) && !draft.is_empty() && draft != app.search_query {
+        if let Some(link) = crate::links::find(&draft) {
+            app.search_draft.clear();
+            app.search_typed = None;
+            field::close(app);
+            app.open_link(link);
+        } else if (entered || paused) && !draft.is_empty() && draft != app.search_query {
             app.search_typed = None;
             app.run_search(draft);
+            if entered {
+                app.keep_search();
+            }
         } else if app.search_typed.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
@@ -219,9 +240,48 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
     }
 }
 
-/// Nothing searched yet.
+/// Nothing searched yet: the last searches, and a link to paste.
 fn searched(ui: &mut Ui, app: &mut MobileApp) {
-    super::empty(ui, app, tr("Find any song on YouTube Music."), "");
+    if app.look.recent_searches && !app.searches.is_empty() {
+        ui.add_space(4.0);
+        let mut chosen = None;
+        for query in &app.searches {
+            let (rect, r) = super::whole_line(ui, 52.0);
+            if r.is_pointer_button_down_on() {
+                ui.painter().rect_filled(rect, 0.0, super::PRESSED);
+            }
+            let at = Rect::from_center_size(pos2(rect.min.x + PAD + 12.0, rect.center().y), vec2(20.0, 20.0));
+            icons::paint(ui.painter(), at, Icon::Search, DIM);
+            text_line(ui, pos2(at.max.x + 14.0, rect.center().y - 10.0), query, 16.0, TEXT, rect.width() - 80.0);
+            if r.clicked() {
+                chosen = Some(query.clone());
+            }
+        }
+        if let Some(query) = chosen {
+            field::close(app);
+            app.search_draft.clone_from(&query);
+            app.run_search(query);
+            app.keep_search();
+        }
+    } else {
+        super::empty(ui, app, tr("Find any song on YouTube Music."), "");
+    }
+    ui.add_space(8.0);
+    super::padded(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = super::CHIPS;
+            if super::chip(ui, tr("Paste a link"), false).clicked() {
+                match crate::platform::clipboard().as_deref().and_then(crate::links::find) {
+                    Some(link) => app.open_link(link),
+                    None => app.toast(tr("Copy a YouTube or YouTube Music link first.")),
+                }
+            }
+            if !app.searches.is_empty() && super::chip(ui, tr("Clear the searches"), false).clicked() {
+                app.searches.clear();
+                app.save_searches();
+            }
+        });
+    });
 }
 
 /// The kinds of results that can be shown alone.
@@ -279,6 +339,7 @@ fn found(ui: &mut Ui, app: &mut MobileApp, item: &MediaItem) {
         }
     };
     if tapped {
+        app.keep_search();
         open_item(app, item);
     }
 }
@@ -386,12 +447,20 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
         offline_button(ui, app, &id, &detail);
     }
     if sortable && detail.tracks.len() > 1 {
-        sort_button(ui, app);
+        sort_button(ui, app, key);
     }
     if matches!(key, DetailKey::Artist(_)) && !detail.tracks.is_empty() {
         section(ui, tr("Top songs"));
     }
-    super::tracks(ui, app, shown, |i| play(false, i).unwrap_or_else(|| list_play(i, false)));
+    match found_in(ui, app, key, shown) {
+        Some(found) if found.is_empty() => dim(ui, tr("No song of that name here.")),
+        Some(found) => {
+            // Played from there in the whole list.
+            let songs: Vec<gengfi_model::Track> = found.iter().map(|i| shown[*i].clone()).collect();
+            super::tracks(ui, app, &songs, |i| play(false, found[i]).unwrap_or_else(|| list_play(found[i], false)));
+        }
+        None => super::tracks(ui, app, shown, |i| play(false, i).unwrap_or_else(|| list_play(i, false))),
+    }
     app.sorted = view;
     if !detail.albums.is_empty() {
         section(ui, tr("Albums"));
@@ -403,8 +472,30 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
     }
 }
 
-/// The order of a playlist's songs; a tap goes to the next one.
-fn sort_button(ui: &mut Ui, app: &mut MobileApp) {
+/// The songs with the words typed in "Find in this playlist", by their place
+/// in `tracks`; `None` when nothing is looked for.
+fn found_in(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey, tracks: &[gengfi_model::Track]) -> Option<Vec<usize>> {
+    let mut words = app.find.as_ref().filter(|(k, _)| k == key)?.1.clone();
+    super::padded(ui, |ui| {
+        let asked = Field { open: false, ..Field::new("find", tr("Title, artist or album")) };
+        field::boxed(ui, app, &mut words, asked);
+    });
+    ui.add_space(4.0);
+    app.find = Some((key.clone(), words.clone()));
+    let words = words.trim().to_lowercase();
+    if words.is_empty() {
+        return None;
+    }
+    let has = |text: &str| text.to_lowercase().contains(&words);
+    let fits = |t: &gengfi_model::Track| {
+        has(&t.title) || t.artists.iter().any(|a| has(&a.name)) || t.album.as_ref().is_some_and(|a| has(&a.name))
+    };
+    Some((0..tracks.len()).filter(|i| fits(&tracks[*i])).collect())
+}
+
+/// The order of a playlist's songs; a tap goes to the next one. And the
+/// glass that opens "Find in this playlist".
+fn sort_button(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
     ui.horizontal(|ui| {
         ui.add_space(PAD - 4.0);
         let label = match app.track_sort {
@@ -439,6 +530,15 @@ fn sort_button(ui: &mut Ui, app: &mut MobileApp) {
         if r.clicked() {
             app.track_sort = app.track_sort.next();
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(PAD - 8.0);
+            let open = app.find.as_ref().is_some_and(|(k, _)| k == key);
+            let icon = if open { Icon::Close } else { Icon::Search };
+            if super::icon_button(ui, icon, TOUCH, TEXT).clicked() {
+                field::close(app);
+                app.find = (!open).then(|| (key.clone(), String::new()));
+            }
+        });
     });
 }
 
@@ -746,6 +846,72 @@ mod tests {
         assert_eq!(phone.place("Song 11"), last, "at its end");
         phone.tap(last.center());
         assert_eq!(phone.sent().len(), 1);
+    }
+
+    #[test]
+    fn a_link_pasted_in_the_search_opens_its_song() {
+        let mut phone = Phone::new();
+        phone.app.go(Screen::Search);
+        phone.app.search_draft = "https://youtu.be/dQw4w9WgXcQ?si=1".into();
+        phone.frame(vec![]);
+        assert_eq!(phone.app.search_draft, "");
+        phone.app.net.answer(Msg::Shared(Ok(Box::new(named("dQw4w9WgXcQ", "Linked")))));
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        phone.tap_text("Play");
+        let play =
+            Command::PlayTracks { tracks: vec![named("dQw4w9WgXcQ", "Linked")], start_index: 0, origin_title: None };
+        assert_eq!(phone.sent(), vec![play]);
+    }
+
+    #[test]
+    fn a_song_found_in_a_playlist_plays_from_its_place() {
+        let mut phone = playlist();
+        let key = DetailKey::Playlist("PL1".into());
+        phone.app.find = Some((key, "suey".into()));
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        assert!(!phone.reads("Aerials"), "{:?}", phone.texts());
+        phone.tap_text("Chop Suey!");
+        let from_there = Command::PlayPlaylist { playlist_id: "PL1".into(), start_index: 2, shuffle: false };
+        assert_eq!(phone.sent(), vec![from_there]);
+        phone.app.find.as_mut().unwrap().1 = "ada".into();
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        assert!(phone.reads("Aerials") && phone.reads("Toxicity"), "the artist counts too");
+    }
+
+    #[test]
+    fn a_song_or_its_artist_is_never_played_again() {
+        use gengfi_model::BlockTarget;
+        let mut phone = playlist();
+        for (line, target) in [
+            (
+                "Never play this song",
+                BlockTarget::Track { video_id: "v1".into(), title: "Aerials".into(), artist: "Ada".into() },
+            ),
+            ("Never play Ada", BlockTarget::Artist { id: Some("UC1".into()), name: "Ada".into() }),
+        ] {
+            phone.app.open_sheet(crate::app::Sheet::Song(Box::new(named("v1", "Aerials"))));
+            phone.frame(vec![]);
+            phone.frame(vec![]);
+            phone.tap_text(line);
+            assert_eq!(phone.sent(), vec![Command::Block { target }]);
+        }
+    }
+
+    #[test]
+    fn a_dislike_is_taken_back() {
+        use gengfi_model::LikeStatus;
+        let mut phone = playlist();
+        phone.app.auth = Some(gengfi_model::service::AuthStatus { signed_in: true, ..Default::default() });
+        for (line, rating) in [("Dislike", LikeStatus::Dislike), ("Take the dislike back", LikeStatus::Indifferent)] {
+            phone.app.open_sheet(crate::app::Sheet::Song(Box::new(named("v1", "Aerials"))));
+            phone.frame(vec![]);
+            phone.frame(vec![]);
+            phone.tap_text(line);
+            assert_eq!(phone.sent(), vec![Command::Rate { video_id: Some("v1".into()), rating }]);
+        }
     }
 
     #[test]

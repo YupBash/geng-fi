@@ -2,6 +2,8 @@ package io.github.yupbash.gengfi;
 
 import android.Manifest;
 import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -40,6 +42,44 @@ public class MainActivity extends NativeActivity {
     public void onBackPressed() {
         backAt = SystemClock.elapsedRealtime();
         wakeUp();
+    }
+
+    /** What another app shared, until Rust takes it. */
+    private String shared;
+
+    private synchronized void keepShared(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        // Not again when the screen is made again.
+        intent.setAction(Intent.ACTION_MAIN);
+        if (text != null) {
+            shared = text.length() > 4000 ? text.subSequence(0, 4000).toString() : text.toString();
+            wakeUp();
+        }
+    }
+
+    public synchronized String takeShared() {
+        String text = shared;
+        shared = null;
+        return text;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        keepShared(intent);
+    }
+
+    /** The text that was copied last; null when there is none. */
+    public String clipboard() {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
+        return text == null ? null : text.length() > 4000 ? text.subSequence(0, 4000).toString() : text.toString();
     }
 
     /** Rust draws nothing while nothing changes: this has it draw again. */
@@ -184,6 +224,7 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        keepShared(getIntent());
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);

@@ -604,8 +604,8 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
         Sheet::Sound => 470.0_f32.min(screen.height() * 0.85),
         Sheet::Timer => 230.0,
         Sheet::WhatsNew => screen.height() * 0.75,
-        Sheet::Song(track) => super::song_menu::height(app, track),
-        Sheet::Playlist(target) => super::playlist_menu::height(app, target),
+        Sheet::Song(track) => super::song_menu::height(app, track).min(screen.height() * 0.85),
+        Sheet::Playlist(target) => super::playlist_menu::height(app, target).min(screen.height() * 0.85),
         Sheet::NamePlaylist(_) => 250.0,
         Sheet::DeletePlaylist(_) => 250.0,
         Sheet::AddTo(_) => screen.height() * 0.75,
@@ -647,8 +647,13 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
             }),
             Sheet::Timer => padded_body(&mut child, tr("Sleep timer"), |ui| super::more::sleep_timer(ui, app)),
             Sheet::WhatsNew => close |= crate::whats_new::body(&mut child, app),
-            Sheet::Song(track) => close |= super::song_menu::body(&mut child, app, &track),
-            Sheet::Playlist(target) => close |= super::playlist_menu::body(&mut child, app, &target),
+            Sheet::Song(track) => {
+                close |= super::scrolled(&mut child, "song-menu", |ui| super::song_menu::body(ui, app, &track));
+            }
+            Sheet::Playlist(target) => {
+                close |=
+                    super::scrolled(&mut child, "playlist-menu", |ui| super::playlist_menu::body(ui, app, &target));
+            }
             Sheet::NamePlaylist(naming) => close |= super::playlist_menu::name_body(&mut child, app, &naming),
             Sheet::DeletePlaylist(target) => close |= super::playlist_menu::delete_body(&mut child, app, &target),
             Sheet::AddTo(track) => close |= super::playlist_menu::add_body(&mut child, app, &track),

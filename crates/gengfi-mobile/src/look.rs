@@ -56,6 +56,8 @@ pub struct Look {
     pub lyrics_center: bool,
     /// Lyrics also shown in the phone's language.
     pub lyrics_translate: bool,
+    /// The last searches are kept and offered.
+    pub recent_searches: bool,
 }
 
 impl Default for Look {
@@ -71,6 +73,7 @@ impl Default for Look {
             lyrics_size: 1,
             lyrics_center: false,
             lyrics_translate: false,
+            recent_searches: true,
         }
     }
 }

@@ -10,6 +10,7 @@ mod art;
 mod buddy;
 mod i18n;
 mod icons;
+mod links;
 mod look;
 mod messages;
 mod net;
