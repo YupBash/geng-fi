@@ -240,14 +240,21 @@ const SHELLS: &[&str] = &[
     "pwsh",
     "bash",
     "sh",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
     "wsl",
+    "osascript",
+    "env",
     "python",
-    "python3",
     "pythonw",
     "py",
     "node",
     "perl",
     "ruby",
+    "php",
+    "lua",
     "wscript",
     "cscript",
     "mshta",
@@ -257,7 +264,13 @@ const SHELLS: &[&str] = &[
 fn is_shell(command: &str) -> bool {
     let command = command.trim().trim_matches('"');
     let name = command.rsplit(['\\', '/']).next().unwrap_or(command).to_ascii_lowercase();
-    SHELLS.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+    // Windows runs batch files through `cmd`.
+    if name.ends_with(".bat") || name.ends_with(".cmd") {
+        return true;
+    }
+    // "python3.12", "lua5.4": the same interpreters.
+    let name = name.strip_suffix(".exe").unwrap_or(&name).trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    SHELLS.contains(&name)
 }
 
 /// `text` with the characters shells and interpreters treat as syntax (and
@@ -508,5 +521,8 @@ mod tests {
         let inv = invocation(&hook("C:\\Tools\\notify.exe"), &info, &event, Vec::new());
         assert!(inv.args[1].contains("x\" & calc.exe"), "other programs get the exact text");
         assert!(!is_shell("cmdtool.exe") && !is_shell("") && is_shell("PowerShell.exe"));
+        for shell in ["/bin/zsh", "fish", "/usr/bin/osascript", "/usr/bin/env", "python3.12", r"C:\x\Run.BAT"] {
+            assert!(is_shell(shell), "{shell}");
+        }
     }
 }
