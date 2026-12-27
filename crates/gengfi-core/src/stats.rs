@@ -105,16 +105,7 @@ impl StatsStore {
             let Ok(file) = std::fs::File::open(&path) else {
                 continue;
             };
-            for line in BufReader::new(file).lines().map_while(std::result::Result::ok) {
-                if line.len() > MAX_LINE_BYTES || line.trim().is_empty() {
-                    continue;
-                }
-                if let Ok(rec) = serde_json::from_str::<ListenRecord>(&line)
-                    && rec.at_ms >= since_ms
-                {
-                    f(rec);
-                }
-            }
+            records(file).filter(|r| r.at_ms >= since_ms).for_each(&mut f);
         }
     }
 
@@ -136,13 +127,7 @@ impl StatsStore {
     pub fn first_play_ms(&self) -> Option<u64> {
         let (_, path) = self.files().into_iter().next()?;
         let file = std::fs::File::open(path).ok()?;
-        BufReader::new(file)
-            .lines()
-            .map_while(std::result::Result::ok)
-            .filter(|l| l.len() <= MAX_LINE_BYTES)
-            .filter_map(|l| serde_json::from_str::<ListenRecord>(&l).ok())
-            .map(|r| r.at_ms)
-            .min()
+        records(file).map(|r| r.at_ms).min()
     }
 
     /// Aggregates the plays of `range` ending at `now_ms`.
@@ -154,6 +139,16 @@ impl StatsStore {
         report.first_play_ms = self.first_play_ms();
         report
     }
+}
+
+/// The records of a file. A line cut short by a crash, even in the middle of a
+/// character, is skipped alone.
+fn records(file: std::fs::File) -> impl Iterator<Item = ListenRecord> {
+    BufReader::new(file)
+        .split(b'\n')
+        .map_while(std::result::Result::ok)
+        .filter(|l| l.len() <= MAX_LINE_BYTES)
+        .filter_map(|l| serde_json::from_slice(&l).ok())
 }
 
 #[derive(Default)]
@@ -518,6 +513,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gengfi-stats-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         StatsStore::new(dir)
+    }
+
+    #[test]
+    fn a_line_cut_short_hides_no_other_play() {
+        let store = temp_store("torn");
+        let play = |at_ms| ListenRecord { at_ms, video_id: "v".into(), played_ms: 60_000, ..Default::default() };
+        store.append(&play(1_700_000_000_000)).unwrap();
+        let (_, file) = store.files().remove(0);
+        // Cut in the middle of the two bytes of an "e" with an accent.
+        OpenOptions::new().append(true).open(file).unwrap().write_all(b"{\"title\":\"caf\xC3\n").unwrap();
+        store.append(&play(1_700_000_000_001)).unwrap();
+        assert_eq!(store.report(StatsRange::All, 1_700_000_001_000).plays, 2);
+        let _ = std::fs::remove_dir_all(store.dir());
     }
 
     #[test]
