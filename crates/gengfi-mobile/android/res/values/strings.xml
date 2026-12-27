@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">The song playing, with play, previous and next</string>
+    <string name="playback">Playback</string>
+    <string name="previous">Previous</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="close">Close</string>
+    <string name="like">Like</string>
+    <string name="unlike">Remove from liked songs</string>
 </resources>

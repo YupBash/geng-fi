@@ -3,7 +3,7 @@
 
 use parking_lot::Mutex;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const BANDS: usize = 28;
@@ -13,7 +13,7 @@ pub struct Spectrum {
     levels: Arc<Mutex<Vec<f32>>>,
     /// Until when (ms since 1970) the bars are wanted.
     wanted_until: Arc<AtomicU64>,
-    started: bool,
+    running: Arc<AtomicBool>,
     /// What is drawn: rises at once, falls gently.
     shown: Vec<f32>,
     last: Option<Instant>,
@@ -27,22 +27,20 @@ impl Spectrum {
     /// Levels (0..=1) to draw this frame; keeps the reader going for a moment.
     pub fn levels(&mut self, client: &gengfi_client::Client, ctx: &egui::Context) -> &[f32] {
         self.wanted_until.store(now_ms() + 600, Ordering::Relaxed);
-        if !self.started {
-            self.started = true;
+        if !self.running.swap(true, Ordering::Relaxed) {
             let (client, levels, wanted, ctx) =
                 (client.clone(), self.levels.clone(), self.wanted_until.clone(), ctx.clone());
+            let running = self.running.clone();
             let _ = std::thread::Builder::new().name("gengfi-spectrum".into()).spawn(move || {
-                loop {
-                    if now_ms() < wanted.load(Ordering::Relaxed) {
-                        if let Ok(bands) = client.spectrum(BANDS) {
-                            *levels.lock() = bands;
-                            ctx.request_repaint();
-                        }
-                        std::thread::sleep(Duration::from_millis(33));
-                    } else {
-                        std::thread::sleep(Duration::from_millis(200));
+                while now_ms() < wanted.load(Ordering::Relaxed) {
+                    if let Ok(bands) = client.spectrum(BANDS) {
+                        *levels.lock() = bands;
+                        ctx.request_repaint();
                     }
+                    std::thread::sleep(Duration::from_millis(33));
                 }
+                // Not looked at any more; the next look starts it again.
+                running.store(false, Ordering::Relaxed);
             });
         }
         let target = self.levels.lock().clone();

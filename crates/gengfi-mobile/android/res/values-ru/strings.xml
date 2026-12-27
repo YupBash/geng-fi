@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Текущий трек: воспроизведение, назад и вперёд</string>
+    <string name="playback">Воспроизведение</string>
+    <string name="previous">Назад</string>
+    <string name="play">Воспроизвести</string>
+    <string name="pause">Пауза</string>
+    <string name="next">Вперёд</string>
+    <string name="close">Закрыть</string>
+    <string name="like">Нравится</string>
+    <string name="unlike">Убрать из понравившихся</string>
 </resources>

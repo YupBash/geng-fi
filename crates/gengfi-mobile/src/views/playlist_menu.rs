@@ -1,18 +1,18 @@
 //! What can be done with a playlist: its menu, the sheets to name or delete
 //! one, and the choice of a playlist to add a song to.
 
-use super::{PAD, pages::big_button, pages::pill, text_line};
-use crate::app::{DIM, Loadable, MobileApp, RAISED, Sheet, TEXT};
+use super::field::{self, Field};
+use super::{PAD, RED, pages::big_button, pages::pill, text_line};
+use crate::app::{DIM, Loadable, MobileApp, Sheet, TEXT};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::playlists::{MAX_TITLE, Target};
-use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Rect, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{PlaylistId, Track};
 
 /// The heights of the playlist shown at the top, and of a line.
 const HEAD: f32 = 70.0;
 const LINE: f32 = 54.0;
-const RED: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x7A);
 
 /// What the sheet asking for a name is for.
 #[derive(Clone, Debug)]
@@ -59,7 +59,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, target: &Target) -> bool {
     let width = ui.available_width();
     let (head, _) = ui.allocate_exact_size(vec2(width, HEAD), Sense::hover());
     let art = Rect::from_min_size(head.min + vec2(24.0, 4.0), vec2(48.0, 48.0));
-    app.art.paint(ui, &app.net, art, app.mine.cover(&target.id).unwrap_or(&target.thumbnails), 6.0);
+    app.art.paint(ui, &app.net, art, app.mine.cover(&target.id).unwrap_or(&target.thumbnails), super::SMALL);
     let x = art.max.x + 14.0;
     text_line(ui, pos2(x, art.center().y - 10.0), &target.title, 16.5, TEXT, head.max.x - x - 24.0);
     let mut close = false;
@@ -75,7 +75,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, target: &Target) -> bool {
         let color = if matches!(entry, Entry::Delete) { RED } else { TEXT };
         let (rect, r) = ui.allocate_exact_size(vec2(width, LINE), Sense::click());
         if r.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
+            ui.painter().rect_filled(rect, 0.0, super::PRESSED);
         }
         text_line(ui, pos2(rect.min.x + 24.0, rect.center().y - 10.0), label, 16.0, color, width - 48.0);
         if r.clicked() {
@@ -109,8 +109,7 @@ fn act(app: &mut MobileApp, target: &Target, entry: Entry) -> bool {
     true
 }
 
-/// Asks for the name of a playlist; true once done. The field is at the top
-/// of a tall sheet: the keyboard covers the bottom of the screen.
+/// Asks for the name of a playlist; true once done.
 pub fn name_body(ui: &mut Ui, app: &mut MobileApp, naming: &Naming) -> bool {
     let (title, button) = match naming {
         Naming::Rename(_) => (tr("Rename the playlist"), tr("Rename")),
@@ -119,22 +118,14 @@ pub fn name_body(ui: &mut Ui, app: &mut MobileApp, naming: &Naming) -> bool {
     super::player::sheet_title(ui, title);
     let mut entered = false;
     super::padded(ui, |ui| {
-        let edit = egui::TextEdit::singleline(&mut app.name_draft)
-            .id_salt("playlist-name")
-            .char_limit(MAX_TITLE)
-            .hint_text(RichText::new(tr("Name")).color(DIM))
-            .font(FontId::proportional(17.0))
-            .margin(egui::Margin::symmetric(16, 13))
-            .background_color(RAISED)
-            .desired_width(f32::INFINITY);
-        let field = ui.add(edit);
         // The keyboard comes with the sheet, once.
-        let asked = field.id.with("asked");
-        if ui.data(|d| d.get_temp(asked)) != Some(app.sheet_at) {
-            ui.data_mut(|d| d.insert_temp(asked, app.sheet_at));
-            field.request_focus();
-        }
-        entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let asked = egui::Id::unique("name-asked");
+        let open = ui.data(|d| d.get_temp(asked)) != Some(app.sheet_at);
+        ui.data_mut(|d| d.insert_temp(asked, app.sheet_at));
+        let mut name = std::mem::take(&mut app.name_draft);
+        let field = Field { open, longest: MAX_TITLE, ..Field::new("playlist-name", tr("Name")) };
+        entered = field::boxed(ui, app, &mut name, field).entered;
+        app.name_draft = name;
     });
     let name = app.name_draft.trim().to_owned();
     let changed = !matches!(naming, Naming::Rename(target) if target.title == name);
@@ -160,10 +151,10 @@ pub fn delete_body(ui: &mut Ui, app: &mut MobileApp, target: &Target) -> bool {
         ui.label(RichText::new(text.replace("{title}", &target.title)).color(DIM));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let delete = egui::Button::new(RichText::new(tr("Delete")).strong().color(Color32::BLACK))
+            let delete = egui::Button::new(RichText::new(tr("Delete")).font(super::strong(15.0)).color(super::INK))
                 .fill(RED)
-                .corner_radius(22.0)
-                .min_size(vec2(0.0, 44.0));
+                .corner_radius(super::TOUCH / 2.0)
+                .min_size(vec2(0.0, super::TOUCH));
             if ui.add(delete).clicked() {
                 app.delete_playlist(&target.id, target.title.clone());
                 done = true;
@@ -228,7 +219,7 @@ pub fn add_body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
 /// The dots that open a playlist's menu, in `rect`.
 pub fn dots(ui: &Ui, rect: Rect, r: &egui::Response) {
     if r.is_pointer_button_down_on() {
-        ui.painter().circle_filled(rect.center(), 20.0, Color32::from_white_alpha(18));
+        ui.painter().circle_filled(rect.center(), 20.0, super::PRESSED);
     }
     icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(24.0, 24.0)), Icon::More, DIM);
 }

@@ -10,6 +10,7 @@ mod art;
 mod buddy;
 mod i18n;
 mod icons;
+mod links;
 mod look;
 mod messages;
 mod net;
@@ -17,6 +18,8 @@ mod offline;
 mod perf;
 pub mod platform;
 mod playlists;
+#[cfg(test)]
+mod shots;
 mod spectrum;
 #[cfg(test)]
 mod testing;
@@ -56,10 +59,12 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             break;
         }
     }
-    platform::set_activity(app.activity_as_ptr());
+    let activity = app.activity_as_ptr();
+    platform::set_activity(activity);
     let files = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let home = files.join("geng-fi");
     start_engine(home.clone());
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     let _ = eframe::run_native("Geng-fi", options, Box::new(move |cc| Ok(Box::new(MobileApp::new(cc, home, files)))));
+    platform::clear_activity(activity);
 }

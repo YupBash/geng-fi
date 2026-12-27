@@ -11,6 +11,7 @@ use crate::net::{Msg, Net};
 use egui::{Color32, Rect, TextureHandle, Ui};
 use gengfi_model::Thumbnail;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Texture memory kept at most (bytes).
@@ -35,6 +36,18 @@ struct Entry {
 struct Queue {
     jobs: Mutex<VecDeque<(String, u32)>>,
     ready: Condvar,
+    /// The window was closed: the workers end.
+    closed: AtomicBool,
+}
+
+impl Drop for Art {
+    fn drop(&mut self) {
+        if let Some(queue) = &self.queue {
+            let _jobs = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            queue.closed.store(true, Ordering::Relaxed);
+            queue.ready.notify_all();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -212,6 +225,9 @@ fn start_workers(net: &Net) -> Arc<Queue> {
                 let (url, size) = {
                     let mut jobs = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
+                        if queue.closed.load(Ordering::Relaxed) {
+                            return;
+                        }
                         if let Some(job) = jobs.pop_front() {
                             break job;
                         }

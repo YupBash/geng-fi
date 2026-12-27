@@ -22,10 +22,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use crate::look::{accent, bg};
-pub const SURFACE: Color32 = Color32::from_rgb(0x18, 0x18, 0x1D);
-pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x22, 0x29);
-pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF7);
-pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xA3, 0xAE);
+/// Panels, sheets, fields: one step above the black.
+pub const SURFACE: Color32 = Color32::from_rgb(0x12, 0x12, 0x13);
+/// What is to be tapped on them: chips, tiles.
+pub const RAISED: Color32 = Color32::from_rgb(0x20, 0x20, 0x22);
+pub const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
+pub const DIM: Color32 = Color32::from_rgb(0xA6, 0xA6, 0xA9);
 
 /// Between two looks for what an Android page left (sign-in, picture).
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -57,8 +59,23 @@ impl<T> Loadable<T> {
         r.map_or_else(Self::Failed, |v| Self::Ready(Arc::new(v)))
     }
 
-    pub fn is_failed(&self) -> bool {
-        matches!(self, Self::Failed(_))
+    /// Asked again: what is there stays on screen until the answer comes.
+    fn ask(&mut self) {
+        if !matches!(self, Self::Ready(_)) {
+            *self = Self::Loading;
+        }
+    }
+
+    /// The answer. One that failed doesn't take away what was there: its
+    /// error is given back, to be said.
+    fn answer(&mut self, r: gengfi_model::Result<T>) -> Option<GengfiError> {
+        match r {
+            Err(e) if matches!(self, Self::Ready(_)) => Some(e),
+            r => {
+                *self = Self::from(r);
+                None
+            }
+        }
     }
 
     pub fn is_settled(&self) -> bool {
@@ -267,7 +284,9 @@ pub struct MobileApp {
     pub seek_drag: Option<f32>,
     pub signing_in: bool,
     last_back: Option<Instant>,
-    insets: (Option<Instant>, f32, f32),
+    /// What the bars and the camera take of the screen, in points, and when
+    /// it was last read.
+    insets: (Option<Instant>, egui::Margin),
     /// Window size (points) and focus when the insets were last read.
     insets_for: (egui::Vec2, bool),
     pub look: crate::look::Look,
@@ -277,6 +296,36 @@ pub struct MobileApp {
     pub name_draft: String,
     /// Android's picture picker is open: its answer is looked for often.
     picking: bool,
+    /// The text field the keyboard writes in.
+    pub typing: Option<views::field::Typing>,
+    /// The keyboard's height, in points from the bottom of the screen.
+    pub keyboard: f32,
+    /// The page was pulled down: loading again since then.
+    pub refreshing: Option<Instant>,
+    /// When Home last came.
+    home_at: Option<Instant>,
+    /// The last searches, the latest first.
+    pub searches: Vec<String>,
+    /// A link shared by another app, until the engine is ready; and the song
+    /// of the last one.
+    link: Option<crate::links::Link>,
+    pub shared: Option<VideoId>,
+    /// What is looked for in the playlist on screen.
+    pub find: Option<(DetailKey, String)>,
+    /// What is never played, as listed in the settings (of that many entries).
+    pub blocked: (usize, Loadable<gengfi_model::Blocklist>),
+    pub scrobble: views::scrobble::Scrobble,
+    /// When the sign-in page was opened, and since when the app is in front.
+    login_opened: Option<Instant>,
+    in_front: Option<Instant>,
+}
+
+/// The file of the last searches.
+const SEARCHES: &str = "searches.json";
+
+fn read_searches(home: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(home.join(SEARCHES)).ok();
+    text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 /// What went wrong saving the translation settings, in the phone's language.
@@ -317,6 +366,7 @@ impl MobileApp {
             crate::whats_new::after_update(&home, &files).map(|seen| crate::whats_new::fetch(&cc.egui_ctx, seen));
         let app = Self { whats_new, ..Self::start(&cc.egui_ctx, home, files) };
         crate::update::check(app.update.clone(), cc.egui_ctx.clone());
+        platform::set_screen(&cc.egui_ctx);
         app
     }
 
@@ -329,9 +379,21 @@ impl MobileApp {
         ctx.set_zoom_factor(f32::from(look.text_size) / 100.0);
         Self {
             look,
+            searches: read_searches(&home),
             mine: Mine::load(&home),
             name_draft: String::new(),
             picking: false,
+            typing: None,
+            keyboard: 0.0,
+            refreshing: None,
+            home_at: None,
+            link: None,
+            shared: None,
+            find: None,
+            blocked: Default::default(),
+            scrobble: Default::default(),
+            login_opened: None,
+            in_front: None,
             net: Net::new(ctx.clone()),
             art: Art::default(),
             home,
@@ -399,7 +461,7 @@ impl MobileApp {
             seek_drag: None,
             signing_in: false,
             last_back: None,
-            insets: (None, 0.0, 0.0),
+            insets: (None, egui::Margin::ZERO),
             insets_for: (egui::Vec2::ZERO, false),
         }
     }
@@ -458,7 +520,7 @@ impl MobileApp {
     }
 
     pub fn load_home(&mut self) {
-        self.shelves = Loadable::Loading;
+        self.shelves.ask();
         self.net.fetch(|c| Msg::Home(c.home()));
     }
 
@@ -493,25 +555,57 @@ impl MobileApp {
                 self.load_playlists();
             }
             LibTab::Albums => {
-                self.albums = Loadable::Loading;
+                self.albums.ask();
                 self.net
                     .fetch(|c| Msg::Albums(every_page(c.library_albums(None), |next| c.library_albums(Some(next)))));
             }
             LibTab::Artists => {
-                self.artists = Loadable::Loading;
+                self.artists.ask();
                 self.net
                     .fetch(|c| Msg::Artists(every_page(c.library_artists(None), |next| c.library_artists(Some(next)))));
             }
             LibTab::History => {
-                self.history = Loadable::Loading;
+                self.history.ask();
                 self.net.fetch(|c| Msg::History(c.history()));
             }
             LibTab::Local | LibTab::Offline => {}
         }
     }
 
+    /// Loads the page on screen again (it was pulled down).
+    pub fn refresh(&mut self, screen: &Screen) {
+        self.refreshing = Some(Instant::now());
+        match screen {
+            Screen::Home => self.load_home(),
+            Screen::Library => self.load_library(true),
+            Screen::Stats => self.load_stats(),
+            Screen::Detail(key) => self.load_detail(key.clone()),
+            _ => self.refreshing = None,
+        }
+    }
+
+    /// Whether pulling `screen` down does something.
+    pub fn refreshes(&self, screen: &Screen) -> bool {
+        match screen {
+            Screen::Home | Screen::Stats | Screen::Detail(_) => true,
+            Screen::Library => self.lib_tab != LibTab::Offline && (self.signed_in() || self.lib_tab == LibTab::Local),
+            _ => false,
+        }
+    }
+
+    /// Back in front of the app: Home again when it is old, or had failed.
+    fn freshen(&mut self) {
+        const OLD: Duration = Duration::from_secs(60 * 60);
+        let old = self.home_at.is_none_or(|t| t.elapsed() > OLD);
+        if self.net.client.is_some() && old && !matches!(self.shelves, Loadable::Idle | Loadable::Loading) {
+            // Not again before a while, should it fail too.
+            self.home_at = Some(Instant::now());
+            self.load_home();
+        }
+    }
+
     pub fn load_playlists(&mut self) {
-        self.playlists = Loadable::Loading;
+        self.playlists.ask();
         self.net
             .fetch(|c| Msg::Playlists(every_page(c.library_playlists(None), |next| c.library_playlists(Some(next)))));
     }
@@ -681,6 +775,85 @@ impl MobileApp {
         self.net.fetch(|c| Msg::Queue(c.queue()));
     }
 
+    /// Keeps the search on screen among the last ones: it was of use.
+    pub fn keep_search(&mut self) {
+        const KEPT: usize = 10;
+        let query = self.search_query.clone();
+        if !self.look.recent_searches || query.is_empty() || self.searches.first() == Some(&query) {
+            return;
+        }
+        self.searches.retain(|s| *s != query);
+        self.searches.insert(0, query);
+        self.searches.truncate(KEPT);
+        self.save_searches();
+    }
+
+    pub fn save_searches(&self) {
+        let file = self.home.join(SEARCHES);
+        if self.searches.is_empty() {
+            let _ = std::fs::remove_file(file);
+        } else if let Ok(text) = serde_json::to_string(&self.searches) {
+            let _ = std::fs::write(file, text);
+        }
+    }
+
+    /// Opens a link to YouTube: the song's menu, or the playlist.
+    pub fn open_link(&mut self, link: crate::links::Link) {
+        use crate::links::Link;
+        if self.net.client.is_none() && !cfg!(test) {
+            self.link = Some(link);
+            return;
+        }
+        match link {
+            Link::Song(id) => {
+                self.toast(tr("Opening the link…"));
+                self.net.fetch(move |c| Msg::Shared(c.track(&id).map(Box::new)));
+            }
+            Link::Playlist(id) => self.go(Screen::Detail(DetailKey::Playlist(id))),
+        }
+    }
+
+    /// What another app shared to Geng-fi.
+    fn check_shared(&mut self) {
+        if let Some(text) = platform::take_shared() {
+            match crate::links::find(&text) {
+                Some(link) => self.open_link(link),
+                None => self.toast(tr("There is no YouTube link in what was shared.")),
+            }
+        } else if self.net.client.is_some()
+            && let Some(link) = self.link.take()
+        {
+            self.open_link(link);
+        }
+    }
+
+    /// The list of what is never played, again when it changed.
+    pub fn want_blocked(&mut self) {
+        let count = self.state.as_ref().map_or(0, |s| s.blocked_count);
+        if count != self.blocked.0 || (count > 0 && matches!(self.blocked.1, Loadable::Idle)) {
+            self.blocked.0 = count;
+            if !matches!(self.blocked.1, Loadable::Ready(_)) {
+                self.blocked.1 = Loadable::Loading;
+            }
+            self.net.fetch(|c| Msg::Blocked(c.blocklist()));
+        }
+    }
+
+    /// Moves a song of the queue; shown at once, before the engine answers.
+    pub fn move_queued(&mut self, item_id: u64, from: usize, to: usize) {
+        if from == to {
+            return;
+        }
+        if let Loadable::Ready(queue) = &mut self.queue
+            && from < queue.items.len()
+        {
+            let items = &mut Arc::make_mut(queue).items;
+            let item = items.remove(from);
+            items.insert(to.min(items.len()), item);
+        }
+        self.command(Command::MoveInQueue { item_id, to_index: to });
+    }
+
     pub fn run_search(&mut self, query: String) {
         let query = query.trim().to_owned();
         if query.is_empty() {
@@ -797,7 +970,43 @@ impl MobileApp {
     }
 
     pub fn playing(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| matches!(s.status, PlaybackStatus::Playing | PlaybackStatus::Buffering))
+        self.state.as_ref().is_some_and(|s| {
+            matches!(s.status, PlaybackStatus::Playing | PlaybackStatus::Buffering | PlaybackStatus::Loading)
+        })
+    }
+
+    /// The song is on its way: found, then downloaded.
+    pub fn waiting(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| matches!(s.status, PlaybackStatus::Loading | PlaybackStatus::Buffering))
+    }
+
+    /// Plays or pauses; shown at once, before the engine answers.
+    pub fn toggle_play(&mut self) {
+        let position = self.position_ms();
+        if let Some(state) = self.state.as_mut() {
+            state.position_ms = position;
+            state.status = match state.status {
+                PlaybackStatus::Paused | PlaybackStatus::Stopped => PlaybackStatus::Buffering,
+                _ => PlaybackStatus::Paused,
+            };
+            self.state_at = Instant::now();
+        }
+        self.command(Command::TogglePlay);
+    }
+
+    /// Shuffle and repeat, shown at once too.
+    pub fn toggle_shuffle(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.shuffle = !state.shuffle;
+        }
+        self.command(Command::ToggleShuffle);
+    }
+
+    pub fn cycle_repeat(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.repeat = state.repeat.cycle();
+        }
+        self.command(Command::CycleRepeat);
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -822,6 +1031,7 @@ impl MobileApp {
 
     pub fn sign_in(&mut self) {
         self.signing_in = true;
+        self.login_opened = Some(Instant::now());
         platform::start_login();
     }
 
@@ -834,6 +1044,7 @@ impl MobileApp {
         self.artists = Loadable::Idle;
         self.history = Loadable::Idle;
         self.shelves = Loadable::Idle;
+        self.home_at = None;
         self.details.clear();
         self.load_home();
         self.net.fetch(|c| Msg::Auth(c.auth_status()));
@@ -855,6 +1066,24 @@ impl MobileApp {
         self.likes.insert(track.video_id.clone(), rating);
         self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
         self.toast(if liked { tr("Removed from liked songs") } else { tr("Added to liked songs") });
+    }
+
+    pub fn disliked(&self, track: &Track) -> bool {
+        self.likes.get(&track.video_id).copied().or(track.like_status) == Some(gengfi_model::LikeStatus::Dislike)
+    }
+
+    /// Tells YouTube Music to play less of this, or takes it back.
+    pub fn toggle_dislike(&mut self, track: &Track) {
+        use gengfi_model::LikeStatus;
+        if !self.signed_in() {
+            self.toast(tr("Sign in to YouTube Music to dislike songs."));
+            return;
+        }
+        let was = self.disliked(track);
+        let rating = if was { LikeStatus::Indifferent } else { LikeStatus::Dislike };
+        self.likes.insert(track.video_id.clone(), rating);
+        self.command(Command::Rate { video_id: Some(track.video_id.clone()), rating });
+        self.toast(if was { tr("Dislike taken back") } else { tr("Disliked: YouTube Music will suggest less of it") });
     }
 
     /// Songs started from the home page or a search come without their
@@ -997,7 +1226,15 @@ impl MobileApp {
         if let Ok(text) = std::fs::read_to_string(&file) {
             let _ = std::fs::remove_file(&file);
             self.signing_in = true;
+            self.login_opened = None;
             self.net.fetch(move |c| Msg::SignedIn(c.login_cookies(&text)));
+        } else if let (Some(opened), Some(front)) = (self.login_opened, self.in_front)
+            && front > opened
+            && front.elapsed() > LOOK_EVERY * 2
+        {
+            // Back from the sign-in page without signing in.
+            self.signing_in = false;
+            self.login_opened = None;
         }
     }
 
@@ -1022,6 +1259,8 @@ impl MobileApp {
             Msg::Queue(Ok(v)) => f(ctx, v),
             Msg::Lyrics { result: Ok(v), .. } => f(ctx, v),
             Msg::Detail { result: Ok(v), .. } => f(ctx, v),
+            Msg::Shared(Ok(v)) => f(ctx, v),
+            Msg::Blocked(Ok(v)) => f(ctx, v),
             _ => {}
         }
     }
@@ -1050,7 +1289,13 @@ impl MobileApp {
                     }
                 }
                 Msg::State(Err(_)) => {}
-                Msg::Home(r) => self.shelves = Loadable::from(r),
+                Msg::Home(r) => {
+                    if r.is_ok() {
+                        self.home_at = Some(Instant::now());
+                    }
+                    let error = self.shelves.answer(r);
+                    self.refreshed(error);
+                }
                 Msg::Search { query, filter, next, result } => {
                     if query == self.search_query && filter == self.search_filter {
                         match next {
@@ -1059,18 +1304,37 @@ impl MobileApp {
                         }
                     }
                 }
+                Msg::Shared(Ok(track)) => {
+                    self.toast = None;
+                    self.shared = Some(track.video_id.clone());
+                    self.open_sheet(Sheet::Song(track));
+                }
+                Msg::Shared(Err(e)) => self.toast(messages::error(&e)),
+                Msg::Blocked(r) => self.blocked.1 = Loadable::from(r),
+                Msg::Scrobble(r) => self.scrobble.doc = Loadable::from(r),
                 Msg::Playlists(r) => {
                     if let Ok(list) = &r {
                         list.items.iter().for_each(|p| self.mine.seen(&p.id, &p.title, &p.thumbnails));
                     }
-                    self.playlists = Loadable::from(r.map(|p| p.items));
+                    let error = self.playlists.answer(r.map(|p| p.items));
+                    self.refreshed(error);
                 }
                 Msg::PlaylistChanged(Ok((id, change))) => self.playlist_changed(&id, change),
                 Msg::PlaylistChanged(Err(e)) => self.toast(messages::error(&e)),
-                Msg::Albums(r) => self.albums = Loadable::from(r.map(|p| p.items)),
-                Msg::Artists(r) => self.artists = Loadable::from(r.map(|p| p.items)),
-                Msg::History(r) => self.history = Loadable::from(r),
+                Msg::Albums(r) => {
+                    let error = self.albums.answer(r.map(|p| p.items));
+                    self.refreshed(error);
+                }
+                Msg::Artists(r) => {
+                    let error = self.artists.answer(r.map(|p| p.items));
+                    self.refreshed(error);
+                }
+                Msg::History(r) => {
+                    let error = self.history.answer(r);
+                    self.refreshed(error);
+                }
                 Msg::Stats(range, r) => {
+                    self.refreshing = None;
                     if range == self.stats_range {
                         self.stats = Loadable::from(r);
                     }
@@ -1105,7 +1369,10 @@ impl MobileApp {
                 }
                 Msg::LocalStatus(Ok(s)) => self.apply_local_status(s),
                 Msg::LocalStatus(Err(e)) => self.local = Loadable::from(Err(e)),
-                Msg::LocalTracks(r) => self.local = Loadable::from(r),
+                Msg::LocalTracks(r) => {
+                    self.refreshing = None;
+                    self.local = Loadable::from(r);
+                }
                 Msg::Like { id, result } => {
                     if let Ok(Some(status)) = result {
                         self.likes.insert(id, status);
@@ -1120,6 +1387,7 @@ impl MobileApp {
                     if let (DetailKey::Playlist(id), Ok(page)) = (&key, &result) {
                         self.mine.seen(id, &page.title, &page.thumbnails);
                     }
+                    self.refreshed(result.as_ref().err().cloned().filter(|_| self.refreshing.is_some()));
                     // Not for the page on screen when the user moved on since.
                     if let Some((_, page)) = self.details.iter_mut().find(|(k, _)| *k == key)
                         && (result.is_ok() || !matches!(page, Loadable::Ready(_)))
@@ -1141,6 +1409,7 @@ impl MobileApp {
                         Ok(a) if a.signed_in => {
                             self.toast(tr("Signed in"));
                             self.auth = Some(a);
+                            self.shelves = Loadable::Idle;
                             self.load_home();
                             self.load_library(true);
                         }
@@ -1155,8 +1424,19 @@ impl MobileApp {
         }
     }
 
+    /// What was loading again came, or not: `error` says why.
+    fn refreshed(&mut self, error: Option<GengfiError>) {
+        if let Some(e) = error
+            && self.refreshing.is_some()
+        {
+            self.toast(messages::error(&e));
+        }
+        self.refreshing = None;
+    }
+
     /// Android's back button: a sheet, the lyrics, then the previous screen.
     fn on_back(&mut self) {
+        views::field::close(self);
         if self.sheet.is_some() {
             self.sheet = None;
         } else if self.show_lyrics && self.screen() == &Screen::Player {
@@ -1178,6 +1458,7 @@ impl eframe::App for MobileApp {
         self.connect();
         self.handle(&ctx);
         self.check_login();
+        self.check_shared();
         self.net.drawn();
         // Redrawn only for what moves: the position while playing (often in
         // the player, where the time shows), else now and then.
@@ -1186,7 +1467,7 @@ impl eframe::App for MobileApp {
             (true, false) => Duration::from_millis(1000),
             (false, _) => Duration::from_secs(5),
         });
-        if self.picking {
+        if self.picking || self.login_opened.is_some() {
             ctx.request_repaint_after(LOOK_EVERY);
         }
         // Android's back button (seen by the activity, or as a key by egui).
@@ -1199,19 +1480,31 @@ impl eframe::App for MobileApp {
         // Coming back from another app: read them again right away.
         let now_for = (ctx.content_rect().size(), ctx.input(|i| i.viewport().focused.unwrap_or(true)));
         if now_for != self.insets_for {
+            if now_for.1 != self.insets_for.1 {
+                self.in_front = now_for.1.then(Instant::now);
+                if now_for.1 {
+                    self.freshen();
+                }
+            }
             self.insets_for = now_for;
             self.insets.0 = None;
         }
-        if self.insets.0.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
-            let (top, bottom) = platform::insets();
+        // The keyboard slides in and out: followed closely while it is wanted.
+        let every = Duration::from_millis(if self.typing.is_some() || self.keyboard > 0.0 { 60 } else { 1000 });
+        if self.insets.0.is_none_or(|t| t.elapsed() > every) {
             let ppp = ui.pixels_per_point();
-            self.insets = (Some(Instant::now()), top as f32 / ppp, bottom as f32 / ppp);
+            let sizes = platform::insets().map(|px| px as f32 / ppp);
+            let [top, bottom, left, right, _] = sizes.map(|pt| pt.round().min(120.0) as i8);
+            self.insets = (Some(Instant::now()), egui::Margin { top, bottom, left, right });
+            if (self.keyboard - sizes[4]).abs() > 0.5 {
+                self.keyboard = sizes[4];
+                ctx.request_repaint();
+            }
         }
-        let margin =
-            egui::Margin { top: self.insets.1.round() as i8, bottom: self.insets.2.round() as i8, left: 0, right: 0 };
+        let margin = self.insets.1;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(margin)).show(ui, |ui| {
             if self.net.client.is_none() {
-                views::starting(ui);
+                views::starting(ui, self);
                 return;
             }
             // Once the app is up, so the sheet slides in where it can be seen.
@@ -1221,12 +1514,14 @@ impl eframe::App for MobileApp {
             }
             views::screen(ui, self);
         });
+        views::field::left(self);
         if let Some((text, at)) = &self.toast {
             if at.elapsed() > Duration::from_secs(3) {
                 self.toast = None;
             } else {
                 ctx.request_repaint_after(Duration::from_secs(3).saturating_sub(at.elapsed()));
-                views::toast(&ctx, text, self.current().is_some());
+                let lift = self.keyboard.max(f32::from(margin.bottom));
+                views::toast(&ctx, text, self.current().is_some() && self.keyboard == 0.0, lift);
             }
         }
     }
