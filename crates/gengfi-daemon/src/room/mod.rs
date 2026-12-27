@@ -732,8 +732,11 @@ fn accept_loop(listener: TcpListener, door: Door, shared: Arc<Shared>, board: Ar
     }
 }
 
+/// Key, name, token, photo, and whether they can be handed the music.
+type Hello = (String, String, Option<String>, Option<String>, bool);
+
 /// Waits for the first message; `None` when it isn't a proper `hello`.
-fn read_hello(conn: &mut Conn) -> Option<(String, String, Option<String>, Option<String>, bool)> {
+fn read_hello(conn: &mut Conn) -> Option<Hello> {
     match conn.receive(conn::HANDSHAKE) {
         Ok(Received::Message(Message::Hello { key, name, guest, photo, leads, .. })) => Some((
             key,
