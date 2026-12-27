@@ -22,7 +22,11 @@ const FLAME: [Color32; 3] =
 /// The host's name and frame.
 pub const HOST: Color32 = FLAME[2];
 /// Where the ground starts, from the top.
-const HORIZON: f32 = 0.44;
+const HORIZON: f32 = 0.42;
+/// How much the ground is flattened by looking at it from the side.
+const FLATTER: f32 = 0.5;
+/// Half the thickness of a log, for a photo of 1.
+const THICK: f32 = 0.17;
 /// How often the fire moves, in ms.
 pub const FRAME_MS: u64 = 140;
 
@@ -131,20 +135,16 @@ impl Log {
     /// The log under `photo`, facing the fire: along the circle, seen from
     /// above at an angle.
     fn under(photo: Rect, fire: Rect) -> Log {
-        const FLATTER: f32 = 0.55;
         // Not end on: the photo would hide all of it but a stump.
-        const STEEPEST: f32 = 0.60;
+        const STEEPEST: f32 = 0.80;
         let side = photo.width();
-        let thick = side * 0.17;
+        let thick = side * THICK;
         let center = pos2(photo.center().x, photo.bottom() + thick * 0.75);
-        let to_fire = fire.center_bottom() - center;
-        let ground = vec2(to_fire.x, to_fire.y / FLATTER);
-        let along = vec2(-ground.y, ground.x) / ground.length().max(1.0);
-        let seen = vec2(along.x, along.y * FLATTER);
+        let from_fire = center - foot(fire);
+        let ground = vec2(from_fire.x, from_fire.y / FLATTER);
+        let seen = vec2(ground.y, -ground.x * FLATTER);
         let seen = if seen.x < 0.0 { -seen } else { seen };
-        // Steeper little by little up to that, so that no two neighbours lie alike.
-        let angle = seen.angle() / std::f32::consts::FRAC_PI_2 * STEEPEST * 1.25;
-        let mut axis = Vec2::angled(angle.clamp(-STEEPEST, STEEPEST)) * side * 0.92;
+        let mut axis = Vec2::angled(seen.angle().clamp(-STEEPEST, STEEPEST)) * side * 0.92;
         if axis.y < -0.5 {
             axis = -axis;
         }
@@ -225,71 +225,121 @@ impl Log {
     }
 }
 
+/// Height of the host's name, above the photo: under it, it would hide the fire.
+const HOST_NAME: f32 = 30.0;
+
 /// A photo with the log under it and the name.
-fn tile(photo: Rect, fire: Rect) -> Rect {
+fn tile(photo: Rect, fire: Rect, host: bool) -> Rect {
     let log = Log::under(photo, fire).bounds();
-    let name = if photo.width() > 60.0 { 28.0 } else { 20.0 };
     let all = photo.expand(4.0).union(log);
-    let wide = (all.width() / 2.0).max(photo.width() / 2.0 + 12.0);
-    Rect::from_x_y_ranges(photo.center().x - wide..=photo.center().x + wide, all.top()..=log.bottom() + name)
+    let (above, below, least) = if host { (HOST_NAME, 0.0, 84.0) } else { (0.0, 20.0, photo.width() / 2.0 + 12.0) };
+    let wide = (all.width() / 2.0).max(least);
+    let (left, right) = (photo.center().x - wide, photo.center().x + wide);
+    Rect::from_x_y_ranges(left..=right, all.top() - above..=log.bottom() + below)
 }
 
-/// Seats `guests` people in `area` around the fire: as big as they fit.
-/// Nobody sits in `sky`.
-fn seats(area: Rect, sky: Rect, guests: usize) -> Seats {
-    let mut found = None;
-    for side in [64.0f32, 56.0, 48.0, 42.0, 36.0, 30.0, 26.0, 22.0, 18.0] {
-        let seats = seats_of(area, guests, side);
-        let tiles: Vec<Rect> = seats.guests.iter().chain([&seats.host]).map(|r| tile(*r, seats.fire)).collect();
-        let free = |i: usize| {
-            area.contains_rect(tiles[i])
-                && !tiles[i].intersects(seats.fire)
-                && !tiles[i].intersects(sky)
-                && tiles[..i].iter().all(|t| !t.intersects(tiles[i]))
-        };
-        let fits = (0..tiles.len()).all(free);
-        found = Some(seats);
-        if fits {
-            break;
+/// Where the fire touches the ground: the middle of the circle.
+fn foot(fire: Rect) -> egui::Pos2 {
+    pos2(fire.center().x, fire.bottom() - fire.height() * 0.2)
+}
+
+/// How people are placed: in front of the fire, all around it, or in two rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Plan {
+    Front,
+    Around,
+    Rows,
+    /// Two rows, the outer one all around: for small windows.
+    Packed,
+}
+
+/// Seats `guests` people in `area` around the fire: as big as they fit, on the
+/// grass (it starts at `ground`), and none in `sky`.
+fn seats(area: Rect, sky: Rect, ground: f32, guests: usize) -> Seats {
+    let fits = |seats: &Seats| {
+        let photos = seats.guests.iter().map(|r| (*r, false)).chain([(seats.host, true)]);
+        let tiles: Vec<Rect> = photos.clone().map(|(r, host)| tile(r, seats.fire, host)).collect();
+        photos.clone().all(|(r, _)| Log::under(r, seats.fire).bounds().top() >= ground)
+            && (0..tiles.len()).all(|i| {
+                area.contains_rect(tiles[i])
+                    && !tiles[i].intersects(seats.fire)
+                    && !tiles[i].intersects(sky)
+                    && tiles[..i].iter().all(|t| !t.intersects(tiles[i]))
+            })
+    };
+    let plans: &[Plan] =
+        if guests > 6 { &[Plan::Front, Plan::Around, Plan::Rows, Plan::Packed] } else { &[Plan::Front] };
+    for side in (14..=64).rev().step_by(2) {
+        // The fire where it looks best, or nearer to the trees to make room.
+        for up in [0.62, 0.58, 0.54, 0.50] {
+            for plan in plans {
+                let seats = seats_of(area, ground, guests, side as f32, up, *plan);
+                if fits(&seats) {
+                    return seats;
+                }
+            }
         }
     }
-    found.unwrap_or_else(|| seats_of(area, guests, 18.0))
+    seats_of(area, ground, guests, 14.0, 0.5, Plan::Packed)
 }
 
-fn seats_of(area: Rect, guests: usize, side: f32) -> Seats {
+fn seats_of(area: Rect, ground: f32, guests: usize, side: f32, up: f32, plan: Plan) -> Seats {
     let big = side * 1.5;
-    let center = pos2(area.center().x, area.top() + area.height() * if guests > 8 { 0.58 } else { 0.66 });
-    let fire = Rect::from_center_size(center, Vec2::splat((side * 1.1).max(48.0)));
-    // The host behind the fire, facing everybody.
-    let host = Rect::from_center_size(pos2(center.x, fire.top() - 32.0 - big * 0.81), Vec2::splat(big));
-    let reach = vec2(
-        (area.width() / 2.0 - (side * 0.92).max(side / 2.0 + 12.0) - 4.0).min(area.height() * 0.95),
-        (area.bottom() - center.y - side * 0.81 - 22.0).max(0.0),
-    );
-    // Clockwise from the host's side; nobody sits where the host is.
-    let gap = if guests <= 2 { 90.0 } else { 62.0 };
-    let at = |degrees: f32| center + vec2(degrees.to_radians().cos() * reach.x, degrees.to_radians().sin() * reach.y);
-    // As far from each other along the circle, which is wider than high.
-    let steps: Vec<egui::Pos2> = (0..=180).map(|i| at(270.0 + gap + i as f32 / 180.0 * (360.0 - 2.0 * gap))).collect();
-    let length: f32 = steps.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let size = (side * 1.1).max(48.0);
+    // Room behind the fire for the host's log, on the grass too.
+    let behind = big * THICK * 2.0 + 10.0;
+    let top = (area.top() + area.height() * up - size / 2.0).max(ground + behind + 2.0);
+    let fire = Rect::from_min_size(pos2(area.center().x - size / 2.0, top), Vec2::splat(size));
+    let middle = foot(fire);
+    // A photo whose log lies at `at`.
+    let photo = |at: egui::Pos2, side: f32| {
+        Rect::from_center_size(pos2(at.x, at.y - side * (0.5 + THICK * 0.75)), Vec2::splat(side))
+    };
+    let host = photo(pos2(middle.x, fire.top() - 8.0 - big * THICK), big);
+    let reach_y = (area.bottom() - middle.y - side * THICK - 22.0).max(0.0);
+    let reach_x = (area.width() / 2.0 - (side * 0.92).max(side / 2.0 + 12.0) - 4.0).min(reach_y / FLATTER * 1.25);
+    let reach = vec2(reach_x, reach_y);
+    let guests = match plan {
+        Plan::Front => ring(middle, reach, guests, false),
+        Plan::Around => ring(middle, reach, guests, true),
+        Plan::Rows | Plan::Packed => {
+            let inner = guests * 2 / 5;
+            let nearer = vec2(reach.x * 0.66, reach.y - side * (1.0 + 2.0 * THICK) - 24.0);
+            let mut all = ring(middle, nearer.max(Vec2::ZERO), inner, false);
+            all.extend(ring(middle, reach, guests - inner, plan == Plan::Packed));
+            all
+        }
+    };
+    Seats { host, guests: guests.into_iter().map(|at| photo(at, side)).collect(), fire }
+}
+
+/// `count` places along a circle seen at an angle, as far from each other as
+/// can be. Nobody sits level with the fire, where a log would be seen end on;
+/// `back` allows the places on each side of the host.
+fn ring(middle: egui::Pos2, reach: Vec2, count: usize, back: bool) -> Vec<egui::Pos2> {
+    const LEVEL: i32 = 27;
+    let first = if back { -52 } else { LEVEL };
+    let at = |degrees: i32| {
+        let angle = (degrees as f32).to_radians();
+        middle + vec2(angle.cos() * reach.x, angle.sin() * reach.y)
+    };
+    let steps: Vec<(egui::Pos2, egui::Pos2)> = (first..180 - first)
+        .filter(|d| !(-LEVEL..LEVEL).contains(d) && !(180 - LEVEL..180 + LEVEL).contains(d))
+        .map(|d| (at(d), at(d + 1)))
+        .collect();
+    let length: f32 = steps.iter().map(|(a, b)| a.distance(*b)).sum();
     let place = |share: f32| {
         let mut left = length * share;
-        for w in steps.windows(2) {
-            let step = w[0].distance(w[1]);
+        for (a, b) in &steps {
+            let step = a.distance(*b);
             if left <= step {
-                return w[0] + (w[1] - w[0]) * (left / step.max(0.001));
+                return *a + (*b - *a) * (left / step.max(0.001));
             }
             left -= step;
         }
-        steps[steps.len() - 1]
+        steps.last().map_or(middle, |s| s.1)
     };
-    let guests = (0..guests)
-        .map(|i| {
-            let share = if guests == 1 { 0.0 } else { i as f32 / (guests - 1) as f32 };
-            Rect::from_center_size(place(share), Vec2::splat(side))
-        })
-        .collect();
-    Seats { host, guests, fire }
+    (0..count).map(|i| place(if count == 1 { 0.0 } else { i as f32 / (count - 1) as f32 })).collect()
 }
 
 /// Draws the room in `rect`; people sit in `area`, the part nothing covers.
@@ -309,7 +359,7 @@ pub fn paint(
     if !ui.is_rect_visible(rect) {
         return sky;
     }
-    let seats = seats(area.shrink(6.0), sky, guests.len());
+    let seats = seats(area.shrink(6.0), sky, rect.top() + rect.height() * HORIZON, guests.len());
     let px = (rect.height() / 150.0).round().clamp(2.0, 6.0);
     scenery(ui, rect, px, beat);
     camp(ui, rect, area, px, beat);
@@ -333,7 +383,8 @@ pub fn paint(
     // Bubbles over everything else.
     for (photo, person) in seats.guests.iter().zip(guests).chain([(&seats.host, host)]) {
         if let Some(says) = person.says {
-            bubble(ui, area, *photo, says);
+            let above = if std::ptr::eq(photo, &seats.host) { HOST_NAME } else { 0.0 };
+            bubble(ui, area, photo.with_min_y(photo.top() - above), says);
         }
     }
     sky
@@ -341,6 +392,11 @@ pub fn paint(
 
 /// Where the song is written: the top of the sky, as big as there is room.
 fn song_place(area: Rect) -> Rect {
+    if area.height() < 330.0 {
+        // A small window: beside the host, who needs the height.
+        let wide = (area.width() / 2.0 - 124.0).clamp(130.0, 250.0);
+        return Rect::from_min_size(area.min + vec2(20.0, 16.0), vec2(wide, 56.0));
+    }
     let high = if area.height() > 480.0 { 88.0 } else { 56.0 };
     let wide = (area.width() - 110.0).clamp(180.0, if high > 60.0 { 340.0 } else { 250.0 });
     let top = area.top() + if high > 60.0 { 22.0 } else { 12.0 };
@@ -631,7 +687,7 @@ fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, fire: Rect, person: &P
             p.text(photo.center(), Align2::CENTER_CENTER, initial, font, Color32::WHITE);
         }
     }
-    let top = log.bounds().bottom() + 4.0;
+    let top = if host { photo.top() - HOST_NAME } else { log.bounds().bottom() + 4.0 };
     let (font, color) = if host {
         (theme::strong(theme::size::SECTION), Color32::WHITE)
     } else {
@@ -663,9 +719,20 @@ mod tests {
             let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(w, h));
             for guests in 0..=12 {
                 let sky = song_place(area);
-                let s = seats(area, sky, guests);
+                let ground = area.top() + h * HORIZON;
+                let s = seats(area, sky, ground, guests);
                 assert_eq!(s.guests.len(), guests);
-                let tiles: Vec<Rect> = s.guests.iter().chain([&s.host]).map(|r| tile(*r, s.fire)).collect();
+                let tiles: Vec<Rect> =
+                    s.guests.iter().map(|r| tile(*r, s.fire, false)).chain([tile(s.host, s.fire, true)]).collect();
+                for photo in s.guests.iter().chain([&s.host]) {
+                    let log = Log::under(*photo, s.fire);
+                    assert!(log.bounds().top() >= ground, "{guests} in {w}x{h}: a log in the air");
+                    // Square to the way to the fire, on the ground.
+                    let way = log.center - foot(s.fire);
+                    let (way, lies) = (vec2(way.x, way.y / FLATTER), vec2(log.axis.x, log.axis.y / FLATTER));
+                    let cos = way.normalized().dot(lies.normalized()).abs();
+                    assert!(cos < 0.2, "{guests} in {w}x{h}: {cos} off the fire");
+                }
                 for (i, t) in tiles.iter().enumerate() {
                     assert!(area.contains_rect(*t), "{guests} in {w}x{h}: {t:?}");
                     assert!(!t.intersects(sky), "{guests} in {w}x{h}: in the sky");
@@ -674,6 +741,20 @@ mod tests {
                 }
                 assert!(s.guests.iter().all(|g| g.width() < s.host.width()), "the host is bigger");
             }
+        }
+    }
+
+    #[test]
+    fn a_small_window_keeps_faces_large_enough() {
+        // What is left for the camp when the chat goes under it.
+        let area = Rect::from_min_size(pos2(6.0, 6.0), vec2(580.0, 240.0));
+        let (sky, ground) = (song_place(area), area.top() + area.height() * HORIZON);
+        for guests in 0..=6 {
+            let s = seats(area, sky, ground, guests);
+            assert!(s.host.width() >= 30.0, "{guests}: {}", s.host.width());
+            assert!(!tile(s.host, s.fire, true).intersects(sky), "{guests}: on the cloud");
+            let tiles: Vec<Rect> = s.guests.iter().map(|r| tile(*r, s.fire, false)).collect();
+            assert!((0..guests).all(|i| tiles[..i].iter().all(|t| !t.intersects(tiles[i]))), "{guests}: on each other");
         }
     }
 
