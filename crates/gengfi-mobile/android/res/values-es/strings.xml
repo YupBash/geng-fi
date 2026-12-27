@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">La canción en curso, con reproducir, anterior y siguiente</string>
+    <string name="playback">Reproducción</string>
+    <string name="previous">Anterior</string>
+    <string name="play">Reproducir</string>
+    <string name="pause">Pausa</string>
+    <string name="next">Siguiente</string>
+    <string name="close">Cerrar</string>
+    <string name="like">Me gusta</string>
+    <string name="unlike">Quitar de Me gusta</string>
 </resources>

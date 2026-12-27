@@ -7,8 +7,17 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.webkit.CookieManager;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import java.util.Locale;
 
 /**
@@ -17,18 +26,154 @@ import java.util.Locale;
  * Every method here is called from Rust through JNI.
  */
 public class MainActivity extends NativeActivity {
-    /** The back button was pressed (handled by Rust: previous screen). */
-    private static volatile boolean back;
+    /** When the back button was pressed (handled by Rust: previous screen), 0 once seen. */
+    private static volatile long backAt;
+
+    /** Geng-fi is what the user sees. */
+    static volatile boolean onScreen;
+
+    /** The engine's address and key, once Rust knows them. */
+    private static volatile String base;
+    private static volatile String token;
 
     @Override
     public void onBackPressed() {
-        back = true;
+        backAt = SystemClock.elapsedRealtime();
+        wakeUp();
     }
 
+    /** Rust draws nothing while nothing changes: this has it draw again. */
+    private static native void wake();
+
+    private static void wakeUp() {
+        try {
+            wake();
+        } catch (UnsatisfiedLinkError e) {
+            // The interface isn't up yet.
+        }
+    }
+
+    /**
+     * What the keyboard writes in. The interface is drawn by Rust, but a
+     * keyboard needs a real text field for accents, suggestions and swiped
+     * words: this one is under the interface, and Rust shows its text.
+     */
+    private EditText field;
+    private boolean fieldChanged;
+    private boolean fieldEntered;
+
+    /** The keyboard opens on `text`, the caret after its `caret`-th character. */
+    public void startTyping(String text, int caret, boolean secret, int longest) {
+        runOnUiThread(() -> {
+            if (field == null) {
+                field = new Field(this);
+                addContentView(field, new ViewGroup.LayoutParams(1, 1));
+            }
+            field.setInputType(secret
+                    ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    : InputType.TYPE_CLASS_TEXT);
+            field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(longest)});
+            if (!field.getText().toString().equals(text)) {
+                field.setText(text);
+            }
+            field.setSelection(Math.max(0, Math.min(caret, field.length())));
+            synchronized (this) {
+                fieldChanged = fieldEntered = false;
+            }
+            field.requestFocus();
+            getSystemService(InputMethodManager.class).showSoftInput(field, 0);
+        });
+    }
+
+    public void stopTyping() {
+        runOnUiThread(() -> {
+            if (field != null) {
+                getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+                field.clearFocus();
+            }
+        });
+    }
+
+    /**
+     * What was typed since the last call: the caret's place, 1 when "Enter"
+     * was pressed, and the text, on a line each; null when nothing was.
+     */
+    public synchronized String typed() {
+        if (field == null || !(fieldChanged || fieldEntered)) {
+            return null;
+        }
+        String out = Math.max(0, field.getSelectionEnd()) + "\n" + (fieldEntered ? 1 : 0) + "\n" + field.getText();
+        fieldChanged = fieldEntered = false;
+        return out;
+    }
+
+    private synchronized void fieldMoved(boolean entered) {
+        fieldChanged = true;
+        fieldEntered |= entered;
+        wakeUp();
+    }
+
+    private static final class Field extends EditText {
+        private final MainActivity activity;
+
+        Field(MainActivity activity) {
+            super(activity);
+            this.activity = activity;
+            setSingleLine();
+            setAlpha(0f);
+            setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            setOnEditorActionListener((v, action, event) -> {
+                activity.fieldMoved(true);
+                return true;
+            });
+            addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) { activity.fieldMoved(false); }
+            });
+        }
+
+        @Override
+        protected void onSelectionChanged(int start, int end) {
+            super.onSelectionChanged(start, end);
+            if (activity != null) {
+                activity.fieldMoved(false);
+            }
+        }
+    }
+
+    /** A press seen too late (the app was asleep) is not one any more. */
     public static boolean takeBack() {
-        boolean b = back;
-        back = false;
-        return b;
+        long at = backAt;
+        backAt = 0;
+        return at != 0 && SystemClock.elapsedRealtime() - at < 1000;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        onScreen = true;
+        wakeUp();
+        // Android ends a service left idle in the background after a minute:
+        // without it, the music would stop with the screen.
+        if (base != null) {
+            startPlayback(base, token);
+        }
+        PlaybackService.seen();
+    }
+
+    /** The answer to a permission: the page waiting for it goes on. */
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        wakeUp();
+    }
+
+    @Override
+    protected void onStop() {
+        onScreen = false;
+        super.onStop();
     }
 
     /** At the first screen, Back leaves for the home screen; the music keeps playing. */
@@ -49,13 +194,19 @@ public class MainActivity extends NativeActivity {
         return Locale.getDefault().getLanguage();
     }
 
+    /** The text size chosen in Android's settings, 1 being the usual one. */
+    public float fontScale() {
+        return getResources().getConfiguration().fontScale;
+    }
+
     /**
-     * Status bar (top) and navigation bar (bottom) heights, in pixels.
-     * These are the stable sizes: they leave out the keyboard and stay the
-     * same when a full-screen app hides the bars.
+     * What the status bar (top), the navigation bar (bottom, or a side on a
+     * turned phone) and the camera's hole take of the screen, in pixels: top,
+     * bottom, left, right. These are the stable sizes: they stay the same
+     * when a full-screen app hides the bars. Last, the keyboard's height.
      */
     public int[] insets() {
-        int top = 0, bottom = 0;
+        int top = 0, bottom = 0, left = 0, right = 0, keyboard = 0;
         boolean measured = false;
         android.view.WindowInsets w = getWindow().getDecorView().getRootWindowInsets();
         if (w != null) {
@@ -65,12 +216,20 @@ public class MainActivity extends NativeActivity {
                                 | android.view.WindowInsets.Type.displayCutout());
                 top = i.top;
                 bottom = i.bottom;
+                left = i.left;
+                right = i.right;
+                keyboard = w.getInsets(android.view.WindowInsets.Type.ime()).bottom;
             } else {
                 top = w.getStableInsetTop();
                 bottom = w.getStableInsetBottom();
+                left = w.getStableInsetLeft();
+                right = w.getStableInsetRight();
+                keyboard = Math.max(0, w.getSystemWindowInsetBottom() - bottom);
                 if (Build.VERSION.SDK_INT >= 28 && w.getDisplayCutout() != null) {
                     top = Math.max(top, w.getDisplayCutout().getSafeInsetTop());
                     bottom = Math.max(bottom, w.getDisplayCutout().getSafeInsetBottom());
+                    left = Math.max(left, w.getDisplayCutout().getSafeInsetLeft());
+                    right = Math.max(right, w.getDisplayCutout().getSafeInsetRight());
                 }
             }
             measured = top > 0 || bottom > 0;
@@ -80,7 +239,7 @@ public class MainActivity extends NativeActivity {
             top = dimen("status_bar_height");
             bottom = dimen("navigation_bar_height");
         }
-        return new int[] {top, bottom};
+        return new int[] {top, bottom, left, right, keyboard};
     }
 
     private int dimen(String name) {
@@ -102,10 +261,17 @@ public class MainActivity extends NativeActivity {
 
     /** Starts the service that keeps the music going screen off. */
     public void startPlayback(String base, String token) {
+        MainActivity.base = base;
+        MainActivity.token = token;
         Intent i = new Intent(this, PlaybackService.class);
         i.putExtra("base", base);
         i.putExtra("token", token);
-        startService(i);
+        try {
+            startService(i);
+        } catch (IllegalStateException e) {
+            // Not on screen any more: onStart does it.
+            android.util.Log.w("gengfi", "playback service: " + e);
+        }
     }
 
     /** The permission that lets the app read the phone's music files. */

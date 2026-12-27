@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">A música tocando, com tocar, anterior e próxima</string>
+    <string name="playback">Reprodução</string>
+    <string name="previous">Anterior</string>
+    <string name="play">Tocar</string>
+    <string name="pause">Pausar</string>
+    <string name="next">Próxima</string>
+    <string name="close">Fechar</string>
+    <string name="like">Curtir</string>
+    <string name="unlike">Remover das curtidas</string>
 </resources>

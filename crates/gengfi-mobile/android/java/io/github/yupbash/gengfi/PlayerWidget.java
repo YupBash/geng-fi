@@ -82,7 +82,7 @@ public class PlayerWidget extends AppWidgetProvider {
         }
         v.setImageViewResource(id(context, "widget_toggle"),
                 res(context, "drawable", playing ? "widget_pause" : "widget_play"));
-        v.setContentDescription(id(context, "widget_toggle"), playing ? "Pause" : "Play");
+        v.setContentDescription(id(context, "widget_toggle"), text(context, playing ? "pause" : "play"));
         v.setOnClickPendingIntent(id(context, "widget_root"), openApp(context));
         v.setOnClickPendingIntent(id(context, "widget_prev"), command(context, "prev"));
         v.setOnClickPendingIntent(id(context, "widget_toggle"), command(context, "toggle"));
@@ -131,6 +131,10 @@ public class PlayerWidget extends AppWidgetProvider {
     // No generated R class (the APK is built without Gradle): resources by name.
     private static int id(Context context, String name) {
         return res(context, "id", name);
+    }
+
+    static String text(Context context, String name) {
+        return context.getString(res(context, "string", name));
     }
 
     private static int res(Context context, String type, String name) {

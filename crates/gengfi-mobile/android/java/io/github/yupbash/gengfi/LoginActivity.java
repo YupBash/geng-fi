@@ -20,11 +20,31 @@ public class LoginActivity extends Activity {
                     + "&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 
     private boolean done;
+    private WebView web;
+
+    /** Back goes to the page before (Google asks in several steps), then to Geng-fi. */
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        final WebView web = new WebView(this);
+        web = new WebView(this);
         setContentView(web);
         final CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);

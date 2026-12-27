@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Der laufende Titel, mit Wiedergabe, zurück und weiter</string>
+    <string name="playback">Wiedergabe</string>
+    <string name="previous">Zurück</string>
+    <string name="play">Abspielen</string>
+    <string name="pause">Pause</string>
+    <string name="next">Weiter</string>
+    <string name="close">Schließen</string>
+    <string name="like">Gefällt mir</string>
+    <string name="unlike">Aus „Gefällt mir“ entfernen</string>
 </resources>

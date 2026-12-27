@@ -35,7 +35,12 @@ sed -i.bak 's/if EVENT_LOOP_CREATED.swap(true, Ordering::Relaxed) {/if EVENT_LOO
 # ...and the old window's loop must end when Android closes it (winit only logs it).
 perl -0pi -e 's/(warn!\("TODO: forward onDestroy notification to application"\);)/$1 self.window_target.p.exit();/' \
     "$winit_copy/src/platform_impl/android/mod.rs"
+# ...and the buttons of a headset go to Android (so to the playback service):
+# winit takes every key but the volume ones, for nothing.
+perl -0pi -e 's/Keycode::VolumeUp \| Keycode::VolumeDown \| Keycode::VolumeMute\n/Keycode::VolumeUp | Keycode::VolumeDown | Keycode::VolumeMute\n                    | Keycode::Headsethook | Keycode::MediaPlayPause | Keycode::MediaPlay | Keycode::MediaPause\n                    | Keycode::MediaNext | Keycode::MediaPrevious | Keycode::MediaStop\n/' \
+    "$winit_copy/src/platform_impl/android/mod.rs"
 grep -q 'cfg!(target_os = "android")' "$winit_copy/src/event_loop.rs" \
+    && grep -q 'Keycode::Headsethook' "$winit_copy/src/platform_impl/android/mod.rs" \
     && grep -q 'application"); self.window_target.p.exit();' "$winit_copy/src/platform_impl/android/mod.rs" \
     || { echo "winit patch failed" >&2; exit 1; }
 cp "$root/Cargo.lock" "$work/Cargo.lock"

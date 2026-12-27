@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Le titre en cours, avec lecture, précédent et suivant</string>
+    <string name="playback">Lecture</string>
+    <string name="previous">Précédent</string>
+    <string name="play">Lecture</string>
+    <string name="pause">Pause</string>
+    <string name="next">Suivant</string>
+    <string name="close">Fermer</string>
+    <string name="like">J’aime</string>
+    <string name="unlike">Retirer des titres aimés</string>
 </resources>

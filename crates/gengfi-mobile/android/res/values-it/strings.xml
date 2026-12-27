@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Il brano in riproduzione, con play, precedente e successivo</string>
+    <string name="playback">Riproduzione</string>
+    <string name="previous">Precedente</string>
+    <string name="play">Riproduci</string>
+    <string name="pause">Pausa</string>
+    <string name="next">Successivo</string>
+    <string name="close">Chiudi</string>
+    <string name="like">Mi piace</string>
+    <string name="unlike">Togli dai brani preferiti</string>
 </resources>
