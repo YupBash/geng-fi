@@ -533,9 +533,9 @@ impl Runner {
         self.want_play = false;
         // No auto-skip after an error while paused: the next Play retries.
         self.skip_at = None;
-        if self.load.is_some() {
-            self.audio.pause();
-        }
+        // Even without a load of ours: the previous song plays on while the
+        // stream of this one is looked up.
+        self.audio.pause();
         if self.snap.status != PlaybackStatus::Stopped {
             self.set_status(PlaybackStatus::Paused);
         }
@@ -835,6 +835,8 @@ impl Runner {
     /// too many failures in a row).
     fn playback_failed(&mut self, error: GengfiError, video_id: Option<VideoId>) {
         self.load = None;
+        // The previous song may still be playing: it is not what is shown.
+        self.audio.stop();
         self.consecutive_failures += 1;
         self.snap.error = Some(error.message.clone());
         tracing::warn!("playback failed ({}x): {error}", self.consecutive_failures);
@@ -843,9 +845,10 @@ impl Runner {
             self.consecutive_failures = 0;
             self.stop();
             self.notice("Playback stopped after repeated errors");
-        } else {
+        } else if self.want_play {
             self.skip_at = Some(Instant::now() + ERROR_SKIP_DELAY);
         }
+        // Paused meanwhile: the entry stays, the next Play tries it again.
     }
 
     fn skip_after_error(&mut self) {

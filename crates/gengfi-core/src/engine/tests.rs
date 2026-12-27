@@ -925,6 +925,51 @@ fn pause_after_a_playback_error_cancels_the_auto_skip() {
 }
 
 #[test]
+fn pausing_while_the_next_song_is_looked_up_silences_the_previous_one() {
+    let r = rig("pause-resolving");
+    r.resolver.hold("b");
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["a", "b"]), start_index: 0, origin_title: None }).unwrap();
+    wait_status(&r, PlaybackStatus::Playing);
+    r.engine.dispatch(Command::Next).unwrap();
+    wait_for("b looked up", || r.resolver.calls_for("b") == 1);
+    r.engine.dispatch(Command::Pause).unwrap();
+    wait_status(&r, PlaybackStatus::Paused);
+    wait_for("the previous song paused", || r.audio.calls().last() == Some(&AudioCall::Pause));
+    r.resolver.release("b");
+    let l = wait_loads(&r, 2);
+    assert!(!l[1].autoplay, "loaded paused");
+}
+
+#[test]
+fn a_failed_lookup_silences_the_previous_song() {
+    let r = rig("fail-silences");
+    r.resolver.fail("b");
+    r.engine.dispatch(Command::PlayTracks { tracks: tracks(&["a", "b"]), start_index: 0, origin_title: None }).unwrap();
+    wait_status(&r, PlaybackStatus::Playing);
+    r.engine.dispatch(Command::Next).unwrap();
+    wait_for("error", || r.engine.snapshot().error.is_some());
+    assert!(r.audio.calls().contains(&AudioCall::Stop), "a no longer plays: {:?}", r.audio.calls());
+}
+
+#[test]
+fn a_failure_that_arrives_after_pause_does_not_skip() {
+    let r = rig("pause-then-error");
+    r.resolver.hold("bad1");
+    r.resolver.fail("bad1");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["bad1", "good"]), start_index: 0, origin_title: None })
+        .unwrap();
+    wait_for("looked up", || r.resolver.calls_for("bad1") == 1);
+    r.engine.dispatch(Command::Pause).unwrap();
+    wait_status(&r, PlaybackStatus::Paused);
+    r.resolver.release("bad1");
+    wait_for("error", || r.engine.snapshot().error.is_some());
+    std::thread::sleep(Duration::from_millis(2_000));
+    assert_eq!(r.engine.snapshot().index, Some(0), "still on the paused track");
+    assert!(r.audio.loads().is_empty(), "nothing started while paused");
+}
+
+#[test]
 fn blocking_the_current_track_while_paused_stays_paused() {
     let r = rig("block-paused");
     r.engine
