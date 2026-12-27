@@ -161,6 +161,19 @@ impl DaemonHost {
 }
 
 impl DaemonHost {
+    /// A random secret of this PC, kept from one room to the next.
+    fn room_device(&self) -> Option<String> {
+        let path = self.paths.data_dir.join("room-device");
+        if let Ok(kept) = std::fs::read_to_string(&path)
+            && kept.trim().len() == 32
+        {
+            return Some(kept.trim().to_owned());
+        }
+        let new = gengfi_win::random::hex(16).ok()?;
+        std::fs::write(&path, &new).ok()?;
+        Some(new)
+    }
+
     /// Address of the account's photo, shown to the others in a room.
     fn profile_photo(&self) -> Option<String> {
         self.ytm.status().account?.photo.into_iter().max_by_key(|t| t.width).map(|t| t.url)
@@ -263,7 +276,10 @@ impl Host for DaemonHost {
             return Err(GengfiError::invalid("this is your own room"));
         }
         // The room we are in is only left once the other one let us in.
-        let room = crate::room::Room::join(Arc::new(self.engine.clone()), code, name, self.profile_photo().as_deref())?;
+        let room = {
+            let (photo, device) = (self.profile_photo(), self.room_device());
+            crate::room::Room::join(Arc::new(self.engine.clone()), code, name, photo.as_deref(), device.as_deref())?
+        };
         let status = room.status();
         let old = self.room.lock().replace(room);
         if let Some(old) = old {
@@ -276,6 +292,20 @@ impl Host for DaemonHost {
         let slot = self.room.lock();
         let room = slot.as_ref().ok_or_else(|| GengfiError::invalid("not in a room"))?;
         room.say(&request.text, request.track.as_ref())?;
+        Ok(room.status())
+    }
+
+    fn room_lead(&self, member: Option<u64>) -> Result<gengfi_model::api::RoomStatus> {
+        let slot = self.room.lock();
+        let room = slot.as_ref().ok_or_else(|| GengfiError::invalid("not in a room"))?;
+        room.hand_over(member)?;
+        Ok(room.status())
+    }
+
+    fn room_remove(&self, member: u64) -> Result<gengfi_model::api::RoomStatus> {
+        let slot = self.room.lock();
+        let room = slot.as_ref().ok_or_else(|| GengfiError::invalid("not in a room"))?;
+        room.remove(member)?;
         Ok(room.status())
     }
 

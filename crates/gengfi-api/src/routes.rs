@@ -319,6 +319,17 @@ pub(crate) fn route(
             let body: gengfi_model::api::RoomSayRequest = req.json()?;
             ok(&host.room_say(&body)?)
         }
+        ["room", "lead"] => {
+            need(req, Post)?;
+            let body: gengfi_model::api::RoomMemberRequest = req.json()?;
+            ok(&host.room_lead(body.member)?)
+        }
+        ["room", "remove"] => {
+            need(req, Post)?;
+            let body: gengfi_model::api::RoomMemberRequest = req.json()?;
+            let member = body.member.ok_or_else(|| gengfi_model::GengfiError::invalid("which guest?"))?;
+            ok(&host.room_remove(member)?)
+        }
         ["room", "leave"] => {
             need(req, Post)?;
             host.room_leave();

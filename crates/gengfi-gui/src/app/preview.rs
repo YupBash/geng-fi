@@ -595,6 +595,8 @@ fn preview_room(p: &mut Preview, guests: u8) {
         .map(|(n, (title, artist))| song(&dir, if n == 0 { 2 } else { n as u8 + 10 }, title, artist))
         .collect(),
         queue_len: 12,
+        member_ids: (1..=guests.into()).collect(),
+        can_lead: vec![true; guests.into()],
         tunnel: TunnelState::Ready,
         invite: gengfi_model::listen::RoomInvite::new("four-random-words", &"0a".repeat(16)),
         ..Default::default()
@@ -649,6 +651,12 @@ fn shots() -> Vec<Shot> {
         shot("together", Route::Together),
         with("room", Route::Together, |p| preview_room(p, 3)),
         with("room-full", Route::Together, |p| preview_room(p, 12)),
+        with("room-lead", Route::Together, |p| {
+            preview_room(p, 3);
+            let mut room = p.app.pages.together.status().clone();
+            (room.lead, room.lead_at) = (Some("Lea".into()), Some(0));
+            p.app.pages.together.apply(Ok(room));
+        }),
         with("room-guest", Route::Together, |p| {
             preview_room(p, 3);
             let mut room = p.app.pages.together.status().clone();

@@ -111,7 +111,7 @@ fn a_guest_follows_the_host_directly() {
     let status = room.status();
     assert_eq!((status.role, status.invite, status.public), (Some(RoomRole::Host), None, false));
     assert!(status.reachability.contains(&"router-closed".to_owned()), "{:?}", status.reachability);
-    follows(player, room, |p| Room::join(p, &code, "Alex", None).expect("joined"));
+    follows(player, room, |p| Room::join(p, &code, "Alex", None, None).expect("joined"));
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_guest_follows_the_host_over_websocket() {
     *player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
     let (room, port, key) = through_tunnel(player.clone());
     assert_eq!(room.status().code, None, "no address of this PC anywhere");
-    follows(player, room, |p| Room::join_by(p, Way::Loopback(port, key), "Alex", None).expect("joined"));
+    follows(player, room, |p| Room::join_by(p, Way::Loopback(port, key), "Alex", None, None).expect("joined"));
 }
 
 /// Speaks the protocol of the first version, as an older Geng-fi does.
@@ -149,17 +149,17 @@ fn a_wrong_key_or_a_bad_code_is_refused() {
     let (room, code) = direct(guest());
     let mut code = decode(&code).unwrap();
     code.key = "ffffffffffffffffffffffffffffffff".into();
-    let err = Room::join(guest(), &encode(&code), "Eve", None).unwrap_err();
+    let err = Room::join(guest(), &encode(&code), "Eve", None, None).unwrap_err();
     assert!(err.to_string().contains("wrong room code"), "{err}");
     assert!(room.status().members.is_empty());
     for bad in ["not a code", "gengfi://listen?v=dQw4w9WgXcQ", "https://evil.example/listen/#r=a.b"] {
-        assert!(Room::join(guest(), bad, "Eve", None).is_err(), "{bad}");
+        assert!(Room::join(guest(), bad, "Eve", None, None).is_err(), "{bad}");
     }
     // The tunnel's key isn't the friends' code's, and the other way round.
     let (room, port, key) = through_tunnel(guest());
     let direct_key = room.board().unwrap().direct_key.clone();
     assert_ne!(key, direct_key);
-    let err = Room::join_by(guest(), Way::Loopback(port, direct_key), "Eve", None).unwrap_err();
+    let err = Room::join_by(guest(), Way::Loopback(port, direct_key), "Eve", None, None).unwrap_err();
     assert!(err.to_string().contains("wrong room code"), "{err}");
 }
 
@@ -189,8 +189,14 @@ fn only_the_room_answers_on_the_tunnels_port() {
 #[test]
 fn garbage_and_floods_are_dropped() {
     let (room, port, key) = through_tunnel(Arc::new(FakePlayer::default()));
-    let hello =
-        |key: &str| Message::Hello { v: 2, key: key.into(), name: "\u{202E}Eve\n".into(), guest: None, photo: None };
+    let hello = |key: &str| Message::Hello {
+        v: 2,
+        key: key.into(),
+        name: "\u{202E}Eve\n".into(),
+        guest: None,
+        photo: None,
+        leads: false,
+    };
     let gone = |mut c: Conn| {
         let until = Instant::now() + Duration::from_secs(8);
         while Instant::now() < until {
@@ -230,8 +236,15 @@ fn the_room_fills_up_and_a_returning_guest_takes_its_own_place() {
     let (room, port, key) = through_tunnel(Arc::new(FakePlayer::default()));
     let enter = |name: &str, token: &str| {
         let mut c = Conn::connect_loopback(port, conn::PATH).unwrap();
-        c.send(&Message::Hello { v: 2, key: key.clone(), name: name.into(), guest: Some(token.into()), photo: None })
-            .unwrap();
+        c.send(&Message::Hello {
+            v: 2,
+            key: key.clone(),
+            name: name.into(),
+            guest: Some(token.into()),
+            photo: None,
+            leads: false,
+        })
+        .unwrap();
         let answer = c.receive(Duration::from_secs(5)).unwrap();
         (c, answer)
     };
@@ -255,7 +268,7 @@ fn a_lost_connection_is_made_again() {
     *player.snapshot.lock() = playing("dQw4w9WgXcQ", 1_000);
     let (room, port, key) = through_tunnel(player);
     let guest_player = Arc::new(FakePlayer::default());
-    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None).unwrap();
+    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None, None).unwrap();
     wait_for("the guest", || room.status().members == ["Alex"]);
     let broken = guest.sockets.lock()[0].try_clone().unwrap();
     broken.shutdown(Shutdown::Both).unwrap();
@@ -277,9 +290,9 @@ fn a_cancelled_invitation_no_longer_opens() {
     room.opened_for(false);
     assert!(room.unpublish(), "friends are still welcome");
     assert!(!room.status().public);
-    assert!(Room::join_by(guest(), Way::Loopback(port, key), "Eve", None).is_err());
+    assert!(Room::join_by(guest(), Way::Loopback(port, key), "Eve", None, None).is_err());
     let new = room.board().unwrap().tunnel_key.lock().clone();
-    assert!(Room::join_by(guest(), Way::Loopback(port, new), "Alex", None).is_ok());
+    assert!(Room::join_by(guest(), Way::Loopback(port, new), "Alex", None, None).is_ok());
 }
 
 #[test]
@@ -344,7 +357,7 @@ fn only_the_host_directs_the_music() {
     let (host_player, guest_player) = (Arc::new(FakePlayer::default()), Arc::new(FakePlayer::default()));
     *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
     let (room, port, key) = through_tunnel(host_player);
-    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None).expect("joined");
+    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None, None).expect("joined");
     let refused = |room: &Room, command: &Command| room.refuses(command, PlaybackSettings::default);
     let nightcore = Command::SetPlaybackSettings {
         settings: PlaybackSettings { sound: SoundEffect::Nightcore, ..Default::default() },
@@ -389,7 +402,7 @@ fn live_tunnel() {
     let link = room.status().invite_link().unwrap();
     let since = Instant::now();
     follows(player, room, |p| {
-        let guest = Room::join(p, &link, "Alex", None).expect("joined");
+        let guest = Room::join(p, &link, "Alex", None, None).expect("joined");
         println!("joined after {} ms", since.elapsed().as_millis());
         guest
     });
@@ -400,7 +413,8 @@ fn the_room_talks_and_proposes_songs() {
     let (room, port, key) = through_tunnel(Arc::new(FakePlayer::default()));
     room.say("Welcome", None).unwrap();
     let join = |name: &str| {
-        Room::join_by(Arc::new(FakePlayer::default()), Way::Loopback(port, key.clone()), name, None).expect("joined")
+        Room::join_by(Arc::new(FakePlayer::default()), Way::Loopback(port, key.clone()), name, None, None)
+            .expect("joined")
     };
     let (alex, lea) = (join("Alex"), join("Lea"));
     wait_for("what was said before", || alex.status().chat.len() == 1);
@@ -453,8 +467,9 @@ fn photos_are_shown_but_only_from_youtube() {
     let mut room = Room::host(player(), "Ben", Some(ok)).unwrap();
     let port = room.listen_loopback().unwrap();
     let key = room.board().unwrap().tunnel_key.lock().clone();
-    let alex = Room::join_by(player(), Way::Loopback(port, key.clone()), "Alex", Some(ok)).unwrap();
-    let eve = Room::join_by(player(), Way::Loopback(port, key), "Eve", Some("https://evil.example/a.png")).unwrap();
+    let alex = Room::join_by(player(), Way::Loopback(port, key.clone()), "Alex", Some(ok), None).unwrap();
+    let eve =
+        Room::join_by(player(), Way::Loopback(port, key), "Eve", Some("https://evil.example/a.png"), None).unwrap();
     assert_eq!(eve.status().host_photo.as_deref(), Some(ok));
     for seen in [&room, &alex, &eve] {
         wait_for("both", || seen.status().photos == [Some(ok.to_owned()), None]);
@@ -481,7 +496,7 @@ fn the_host_knows_who_hears_the_same_thing() {
     let (host_player, guest_player) = (Arc::new(FakePlayer::default()), Arc::new(FakePlayer::default()));
     *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
     let (room, port, key) = through_tunnel(host_player.clone());
-    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None).expect("joined");
+    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None, None).expect("joined");
     let step = |room: &Room| room.status().syncs.first().map(|s| s.step);
     wait_for("the song to load", || step(&room) == Some(RoomStep::CatchingUp));
     *guest_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
@@ -506,7 +521,7 @@ fn guests_see_the_whole_queue_however_long() {
     *host_player.upcoming.lock() = (0..ROOM_QUEUE + 30).map(long).collect();
     *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
     let (room, port, key) = through_tunnel(host_player.clone());
-    let guest = Room::join_by(guest_player, Way::Loopback(port, key), "Alex", None).expect("joined");
+    let guest = Room::join_by(guest_player, Way::Loopback(port, key), "Alex", None, None).expect("joined");
     wait_for("the queue", || guest.status().queue.len() == ROOM_QUEUE);
     let (here, there) = (guest.status(), room.status());
     assert_eq!((&here.queue, here.queue_len), (&there.queue, ROOM_QUEUE + 30), "in the same order");
@@ -515,4 +530,87 @@ fn guests_see_the_whole_queue_however_long() {
     host_player.snapshot.lock().queue_version += 1;
     wait_for("the new queue", || guest.status().queue_len == 1 && guest.status().queue.len() == 1);
     assert!(guest.status().connected);
+}
+
+#[test]
+fn a_guest_leads_the_music() {
+    let players: Vec<_> = (0..3).map(|_| Arc::new(FakePlayer::default())).collect();
+    *players[0].snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    *players[0].upcoming.lock() = vec![Track { video_id: VideoId::new("aaaaaaaaaaa"), ..Default::default() }];
+    let (room, port, key) = through_tunnel(players[0].clone());
+    let join = |n: usize, name: &str| {
+        Room::join_by(players[n].clone(), Way::Loopback(port, key.clone()), name, None, None).expect("joined")
+    };
+    let lea = join(1, "Lea");
+    let tom = join(2, "Tom");
+    wait_for("everybody", || room.status().member_ids.len() == 2 && lea.status().queue.len() == 1);
+    let pause = |r: &Room| r.refuses(&Command::Pause, PlaybackSettings::default);
+    assert!(!pause(&room) && pause(&lea) && pause(&tom));
+    assert!(lea.hand_over(None).is_err(), "only the host decides");
+
+    let id = room.status().member_ids[0];
+    players[1].commands.lock().clear();
+    // Changed at the very last moment.
+    *players[0].upcoming.lock() = vec![Track { video_id: VideoId::new("bbbbbbbbbbb"), ..Default::default() }];
+    room.hand_over(Some(id)).unwrap();
+    wait_for("Lea leads", || lea.status().leading && tom.status().lead.as_deref() == Some("Lea"));
+    assert!(pause(&room) && !pause(&lea) && pause(&tom));
+    assert_eq!(room.status().managed_by(), Some("Lea"));
+    // The songs to come go on at Lea's.
+    let goes_on = |p: &FakePlayer| {
+        p.commands
+            .lock()
+            .iter()
+            .any(|c| matches!(c, Command::SetUpNext { tracks } if tracks[0].video_id.as_str() == "bbbbbbbbbbb"))
+    };
+    wait_for("the queue at Lea's", || goes_on(&players[1]));
+    // Her song plays at the host's and at Tom's.
+    *players[1].snapshot.lock() = playing("9bZkp7q19f0", 5_000);
+    let plays = |p: &FakePlayer| p.commands.lock().iter().any(|c| format!("{c:?}").contains("9bZkp7q19f0"));
+    wait_for("the host and Tom follow", || plays(&players[0]) && plays(&players[2]));
+
+    room.hand_over(None).unwrap();
+    wait_for("the host leads again", || !lea.status().leading && tom.status().lead.is_none());
+    assert!(!pause(&room) && pause(&lea));
+    // Lea leads, then leaves: the music is the host's again.
+    room.hand_over(Some(id)).unwrap();
+    wait_for("Lea leads again", || lea.status().leading);
+    lea.leave();
+    wait_for("the host's music", || room.status().lead.is_none() && tom.status().lead.is_none());
+    assert!(!pause(&room));
+}
+
+#[test]
+fn a_removed_guest_stays_out() {
+    let (room, port, key) = through_tunnel(Arc::new(FakePlayer::default()));
+    let join = |name: &str, device: &str| {
+        Room::join_by(Arc::new(FakePlayer::default()), Way::Loopback(port, key.clone()), name, None, Some(device))
+    };
+    let eve = join("Eve", "eve's").expect("joined");
+    let tom = join("Tom", "tom's").expect("joined");
+    wait_for("both", || room.status().member_ids.len() == 2);
+    assert!(tom.remove(0).is_err(), "only the host decides");
+    room.remove(room.status().member_ids[0]).unwrap();
+    wait_for("Eve is out", || {
+        !eve.status().connected && !eve.status().reconnecting && room.status().members == ["Tom"]
+    });
+    assert_eq!(eve.status().error.as_deref(), Some(REMOVED));
+    assert_eq!(join("Someone else", "eve's").unwrap_err().message, REMOVED, "another name doesn't help");
+    assert!(tom.status().connected);
+    assert!(join("Eve", "another Eve's").is_ok(), "the name isn't what counts");
+}
+
+#[test]
+fn a_guest_who_does_not_lead_cannot_change_the_music() {
+    let host = Arc::new(FakePlayer::default());
+    *host.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    let (room, port, key) = through_tunnel(host);
+    let mut c = Way::Loopback(port, key.clone()).connect().unwrap();
+    c.send(&Message::Hello { v: 2, key, name: "Eve".into(), guest: None, photo: None, leads: true }).unwrap();
+    wait_for("the host's song", || room.board().unwrap().state.lock().1.is_some());
+    let state = RemoteState::of(&playing("9bZkp7q19f0", 5_000), None, gengfi_model::time::now_ms(), 0);
+    c.send(&Message::State(state)).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let shown = room.board().unwrap().state.lock().1.clone().unwrap();
+    assert!(!format!("{shown:?}").contains("9bZkp7q19f0"));
 }

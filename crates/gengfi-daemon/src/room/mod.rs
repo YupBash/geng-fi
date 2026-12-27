@@ -17,7 +17,9 @@
 //!
 //! The host stamps each `state` with its clock; guests measure how far their
 //! own clock is from it with `ping` and `pong` ([`clock`]), so the time a
-//! message spends on its way doesn't delay them. Every field added since the
+//! message spends on its way doesn't delay them. The host may hand the music to
+//! a guest (`lead`): that guest then sends `state` and `queue`, which the host
+//! passes on and follows too. Every field added since the
 //! first version is optional: older and newer Geng-fi share a room.
 
 mod clock;
@@ -32,7 +34,7 @@ pub use follow::RemoteState;
 
 use clock::Clock;
 use conn::{Conn, Received};
-use gengfi_model::api::{MAX_ROOM_TEXT, ROOM_QUEUE, RoomMessage, RoomRole, RoomStatus, RoomSync};
+use gengfi_model::api::{MAX_ROOM_TEXT, ROOM_QUEUE, RoomMessage, RoomRole, RoomStatus, RoomStep, RoomSync};
 use gengfi_model::listen::{ListenLink, RoomInvite, clean_name, clean_text};
 use gengfi_model::settings::SoundEffect;
 use gengfi_model::{Command, GengfiError, PlaybackSettings, PlaybackStatus, PlayerSnapshot, RepeatMode, Result, Track};
@@ -60,7 +62,9 @@ const NO_NEWS: Duration = Duration::from_secs(10);
 /// A guest says how it follows this often, and on changes (at most each second).
 const SYNC_EVERY: Duration = Duration::from_secs(3);
 /// Messages a guest may send in ten seconds: it only has pings to send.
-const MAX_IN_TEN_SECS: u32 = 40;
+const MAX_IN_TEN_SECS: u32 = 60;
+/// The same for the one whose music plays: states, and pages of the queue.
+const MAX_LEADING: u32 = 400;
 /// Chat messages kept, and shown to those who come in.
 const CHAT_KEPT: usize = 50;
 /// Chat messages a guest may send in ten seconds; the others are ignored.
@@ -80,6 +84,7 @@ const STACK: usize = 512 * 1024;
 
 const FULL: &str = "the room is full";
 const WRONG_KEY: &str = "wrong room code";
+const REMOVED: &str = "the host removed you from the room";
 
 /// What the room needs from the player.
 pub trait Player: Send + Sync + 'static {
@@ -120,6 +125,9 @@ enum Message {
         /// Address of the guest's profile photo.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         photo: Option<String>,
+        /// This guest can be handed the music.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        leads: bool,
     },
     Ping {
         /// The guest's clock, returned in `pong`.
@@ -147,6 +155,15 @@ enum Message {
         names: Vec<String>,
         #[serde(default)]
         photos: Vec<Option<String>>,
+    },
+    /// Whose music everybody follows: a guest's, or the host's.
+    Lead {
+        #[serde(default)]
+        you: bool,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        at: Option<usize>,
     },
     /// A guest's words, or a song it proposes.
     Say {
@@ -213,6 +230,10 @@ struct Board {
     members: Mutex<(u64, Vec<String>, Vec<Option<String>>)>,
     queue: Mutex<(u64, Vec<Track>, usize)>,
     guests: Mutex<Vec<Guest>>,
+    /// The guest the music was handed to.
+    lead: Mutex<Option<u64>>,
+    /// Tokens of the guests removed: they don't come back.
+    removed: Mutex<Vec<String>>,
     connections: AtomicUsize,
     /// Keys that open the room: the direct code's and the tunnel's. Two, so
     /// that a published invitation can be cancelled without the friends' code.
@@ -235,8 +256,12 @@ struct Guest {
     sync: RoomSync,
     /// See `Message::Hello::guest`.
     token: Option<String>,
+    /// Can be handed the music.
+    leads: bool,
     /// Set when the same guest came back: this connection is a dead one.
     replaced: Arc<AtomicBool>,
+    /// The host removed this guest.
+    removed: Arc<AtomicBool>,
 }
 
 /// An open room (hosted or joined). Dropping it leaves the room.
@@ -248,6 +273,8 @@ pub struct Room {
     mapping: Option<router::Mapping>,
     /// Host only.
     board: Option<Arc<Board>>,
+    /// The host's.
+    player: Option<Arc<dyn Player>>,
     tunnel: Option<tunnel::Tunnel>,
     /// The user opened the room for friends, rather than only the Discord switch.
     for_friends: bool,
@@ -264,6 +291,13 @@ impl std::fmt::Debug for Room {
 fn new_key() -> Result<String> {
     gengfi_win::random::hex(gengfi_model::listen::KEY_LEN / 2)
         .map_err(|e| GengfiError::io(format!("no secure random bytes: {e}")))
+}
+
+/// What a host knows this PC by, in the room of `key`.
+fn token_of(device: &str, key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("geng-fi room {key} {device}"));
+    hash.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 /// A name to show, never empty.
@@ -289,7 +323,7 @@ impl Room {
 
     /// `command` is the host's to give. The settings are only asked of a guest.
     pub fn refuses(&self, command: &Command, settings: impl FnOnce() -> PlaybackSettings) -> bool {
-        if self.is_host() {
+        if self.shared.status.lock().managed_by().is_none() {
             return false;
         }
         let settings = settings();
@@ -314,22 +348,58 @@ impl Room {
             members: Mutex::default(),
             queue: Mutex::default(),
             guests: Mutex::default(),
+            lead: Mutex::default(),
+            removed: Mutex::default(),
             connections: AtomicUsize::new(0),
             direct_key: new_key()?,
             tunnel_key: Mutex::new(new_key()?),
         });
-        let (shared2, board2) = (shared.clone(), board.clone());
-        spawn("gengfi-room-host", move || watch_loop(player, shared2, board2));
+        let (shared2, board2, player2) = (shared.clone(), board.clone(), player.clone());
+        spawn("gengfi-room-host", move || watch_loop(player2, shared2, board2));
         Ok(Room {
             shared,
             sockets: Arc::default(),
             listeners: Vec::new(),
             mapping: None,
             board: Some(board),
+            player: Some(player),
             tunnel: None,
             for_friends: false,
             follower: None,
         })
+    }
+
+    /// Hands the music to a guest, or takes it back (`None`).
+    pub fn hand_over(&self, member: Option<u64>) -> Result<()> {
+        let board = self.board()?;
+        if let Some(id) = member {
+            match board.guests.lock().iter().find(|g| g.id == id) {
+                None => return Err(GengfiError::invalid("this guest left the room")),
+                Some(g) if !g.leads => return Err(GengfiError::unsupported("this guest needs a newer Geng-fi")),
+                Some(_) => {}
+            }
+        }
+        if board.lead.lock().is_none()
+            && let Some(player) = &self.player
+        {
+            // The queue goes on at the guest's: as it is now.
+            let (tracks, total) = player.upcoming();
+            show_queue(&self.shared, &board, tracks.iter().filter_map(follow::listed).collect(), total);
+        }
+        *board.lead.lock() = member;
+        publish_members(&self.shared, &board);
+        Ok(())
+    }
+
+    /// Sends a guest out, for as long as the room is open.
+    pub fn remove(&self, member: u64) -> Result<()> {
+        let board = self.board()?;
+        let guests = board.guests.lock();
+        let guest =
+            guests.iter().find(|g| g.id == member).ok_or_else(|| GengfiError::invalid("this guest left the room"))?;
+        board.removed.lock().extend(guest.token.clone());
+        guest.removed.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Writes in the chat, or proposes a song there.
@@ -459,19 +529,35 @@ impl Room {
     }
 
     /// Joins the room of `code` (an invitation link or a room code), following
-    /// its music on `player`.
-    pub fn join(player: Arc<dyn Player>, code: &str, name: &str, photo: Option<&str>) -> Result<Room> {
+    /// its music on `player`. `device` is a secret of this PC, the same every
+    /// time: a guest removed from a room stays out of it.
+    pub fn join(
+        player: Arc<dyn Player>,
+        code: &str,
+        name: &str,
+        photo: Option<&str>,
+        device: Option<&str>,
+    ) -> Result<Room> {
         let way = Way::read(code).ok_or_else(|| GengfiError::invalid("this room code isn't valid"))?;
-        Room::join_by(player, way, name, photo)
+        Room::join_by(player, way, name, photo, device)
     }
 
-    fn join_by(player: Arc<dyn Player>, way: Way, name: &str, photo: Option<&str>) -> Result<Room> {
+    fn join_by(
+        player: Arc<dyn Player>,
+        way: Way,
+        name: &str,
+        photo: Option<&str>,
+        device: Option<&str>,
+    ) -> Result<Room> {
+        // Another one in each room: hosts can't tell that it is the same PC.
+        let token = device.map(|d| token_of(d, way.key()));
         let hello = Message::Hello {
             v: 2,
             key: way.key().to_owned(),
             name: name_or_default(name),
-            guest: new_key().ok(),
+            guest: token.or_else(|| new_key().ok()),
             photo: photo_of(photo),
+            leads: true,
         };
         let mut tries = 0;
         let (conn, host) = loop {
@@ -507,6 +593,7 @@ impl Room {
             listeners: Vec::new(),
             mapping: None,
             board: None,
+            player: None,
             tunnel: None,
             for_friends: false,
             follower: Some(follower),
@@ -646,13 +733,14 @@ fn accept_loop(listener: TcpListener, door: Door, shared: Arc<Shared>, board: Ar
 }
 
 /// Waits for the first message; `None` when it isn't a proper `hello`.
-fn read_hello(conn: &mut Conn) -> Option<(String, String, Option<String>, Option<String>)> {
+fn read_hello(conn: &mut Conn) -> Option<(String, String, Option<String>, Option<String>, bool)> {
     match conn.receive(conn::HANDSHAKE) {
-        Ok(Received::Message(Message::Hello { key, name, guest, photo, .. })) => Some((
+        Ok(Received::Message(Message::Hello { key, name, guest, photo, leads, .. })) => Some((
             key,
             name_or_default(&name),
             guest.filter(|g| (8..=64).contains(&g.len())),
             photo_of(photo.as_deref()),
+            leads,
         )),
         _ => None,
     }
@@ -660,7 +748,7 @@ fn read_hello(conn: &mut Conn) -> Option<(String, String, Option<String>, Option
 
 fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
     static IDS: AtomicUsize = AtomicUsize::new(0);
-    let Some((key, name, token, photo)) = read_hello(&mut conn) else { return };
+    let Some((key, name, token, photo, leads)) = read_hello(&mut conn) else { return };
     let expected = match door {
         Door::Tunnel => board.tunnel_key.lock().clone(),
         Door::Direct => board.direct_key.clone(),
@@ -669,8 +757,12 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
         let _ = conn.send(&Message::Denied { why: WRONG_KEY.into() });
         return conn.close();
     }
+    if token.as_ref().is_some_and(|t| board.removed.lock().contains(t)) {
+        let _ = conn.send(&Message::Denied { why: REMOVED.into() });
+        return conn.close();
+    }
     let id = IDS.fetch_add(1, Ordering::Relaxed) as u64;
-    let replaced = Arc::new(AtomicBool::new(false));
+    let (replaced, removed) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     {
         let mut guests = board.guests.lock();
         if token.is_some() {
@@ -678,6 +770,10 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
                 let same = g.token == token;
                 if same {
                     g.replaced.store(true, Ordering::Relaxed);
+                    let mut lead = board.lead.lock();
+                    if *lead == Some(g.id) {
+                        *lead = Some(id);
+                    }
                 }
                 !same
             });
@@ -693,7 +789,9 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
             photo,
             sync: RoomSync::default(),
             token,
+            leads,
             replaced: replaced.clone(),
+            removed: removed.clone(),
         });
     }
     publish_members(shared, board);
@@ -702,15 +800,29 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
         Message::Welcome { host: status.host_name.clone(), chat: true, photo: status.host_photo.clone() }
     };
     if conn.send(&welcome).is_ok() {
-        attend(&mut conn, (id, &name), shared, board, &replaced);
+        attend(&mut conn, (id, &name), shared, board, (&replaced, &removed));
     }
     conn.close();
     board.guests.lock().retain(|g| g.id != id);
+    {
+        // The music is the host's again.
+        let mut lead = board.lead.lock();
+        if *lead == Some(id) {
+            *lead = None;
+        }
+    }
     publish_members(shared, board);
 }
 
 /// Tells one guest what happens until either side leaves.
-fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Board, replaced: &AtomicBool) {
+fn attend(
+    conn: &mut Conn,
+    (id, name): (u64, &str),
+    shared: &Shared,
+    board: &Board,
+    (replaced, removed): (&AtomicBool, &AtomicBool),
+) {
+    let mut songs: Vec<Track> = Vec::new();
     let (mut state_sent, mut members_sent) = (0, 0);
     let mut heard = Instant::now();
     let (mut window, mut count, mut said) = (Instant::now(), 0u32, 0u32);
@@ -718,6 +830,10 @@ fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Boa
     while !replaced.load(Ordering::Relaxed) {
         if shared.stop.load(Ordering::Relaxed) {
             let _ = conn.send(&Message::Closed);
+            return;
+        }
+        if removed.load(Ordering::Relaxed) {
+            let _ = conn.send(&Message::Denied { why: REMOVED.into() });
             return;
         }
         let (version, state) = board.state.lock().clone();
@@ -729,23 +845,27 @@ fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Boa
                 return;
             }
         }
-        let (version, names, photos) = board.members.lock().clone();
+        let members = board.members.lock().clone();
+        // Before who leads: they go on with it.
+        if board.queue.lock().0 != queue_sent {
+            let (version, tracks, total) = board.queue.lock().clone();
+            queue_sent = version;
+            for page in pages(&tracks, total) {
+                if conn.send(&page).is_err() {
+                    return;
+                }
+            }
+        }
+        let (version, names, photos) = members;
         if version != members_sent {
             members_sent = version;
             if conn.send(&Message::Members { names, photos }).is_err() {
                 return;
             }
-        }
-        if board.queue.lock().0 != queue_sent {
-            let (version, tracks, total) = board.queue.lock().clone();
-            queue_sent = version;
-            let pages = tracks.len().div_ceil(QUEUE_PAGE).max(1);
-            for n in 0..pages {
-                let from = n * QUEUE_PAGE;
-                let tracks = tracks.iter().skip(from).take(QUEUE_PAGE).cloned().collect();
-                if conn.send(&Message::Queue { from, last: n + 1 == pages, tracks, total }).is_err() {
-                    return;
-                }
+            let (at, name) = lead_of(board).unzip();
+            let you = *board.lead.lock() == Some(id);
+            if conn.send(&Message::Lead { you, name, at }).is_err() {
+                return;
             }
         }
         let news: Vec<RoomMessage> = shared.status.lock().chat.iter().filter(|m| m.id > chat_sent).cloned().collect();
@@ -763,7 +883,8 @@ fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Boa
                     (window, count, said) = (Instant::now(), 0, 0);
                 }
                 count += 1;
-                if count > MAX_IN_TEN_SECS {
+                let leads = *board.lead.lock() == Some(id);
+                if count > if leads { MAX_LEADING } else { MAX_IN_TEN_SECS } {
                     tracing::info!("room: a guest sends too much; dropped");
                     return;
                 }
@@ -781,6 +902,20 @@ fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Boa
                             say_to_all(shared, name, false, text, track);
                         }
                     }
+                    Message::State(state) if leads => {
+                        let mut state = state.checked();
+                        let now = board.now();
+                        state.at_ms = state.at_ms.clamp(now.saturating_sub(5_000), now);
+                        let mut shown = board.state.lock();
+                        *shown = (shown.0 + 1, Some(state));
+                    }
+                    Message::Queue { from, last, tracks, total } if leads => {
+                        if let Some(total) = add_page(&mut songs, from, last, &tracks, total) {
+                            show_queue(shared, board, std::mem::take(&mut songs), total);
+                        }
+                    }
+                    // Sent before knowing that the music is someone else's.
+                    Message::State(_) | Message::Queue { .. } => {}
                     Message::Sync(sync) => {
                         if let Some(g) = board.guests.lock().iter_mut().find(|g| g.id == id) {
                             g.sync = sync;
@@ -796,6 +931,46 @@ fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Boa
             _ => return,
         }
     }
+}
+
+/// Adds a page of the queue to `songs`. `Some(how many in all)` at the end.
+fn add_page(songs: &mut Vec<Track>, from: usize, last: bool, tracks: &[Track], total: usize) -> Option<usize> {
+    if from == 0 {
+        songs.clear();
+    }
+    let room = ROOM_QUEUE.saturating_sub(songs.len()).min(QUEUE_PAGE);
+    songs.extend(tracks.iter().take(room).filter_map(follow::listed));
+    last.then(|| total.max(songs.len()).min(100_000))
+}
+
+/// The queue, cut in messages.
+fn pages(tracks: &[Track], total: usize) -> impl Iterator<Item = Message> + '_ {
+    let count = tracks.len().div_ceil(QUEUE_PAGE).max(1);
+    (0..count).map(move |n| {
+        let from = n * QUEUE_PAGE;
+        let tracks = tracks.iter().skip(from).take(QUEUE_PAGE).cloned().collect();
+        Message::Queue { from, last: n + 1 == count, tracks, total }
+    })
+}
+
+/// Host: the songs to come, for this PC and the guests.
+fn show_queue(shared: &Shared, board: &Board, tracks: Vec<Track>, total: usize) {
+    {
+        let mut status = shared.status.lock();
+        status.queue.clone_from(&tracks);
+        status.queue_len = total;
+    }
+    let mut shown = board.queue.lock();
+    if (&shown.1, shown.2) != (&tracks, total) {
+        *shown = (shown.0 + 1, tracks, total);
+    }
+}
+
+/// Place and name of the guest the music was handed to.
+fn lead_of(board: &Board) -> Option<(usize, String)> {
+    let lead = (*board.lead.lock())?;
+    let guests = board.guests.lock();
+    guests.iter().position(|g| g.id == lead).map(|at| (at, guests[at].name.clone()))
 }
 
 /// Compares two keys in constant time.
@@ -816,44 +991,103 @@ fn publish_members(shared: &Shared, board: &Board) {
         let mut status = shared.status.lock();
         status.members.clone_from(&names);
         status.photos.clone_from(&photos);
+        (status.lead_at, status.lead) = lead_of(board).unzip();
+        (status.member_ids, status.can_lead) = board.guests.lock().iter().map(|g| (g.id, g.leads)).unzip();
     }
     let mut members = board.members.lock();
     *members = (members.0 + 1, names, photos);
 }
 
-/// Follows the host's player and writes what changes on the board.
-fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
-    let mut last: Option<(RemoteState, Instant)> = None;
-    // Reading the queue is only worth it when it changed.
-    let mut queue = None;
-    let mut next = None;
-    while !shared.stop.load(Ordering::Relaxed) {
+/// What the one whose music plays tells the others: its state and its queue,
+/// when they change.
+#[derive(Default)]
+struct Teller {
+    last: Option<(RemoteState, Instant)>,
+    /// Reading the queue is only worth it when it changed.
+    read: Option<(u64, Option<usize>, RepeatMode)>,
+    next: Option<Track>,
+}
+
+impl Teller {
+    fn news(&mut self, player: &dyn Player, clock_ms: u64) -> (Option<RemoteState>, Option<(Vec<Track>, usize)>) {
         let snapshot = player.snapshot();
         let key = (snapshot.queue_version, snapshot.index, snapshot.repeat);
-        if queue != Some(key) {
-            queue = Some(key);
+        let mut songs = None;
+        if self.read != Some(key) {
+            self.read = Some(key);
             let (tracks, total) = player.upcoming();
-            next = tracks.first().filter(|_| snapshot.repeat != RepeatMode::One).cloned();
-            let tracks: Vec<Track> = tracks.iter().filter_map(follow::listed).collect();
-            {
-                let mut status = shared.status.lock();
-                status.queue.clone_from(&tracks);
-                status.queue_len = total;
-            }
-            let mut shown = board.queue.lock();
-            if (&shown.1, shown.2) != (&tracks, total) {
-                *shown = (shown.0 + 1, tracks, total);
-            }
+            self.next = tracks.first().filter(|_| snapshot.repeat != RepeatMode::One).cloned();
+            songs = Some((tracks.iter().filter_map(follow::listed).collect(), total));
         }
-        let state = RemoteState::of(&snapshot, next.as_ref(), gengfi_model::time::now_ms(), board.now());
-        if last.as_ref().is_none_or(|(l, at)| at.elapsed() >= STATE_EVERY || l.differs(&state)) {
-            let mut shown = board.state.lock();
-            *shown = (shown.0 + 1, Some(state.clone()));
-            last = Some((state, Instant::now()));
+        let state = RemoteState::of(&snapshot, self.next.as_ref(), gengfi_model::time::now_ms(), clock_ms);
+        let due = self.last.as_ref().is_none_or(|(l, at)| at.elapsed() >= STATE_EVERY || l.differs(&state));
+        if due {
+            self.last = Some((state.clone(), Instant::now()));
+        }
+        (due.then_some(state), songs)
+    }
+}
+
+/// The room's music becomes this PC's: its queue goes on here.
+fn take_over(player: &dyn Player, shared: &Shared) {
+    let tracks = shared.status.lock().queue.clone();
+    if !tracks.is_empty() {
+        let _ = player.dispatch(Command::SetUpNext { tracks });
+    }
+}
+
+/// Tells the guests what plays on this PC; once the music is handed to one of
+/// them, follows it like the others.
+fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
+    let player = player.as_ref();
+    let mut teller = Teller::default();
+    let mut follower = follow::Follower::default();
+    let mut sound = Borrowed::default();
+    let mut led_by = None;
+    while !shared.stop.load(Ordering::Relaxed) {
+        let lead = *board.lead.lock();
+        if lead != led_by {
+            follower = follow::Follower::default();
+            if lead.is_none() {
+                sound.give_back(player);
+                take_over(player, &shared);
+                teller = Teller::default();
+                let mut status = shared.status.lock();
+                (status.paused_here, status.sync) = (false, RoomSync::default());
+            }
+            led_by = lead;
+        }
+        if lead.is_some() {
+            if let Some(remote) = board.state.lock().1.clone() {
+                let local = player.snapshot();
+                sound.match_host(player, &local, remote.speed);
+                let elapsed = board.now().saturating_sub(remote.at_ms);
+                for command in follower.next(&local, &remote, elapsed, Instant::now()) {
+                    if let Err(e) = player.dispatch(command) {
+                        tracing::warn!("room: {e}");
+                    }
+                }
+                let mut status = shared.status.lock();
+                (status.paused_here, status.sync) = (follower.held(), follower.sync(&local, &remote, elapsed));
+            }
+            std::thread::sleep(WATCH);
+            continue;
+        }
+        let (state, songs) = teller.news(player, board.now());
+        // Handed over meanwhile: the guest's word counts.
+        if board.lead.lock().is_none() {
+            if let Some((tracks, total)) = songs {
+                show_queue(&shared, &board, tracks, total);
+            }
+            if let Some(state) = state {
+                let mut shown = board.state.lock();
+                *shown = (shown.0 + 1, Some(state));
+            }
         }
         let alone = board.guests.lock().is_empty();
         std::thread::sleep(if alone { WATCH_ALONE } else { WATCH });
     }
+    sound.give_back(player);
 }
 
 /// How a guest reaches the host.
@@ -920,7 +1154,7 @@ fn enter(way: &Way, hello: &Message) -> Result<(Conn, Welcome)> {
         }
         // Only our own words are shown, not the host's.
         Ok(Received::Message(Message::Denied { why })) => {
-            Err(GengfiError::invalid(if why == FULL { FULL } else { WRONG_KEY }))
+            Err(GengfiError::invalid([FULL, REMOVED].into_iter().find(|w| *w == why).unwrap_or(WRONG_KEY)))
         }
         _ => Err(GengfiError::network("the room's host didn't answer")),
     }
@@ -933,6 +1167,8 @@ enum Ended {
     Left,
     /// The host closed the room.
     Closed,
+    /// The host sent us out.
+    Removed,
     /// The connection broke: worth trying again.
     Lost,
 }
@@ -959,6 +1195,7 @@ impl Visit {
             match end {
                 Ended::Left => break None,
                 Ended::Closed => break Some("the host closed the room"),
+                Ended::Removed => break Some(REMOVED),
                 Ended::Lost => match self.come_back() {
                     Ok(c) => conn = Some(c),
                     Err(why) => break why,
@@ -989,6 +1226,7 @@ impl Visit {
         let mut ping_at = Instant::now();
         let mut told: Option<(RoomSync, Instant)> = None;
         let mut queue: Vec<Track> = Vec::new();
+        let mut teller = Teller::default();
         loop {
             if self.shared.stop.load(Ordering::Relaxed) {
                 conn.close();
@@ -1009,7 +1247,8 @@ impl Visit {
                     return self.gone();
                 }
             }
-            match conn.receive(Duration::from_millis(250)) {
+            let leading = self.shared.status.lock().leading;
+            match conn.receive(if leading { WATCH } else { Duration::from_millis(250) }) {
                 Ok(Received::Nothing) if heard.elapsed() < NO_NEWS => {}
                 Ok(Received::Message(message)) => {
                     heard = Instant::now();
@@ -1034,24 +1273,55 @@ impl Visit {
                             }
                         }
                         Message::Queue { from, last, tracks, total } => {
-                            if from == 0 {
-                                queue.clear();
+                            if let Some(total) = add_page(&mut queue, from, last, &tracks, total) {
+                                let mut status = self.shared.status.lock();
+                                status.queue = std::mem::take(&mut queue);
+                                status.queue_len = total;
                             }
-                            let room = ROOM_QUEUE.saturating_sub(queue.len()).min(QUEUE_PAGE);
-                            queue.extend(tracks.iter().take(room).filter_map(follow::listed));
-                            if !last {
-                                continue;
-                            }
-                            let mut status = self.shared.status.lock();
-                            status.queue = std::mem::take(&mut queue);
-                            status.queue_len = total.max(status.queue.len()).min(100_000);
                         }
                         Message::Pong { at, host } => clock.heard(at, host, now()),
+                        Message::Lead { you, name, at } => {
+                            let was = {
+                                let mut status = self.shared.status.lock();
+                                status.lead = name.map(|n| name_or_default(&n));
+                                status.lead_at = at;
+                                status.paused_here = false;
+                                std::mem::replace(&mut status.leading, you)
+                            };
+                            if was != you {
+                                *follower = follow::Follower::default();
+                                teller = Teller::default();
+                            }
+                            if you && !was {
+                                sound.give_back(self.player.as_ref());
+                                take_over(self.player.as_ref(), &self.shared);
+                            }
+                        }
                         Message::Closed => return Ended::Closed,
+                        Message::Denied { .. } => return Ended::Removed,
                         _ => {}
                     }
                 }
                 _ => return self.gone(),
+            }
+            if self.shared.status.lock().leading {
+                // This PC's music is the room's.
+                let Some(at) = clock.host_time(now()) else { continue };
+                let (state, songs) = teller.news(self.player.as_ref(), at);
+                let mut news: Vec<Message> = state.map(Message::State).into_iter().collect();
+                if let Some((songs, total)) = songs {
+                    news.extend(pages(&songs, total));
+                }
+                if told.is_none_or(|(_, at)| at.elapsed() >= SYNC_EVERY) {
+                    let sync = RoomSync { step: RoomStep::InStep, offset_ms: 0 };
+                    told = Some((sync, Instant::now()));
+                    news.push(Message::Sync(sync));
+                    self.shared.status.lock().sync = RoomSync::default();
+                }
+                if news.iter().any(|m| conn.send(m).is_err()) {
+                    return self.gone();
+                }
+                continue;
             }
             let Some(remote) = &remote else { continue };
             let local = self.player.snapshot();
@@ -1122,6 +1392,7 @@ impl Visit {
                 }
                 // The invitation was cancelled.
                 Err(e) if e.message == WRONG_KEY => return Err(Some("the host closed the room")),
+                Err(e) if e.message == REMOVED => return Err(Some(REMOVED)),
                 Err(e) => tracing::debug!("room: {e}"),
             }
         }

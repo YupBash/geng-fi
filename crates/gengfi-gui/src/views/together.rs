@@ -232,6 +232,7 @@ impl TogetherPage {
             });
         });
         self.state_line(ui, &status);
+        lead_line(ui, cx, &status);
         ui.add_space(space::S);
 
         let height = (ui.clip_rect().bottom() - ui.cursor().top() - 28.0).max(420.0);
@@ -265,12 +266,18 @@ impl TogetherPage {
             .members
             .iter()
             .enumerate()
-            .map(|(n, name)| Person { name, photo: photo(n), says: self.just_said(name, false) })
+            .map(|(n, name)| Person {
+                name,
+                photo: photo(n),
+                says: self.just_said(name, false),
+                leads: status.lead_at == Some(n),
+            })
             .collect();
         let me = Person {
             name: &status.host_name,
             photo: status.host_photo.as_deref(),
             says: self.just_said(&status.host_name, true),
+            leads: false,
         };
         let moving = cx.visible && !crate::custom::still();
         let beat = if moving { cx.now_ms / campfire::FRAME_MS } else { 0 };
@@ -285,7 +292,21 @@ impl TogetherPage {
             cover: &t.thumbnails,
             progress: t.duration_ms.map_or(0.0, |d| cx.player.position(cx.now_ms) as f32 / d.max(1) as f32),
         });
-        let sky = campfire::paint(ui, cx.art, scene, area, &me, &guests, song.as_ref(), beat);
+        let places = campfire::paint(ui, cx.art, scene, area, &me, &guests, song.as_ref(), beat);
+        let sky = places.song;
+        if host {
+            for (n, photo) in places.guests.iter().enumerate() {
+                let (Some(id), Some(name)) = (status.member_ids.get(n), status.members.get(n)) else { continue };
+                let response = ui.interact(*photo, ui.scope_id().with(("room-guest", id)), egui::Sense::click());
+                buttons::speak(&response, egui::Role::Button, name);
+                let response = response.on_hover_cursor(egui::CursorIcon::ContextMenu);
+                response.context_menu(|ui| guest_menu(ui, cx, &status, n));
+            }
+            if status.lead.is_some() {
+                let id = ui.scope_id().with("room-host");
+                ui.interact(places.host, id, egui::Sense::click()).context_menu(|ui| lead_back(ui, cx));
+            }
+        }
         if let Some(song) = &song {
             let response = ui.interact(sky, ui.scope_id().with("room-song"), egui::Sense::click());
             buttons::speak(&response, egui::Role::Button, song.title);
@@ -303,11 +324,11 @@ impl TogetherPage {
                     room_queue::Next { track, by }
                 })
                 .collect();
-            if room_queue::show(ui, cx.art, songs, planted, &next, status.queue_len, host) {
+            if room_queue::show(ui, cx.art, songs, planted, &next, status.queue_len, status.directs()) {
                 cx.navigate(crate::nav::Route::Queue);
             }
         }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(chat), |ui| self.chat(ui, cx, &status, host));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(chat), |ui| self.chat(ui, cx, &status, status.directs()));
     }
 
     /// What the picture doesn't say: how far the link is, a lost connection.
@@ -536,10 +557,60 @@ fn play_now(cx: &mut Cx<'_>, track: &Track) {
     }
 }
 
+/// Who leads the music, when it isn't the host.
+fn lead_line(ui: &mut Ui, cx: &mut Cx<'_>, status: &RoomStatus) {
+    let Some(name) = &status.lead else { return };
+    ui.horizontal(|ui| {
+        if status.leading {
+            ui.label(RichText::new(tr("You lead the music: everyone hears what you play.")).color(campfire::HOST));
+            return;
+        }
+        ui.label(RichText::new(trf("{name} leads the music.", &[("name", name)])).color(campfire::HOST));
+        if status.role == Some(RoomRole::Host)
+            && buttons::pill_button(ui, None, tr("Take the lead back"), false).clicked()
+        {
+            cx.net.fetch(|c| Msg::Room(c.room_lead(None)));
+        }
+    });
+}
+
+fn lead_back(ui: &mut Ui, cx: &mut Cx<'_>) {
+    if ui.button(tr("Take the lead back")).clicked() {
+        cx.net.fetch(|c| Msg::Room(c.room_lead(None)));
+        ui.close();
+    }
+}
+
+/// For the host, a right click on a guest's photo.
+fn guest_menu(ui: &mut Ui, cx: &mut Cx<'_>, status: &RoomStatus, n: usize) {
+    let Some(&id) = status.member_ids.get(n) else { return };
+    if status.lead_at == Some(n) {
+        lead_back(ui, cx);
+    } else {
+        let can = status.can_lead.get(n).copied().unwrap_or(false);
+        let give = ui.add_enabled(can, egui::Button::new(tr("Give the lead")));
+        if give.on_disabled_hover_text(tr("They need a newer Geng-fi.")).clicked() {
+            cx.net.fetch(move |c| Msg::Room(c.room_lead(Some(id))));
+            ui.close();
+        }
+    }
+    ui.separator();
+    // Asked again: it can't be undone while the room is open.
+    ui.menu_button(tr("Remove from the room"), |ui| {
+        if ui.button(tr("Yes, they can't come back")).clicked() {
+            cx.net.fetch(move |c| Msg::Room(c.room_remove(id)));
+            ui.close();
+        }
+    });
+}
+
 /// The service's (English) reasons, in the interface's language.
 pub fn explain(e: &str) -> String {
     let known = [
         ("the host closed the room", tr("The host closed the room.")),
+        ("the host removed you from the room", tr("The host removed you from the room.")),
+        ("this guest left the room", tr("This guest left the room.")),
+        ("this guest needs a newer Geng-fi", tr("They need a newer Geng-fi.")),
         ("lost the connection to the host", tr("Lost the connection to the host.")),
         ("wrong room code", tr("This invitation no longer works: the room was closed.")),
         ("not in a room", tr("The room is closed.")),
@@ -559,7 +630,7 @@ pub fn explain(e: &str) -> String {
 
 /// For a guest: whether what plays here is what the host hears.
 fn own_sync(status: &RoomStatus) -> Option<String> {
-    let name = [("name", status.host_name.as_str())];
+    let name = [("name", status.managed_by()?)];
     match status.sync.step {
         RoomStep::InStep => Some(trf("In sync with {name}", &name)),
         RoomStep::CatchingUp => Some(trf("Catching up with {name}…", &name)),

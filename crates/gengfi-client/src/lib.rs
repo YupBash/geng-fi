@@ -264,6 +264,16 @@ impl Client {
         self.post("/room/say", request)
     }
 
+    /// Hands the room's music to a guest, or takes it back (`None`).
+    pub fn room_lead(&self, member: Option<u64>) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/lead", &gengfi_model::api::RoomMemberRequest { member })
+    }
+
+    /// Sends a guest out of the room, for good.
+    pub fn room_remove(&self, member: u64) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/remove", &gengfi_model::api::RoomMemberRequest { member: Some(member) })
+    }
+
     /// Leaves (or closes) the room.
     pub fn room_leave(&self) -> Result<gengfi_model::api::RoomStatus> {
         self.post("/room/leave", &serde_json::json!({}))

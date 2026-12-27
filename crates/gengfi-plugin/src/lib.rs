@@ -140,6 +140,16 @@ pub trait Host: Send + Sync {
         let _ = request;
         Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
     }
+    /// Hands the room's music to a guest, or takes it back (`None`).
+    fn room_lead(&self, member: Option<u64>) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
+        let _ = member;
+        Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
+    }
+    /// Sends a guest out of the room, for good.
+    fn room_remove(&self, member: u64) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
+        let _ = member;
+        Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
+    }
     /// Leaves (or closes) the room.
     fn room_leave(&self) {}
     /// The room is no longer public: its published invitation stops working.

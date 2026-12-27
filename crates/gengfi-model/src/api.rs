@@ -383,6 +383,30 @@ pub struct RoomStatus {
     /// How many there are in all.
     #[serde(default)]
     pub queue_len: usize,
+    /// The guest the music was handed to; `None` when it is still the host's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    /// Their place in `members`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_at: Option<usize>,
+    /// That guest is this PC (guest only).
+    #[serde(default)]
+    pub leading: bool,
+    /// The guests, to name one in a request (host only), and whether their
+    /// Geng-fi can take the music.
+    #[serde(default)]
+    pub member_ids: Vec<u64>,
+    #[serde(default)]
+    pub can_lead: Vec<bool>,
+}
+
+/// Body of `POST /api/v1/room/lead` (`None`: the host's again) and of
+/// `POST /api/v1/room/remove`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomMemberRequest {
+    /// One of [`RoomStatus::member_ids`].
+    #[serde(default)]
+    pub member: Option<u64>,
 }
 
 /// How a guest follows the host's music, checked all the time.
@@ -413,9 +437,19 @@ pub enum RoomStep {
 }
 
 impl RoomStatus {
-    /// Name of the host whose music plays here, for a guest.
+    /// The room plays this PC's music.
+    pub fn directs(&self) -> bool {
+        match self.role {
+            Some(RoomRole::Host) => self.lead.is_none(),
+            Some(RoomRole::Guest) => self.leading,
+            None => false,
+        }
+    }
+
+    /// Name of whoever's music plays here, when it isn't this PC's.
     pub fn managed_by(&self) -> Option<&str> {
-        (self.role == Some(RoomRole::Guest) && (self.connected || self.reconnecting)).then_some(&self.host_name)
+        let away = self.role.is_some() && !self.directs() && (self.connected || self.reconnecting);
+        away.then_some(self.lead.as_ref().unwrap_or(&self.host_name))
     }
 
     /// `command` is the host's to give, not this PC's.

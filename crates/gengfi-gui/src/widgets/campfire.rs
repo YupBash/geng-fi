@@ -36,6 +36,15 @@ pub struct Person<'a> {
     pub photo: Option<&'a str>,
     /// What this person just said.
     pub says: Option<Says<'a>>,
+    /// The host handed them the music.
+    pub leads: bool,
+}
+
+/// Where the picture put things.
+pub struct Places {
+    pub song: Rect,
+    pub host: Rect,
+    pub guests: Vec<Rect>,
 }
 
 /// What a bubble holds.
@@ -343,7 +352,7 @@ fn ring(middle: egui::Pos2, reach: Vec2, count: usize, back: bool) -> Vec<egui::
 }
 
 /// Draws the room in `rect`; people sit in `area`, the part nothing covers.
-/// `beat` moves the fire: a count of [`FRAME_MS`]. Returns where the song is.
+/// `beat` moves the fire: a count of [`FRAME_MS`]. Returns where things are.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     ui: &Ui,
@@ -354,12 +363,12 @@ pub fn paint(
     guests: &[Person<'_>],
     song: Option<&Song<'_>>,
     beat: u64,
-) -> Rect {
+) -> Places {
     let sky = song_place(area);
-    if !ui.is_rect_visible(rect) {
-        return sky;
-    }
     let seats = seats(area.shrink(6.0), sky, rect.top() + rect.height() * HORIZON, guests.len());
+    if !ui.is_rect_visible(rect) {
+        return Places { song: sky, host: seats.host, guests: seats.guests };
+    }
     let px = (rect.height() / 150.0).round().clamp(2.0, 6.0);
     scenery(ui, rect, px, beat);
     camp(ui, rect, area, px, beat);
@@ -387,7 +396,7 @@ pub fn paint(
             bubble(ui, area, photo.with_min_y(photo.top() - above), says);
         }
     }
-    sky
+    Places { song: sky, host: seats.host, guests: seats.guests }
 }
 
 /// Where the song is written: the top of the sky, as big as there is room.
@@ -671,7 +680,7 @@ fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, fire: Rect, person: &P
     let log = Log::under(photo, fire);
     log.paint(p);
     // The frame leaves its corners out.
-    let frame = if host { HOST } else { Color32::from_rgb(0xE8, 0xE4, 0xF2) };
+    let frame = if host || person.leads { HOST } else { Color32::from_rgb(0xE8, 0xE4, 0xF2) };
     p.rect_filled(photo.expand2(vec2(edge, 0.0)), 0.0, frame);
     p.rect_filled(photo.expand2(vec2(0.0, edge)), 0.0, frame);
     match person.photo {
@@ -686,6 +695,14 @@ fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, fire: Rect, person: &P
             let font = theme::strong(theme::fonts::snap_coarse(photo.height() * 0.45));
             p.text(photo.center(), Align2::CENTER_CENTER, initial, font, Color32::WHITE);
         }
+    }
+    if person.leads {
+        // Whose music it is.
+        let side = (photo.width() * 0.4).clamp(16.0, 26.0);
+        let mark = Rect::from_center_size(photo.right_top(), Vec2::splat(side));
+        p.rect_filled(mark.expand(2.0), 0.0, HOST);
+        p.rect_filled(mark, 0.0, Color32::from_rgb(0x1A, 0x16, 0x2C));
+        Reaction::Note.paint(p, mark.center(), side * 0.75);
     }
     let top = if host { photo.top() - HOST_NAME } else { log.bounds().bottom() + 4.0 };
     let (font, color) = if host {
