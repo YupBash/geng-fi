@@ -327,6 +327,59 @@ fn failing_tracks_are_skipped_then_playback_stops() {
 }
 
 #[test]
+fn a_network_outage_keeps_the_song_and_its_position() {
+    use std::sync::atomic::Ordering;
+    let r = rig("outage");
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2", "v3"]), start_index: 0, origin_title: None })
+        .unwrap();
+    let l = wait_loads(&r, 1);
+    wait_status(&r, PlaybackStatus::Playing);
+    // The connection drops, and the address dies with it.
+    r.resolver.offline.store(true, Ordering::Relaxed);
+    r.audio.send(AudioEvent::Error {
+        key: l[0].key,
+        error: GengfiError::new(ErrorKind::StreamExpired, "HTTP 403"),
+        position_ms: 42_000,
+    });
+    wait_for("tried again", || r.resolver.calls_for("v1") >= 3);
+    assert_eq!(r.engine.snapshot().status, PlaybackStatus::Loading);
+    assert_eq!(r.engine.snapshot().index, Some(0), "not skipped");
+    r.resolver.offline.store(false, Ordering::Relaxed);
+    let l = wait_loads(&r, 2);
+    assert_eq!((vid(&l[1]).as_str(), l[1].start_ms, l[1].autoplay), ("v1", 42_000, true));
+    wait_status(&r, PlaybackStatus::Playing);
+    assert_eq!(r.engine.snapshot().error, None);
+    assert_eq!(r.resolver.calls_for("v2"), 0);
+
+    // A download that broke: the same song again, from where it stopped.
+    let error = GengfiError::network("connection reset");
+    r.audio.send(AudioEvent::Error { key: l[1].key, error, position_ms: 60_000 });
+    let l = wait_loads(&r, 3);
+    assert_eq!((vid(&l[2]).as_str(), l[2].start_ms), ("v1", 60_000));
+}
+
+#[test]
+fn pause_cancels_the_network_retry_and_play_tries_at_once() {
+    use std::sync::atomic::Ordering;
+    let r = rig("outage-pause");
+    r.resolver.offline.store(true, Ordering::Relaxed);
+    r.engine
+        .dispatch(Command::PlayTracks { tracks: tracks(&["v1", "v2"]), start_index: 0, origin_title: None })
+        .unwrap();
+    wait_for("error", || r.engine.snapshot().error.is_some());
+    r.engine.dispatch(Command::Pause).unwrap();
+    wait_status(&r, PlaybackStatus::Paused);
+    let calls = r.resolver.total_calls();
+    std::thread::sleep(Duration::from_millis(1_600));
+    assert_eq!(r.resolver.total_calls(), calls, "no retry while paused");
+    r.resolver.offline.store(false, Ordering::Relaxed);
+    r.engine.dispatch(Command::Play).unwrap();
+    let l = wait_loads(&r, 1);
+    assert_eq!(vid(&l[0]), "v1");
+}
+
+#[test]
 fn audio_errors_skip_to_next() {
     let r = rig("audio-error");
     r.engine

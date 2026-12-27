@@ -34,6 +34,9 @@ pub(crate) const TICK: Duration = Duration::from_millis(250);
 const ERROR_SKIP_DELAY: Duration = Duration::from_millis(1500);
 /// Playback stops after this many failures in a row.
 const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+/// Waits before trying the same track again while the network is down (about
+/// two and a half minutes in all), then playback pauses where it is.
+const NETWORK_RETRY_DELAYS_S: [u64; 9] = [1, 2, 4, 8, 15, 30, 30, 30, 30];
 /// Re-resolutions allowed per play for expired stream URLs.
 const MAX_EXPIRY_RETRIES: u32 = 2;
 /// Minimum interval between two session saves after a change.
@@ -159,6 +162,9 @@ pub(crate) struct Runner {
     expiry_retries: u32,
     consecutive_failures: u32,
     skip_at: Option<Instant>,
+    /// When to try the current track again after a network failure.
+    retry_at: Option<Instant>,
+    network_failures: usize,
     autoplay_inflight: bool,
     autoplay_attempted_for: Option<u64>,
     /// Listening history, read by the "Familiar" autoplay mode.
@@ -221,6 +227,8 @@ impl Runner {
             expiry_retries: 0,
             consecutive_failures: 0,
             skip_at: None,
+            retry_at: None,
+            network_failures: 0,
             autoplay_inflight: false,
             autoplay_attempted_for: None,
             advance_after_autoplay: false,
@@ -507,6 +515,7 @@ impl Runner {
     fn play(&mut self) {
         self.want_play = true;
         self.skip_at = None;
+        self.retry_at = None;
         if self.load.is_some() {
             self.audio.play();
             self.set_status(PlaybackStatus::Playing);
@@ -533,6 +542,7 @@ impl Runner {
         self.want_play = false;
         // No auto-skip after an error while paused: the next Play retries.
         self.skip_at = None;
+        self.retry_at = None;
         // Even without a load of ours: the previous song plays on while the
         // stream of this one is looked up.
         self.audio.pause();
@@ -548,6 +558,7 @@ impl Runner {
         self.load = None;
         self.pending_resolve = None;
         self.skip_at = None;
+        self.retry_at = None;
         self.advance_after_autoplay = false;
         self.segments = None;
         self.snap.position_ms = 0;
@@ -690,6 +701,7 @@ impl Runner {
         self.audio.stop();
         self.load = None;
         self.pending_resolve = None;
+        self.retry_at = None;
         self.snap.stream = None;
         self.snap.tempo = None;
     }
@@ -731,6 +743,8 @@ impl Runner {
         self.load = None;
         self.pending_resolve = None;
         self.skip_at = None;
+        self.retry_at = None;
+        self.network_failures = 0;
         self.expiry_retries = 0;
         self.played = Duration::ZERO;
         self.reported = false;
@@ -743,9 +757,14 @@ impl Runner {
         self.set_status(if self.want_play { PlaybackStatus::Loading } else { PlaybackStatus::Paused });
         self.emit_position(true);
         self.request_segments(item.id, &item.track);
-        match self.stream_cache.get(&item.track.video_id, now_secs()) {
-            Some(stream) => self.load_stream(item.id, stream, start_ms),
-            None => self.request_resolve(item.id, item.track.video_id, Purpose::Play),
+        self.open_stream(item.id, item.track.video_id, start_ms);
+    }
+
+    /// Loads the stream of the current entry, looked up first if needed.
+    fn open_stream(&mut self, item_id: u64, video_id: VideoId, start_ms: u64) {
+        match self.stream_cache.get(&video_id, now_secs()) {
+            Some(stream) => self.load_stream(item_id, stream, start_ms),
+            None => self.request_resolve(item_id, video_id, Purpose::Play),
         }
     }
 
@@ -832,11 +851,16 @@ impl Runner {
     }
 
     /// A playback attempt failed: report, then skip after a delay (or stop after
-    /// too many failures in a row).
+    /// too many failures in a row). Without a network the next track would fail
+    /// the same way: the current one is tried again instead.
     fn playback_failed(&mut self, error: GengfiError, video_id: Option<VideoId>) {
         self.load = None;
         // The previous song may still be playing: it is not what is shown.
         self.audio.stop();
+        if error.kind == ErrorKind::Network {
+            self.network_failed(error, video_id);
+            return;
+        }
         self.consecutive_failures += 1;
         self.snap.error = Some(error.message.clone());
         tracing::warn!("playback failed ({}x): {error}", self.consecutive_failures);
@@ -849,6 +873,44 @@ impl Runner {
             self.skip_at = Some(Instant::now() + ERROR_SKIP_DELAY);
         }
         // Paused meanwhile: the entry stays, the next Play tries it again.
+    }
+
+    /// Waits for the network with the current track kept at its position, then
+    /// pauses there when it stays down.
+    fn network_failed(&mut self, error: GengfiError, video_id: Option<VideoId>) {
+        self.snap.error = Some(error.message.clone());
+        tracing::warn!("network failure ({}x): {error}", self.network_failures + 1);
+        // One error per outage is enough.
+        if self.network_failures == 0 || !self.want_play {
+            self.error_event(error, video_id);
+        }
+        if !self.want_play {
+            return;
+        }
+        // Twice in a row: the address may be what fails, ask for another one.
+        if self.network_failures > 0
+            && let Some(id) = self.snap.current.as_ref().map(|c| c.track.video_id.clone())
+        {
+            self.stream_cache.remove(&id);
+        }
+        match NETWORK_RETRY_DELAYS_S.get(self.network_failures) {
+            Some(delay) => {
+                self.network_failures += 1;
+                self.retry_at = Some(Instant::now() + Duration::from_secs(*delay));
+                self.set_status(PlaybackStatus::Loading);
+            }
+            None => {
+                self.network_failures = 0;
+                self.pause();
+                self.notice("Playback stopped after repeated errors");
+            }
+        }
+    }
+
+    /// Tries the current track again where it stopped (not a new play).
+    fn retry_current(&mut self) {
+        let Some(item) = self.snap.current.clone() else { return };
+        self.open_stream(item.id, item.track.video_id, self.snap.position_ms);
     }
 
     fn skip_after_error(&mut self) {
@@ -915,6 +977,7 @@ impl Runner {
                 AudioState::Playing => {
                     if self.want_play {
                         self.consecutive_failures = 0;
+                        self.network_failures = 0;
                         self.snap.error = None;
                         self.set_status(PlaybackStatus::Playing);
                     } else {
@@ -1020,6 +1083,8 @@ impl Runner {
         self.load = None;
         self.pending_resolve = None;
         self.skip_at = None;
+        self.retry_at = None;
+        self.network_failures = 0;
         self.expiry_retries = 0;
         self.consecutive_failures = 0;
         self.played = Duration::ZERO;
@@ -1088,6 +1153,9 @@ impl Runner {
             }
             self.request_resolve(load.item_id, load.video_id, Purpose::Play);
         } else {
+            if error.kind == ErrorKind::Network {
+                self.snap.position_ms = position_ms;
+            }
             self.playback_failed(error, Some(load.video_id));
         }
     }
@@ -1247,6 +1315,10 @@ impl Runner {
         {
             self.skip_at = None;
             self.skip_after_error();
+        }
+        if self.retry_at.is_some_and(|at| now >= at) {
+            self.retry_at = None;
+            self.retry_current();
         }
 
         self.tick_sleep_timer();

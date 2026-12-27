@@ -247,8 +247,10 @@ pub fn load_video_id(request: &LoadRequest) -> Option<&VideoId> {
 /// Resolver returning fake AAC streams (valid for 6 hours, loudness +3 dB).
 /// Ids in `failing` fail with `Unavailable`, ids in `panicking` panic, ids in
 /// `held` wait until released and ids in `ending` get an address at its end.
+/// While `offline` is set, every id fails with `Network`.
 #[derive(Default)]
 pub struct MockResolver {
+    pub offline: std::sync::atomic::AtomicBool,
     pub failing: Mutex<HashSet<VideoId>>,
     pub panicking: Mutex<HashSet<VideoId>>,
     pub held: Mutex<HashSet<VideoId>>,
@@ -305,6 +307,9 @@ impl StreamResolver for MockResolver {
         };
         while self.held.lock().contains(id) {
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if self.offline.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(GengfiError::network("no route to host"));
         }
         if self.panicking.lock().contains(id) {
             panic!("mock resolver panic for {id}");
