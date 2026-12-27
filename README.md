@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/YupBash/geng-fi/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/YupBash/geng-fi?label=version&style=flat-square&color=C4B5FD&labelColor=120B22"></a>
-  <a href="https://github.com/YupBash/geng-fi/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/YupBash/geng-fi/total?label=downloads&style=flat-square&color=C4B5FD&labelColor=120B22"></a>
+  <a href="https://github.com/YupBash/geng-fi/releases"><img alt="Downloads" src="https://raw.githubusercontent.com/YupBash/geng-fi/badges/downloads.svg"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-C4B5FD?style=flat-square&labelColor=120B22">
   <a href="https://github.com/YupBash/geng-fi/actions/workflows/ci.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/YupBash/geng-fi/ci.yml?branch=main&label=build&style=flat-square&color=C4B5FD&labelColor=120B22"></a>
   <img alt="Made with Rust" src="https://img.shields.io/badge/made%20with-Rust-C4B5FD?style=flat-square&labelColor=120B22">
