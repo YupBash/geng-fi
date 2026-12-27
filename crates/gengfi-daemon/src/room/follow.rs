@@ -393,7 +393,7 @@ impl Follower {
         let next = id(&remote.next);
         if ready && self.queued.as_deref() != next {
             self.queued = next.map(str::to_owned);
-            out.push(Command::SetUpNext { tracks: remote.next.iter().cloned().collect() });
+            out.push(Command::SetUpNext { tracks: remote.next.iter().cloned().collect(), added: 0 });
         }
         if self.held {
             if local.status != PlaybackStatus::Playing && remote.playing {
@@ -538,7 +538,10 @@ mod tests {
         let mut now = Instant::now();
         let r = RemoteState { next: Some(track(B)), ..remote(A, 10_000, true) };
         let cmds = f.next(&local(Some(A), PlaybackStatus::Playing, 10_000), &r, 0, now);
-        assert!(matches!(&cmds[..], [Command::SetUpNext { tracks }] if tracks[0].video_id.as_str() == B), "{cmds:?}");
+        assert!(
+            matches!(&cmds[..], [Command::SetUpNext { tracks, .. }] if tracks[0].video_id.as_str() == B),
+            "{cmds:?}"
+        );
         now += SETTLE * 2;
         // The guest gets to the next song first, then the host does: nothing to do.
         let r = RemoteState { next: Some(track(B)), ..remote(A, 198_000, true) };

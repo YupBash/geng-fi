@@ -473,12 +473,13 @@ impl Runner {
             Command::PlayVideo { video_id } => self.fetch_tracks(FetchRequest::Video { id: video_id }),
             Command::StartRadio { video_id } => self.fetch_tracks(FetchRequest::Radio { seed: video_id }),
             Command::Enqueue { tracks, position } => self.enqueue(tracks, position),
-            Command::SetUpNext { tracks } => {
+            Command::SetUpNext { tracks, added } => {
                 let (tracks, _) = self.filter_blocked(tracks, 0);
                 {
                     let mut queue = self.queue.lock();
                     queue.clear(true);
                     queue.enqueue(tracks, None, EnqueuePosition::End);
+                    queue.mark_added(added);
                 }
                 self.after_queue_change();
             }

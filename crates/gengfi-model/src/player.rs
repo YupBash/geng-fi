@@ -200,6 +200,9 @@ pub struct QueueSnapshot {
     pub version: u64,
     pub shuffle: bool,
     pub repeat: RepeatMode,
+    /// How many entries right after the current one were added by hand.
+    #[serde(default)]
+    pub added: usize,
 }
 
 #[cfg(test)]

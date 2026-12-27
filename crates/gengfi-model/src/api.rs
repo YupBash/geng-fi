@@ -383,6 +383,9 @@ pub struct RoomStatus {
     /// How many there are in all.
     #[serde(default)]
     pub queue_len: usize,
+    /// How many of the first ones were added by hand, one by one.
+    #[serde(default)]
+    pub queue_added: usize,
     /// The guest the music was handed to; `None` when it is still the host's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,

@@ -375,7 +375,9 @@ impl TogetherPage {
                         faint(ui, tr("Say something, or right-click a song to propose it here."));
                     }
                     for message in &status.chat {
-                        let waiting = |t: &Track| status.queue.iter().any(|q| q.video_id == t.video_id);
+                        // Further down, in the host's playlist: it can still go first.
+                        let waiting =
+                            |t: &Track| status.queue.iter().take(status.queue_added).any(|q| q.video_id == t.video_id);
                         line(ui, cx, message, host, message.track.as_ref().is_some_and(waiting));
                     }
                 });
@@ -536,7 +538,7 @@ fn proposal(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, host: bool, waiting: bo
         let label = if waiting { tr("In the queue") } else { tr("Add to queue") };
         let add = child.add_enabled_ui(!waiting, |ui| buttons::pill_button(ui, None, label, false)).inner;
         if add.clicked() {
-            cx.command(crate::views::enqueue_command(track, EnqueuePosition::End));
+            cx.command(crate::views::enqueue_command(track, EnqueuePosition::Added));
         }
     }
     let x = cover.right() + 10.0;

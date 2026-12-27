@@ -716,7 +716,7 @@ mod tests {
         phone.frame(vec![]);
         assert_eq!(phone.sent(), vec![], "holding a song doesn't play it");
         phone.tap_text("Add to queue");
-        let end = Command::Enqueue { tracks: vec![named("v2", "Toxicity")], position: EnqueuePosition::End };
+        let end = Command::Enqueue { tracks: vec![named("v2", "Toxicity")], position: EnqueuePosition::Added };
         assert_eq!(phone.sent(), vec![end]);
         assert!(phone.app.sheet.is_none(), "done: the menu closes");
     }

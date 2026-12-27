@@ -88,7 +88,11 @@ mod tests {
         assert_eq!(Session::load(&path).unwrap(), None);
         let s = Session {
             queue: QueueState {
-                items: vec![QueueStateItem { track: sample_track("aaaaaaaaaaa", "A", "X"), origin: None }],
+                items: vec![QueueStateItem {
+                    track: sample_track("aaaaaaaaaaa", "A", "X"),
+                    origin: None,
+                    added: false,
+                }],
                 shuffled: None,
                 current: Some(0),
             },

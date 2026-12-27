@@ -86,13 +86,38 @@ const FULL: &str = "the room is full";
 const WRONG_KEY: &str = "wrong room code";
 const REMOVED: &str = "the host removed you from the room";
 
+/// The songs that come after the current one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Upcoming {
+    /// The first ones.
+    pub tracks: Vec<Track>,
+    /// How many in all.
+    pub total: usize,
+    /// How many of the first ones were added by hand.
+    pub added: usize,
+}
+
+impl Upcoming {
+    /// As the room shows them: only what the others can play.
+    fn listed(self) -> Upcoming {
+        let added = self.tracks.iter().take(self.added).filter_map(follow::listed).count();
+        Upcoming { tracks: self.tracks.iter().filter_map(follow::listed).collect(), added, ..self }
+    }
+
+    fn show(self, status: &mut RoomStatus) {
+        status.queue = self.tracks;
+        status.queue_len = self.total;
+        status.queue_added = self.added;
+    }
+}
+
 /// What the room needs from the player.
 pub trait Player: Send + Sync + 'static {
     fn snapshot(&self) -> PlayerSnapshot;
     fn dispatch(&self, command: Command) -> Result<()>;
-    /// The first songs that come after the current one, and how many there are.
-    fn upcoming(&self) -> (Vec<Track>, usize) {
-        (Vec::new(), 0)
+    /// The first songs that come after the current one.
+    fn upcoming(&self) -> Upcoming {
+        Upcoming::default()
     }
 }
 
@@ -103,11 +128,12 @@ impl Player for gengfi_core::engine::EngineHandle {
     fn dispatch(&self, command: Command) -> Result<()> {
         gengfi_core::engine::EngineHandle::dispatch(self, command)
     }
-    fn upcoming(&self) -> (Vec<Track>, usize) {
+    fn upcoming(&self) -> Upcoming {
         let queue = self.queue();
         let first = queue.current_index.map_or(0, |i| i + 1);
         let total = queue.items.len().saturating_sub(first);
-        (queue.items.into_iter().skip(first).take(ROOM_QUEUE).map(|i| i.track).collect(), total)
+        let tracks = queue.items.into_iter().skip(first).take(ROOM_QUEUE).map(|i| i.track).collect();
+        Upcoming { tracks, total, added: queue.added }
     }
 }
 
@@ -184,6 +210,8 @@ enum Message {
         tracks: Vec<Track>,
         #[serde(default)]
         total: usize,
+        #[serde(default)]
+        added: usize,
     },
     /// What someone in the room said.
     Chat(RoomMessage),
@@ -228,7 +256,7 @@ struct Board {
     started: Instant,
     state: Mutex<(u64, Option<RemoteState>)>,
     members: Mutex<(u64, Vec<String>, Vec<Option<String>>)>,
-    queue: Mutex<(u64, Vec<Track>, usize)>,
+    queue: Mutex<(u64, Upcoming)>,
     guests: Mutex<Vec<Guest>>,
     /// The guest the music was handed to.
     lead: Mutex<Option<u64>>,
@@ -383,8 +411,7 @@ impl Room {
             && let Some(player) = &self.player
         {
             // The queue goes on at the guest's: as it is now.
-            let (tracks, total) = player.upcoming();
-            show_queue(&self.shared, &board, tracks.iter().filter_map(follow::listed).collect(), total);
+            show_queue(&self.shared, &board, player.upcoming().listed());
         }
         *board.lead.lock() = member;
         publish_members(&self.shared, &board);
@@ -825,7 +852,7 @@ fn attend(
     board: &Board,
     (replaced, removed): (&AtomicBool, &AtomicBool),
 ) {
-    let mut songs: Vec<Track> = Vec::new();
+    let mut songs = Upcoming::default();
     let (mut state_sent, mut members_sent) = (0, 0);
     let mut heard = Instant::now();
     let (mut window, mut count, mut said) = (Instant::now(), 0u32, 0u32);
@@ -851,9 +878,9 @@ fn attend(
         let members = board.members.lock().clone();
         // Before who leads: they go on with it.
         if board.queue.lock().0 != queue_sent {
-            let (version, tracks, total) = board.queue.lock().clone();
+            let (version, songs) = board.queue.lock().clone();
             queue_sent = version;
-            for page in pages(&tracks, total) {
+            for page in pages(&songs) {
                 if conn.send(&page).is_err() {
                     return;
                 }
@@ -912,9 +939,9 @@ fn attend(
                         let mut shown = board.state.lock();
                         *shown = (shown.0 + 1, Some(state));
                     }
-                    Message::Queue { from, last, tracks, total } if leads => {
-                        if let Some(total) = add_page(&mut songs, from, last, &tracks, total) {
-                            show_queue(shared, board, std::mem::take(&mut songs), total);
+                    Message::Queue { from, last, tracks, total, added } if leads => {
+                        if add_page(&mut songs, from, last, &tracks, (total, added)) {
+                            show_queue(shared, board, std::mem::take(&mut songs));
                         }
                     }
                     // Sent before knowing that the music is someone else's.
@@ -936,36 +963,34 @@ fn attend(
     }
 }
 
-/// Adds a page of the queue to `songs`. `Some(how many in all)` at the end.
-fn add_page(songs: &mut Vec<Track>, from: usize, last: bool, tracks: &[Track], total: usize) -> Option<usize> {
+/// Adds a page of the queue to `songs`; `true` at its end.
+fn add_page(songs: &mut Upcoming, from: usize, last: bool, tracks: &[Track], (total, added): (usize, usize)) -> bool {
     if from == 0 {
-        songs.clear();
+        songs.tracks.clear();
     }
-    let room = ROOM_QUEUE.saturating_sub(songs.len()).min(QUEUE_PAGE);
-    songs.extend(tracks.iter().take(room).filter_map(follow::listed));
-    last.then(|| total.max(songs.len()).min(100_000))
+    let room = ROOM_QUEUE.saturating_sub(songs.tracks.len()).min(QUEUE_PAGE);
+    songs.tracks.extend(tracks.iter().take(room).filter_map(follow::listed));
+    songs.total = total.max(songs.tracks.len()).min(100_000);
+    songs.added = added.min(songs.tracks.len());
+    last
 }
 
 /// The queue, cut in messages.
-fn pages(tracks: &[Track], total: usize) -> impl Iterator<Item = Message> + '_ {
-    let count = tracks.len().div_ceil(QUEUE_PAGE).max(1);
+fn pages(songs: &Upcoming) -> impl Iterator<Item = Message> + '_ {
+    let count = songs.tracks.len().div_ceil(QUEUE_PAGE).max(1);
     (0..count).map(move |n| {
         let from = n * QUEUE_PAGE;
-        let tracks = tracks.iter().skip(from).take(QUEUE_PAGE).cloned().collect();
-        Message::Queue { from, last: n + 1 == count, tracks, total }
+        let tracks = songs.tracks.iter().skip(from).take(QUEUE_PAGE).cloned().collect();
+        Message::Queue { from, last: n + 1 == count, tracks, total: songs.total, added: songs.added }
     })
 }
 
 /// Host: the songs to come, for this PC and the guests.
-fn show_queue(shared: &Shared, board: &Board, tracks: Vec<Track>, total: usize) {
-    {
-        let mut status = shared.status.lock();
-        status.queue.clone_from(&tracks);
-        status.queue_len = total;
-    }
+fn show_queue(shared: &Shared, board: &Board, songs: Upcoming) {
+    songs.clone().show(&mut shared.status.lock());
     let mut shown = board.queue.lock();
-    if (&shown.1, shown.2) != (&tracks, total) {
-        *shown = (shown.0 + 1, tracks, total);
+    if shown.1 != songs {
+        *shown = (shown.0 + 1, songs);
     }
 }
 
@@ -1012,15 +1037,15 @@ struct Teller {
 }
 
 impl Teller {
-    fn news(&mut self, player: &dyn Player, clock_ms: u64) -> (Option<RemoteState>, Option<(Vec<Track>, usize)>) {
+    fn news(&mut self, player: &dyn Player, clock_ms: u64) -> (Option<RemoteState>, Option<Upcoming>) {
         let snapshot = player.snapshot();
         let key = (snapshot.queue_version, snapshot.index, snapshot.repeat);
         let mut songs = None;
         if self.read != Some(key) {
             self.read = Some(key);
-            let (tracks, total) = player.upcoming();
-            self.next = tracks.first().filter(|_| snapshot.repeat != RepeatMode::One).cloned();
-            songs = Some((tracks.iter().filter_map(follow::listed).collect(), total));
+            let upcoming = player.upcoming();
+            self.next = upcoming.tracks.first().filter(|_| snapshot.repeat != RepeatMode::One).cloned();
+            songs = Some(upcoming.listed());
         }
         let state = RemoteState::of(&snapshot, self.next.as_ref(), gengfi_model::time::now_ms(), clock_ms);
         let due = self.last.as_ref().is_none_or(|(l, at)| at.elapsed() >= STATE_EVERY || l.differs(&state));
@@ -1033,9 +1058,12 @@ impl Teller {
 
 /// The room's music becomes this PC's: its queue goes on here.
 fn take_over(player: &dyn Player, shared: &Shared) {
-    let tracks = shared.status.lock().queue.clone();
+    let (tracks, added) = {
+        let status = shared.status.lock();
+        (status.queue.clone(), status.queue_added)
+    };
     if !tracks.is_empty() {
-        let _ = player.dispatch(Command::SetUpNext { tracks });
+        let _ = player.dispatch(Command::SetUpNext { tracks, added });
     }
 }
 
@@ -1079,8 +1107,8 @@ fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
         let (state, songs) = teller.news(player, board.now());
         // Handed over meanwhile: the guest's word counts.
         if board.lead.lock().is_none() {
-            if let Some((tracks, total)) = songs {
-                show_queue(&shared, &board, tracks, total);
+            if let Some(songs) = songs {
+                show_queue(&shared, &board, songs);
             }
             if let Some(state) = state {
                 let mut shown = board.state.lock();
@@ -1228,7 +1256,7 @@ impl Visit {
         let mut heard = Instant::now();
         let mut ping_at = Instant::now();
         let mut told: Option<(RoomSync, Instant)> = None;
-        let mut queue: Vec<Track> = Vec::new();
+        let mut queue = Upcoming::default();
         let mut teller = Teller::default();
         loop {
             if self.shared.stop.load(Ordering::Relaxed) {
@@ -1275,11 +1303,9 @@ impl Visit {
                                 keep(&mut status.chat, RoomMessage { name, text, track, ..said });
                             }
                         }
-                        Message::Queue { from, last, tracks, total } => {
-                            if let Some(total) = add_page(&mut queue, from, last, &tracks, total) {
-                                let mut status = self.shared.status.lock();
-                                status.queue = std::mem::take(&mut queue);
-                                status.queue_len = total;
+                        Message::Queue { from, last, tracks, total, added } => {
+                            if add_page(&mut queue, from, last, &tracks, (total, added)) {
+                                std::mem::take(&mut queue).show(&mut self.shared.status.lock());
                             }
                         }
                         Message::Pong { at, host } => clock.heard(at, host, now()),
@@ -1312,8 +1338,8 @@ impl Visit {
                 let Some(at) = clock.host_time(now()) else { continue };
                 let (state, songs) = teller.news(self.player.as_ref(), at);
                 let mut news: Vec<Message> = state.map(Message::State).into_iter().collect();
-                if let Some((songs, total)) = songs {
-                    news.extend(pages(&songs, total));
+                if let Some(songs) = songs {
+                    news.extend(pages(&songs));
                 }
                 if told.is_none_or(|(_, at)| at.elapsed() >= SYNC_EVERY) {
                     let sync = RoomSync { step: RoomStep::InStep, offset_ms: 0 };

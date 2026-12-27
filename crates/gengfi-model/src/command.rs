@@ -17,6 +17,9 @@ pub enum EnqueuePosition {
     /// At the end of the queue.
     #[default]
     End,
+    /// After the current track and the songs the user added before, in the
+    /// order they were added; what was already playing goes on afterwards.
+    Added,
 }
 
 /// Overlay (in-game mini player) actions, handled by the desktop shell.
@@ -133,6 +136,9 @@ pub enum Command {
     /// message (a listening room's next song).
     SetUpNext {
         tracks: Vec<Track>,
+        /// How many of the first ones were added by hand ([`EnqueuePosition::Added`]).
+        #[serde(default)]
+        added: usize,
     },
     RemoveFromQueue {
         item_id: u64,

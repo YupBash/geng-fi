@@ -13,9 +13,9 @@ impl Player for FakePlayer {
     fn snapshot(&self) -> PlayerSnapshot {
         self.snapshot.lock().clone()
     }
-    fn upcoming(&self) -> (Vec<Track>, usize) {
+    fn upcoming(&self) -> Upcoming {
         let all = self.upcoming.lock();
-        (all.iter().take(ROOM_QUEUE).cloned().collect(), all.len())
+        Upcoming { tracks: all.iter().take(ROOM_QUEUE).cloned().collect(), total: all.len(), added: all.len().min(1) }
     }
     fn dispatch(&self, command: Command) -> Result<()> {
         self.commands.lock().push(command);
@@ -558,10 +558,9 @@ fn a_guest_leads_the_music() {
     assert_eq!(room.status().managed_by(), Some("Lea"));
     // The songs to come go on at Lea's.
     let goes_on = |p: &FakePlayer| {
-        p.commands
-            .lock()
-            .iter()
-            .any(|c| matches!(c, Command::SetUpNext { tracks } if tracks[0].video_id.as_str() == "bbbbbbbbbbb"))
+        p.commands.lock().iter().any(
+            |c| matches!(c, Command::SetUpNext { tracks, added: 1 } if tracks[0].video_id.as_str() == "bbbbbbbbbbb"),
+        )
     };
     wait_for("the queue at Lea's", || goes_on(&players[1]));
     // Her song plays at the host's and at Tom's.

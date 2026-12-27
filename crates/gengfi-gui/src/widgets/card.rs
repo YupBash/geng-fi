@@ -144,7 +144,7 @@ fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &st
                 cx.command(enqueue_command(t, EnqueuePosition::Next));
             }
             if ui.button(tr("Add to queue")).clicked() {
-                cx.command(enqueue_command(t, EnqueuePosition::End));
+                cx.command(enqueue_command(t, EnqueuePosition::Added));
             }
             if ui.button(tr("Start radio")).clicked() {
                 cx.command(Command::StartRadio { video_id: t.video_id.clone() });

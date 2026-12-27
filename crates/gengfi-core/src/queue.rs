@@ -6,7 +6,7 @@
 
 use gengfi_model::{EnqueuePosition, LikeStatus, QueueItem, QueueOrigin, QueueSnapshot, RepeatMode, Track, VideoId};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Shuffles keep two plays of the same song at least this many entries apart
 /// (or half the queue, when shorter).
@@ -47,6 +47,9 @@ pub struct QueueStateItem {
     pub track: Track,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<QueueOrigin>,
+    /// Added by hand: plays before the rest of the queue.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
 }
 
 /// The play queue.
@@ -55,6 +58,8 @@ pub struct Queue {
     original: Vec<u64>,
     shuffled: Option<Vec<u64>>,
     current: Option<u64>,
+    /// Entries added by hand; those right after the current one play first.
+    added: HashSet<u64>,
     next_id: u64,
     version: u64,
     max_len: usize,
@@ -80,6 +85,7 @@ impl Queue {
             original: Vec::new(),
             shuffled: None,
             current: None,
+            added: HashSet::new(),
             next_id: 1,
             version: 0,
             max_len: max_len.max(1),
@@ -152,6 +158,20 @@ impl Queue {
         self.order().iter().filter_map(|id| self.items.get(id))
     }
 
+    /// The entries added by hand that come right after the current one.
+    fn added_next(&self) -> &[u64] {
+        let start = self.current_index().map_or(0, |i| i + 1);
+        let rest = &self.order()[start..];
+        &rest[..rest.iter().take_while(|id| self.added.contains(id)).count()]
+    }
+
+    /// Marks the `count` entries after the current one as added by hand.
+    pub fn mark_added(&mut self, count: usize) {
+        let start = self.current_index().map_or(0, |i| i + 1);
+        let ids: Vec<u64> = self.order().iter().skip(start).take(count).copied().collect();
+        self.added.extend(ids);
+    }
+
     /// Video ids of the last `n` entries in playback order.
     pub fn recent_video_ids(&self, n: usize) -> Vec<VideoId> {
         let order = self.order();
@@ -178,6 +198,7 @@ impl Queue {
     pub fn replace(&mut self, tracks: Vec<Track>, origin: Option<QueueOrigin>, start_index: usize) -> Option<u64> {
         let shuffle = self.shuffle();
         self.items.clear();
+        self.added.clear();
         self.original.clear();
         self.shuffled = None;
         self.current = None;
@@ -196,7 +217,8 @@ impl Queue {
         self.current
     }
 
-    /// Adds `tracks` right after the current entry or at the end. Entries beyond
+    /// Adds `tracks` right after the current entry, after the ones added by hand
+    /// before, or at the end. Entries beyond
     /// `max_len` are ignored. Returns the ids of the added entries.
     pub fn enqueue(&mut self, tracks: Vec<Track>, origin: Option<QueueOrigin>, position: EnqueuePosition) -> Vec<u64> {
         let room = self.max_len.saturating_sub(self.len());
@@ -211,7 +233,19 @@ impl Queue {
                     sh.extend_from_slice(&ids);
                 }
             }
+            EnqueuePosition::Added => {
+                let after = self.added_next().last().copied().or(self.current);
+                insert_after(&mut self.original, after, &ids);
+                if let Some(sh) = self.shuffled.as_mut() {
+                    insert_after(sh, after, &ids);
+                }
+                self.added.extend(&ids);
+            }
             EnqueuePosition::Next => {
+                // Songs added afterwards wait for this one, not for a whole playlist.
+                if let [id] = ids[..] {
+                    self.added.insert(id);
+                }
                 let cur = self.current;
                 insert_after(&mut self.original, cur, &ids);
                 if let Some(sh) = self.shuffled.as_mut() {
@@ -227,6 +261,7 @@ impl Queue {
     /// order) becomes current, or none if it was the last one.
     pub fn remove(&mut self, id: u64) -> Option<RemoveOutcome> {
         self.items.remove(&id)?;
+        self.added.remove(&id);
         let was_current = self.current == Some(id);
         if was_current {
             let order = self.order();
@@ -243,6 +278,7 @@ impl Queue {
 
     /// Moves an entry to `to_index` of the playback order (clamped to the end).
     pub fn move_item(&mut self, id: u64, to_index: usize) -> bool {
+        let first = self.added_next().to_vec();
         let order = match self.shuffled.as_mut() {
             Some(sh) => sh,
             None => &mut self.original,
@@ -253,6 +289,11 @@ impl Queue {
         order.remove(from);
         let to = to_index.min(order.len());
         order.insert(to, id);
+        // Put among those added by hand: one of them now.
+        let next = order.get(to + 1).copied();
+        if next.is_some_and(|n| n != id && first.contains(&n)) {
+            self.added.insert(id);
+        }
         self.bump();
         true
     }
@@ -261,6 +302,7 @@ impl Queue {
     pub fn clear(&mut self, keep_current: bool) {
         let kept = if keep_current { self.current.and_then(|id| self.items.remove(&id)) } else { None };
         self.items.clear();
+        self.added.clear();
         self.original.clear();
         self.shuffled = self.shuffled.as_ref().map(|_| Vec::new());
         self.current = None;
@@ -458,14 +500,15 @@ impl Queue {
     /// Shuffles the entries after the current one in the playback order, once
     /// (shuffle mode is unchanged). Returns `true` if anything moved.
     pub fn shuffle_upcoming(&mut self) -> bool {
-        let start = self.current_index().map_or(0, |i| i + 1);
+        // The songs added by hand keep their turn.
+        let start = self.current_index().map_or(0, |i| i + 1) + self.added_next().len();
         if self.order().len().saturating_sub(start) < 2 {
             return false;
         }
         let mut tail: Vec<u64> = self.order()[start..].to_vec();
         self.rng.shuffle(&mut tail);
         if self.spread_artists {
-            let prev = self.current.map(|c| self.artist_key(c));
+            let prev = start.checked_sub(1).map(|i| self.artist_key(self.order()[i]));
             self.spread(&mut tail, prev);
         }
         let before = self.order()[..start].to_vec();
@@ -481,7 +524,10 @@ impl Queue {
     }
 
     fn build_shuffle(&mut self) -> Vec<u64> {
-        let mut rest: Vec<u64> = self.original.iter().copied().filter(|&x| Some(x) != self.current).collect();
+        // The songs added by hand keep their turn.
+        let first = self.added_next().to_vec();
+        let mut rest: Vec<u64> =
+            self.original.iter().copied().filter(|x| Some(*x) != self.current && !first.contains(x)).collect();
         self.rng.shuffle(&mut rest);
         if self.spread_artists {
             let prev = self.current.map(|c| self.artist_key(c));
@@ -493,6 +539,7 @@ impl Queue {
         if let Some(cur) = self.current.filter(|c| self.items.contains_key(c)) {
             out.push(cur);
         }
+        out.extend(first);
         out.extend(rest);
         out
     }
@@ -529,6 +576,7 @@ impl Queue {
             version: self.version,
             shuffle: self.shuffle(),
             repeat,
+            added: self.added_next().len(),
         }
     }
 
@@ -542,7 +590,11 @@ impl Queue {
                 .original
                 .iter()
                 .filter_map(|id| self.items.get(id))
-                .map(|i| QueueStateItem { track: i.track.clone(), origin: i.origin.clone() })
+                .map(|i| QueueStateItem {
+                    track: i.track.clone(),
+                    origin: i.origin.clone(),
+                    added: self.added.contains(&i.id),
+                })
                 .collect(),
             shuffled: self.shuffled.as_ref().map(|sh| sh.iter().filter_map(|id| pos.get(id).copied()).collect()),
             current: self.current.and_then(|id| pos.get(&id).copied()),
@@ -553,11 +605,15 @@ impl Queue {
     /// invalid shuffle permutation is replaced by a fresh one.
     pub fn restore_state(&mut self, state: QueueState) {
         self.items.clear();
+        self.added.clear();
         self.original.clear();
         self.shuffled = None;
         self.current = None;
         for item in state.items.into_iter().take(self.max_len) {
             let id = self.make_item(item.track, item.origin);
+            if item.added {
+                self.added.insert(id);
+            }
             self.original.push(id);
         }
         self.current = state.current.and_then(|i| self.original.get(i).copied());
@@ -921,5 +977,75 @@ mod tests {
         let keys: Vec<String> = q.order().iter().map(|&id| q.artist_key(id)).collect();
         assert!(keys.windows(2).all(|w| w[0] != w[1]), "{keys:?}");
         assert!(!Queue::with_seed(10, 1).shuffle_upcoming(), "empty queue");
+    }
+
+    fn add(q: &mut Queue, title: &str) {
+        let track = sample_track(&format!("add{title:0>8}"), title, "B");
+        assert_eq!(q.enqueue(vec![track], None, EnqueuePosition::Added).len(), 1);
+    }
+
+    #[test]
+    fn added_songs_wait_their_turn_before_the_playlist() {
+        let mut q = Queue::with_seed(500, 1);
+        q.replace(tracks(200), None, 0);
+        for t in ["a", "b", "c"] {
+            add(&mut q, t);
+        }
+        assert_eq!(titles(&q)[..5], ["T0", "a", "b", "c", "T1"]);
+        assert_eq!(q.snapshot(RepeatMode::Off).added, 3);
+        // One of them plays: the next one still goes after the others.
+        q.advance(Step::Next, RepeatMode::Off);
+        add(&mut q, "d");
+        assert_eq!(titles(&q)[..6], ["T0", "a", "b", "c", "d", "T1"]);
+        // "Play next" goes first; the following ones wait behind all.
+        q.enqueue(vec![sample_track("nextnextnex", "now", "C")], None, EnqueuePosition::Next);
+        add(&mut q, "e");
+        assert_eq!(titles(&q)[1..8], ["a", "now", "b", "c", "d", "e", "T1"]);
+        // All played: back to right after the current song.
+        while current_title(&q).as_deref() != Some("T1") {
+            q.advance(Step::Next, RepeatMode::Off);
+        }
+        add(&mut q, "f");
+        assert_eq!(titles(&q)[7..10], ["T1", "f", "T2"]);
+    }
+
+    #[test]
+    fn shuffling_and_restarting_keep_the_added_songs_first() {
+        let mut q = Queue::with_seed(500, 3);
+        q.replace(tracks(50), None, 10);
+        add(&mut q, "a");
+        add(&mut q, "b");
+        q.set_shuffle(true);
+        assert_eq!(titles(&q)[..3], ["T10", "a", "b"]);
+        add(&mut q, "c");
+        q.shuffle_upcoming();
+        assert_eq!(titles(&q)[..4], ["T10", "a", "b", "c"]);
+        let mut back = Queue::with_seed(500, 4);
+        back.restore_state(q.to_state());
+        add(&mut back, "d");
+        assert_eq!(titles(&back)[..5], ["T10", "a", "b", "c", "d"]);
+        back.set_shuffle(false);
+        assert_eq!(titles(&back)[9..16], ["T9", "T10", "a", "b", "c", "d", "T11"]);
+        assert_eq!(back.len(), 54);
+    }
+
+    #[test]
+    fn added_songs_can_be_moved_and_removed() {
+        let mut q = Queue::with_seed(500, 1);
+        q.replace(tracks(6), None, 0);
+        add(&mut q, "a");
+        add(&mut q, "b");
+        // T3 dragged between them.
+        let t3 = q.iter().find(|i| i.track.title == "T3").unwrap().id;
+        q.move_item(t3, 2);
+        add(&mut q, "c");
+        assert_eq!(titles(&q)[..6], ["T0", "a", "T3", "b", "c", "T1"]);
+        q.remove(q.item_at(1).unwrap().id);
+        add(&mut q, "d");
+        assert_eq!(titles(&q)[..6], ["T0", "T3", "b", "c", "d", "T1"]);
+        let mut empty = Queue::with_seed(10, 1);
+        add(&mut empty, "x");
+        add(&mut empty, "y");
+        assert_eq!(titles(&empty), ["x", "y"]);
     }
 }

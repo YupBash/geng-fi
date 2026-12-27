@@ -168,7 +168,7 @@ fn act(app: &mut MobileApp, track: &Track, entry: Entry) {
             app.toast(if playing { tr("Plays after this song") } else { tr("Added to the queue") });
         }
         Entry::Queue => {
-            app.command(enqueue(EnqueuePosition::End));
+            app.command(enqueue(EnqueuePosition::Added));
             app.toast(tr("Added to the queue"));
         }
         Entry::Like => app.toggle_like(track),

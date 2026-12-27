@@ -68,7 +68,7 @@ pub fn track_menu(ui: &mut Ui, cx: &mut Cx<'_>, tracks: &[Track], index: usize, 
         cx.command(enqueue_command(track, EnqueuePosition::Next));
     }
     if ui.button(tr("Add to queue")).clicked() {
-        cx.command(enqueue_command(track, EnqueuePosition::End));
+        cx.command(enqueue_command(track, EnqueuePosition::Added));
     }
     track_actions(ui, cx, track, context);
 }
