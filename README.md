@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>YouTube Music for Windows, made for gaming.</b><br>
-  No ads, even without Premium. About 25 MB of RAM. Your music goes down when a game starts.
+  No ads, even without Premium. Light: no browser, no Electron. Your music goes down when a game starts.
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ I made it because I listen to music while I play. Geng-fi is written in Rust, so
 <table>
 <tr>
 <td width="33%" valign="top">🚫 <b>No ads, no Premium</b><br>Geng-fi plays the audio itself, so YouTube's ads never load. Works with the window closed too.</td>
-<td width="33%" valign="top">🪶 <b>Light</b><br>About 25 MB of RAM. No browser, no Electron.</td>
+<td width="33%" valign="top">🪶 <b>Light</b><br>A native app written in Rust. No browser, no Electron.</td>
 <td width="33%" valign="top">🎮 <b>Made for games</b><br>The music goes down when a game starts, and follows the match in CS2, Dota 2 and League.</td>
 </tr>
 <tr>
@@ -130,7 +130,7 @@ Details: [game companion](docs/GAME-COMPANION.md) · [extensions and API](docs/E
 |---|:---:|:---:|
 | Ads | Yes | **No** |
 | Keeps playing with the window closed | Only while the browser stays open | **Yes** |
-| Memory used | A full browser tab | **About 25 MB** |
+| Runs without a browser | No | **Yes** |
 | Lowers the music in games | No | **Yes** |
 | CS2 / Dota 2 / League match-aware volume | No | **Yes** |
 | In-game overlay with lyrics | No | **Yes** |
