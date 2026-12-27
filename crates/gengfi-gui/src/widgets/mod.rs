@@ -11,6 +11,7 @@ pub mod eq;
 pub mod form;
 pub mod logo;
 pub mod places;
+pub mod room_queue;
 pub mod slider;
 pub mod slur;
 pub mod toast;

@@ -8,9 +8,11 @@
 //! protocol ([`conn`]), to guests holding the room's secret key; the local API
 //! is another server, never reachable from here.
 //!
-//! guest → host: `hello` (key, name), `ping`, `say` (words or a song);
+//! guest → host: `hello` (key, name), `ping`, `say` (words or a song), `sync`
+//! (how it follows);
 //! host → guest: `welcome` (host name) or `denied`, then `state` and
-//! `members` whenever they change (and every few seconds), `chat`, `pong`,
+//! `members` whenever they change (and every few seconds), `queue` (the songs
+//! to come), `chat`, `pong`,
 //! `closed`.
 //!
 //! The host stamps each `state` with its clock; guests measure how far their
@@ -30,7 +32,7 @@ pub use follow::RemoteState;
 
 use clock::Clock;
 use conn::{Conn, Received};
-use gengfi_model::api::{MAX_ROOM_TEXT, RoomMessage, RoomRole, RoomStatus};
+use gengfi_model::api::{MAX_ROOM_TEXT, ROOM_QUEUE, RoomMessage, RoomRole, RoomStatus, RoomSync};
 use gengfi_model::listen::{ListenLink, RoomInvite, clean_name, clean_text};
 use gengfi_model::settings::SoundEffect;
 use gengfi_model::{Command, GengfiError, PlaybackSettings, PlaybackStatus, PlayerSnapshot, RepeatMode, Result, Track};
@@ -52,6 +54,11 @@ const MAX_CONNECTIONS: usize = MAX_GUESTS + 8;
 const STATE_EVERY: Duration = Duration::from_secs(3);
 /// A connection silent this long is dropped (guests ping every few seconds).
 const SILENCE: Duration = Duration::from_secs(20);
+/// The host repeats its state every few seconds: without news for this long, a
+/// guest makes the connection again.
+const NO_NEWS: Duration = Duration::from_secs(10);
+/// A guest says how it follows this often, and on changes (at most each second).
+const SYNC_EVERY: Duration = Duration::from_secs(3);
 /// Messages a guest may send in ten seconds: it only has pings to send.
 const MAX_IN_TEN_SECS: u32 = 40;
 /// Chat messages kept, and shown to those who come in.
@@ -76,9 +83,9 @@ const WRONG_KEY: &str = "wrong room code";
 pub trait Player: Send + Sync + 'static {
     fn snapshot(&self) -> PlayerSnapshot;
     fn dispatch(&self, command: Command) -> Result<()>;
-    /// The song that comes after the current one, when it is known.
-    fn next_track(&self) -> Option<Track> {
-        None
+    /// The first songs that come after the current one, and how many there are.
+    fn upcoming(&self) -> (Vec<Track>, usize) {
+        (Vec::new(), 0)
     }
 }
 
@@ -89,9 +96,11 @@ impl Player for gengfi_core::engine::EngineHandle {
     fn dispatch(&self, command: Command) -> Result<()> {
         gengfi_core::engine::EngineHandle::dispatch(self, command)
     }
-    fn next_track(&self) -> Option<Track> {
+    fn upcoming(&self) -> (Vec<Track>, usize) {
         let queue = self.queue();
-        queue.items.into_iter().nth(queue.current_index? + 1).map(|i| i.track)
+        let first = queue.current_index.map_or(0, |i| i + 1);
+        let total = queue.items.len().saturating_sub(first);
+        (queue.items.into_iter().skip(first).take(ROOM_QUEUE).map(|i| i.track).collect(), total)
     }
 }
 
@@ -144,6 +153,14 @@ enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<Track>,
     },
+    /// How this guest follows the host.
+    Sync(RoomSync),
+    /// The host's songs to come: the first ones, and how many in all.
+    Queue {
+        tracks: Vec<Track>,
+        #[serde(default)]
+        total: usize,
+    },
     /// What someone in the room said.
     Chat(RoomMessage),
     Closed,
@@ -187,6 +204,7 @@ struct Board {
     started: Instant,
     state: Mutex<(u64, Option<RemoteState>)>,
     members: Mutex<(u64, Vec<String>, Vec<Option<String>>)>,
+    queue: Mutex<(u64, Vec<Track>, usize)>,
     guests: Mutex<Vec<Guest>>,
     connections: AtomicUsize,
     /// Keys that open the room: the direct code's and the tunnel's. Two, so
@@ -207,6 +225,7 @@ struct Guest {
     id: u64,
     name: String,
     photo: Option<String>,
+    sync: RoomSync,
     /// See `Message::Hello::guest`.
     token: Option<String>,
     /// Set when the same guest came back: this connection is a dead one.
@@ -286,6 +305,7 @@ impl Room {
             started: Instant::now(),
             state: Mutex::default(),
             members: Mutex::default(),
+            queue: Mutex::default(),
             guests: Mutex::default(),
             connections: AtomicUsize::new(0),
             direct_key: new_key()?,
@@ -660,7 +680,14 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
             let _ = conn.send(&Message::Denied { why: FULL.into() });
             return conn.close();
         }
-        guests.push(Guest { id, name: name.clone(), photo, token, replaced: replaced.clone() });
+        guests.push(Guest {
+            id,
+            name: name.clone(),
+            photo,
+            sync: RoomSync::default(),
+            token,
+            replaced: replaced.clone(),
+        });
     }
     publish_members(shared, board);
     let welcome = {
@@ -668,7 +695,7 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
         Message::Welcome { host: status.host_name.clone(), chat: true, photo: status.host_photo.clone() }
     };
     if conn.send(&welcome).is_ok() {
-        attend(&mut conn, &name, shared, board, &replaced);
+        attend(&mut conn, (id, &name), shared, board, &replaced);
     }
     conn.close();
     board.guests.lock().retain(|g| g.id != id);
@@ -676,11 +703,11 @@ fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
 }
 
 /// Tells one guest what happens until either side leaves.
-fn attend(conn: &mut Conn, name: &str, shared: &Shared, board: &Board, replaced: &AtomicBool) {
+fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Board, replaced: &AtomicBool) {
     let (mut state_sent, mut members_sent) = (0, 0);
     let mut heard = Instant::now();
     let (mut window, mut count, mut said) = (Instant::now(), 0u32, 0u32);
-    let mut chat_sent = 0;
+    let (mut chat_sent, mut queue_sent) = (0, 0);
     while !replaced.load(Ordering::Relaxed) {
         if shared.stop.load(Ordering::Relaxed) {
             let _ = conn.send(&Message::Closed);
@@ -699,6 +726,13 @@ fn attend(conn: &mut Conn, name: &str, shared: &Shared, board: &Board, replaced:
         if version != members_sent {
             members_sent = version;
             if conn.send(&Message::Members { names, photos }).is_err() {
+                return;
+            }
+        }
+        if board.queue.lock().0 != queue_sent {
+            let (version, tracks, total) = board.queue.lock().clone();
+            queue_sent = version;
+            if conn.send(&Message::Queue { tracks, total }).is_err() {
                 return;
             }
         }
@@ -735,6 +769,12 @@ fn attend(conn: &mut Conn, name: &str, shared: &Shared, board: &Board, replaced:
                             say_to_all(shared, name, false, text, track);
                         }
                     }
+                    Message::Sync(sync) => {
+                        if let Some(g) = board.guests.lock().iter_mut().find(|g| g.id == id) {
+                            g.sync = sync;
+                        }
+                        show_syncs(shared, board);
+                    }
                     // Older guests ping without a clock; newer ones may know more.
                     Message::Ping { at: None } | Message::Unknown => {}
                     // Nothing else is a guest's to say.
@@ -751,7 +791,13 @@ fn same_key(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+fn show_syncs(shared: &Shared, board: &Board) {
+    let syncs = board.guests.lock().iter().map(|g| g.sync).collect();
+    shared.status.lock().syncs = syncs;
+}
+
 fn publish_members(shared: &Shared, board: &Board) {
+    show_syncs(shared, board);
     let (names, photos): (Vec<_>, Vec<_>) =
         board.guests.lock().iter().map(|g| (g.name.clone(), g.photo.clone())).unzip();
     {
@@ -774,7 +820,18 @@ fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
         let key = (snapshot.queue_version, snapshot.index, snapshot.repeat);
         if queue != Some(key) {
             queue = Some(key);
-            next = (snapshot.repeat != gengfi_model::RepeatMode::One).then(|| player.next_track()).flatten();
+            let (tracks, total) = player.upcoming();
+            next = tracks.first().filter(|_| snapshot.repeat != RepeatMode::One).cloned();
+            let tracks: Vec<Track> = tracks.iter().filter_map(follow::shared).collect();
+            {
+                let mut status = shared.status.lock();
+                status.queue.clone_from(&tracks);
+                status.queue_len = total;
+            }
+            let mut shown = board.queue.lock();
+            if (&shown.1, shown.2) != (&tracks, total) {
+                *shown = (shown.0 + 1, tracks, total);
+            }
         }
         let state = RemoteState::of(&snapshot, next.as_ref(), gengfi_model::time::now_ms(), board.now());
         if last.as_ref().is_none_or(|(l, at)| at.elapsed() >= STATE_EVERY || l.differs(&state)) {
@@ -918,6 +975,7 @@ impl Visit {
         let mut remote_since = Instant::now();
         let mut heard = Instant::now();
         let mut ping_at = Instant::now();
+        let mut told: Option<(RoomSync, Instant)> = None;
         loop {
             if self.shared.stop.load(Ordering::Relaxed) {
                 conn.close();
@@ -939,7 +997,7 @@ impl Visit {
                 }
             }
             match conn.receive(Duration::from_millis(250)) {
-                Ok(Received::Nothing) if heard.elapsed() < SILENCE => {}
+                Ok(Received::Nothing) if heard.elapsed() < NO_NEWS => {}
                 Ok(Received::Message(message)) => {
                     heard = Instant::now();
                     match message {
@@ -962,6 +1020,11 @@ impl Visit {
                                 keep(&mut status.chat, RoomMessage { name, text, track, ..said });
                             }
                         }
+                        Message::Queue { tracks, total } => {
+                            let mut status = self.shared.status.lock();
+                            status.queue = tracks.iter().take(ROOM_QUEUE).filter_map(follow::shared).collect();
+                            status.queue_len = total.max(status.queue.len()).min(100_000);
+                        }
                         Message::Pong { at, host } => clock.heard(at, host, now()),
                         Message::Closed => return Ended::Closed,
                         _ => {}
@@ -981,7 +1044,24 @@ impl Visit {
                     tracing::warn!("room: {e}");
                 }
             }
-            self.shared.status.lock().paused_here = follower.held();
+            let sync = follower.sync(&local, remote, elapsed);
+            {
+                let mut status = self.shared.status.lock();
+                status.paused_here = follower.held();
+                status.sync = sync;
+            }
+            let due = told.is_none_or(|(last, at)| {
+                at.elapsed() >= if last.step == sync.step { SYNC_EVERY } else { Duration::from_secs(1) }
+            });
+            if due {
+                if told.is_some_and(|(last, _)| last.step != sync.step) {
+                    tracing::info!("room: {:?}, {} ms from the host", sync.step, sync.offset_ms);
+                }
+                told = Some((sync, Instant::now()));
+                if conn.send(&Message::Sync(sync)).is_err() {
+                    return self.gone();
+                }
+            }
         }
     }
 
@@ -1006,7 +1086,8 @@ impl Visit {
             if stop.load(Ordering::Relaxed) {
                 return Err(None);
             }
-            wait = (wait * 2).min(Duration::from_secs(10));
+            // Not long: the host's music goes on without us.
+            wait = (wait * 2).min(Duration::from_secs(3));
             match enter(&self.way, &self.hello) {
                 Ok((conn, host)) => {
                     *self.sockets.lock() = conn.handle().into_iter().collect();
@@ -1029,12 +1110,15 @@ impl Visit {
 
 /// The host may play with an effect that changes the speed (nightcore, slowed):
 /// it plays here too. Otherwise the effect is the guest's own. No song repeats
-/// on its own. The user's choices come back at the end.
+/// on its own, and no radio follows the host's songs: without news from the
+/// host, silence rather than something else. The user's choices come back at the end.
 #[derive(Default)]
 struct Borrowed {
     own: Option<SoundEffect>,
     asked: Option<Instant>,
     repeat: Option<RepeatMode>,
+    /// Autoplay was on.
+    autoplay: bool,
 }
 
 impl Borrowed {
@@ -1042,6 +1126,10 @@ impl Borrowed {
         if local.repeat != RepeatMode::Off && self.repeat.is_none() {
             self.repeat = Some(local.repeat);
             let _ = player.dispatch(Command::SetRepeat { mode: RepeatMode::Off });
+        }
+        if local.autoplay && !self.autoplay {
+            self.autoplay = true;
+            let _ = player.dispatch(Command::SetAutoplay { enabled: false });
         }
         let here = local.settings.sound;
         if here.speed_permille() == speed {
@@ -1069,6 +1157,9 @@ impl Borrowed {
     fn give_back(&mut self, player: &dyn Player) {
         if let Some(mode) = self.repeat.take() {
             let _ = player.dispatch(Command::SetRepeat { mode });
+        }
+        if std::mem::take(&mut self.autoplay) {
+            let _ = player.dispatch(Command::SetAutoplay { enabled: true });
         }
         let Some(own) = self.own.take() else { return };
         let settings = player.snapshot().settings;

@@ -371,6 +371,45 @@ pub struct RoomStatus {
     /// host plays: `play` catches up with the host (guest only).
     #[serde(default)]
     pub paused_here: bool,
+    /// How this PC follows the host (guest only).
+    #[serde(default)]
+    pub sync: RoomSync,
+    /// How the guests follow, in the order of `members` (host only).
+    #[serde(default)]
+    pub syncs: Vec<RoomSync>,
+    /// The host's songs to come, the first ones.
+    #[serde(default)]
+    pub queue: Vec<crate::Track>,
+    /// How many there are in all.
+    #[serde(default)]
+    pub queue_len: usize,
+}
+
+/// How a guest follows the host's music, checked all the time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomSync {
+    #[serde(default)]
+    pub step: RoomStep,
+    /// How far ahead of the host the guest plays (negative: behind).
+    #[serde(default)]
+    pub offset_ms: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomStep {
+    /// The same song at the same place, playing or paused like the host.
+    InStep,
+    /// Loading the song, or getting back to the host's place.
+    CatchingUp,
+    /// Paused on the guest's side.
+    Paused,
+    /// The host's song doesn't play there.
+    Unplayable,
+    /// Nothing to compare, or a guest too old to tell.
+    #[default]
+    #[serde(other)]
+    Unknown,
 }
 
 impl RoomStatus {
@@ -385,6 +424,9 @@ impl RoomStatus {
         self.managed_by().is_some() && !catches_up && command.directs_music(current)
     }
 }
+
+/// Songs to come shown in a room.
+pub const ROOM_QUEUE: usize = 20;
 
 /// Longest message of a room's chat, in characters.
 pub const MAX_ROOM_TEXT: usize = 300;

@@ -546,7 +546,7 @@ struct Shot {
 }
 
 fn preview_room(p: &mut Preview, guests: u8) {
-    use gengfi_model::api::{RoomMessage, RoomRole, RoomStatus, TunnelState};
+    use gengfi_model::api::{RoomMessage, RoomRole, RoomStatus, RoomStep, RoomSync, TunnelState};
     let dir = temp("room");
     std::fs::create_dir_all(&dir).unwrap();
     let names = ["Lea", "Nox", "Timo", "Sam", "Ana", "MaximeLongUsername", "Ines", "Jo", "Kim", "Louis", "Zoe", "Hugo"];
@@ -574,6 +574,27 @@ fn preview_room(p: &mut Preview, guests: u8) {
         connected: true,
         can_chat: true,
         chat,
+        syncs: vec![RoomSync { step: RoomStep::InStep, offset_ms: 90 }; guests.into()],
+        sync: RoomSync { step: RoomStep::InStep, offset_ms: 90 },
+        queue: [
+            ("Paper Boats", "Sunday Cooking"),
+            ("Midnight Bakery", "Oslo Winter"),
+            ("Long Way Down", "Mira Volt"),
+            ("Glass Animals of the Sea", "Harbour Songs"),
+            ("Été indien", "Rain Club"),
+            ("Old Friends", "Late Trains"),
+            ("Focus", "Sunday Cooking"),
+            ("Running, Mostly Uphill", "Oslo Winter"),
+            ("Slow Lights", "Mira Volt"),
+            ("Satellites", "Rain Club"),
+            ("Cold Coffee", "Late Trains"),
+            ("Northern Line", "Harbour Songs"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, (title, artist))| song(&dir, if n == 0 { 2 } else { n as u8 + 10 }, title, artist))
+        .collect(),
+        queue_len: 18,
         tunnel: TunnelState::Ready,
         invite: gengfi_model::listen::RoomInvite::new("four-random-words", &"0a".repeat(16)),
         ..Default::default()
@@ -627,6 +648,14 @@ fn shots() -> Vec<Shot> {
         shot("stats", Route::Stats),
         shot("together", Route::Together),
         with("room", Route::Together, |p| preview_room(p, 3)),
+        with("room-plan-board", Route::Together, |p| {
+            preview_room(p, 3);
+            p.app.pages.together.plan = crate::widgets::room_queue::Plan::Board;
+        }),
+        with("room-plan-row", Route::Together, |p| {
+            preview_room(p, 3);
+            p.app.pages.together.plan = crate::widgets::room_queue::Plan::Row;
+        }),
         with("room-full", Route::Together, |p| preview_room(p, 12)),
         with("room-guest", Route::Together, |p| {
             preview_room(p, 3);

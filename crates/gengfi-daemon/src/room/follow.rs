@@ -1,6 +1,7 @@
 //! What a guest does to follow the host: the same song, at the same place,
 //! playing or paused like the host.
 
+use gengfi_model::api::{RoomStep, RoomSync};
 use gengfi_model::listen::{clean_text, is_video_id};
 use gengfi_model::{AlbumRef, ArtistRef, Command, PlaybackStatus, PlayerSnapshot, Thumbnail, Track, VideoId, time};
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,14 @@ const FROM_START_MS: u64 = 300;
 const ENDING_MS: u64 = 1_500;
 /// The guest may reach the next song this much before the host does.
 const AHEAD_MS: u64 = 5_000;
-/// After asking for a song, wait this long for it to load before asking again.
-const LOAD_GRACE: Duration = Duration::from_secs(12);
+/// Times a song is asked for before it is said not to play here...
+const TRIES: u32 = 3;
+/// ...and how long until it is tried again after that.
+const TRY_LATER: Duration = Duration::from_secs(30);
+/// The corrections made in a song are forgotten after this long without one.
+const FORGIVE: Duration = Duration::from_secs(120);
+/// Guest and host this close are together.
+const TOGETHER_MS: u64 = 1_500;
 /// Time the player needs to show what it was told.
 const REACTION: Duration = Duration::from_millis(600);
 /// Time after a seek or a load before the result is looked at.
@@ -183,10 +190,14 @@ pub struct Follower {
     remote: Option<RemoteState>,
     /// A song asked for and still loading.
     loading: Option<(String, Instant)>,
+    /// Times the host's song was asked for without playing here.
+    tries: u32,
+    tried_at: Option<Instant>,
     /// The song after this one in our queue.
     queued: Option<String>,
     /// Seeks made in this song since the host's last one.
     seeks: usize,
+    seek_at: Option<Instant>,
     /// Nothing is asked before this moment.
     quiet_until: Option<Instant>,
     /// The next comparison tells how long a load or a seek takes here: the
@@ -211,6 +222,45 @@ impl Follower {
         self.held
     }
 
+    fn may_try_again(&self, now: Instant) -> bool {
+        self.tried_at.is_none_or(|t| now.duration_since(t) >= TRY_LATER)
+    }
+
+    /// How well `local` follows `remote`, `elapsed_ms` old.
+    pub fn sync(&self, local: &PlayerSnapshot, remote: &RemoteState, elapsed_ms: u64) -> RoomSync {
+        let alone = |step| RoomSync { step, offset_ms: 0 };
+        let Some(track) = &remote.track else { return alone(RoomStep::Unknown) };
+        let host_at = remote.position_after(elapsed_ms);
+        let here = local.current.as_ref().map(|i| i.track.video_id.as_str());
+        if self.held {
+            return alone(RoomStep::Paused);
+        }
+        if here != Some(track.video_id.as_str()) {
+            // One of the two is already in the next song.
+            let changing = self.in_step
+                && track.duration_ms.is_some_and(|d| host_at + AHEAD_MS >= d)
+                && here.is_some()
+                && here == id(&remote.next);
+            return alone(match () {
+                () if changing => RoomStep::InStep,
+                () if self.tries >= TRIES => RoomStep::Unplayable,
+                () => RoomStep::CatchingUp,
+            });
+        }
+        if self.tries >= TRIES && local.status != PlaybackStatus::Playing {
+            return alone(RoomStep::Unplayable);
+        }
+        let start = remote.playing && !remote.waiting;
+        let offset = local.position_at(time::now_ms()) as i64 - host_at as i64;
+        let same = match local.status {
+            PlaybackStatus::Playing => start,
+            PlaybackStatus::Paused => !start,
+            _ => false,
+        };
+        let step = if same && offset.unsigned_abs() <= TOGETHER_MS { RoomStep::InStep } else { RoomStep::CatchingUp };
+        RoomSync { step, offset_ms: offset.clamp(-(MAX_MS as i64), MAX_MS as i64) as i32 }
+    }
+
     /// The commands that bring `local` to `remote`, `elapsed_ms` old.
     pub fn next(
         &mut self,
@@ -224,14 +274,20 @@ impl Follower {
             && (id(&last.track) != id(&remote.track) || last.jumped(remote))
         {
             self.seeks = 0;
+            if id(&last.track) != id(&remote.track) {
+                self.tries = 0;
+            }
+        }
+        if self.seek_at.is_some_and(|t| now.duration_since(t) >= FORGIVE) {
+            self.seeks = 0;
         }
         if self.remote.as_ref() != Some(remote) {
             self.remote = Some(remote.clone());
         }
         let Some(track) = &remote.track else {
             // Nothing to follow (stopped, or a file of the host's own).
-            let playing = std::mem::take(&mut self.in_step) && local.status == PlaybackStatus::Playing;
-            self.loading = None;
+            let playing = self.following() && local.status == PlaybackStatus::Playing;
+            (self.in_step, self.loading, self.quiet_until) = (false, None, None);
             return if playing { vec![Command::Pause] } else { Vec::new() };
         };
         let host_at = remote.position_after(elapsed_ms);
@@ -258,10 +314,20 @@ impl Follower {
             }
             self.held = false;
         }
-        if self.loading.as_ref().is_some_and(|(id, at)| id == wanted && now.duration_since(*at) < LOAD_GRACE) {
-            return Vec::new();
-        }
         let here = local.current.as_ref().map(|i| i.track.video_id.as_str());
+        if let Some((_, at)) = self.loading.as_ref().filter(|(id, _)| id == wanted) {
+            // The player shows a song as soon as it is asked for. Another one
+            // later: this one failed, and the player went on by itself.
+            let waited = now.duration_since(*at);
+            if waited < SETTLE {
+                return Vec::new();
+            }
+            if self.tries >= TRIES && waited < TRY_LATER {
+                // Rather silence than another song.
+                let astray = local.status == PlaybackStatus::Playing;
+                return if astray { vec![Command::Pause] } else { Vec::new() };
+            }
+        }
         // Already in the next song: the host is about to be there too.
         if here.is_some()
             && here == id(&remote.next)
@@ -270,7 +336,7 @@ impl Follower {
         {
             return Vec::new();
         }
-        let queued = self.queued.as_deref() == Some(wanted);
+        let queued = self.queued.as_deref() == Some(wanted) && self.tries == 0;
         if queued
             && local.status == PlaybackStatus::Playing
             && local.duration_ms.is_some_and(|d| local.position_at(time::now_ms()) + ENDING_MS >= d)
@@ -278,6 +344,7 @@ impl Follower {
             return Vec::new(); // about to get there without a cut
         }
         self.loading = Some((wanted.to_owned(), now));
+        self.tries += 1;
         self.quiet_until = Some(now + SETTLE);
         self.in_step = false;
         self.seeks = 0;
@@ -285,6 +352,8 @@ impl Follower {
         let mut out = Vec::new();
         if queued && here.is_some() {
             out.push(Command::Next); // loaded ahead
+            // Only once: the song after it isn't this one.
+            self.queued = None;
         } else {
             let mut tracks = vec![track.clone()];
             tracks.extend(remote.next.clone());
@@ -340,7 +409,13 @@ impl Follower {
         let here_at = local.position_at(time::now_ms());
         let ending = local.duration_ms.is_some_and(|d| host_at + ENDING_MS >= d);
         match local.status {
+            // It fails each time: not asked for without end.
+            PlaybackStatus::Stopped if start && self.tries >= TRIES && !self.may_try_again(now) => {}
             PlaybackStatus::Paused | PlaybackStatus::Stopped if start && !ending => {
+                if local.status == PlaybackStatus::Stopped {
+                    self.tries += 1;
+                    self.tried_at = Some(now);
+                }
                 out.push(Command::Play);
                 if here_at.abs_diff(host_at) > DRIFTS_MS[0] {
                     out.push(Command::Seek { position_ms: host_at + self.seek_ms });
@@ -365,6 +440,7 @@ impl Follower {
             }
             PlaybackStatus::Playing if start => {
                 self.in_step = true;
+                self.tries = 0;
                 let late = host_at as i64 - here_at as i64;
                 if let Some(what) = self.measure.take() {
                     let learned = if what == Measured::Load { &mut self.load_ms } else { &mut self.seek_ms };
@@ -375,6 +451,7 @@ impl Follower {
                     && late.unsigned_abs() > *most
                 {
                     self.seeks += 1;
+                    self.seek_at = Some(now);
                     self.measure = Some(Measured::Seek);
                     self.quiet_until = Some(now + SETTLE);
                     out.push(Command::Seek { position_ms: host_at + self.seek_ms });
@@ -428,7 +505,7 @@ mod tests {
         assert_eq!(tracks.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(), [B, C], "and the one after");
         assert_eq!(cmds[1..], [Command::Seek { position_ms: 43_000 }], "one second passed");
         assert!(f.next(&local(Some(A), PlaybackStatus::Loading, 0), &r, 1_000, now).is_empty(), "already asked");
-        assert!(!f.next(&local(None, PlaybackStatus::Stopped, 0), &r, 1_000, now + LOAD_GRACE).is_empty(), "again");
+        assert!(!f.next(&local(None, PlaybackStatus::Stopped, 0), &r, 1_000, now + SETTLE).is_empty(), "again");
     }
 
     #[test]
@@ -525,6 +602,48 @@ mod tests {
         let cmds =
             f.next(&local(Some(A), PlaybackStatus::Playing, 10_100), &remote(A, 80_000, true), 0, now + SETTLE * 9);
         assert_eq!(seek_of(&cmds), Some(80_000));
+    }
+
+    #[test]
+    fn a_song_that_fails_here_never_sends_the_guest_elsewhere() {
+        let mut f = Follower::default();
+        let mut now = Instant::now();
+        let r = RemoteState { next: Some(track(B)), ..remote(A, 10_000, true) };
+        f.next(&local(Some(A), PlaybackStatus::Playing, 10_000), &r, 0, now);
+        now += SETTLE;
+        // The host skips to the song loaded ahead, which fails here: the player
+        // goes on to another one by itself.
+        let r = remote(B, 0, true);
+        assert_eq!(f.next(&local(Some(A), PlaybackStatus::Playing, 50_000), &r, 0, now), [Command::Next]);
+        now += Duration::from_secs(4);
+        let wrong = local(Some(C), PlaybackStatus::Playing, 1_000);
+        let cmds = f.next(&wrong, &r, 4_000, now);
+        assert!(
+            matches!(cmds.first(), Some(Command::PlayTracks { tracks, .. }) if tracks[0].video_id.as_str() == B),
+            "{cmds:?}"
+        );
+        // It can't be played here at all: silence, not another song.
+        let mut last = Vec::new();
+        for _ in 0..5 {
+            now += Duration::from_secs(4);
+            let cmds = f.next(&wrong, &r, 4_000, now);
+            assert!(!cmds.contains(&Command::Next), "{cmds:?}");
+            last = cmds;
+        }
+        assert_eq!(last, [Command::Pause]);
+        // The host's next song is followed as usual.
+        let cmds = f.next(&local(Some(C), PlaybackStatus::Paused, 1_000), &remote(A, 0, true), 0, now);
+        assert!(matches!(cmds.first(), Some(Command::PlayTracks { .. })), "{cmds:?}");
+    }
+
+    #[test]
+    fn nothing_goes_on_when_the_host_plays_a_file_of_its_own() {
+        let mut f = Follower::default();
+        let now = Instant::now();
+        // Still settling on the song when the host leaves it.
+        f.next(&local(Some(A), PlaybackStatus::Playing, 0), &remote(B, 0, true), 0, now);
+        let cmds = f.next(&local(Some(B), PlaybackStatus::Playing, 0), &RemoteState::default(), 0, now);
+        assert_eq!(cmds, [Command::Pause]);
     }
 
     #[test]

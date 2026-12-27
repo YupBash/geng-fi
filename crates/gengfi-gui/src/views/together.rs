@@ -2,13 +2,14 @@
 //! the host's music.
 
 use crate::i18n::{tr, trf};
+use crate::n_;
 use crate::net::Msg;
 use crate::theme::{self, Icon, palette, space};
 use crate::views::Cx;
 use crate::widgets::campfire::{self, Person, Reaction, Says, Song};
-use crate::widgets::{art, buttons, common};
+use crate::widgets::{art, buttons, common, room_queue};
 use egui::{Color32, Rect, RichText, Ui, pos2, vec2};
-use gengfi_model::api::{RoomHostRequest, RoomMessage, RoomRole, RoomSayRequest, RoomStatus, TunnelState};
+use gengfi_model::api::{RoomHostRequest, RoomMessage, RoomRole, RoomSayRequest, RoomStatus, RoomStep, TunnelState};
 use gengfi_model::command::EnqueuePosition;
 use gengfi_model::listen::ListenLink;
 use gengfi_model::{Command, Track};
@@ -37,6 +38,8 @@ pub struct TogetherPage {
     /// The last message each side of the picture knows: seen here, and when the
     /// new ones came (for the bubbles).
     seen: u64,
+    /// Where the songs to come are shown.
+    pub plan: room_queue::Plan,
     heard: Vec<(u64, Instant)>,
 }
 
@@ -247,6 +250,8 @@ impl TogetherPage {
             let split = rect.top() + height * 0.6;
             (rect.with_max_y(split), rect.with_max_y(split), rect.with_min_y(split + space::S))
         };
+        let songs = if wide { self.plan.split(area) } else { None };
+        let area = songs.map_or(area, |(_, left)| left);
         let photo = |n: usize| status.photos.get(n).and_then(Option::as_deref);
         let guests: Vec<Person<'_>> = status
             .members
@@ -280,6 +285,25 @@ impl TogetherPage {
                 cx.navigate(crate::nav::Route::NowPlaying);
             }
         }
+        if let Some((rect, _)) = songs {
+            let next: Vec<room_queue::Next<'_>> = status
+                .queue
+                .iter()
+                .map(|track| {
+                    let said = |m: &&RoomMessage| m.track.as_ref().is_some_and(|t| t.video_id == track.video_id);
+                    let by = status.chat.iter().rev().filter(|m| !m.host).find(said).map(|m| m.name.as_str());
+                    room_queue::Next { track, by }
+                })
+                .collect();
+            room_queue::paint(ui, cx.art, rect, self.plan, &next, status.queue_len);
+            if host {
+                let response = ui.interact(rect, ui.scope_id().with("room-queue"), egui::Sense::click());
+                buttons::speak(&response, egui::Role::Button, tr("Queue"));
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Queue")).clicked() {
+                    cx.navigate(crate::nav::Route::Queue);
+                }
+            }
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(chat), |ui| self.chat(ui, cx, &status, host));
     }
 
@@ -294,10 +318,15 @@ impl TogetherPage {
                 let text = tr("Nobody has joined yet: send the link to your friends.");
                 ui.label(RichText::new(text).color(palette::text_dim()));
             }
+            if let Some(text) = guests_sync(status) {
+                ui.add(egui::Label::new(RichText::new(text).color(palette::text_dim())).truncate());
+            }
         } else if status.reconnecting {
             ui.label(RichText::new(tr("Connection lost: trying again…")).color(palette::text_dim()));
         } else if let Some(e) = &status.error {
             ui.label(RichText::new(explain(e)).color(palette::danger()));
+        } else if let Some(text) = own_sync(status) {
+            ui.label(RichText::new(text).color(palette::text_dim()));
         }
     }
 
@@ -322,7 +351,8 @@ impl TogetherPage {
                         faint(ui, tr("Say something, or right-click a song to propose it here."));
                     }
                     for message in &status.chat {
-                        line(ui, cx, message, host);
+                        let waiting = |t: &Track| status.queue.iter().any(|q| q.video_id == t.video_id);
+                        line(ui, cx, message, host, message.track.as_ref().is_some_and(waiting));
                     }
                 });
             ui.add_space(space::S);
@@ -437,7 +467,7 @@ fn reactions_row(ui: &mut Ui, cx: &mut Cx<'_>) {
 }
 
 /// A message of the chat: words, and the song it proposes.
-fn line(ui: &mut Ui, cx: &mut Cx<'_>, message: &RoomMessage, can_play: bool) {
+fn line(ui: &mut Ui, cx: &mut Cx<'_>, message: &RoomMessage, host: bool, waiting: bool) {
     let mut text = egui::text::LayoutJob::default();
     let mut add = |t: &str, font, color| text.append(t, 0.0, egui::TextFormat::simple(font, color));
     let name_color = if message.host { campfire::HOST } else { palette::accent() };
@@ -457,26 +487,32 @@ fn line(ui: &mut Ui, cx: &mut Cx<'_>, message: &RoomMessage, can_play: bool) {
     add(&format!("  {words}"), theme::regular(theme::size::LABEL), color);
     ui.add(egui::Label::new(text).wrap());
     if let Some(track) = &message.track {
-        proposal(ui, cx, track, can_play);
+        proposal(ui, cx, track, host, waiting);
     }
     ui.add_space(space::S);
 }
 
-/// A proposed song; the host plays it from there.
-fn proposal(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, can_play: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, theme::radius_control(), palette::current().hover);
+/// A proposed song; the host plays it from there, or lets it wait its turn.
+fn proposal(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, host: bool, waiting: bool) {
+    let height = if host { 48.0 + theme::CONTROL_HEIGHT + 6.0 } else { 48.0 };
+    let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    ui.painter().rect_filled(all, theme::radius_control(), palette::current().hover);
+    let rect = all.with_max_y(all.top() + 48.0);
     let cover = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(36.0, 36.0));
     art::paint(ui, cx.art, cover, &track.thumbnails, 0, &track.title);
-    let mut right = rect.right() - space::S;
-    if can_play {
-        let label = tr("Play");
-        let width = buttons::pill_width(ui, label);
-        let at = Rect::from_center_size(pos2(right - width / 2.0, rect.center().y), vec2(width, theme::CONTROL_HEIGHT));
-        right = at.left() - space::S;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-        if buttons::pill_button(&mut child, None, label, true).clicked() {
+    let right = rect.right() - space::S;
+    if host {
+        let row = Rect::from_min_max(pos2(cover.left(), rect.bottom()), all.max - vec2(6.0, 6.0));
+        let mut child =
+            ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        child.spacing_mut().item_spacing.x = 6.0;
+        if buttons::pill_button(&mut child, None, tr("Play"), true).clicked() {
             play_now(cx, track);
+        }
+        let label = if waiting { tr("In the queue") } else { tr("Add to queue") };
+        let add = child.add_enabled_ui(!waiting, |ui| buttons::pill_button(ui, None, label, false)).inner;
+        if add.clicked() {
+            cx.command(crate::views::enqueue_command(track, EnqueuePosition::End));
         }
     }
     let x = cover.right() + 10.0;
@@ -516,6 +552,39 @@ pub fn explain(e: &str) -> String {
         ("the room's host didn't answer", tr("The host didn't answer. Try again.")),
     ];
     known.iter().find(|(k, _)| e.contains(k)).map_or_else(|| e.to_owned(), |(_, t)| (*t).to_owned())
+}
+
+/// For a guest: whether what plays here is what the host hears.
+fn own_sync(status: &RoomStatus) -> Option<String> {
+    let name = [("name", status.host_name.as_str())];
+    match status.sync.step {
+        RoomStep::InStep => Some(trf("In sync with {name}", &name)),
+        RoomStep::CatchingUp => Some(trf("Catching up with {name}…", &name)),
+        RoomStep::Unplayable => Some(tr("This song doesn't play on this device. The next one will follow.").to_owned()),
+        RoomStep::Paused | RoomStep::Unknown => None,
+    }
+}
+
+/// For the host: whether everybody hears the same thing, or who doesn't.
+fn guests_sync(status: &RoomStatus) -> Option<String> {
+    let who = |step| {
+        let names = status.members.iter().zip(&status.syncs).filter(|(_, s)| s.step == step);
+        names.map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    for (step, text) in [
+        (RoomStep::Unplayable, n_!("The song doesn't play for: {names}")),
+        (RoomStep::CatchingUp, n_!("Catching up: {names}")),
+        (RoomStep::Paused, n_!("Paused on their side: {names}")),
+    ] {
+        let names = who(step);
+        if !names.is_empty() {
+            return Some(trf(text, &[("names", &names)]));
+        }
+    }
+    let all = !status.members.is_empty()
+        && status.syncs.len() == status.members.len()
+        && status.syncs.iter().all(|s| s.step == RoomStep::InStep);
+    all.then(|| tr("Everyone hears the same thing.").to_owned())
 }
 
 #[cfg(test)]

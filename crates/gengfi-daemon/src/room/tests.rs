@@ -455,3 +455,35 @@ fn photos_are_shown_but_only_from_youtube() {
         wait_for("both", || seen.status().photos == [Some(ok.to_owned()), None]);
     }
 }
+
+#[test]
+fn no_radio_of_the_guests_own_follows_the_hosts_songs() {
+    let player = FakePlayer::default();
+    let mut local = playing("dQw4w9WgXcQ", 0);
+    local.autoplay = true;
+    let mut sound = Borrowed::default();
+    sound.match_host(&player, &local, 1_000);
+    sound.match_host(&player, &local, 1_000);
+    let said = || player.commands.lock().drain(..).collect::<Vec<_>>();
+    assert_eq!(said(), [Command::SetAutoplay { enabled: false }]);
+    sound.give_back(&player);
+    assert_eq!(said(), [Command::SetAutoplay { enabled: true }], "theirs again after the room");
+}
+
+#[test]
+fn the_host_knows_who_hears_the_same_thing() {
+    use gengfi_model::api::RoomStep;
+    let (host_player, guest_player) = (Arc::new(FakePlayer::default()), Arc::new(FakePlayer::default()));
+    *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    let (room, port, key) = through_tunnel(host_player.clone());
+    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None).expect("joined");
+    let step = |room: &Room| room.status().syncs.first().map(|s| s.step);
+    wait_for("the song to load", || step(&room) == Some(RoomStep::CatchingUp));
+    *guest_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    wait_for("both to be together", || step(&room) == Some(RoomStep::InStep));
+    assert_eq!(guest.status().sync.step, RoomStep::InStep);
+    // Another song plays there: seen at once.
+    *guest_player.snapshot.lock() = playing("aaaaaaaaaaa", 5_000);
+    wait_for("the difference to be seen", || step(&room) == Some(RoomStep::CatchingUp));
+}
