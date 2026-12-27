@@ -21,8 +21,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const PRELOAD_STACK: usize = 1024 * 1024;
-/// Wait when there is nothing to decode (commands still wake the thread).
-const IDLE_WAIT: Duration = Duration::from_millis(100);
+/// Wait when there is nothing to do: a command wakes the thread.
+const IDLE_WAIT: Duration = Duration::from_secs(3600);
+/// The ring is looked at this much less often while it stays full (paused):
+/// still twice per ring length, so playback resumes without a gap.
+const FULL_RING_SLOWDOWN: u32 = 4;
 /// Poll period while waiting for a preload to finish probing.
 const PRELOAD_POLL: Duration = Duration::from_millis(10);
 /// Shortest crossfade worth doing (shorter: gapless).
@@ -113,6 +116,8 @@ struct Active {
     /// Resampled samples not yet in the ring, from `pending_pos`.
     pending: Vec<f32>,
     pending_pos: usize,
+    /// The ring took nothing the last time: playback is paused.
+    ring_full: bool,
     /// A read was interrupted: the decoder must be re-created.
     dirty: bool,
     /// Seek requested by the user, applied by the next step.
@@ -152,6 +157,7 @@ impl Active {
             mapped: Vec::new(),
             pending: Vec::new(),
             pending_pos: 0,
+            ring_full: false,
             dirty: false,
             want_seek,
             eof: false,
@@ -598,8 +604,9 @@ impl DecoderThread {
         let Self {
             active, events, render, producer, ctx, interrupt, preload, pushed, tail, eq, limiter, effects, ..
         } = self;
+        let idle_wait = if matches!(preload, Some(Preload::InFlight { .. })) { PRELOAD_POLL } else { IDLE_WAIT };
         let Some(a) = active.as_mut() else {
-            return Step::Wait(if preload.is_some() { PRELOAD_POLL } else { IDLE_WAIT });
+            return Step::Wait(idle_wait);
         };
 
         // 1. Obtain the source.
@@ -692,13 +699,16 @@ impl DecoderThread {
             a.pending_pos += n;
             *pushed += (n / rch) as u64;
             if a.pending_pos < a.pending.len() {
-                return Step::Wait(ring_wait);
+                let was_full = std::mem::replace(&mut a.ring_full, n == 0);
+                let still_full = was_full && n == 0;
+                return Step::Wait(if still_full { ring_wait * FULL_RING_SLOWDOWN } else { ring_wait });
             }
+            a.ring_full = false;
             a.pending.clear();
             a.pending_pos = 0;
         }
         if a.ended_sent {
-            return Step::Wait(IDLE_WAIT);
+            return Step::Wait(idle_wait);
         }
         if a.eof {
             if (effects.gapless || effects.crossfade_ms > 0) && preload_ready_for(preload, a.request.key) {

@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 /// Housekeeping period (state, position, device events, idle close).
 const TICK: Duration = Duration::from_millis(25);
+/// The same with the device closed and nothing to play: only the choice of
+/// another output is left to notice (commands wake the thread at once).
+const IDLE_TICK: Duration = Duration::from_secs(1);
 /// Minimum interval between `Position` events while playing (<= 4 Hz).
 const POSITION_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -151,11 +154,22 @@ impl Control {
                     // ready and would spin this loop.
                     Err(_) => self.dec_rx = crossbeam_channel::never(),
                 },
-                default(TICK) => {},
+                default(self.tick_period()) => {},
             }
             self.tick();
         }
         self.shutdown();
+    }
+
+    fn tick_period(&self) -> Duration {
+        if self.output.is_open() || self.playing() { TICK } else { IDLE_TICK }
+    }
+
+    /// Playing, or about to.
+    fn playing(&self) -> bool {
+        self.cur.as_ref().is_some_and(|c| {
+            c.want_play && !matches!(c.state, AudioState::Error | AudioState::Ended | AudioState::Idle)
+        })
     }
 
     fn shutdown(&mut self) {
@@ -511,9 +525,7 @@ impl Control {
             }
         }
 
-        let playing = self.cur.as_ref().is_some_and(|c| {
-            c.want_play && !matches!(c.state, AudioState::Error | AudioState::Ended | AudioState::Idle)
-        });
+        let playing = self.playing();
         self.publish_status();
 
         // Release the device after a grace period without playback.
@@ -600,6 +612,20 @@ mod tests {
         ctl.tick();
         assert_eq!(advanced(&events), [(1, 2), (2, 3)]);
         assert_eq!(ctl.cur.as_ref().map(|c| c.key), Some(3));
+        ctl.shutdown();
+    }
+
+    #[test]
+    fn sleeps_once_nothing_plays_and_the_device_is_closed() {
+        let (mut ctl, _render, _events) = control();
+        assert_eq!(ctl.tick_period(), TICK);
+        ctl.command(CtlCmd::Play);
+        ctl.command(CtlCmd::Pause);
+        assert_eq!(ctl.tick_period(), TICK, "the open device is still to be closed");
+        ctl.output.close();
+        assert_eq!(ctl.tick_period(), IDLE_TICK);
+        ctl.command(CtlCmd::Play);
+        assert_eq!(ctl.tick_period(), TICK);
         ctl.shutdown();
     }
 
