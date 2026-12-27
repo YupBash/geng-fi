@@ -70,7 +70,9 @@ impl LocalPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        common::page_title(ui, tr("Local files"), Some(tr("Music files on this computer, never sent to YouTube")));
+        crate::views::library::header(ui, cx, &crate::nav::Route::LocalFiles);
+        common::caption(ui, tr("Music files on this computer, never sent to YouTube"));
+        ui.add_space(theme::space::S);
         let picked = self.picked.lock().take();
         if let Some(path) = picked
             && let Some(s) = self.status.ready()

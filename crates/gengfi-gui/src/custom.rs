@@ -25,12 +25,12 @@ impl Corners {
         }
     }
 
-    /// Radius of covers and of cards.
-    fn radii(self) -> (u8, u8) {
+    /// Radius of covers, of cards and of controls (buttons, fields, rows).
+    fn radii(self) -> (u8, u8, u8) {
         match self {
-            Corners::Square => (0, 3),
-            Corners::Normal => (6, 12),
-            Corners::Round => (16, 22),
+            Corners::Square => (0, 2, 2),
+            Corners::Normal => (6, 12, 8),
+            Corners::Round => (16, 20, 18),
         }
     }
 }
@@ -81,15 +81,22 @@ pub const SCALES: [u16; 5] = [90, 100, 110, 125, 150];
 
 static ART_RADIUS: AtomicU8 = AtomicU8::new(6);
 static CARD_RADIUS: AtomicU8 = AtomicU8::new(12);
+static CONTROL_RADIUS: AtomicU8 = AtomicU8::new(8);
 
 pub fn set_corners(corners: Corners) {
-    let (art, card) = corners.radii();
+    let (art, card, control) = corners.radii();
     ART_RADIUS.store(art, Ordering::Relaxed);
     CARD_RADIUS.store(card, Ordering::Relaxed);
+    CONTROL_RADIUS.store(control, Ordering::Relaxed);
 }
 
 pub fn art_radius() -> u8 {
     ART_RADIUS.load(Ordering::Relaxed)
+}
+
+/// Buttons, fields and rows (see [`crate::theme::radius_control`]).
+pub fn control_radius() -> u8 {
+    CONTROL_RADIUS.load(Ordering::Relaxed)
 }
 
 pub fn card_radius() -> u8 {
@@ -122,10 +129,10 @@ impl LyricsSize {
     /// Font size of a line, in points.
     pub fn points(self) -> f32 {
         match self {
-            Self::Small => 15.0,
-            Self::Medium => 17.0,
-            Self::Large => 21.0,
-            Self::Huge => 26.0,
+            Self::Small => 17.0,
+            Self::Medium => 21.0,
+            Self::Large => 26.0,
+            Self::Huge => 32.0,
         }
     }
 }
@@ -223,6 +230,11 @@ pub fn set_motion_and_density(ctx: &egui::Context, motion: Motion, density: Dens
 /// `secs` at the chosen animation speed (0 when animations are off).
 pub fn anim(secs: f32) -> f32 {
     secs * motion().factor()
+}
+
+/// Nothing moves on its own: not the equalizer glyph, the record nor the mascot.
+pub fn still() -> bool {
+    motion() == Motion::Off
 }
 
 pub fn motion() -> Motion {

@@ -5,8 +5,9 @@ use crate::i18n::{tr, trf};
 use crate::messages;
 use crate::net::{Msg, Net};
 use crate::state::Loadable;
-use crate::theme::{self, palette};
+use crate::theme::{self, palette, space};
 use crate::views::Cx;
+use crate::widgets::form::Form;
 use crate::widgets::{buttons, common};
 use egui::{CornerRadius, RichText, Ui, vec2};
 use gengfi_model::settings::{EQ_BANDS_HZ, EQ_MAX_DB, EQ_PRESETS, MAX_CROSSFADE_SECS};
@@ -68,106 +69,51 @@ impl PlaybackCards {
         }
     }
 
-    /// The Playback card (crossfade, normalization...).
-    pub fn show_playback(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        let settings = cx.player.snapshot.settings.clone();
-        self.playback_card(ui, cx, &settings);
-    }
-
-    /// The Equalizer card, followed by the Autoplay and Blocked cards.
-    pub fn show_equalizer_and_more(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        let settings = cx.player.snapshot.settings.clone();
-        self.equalizer_card(ui, cx, &settings);
-        ui.add_space(theme::GAP);
-        sound_card(ui, cx, &settings);
-        ui.add_space(theme::GAP);
-        autoplay_card(ui, cx, &settings);
-        ui.add_space(theme::GAP);
-        self.blocklist_card(ui, cx);
-    }
-
-    fn playback_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            common::card_title(ui, tr("Playback"));
-            ui.add_space(10.0);
-            egui::Grid::new("playback").num_columns(2).spacing(vec2(24.0, 14.0)).show(ui, |ui| {
-                label(ui, tr("Crossfade"));
-                ui.horizontal(|ui| {
-                    let mut v = self.crossfade_draft.unwrap_or(s.crossfade_secs);
-                    let r = ui.add(
-                        egui::Slider::new(&mut v, 0.0..=MAX_CROSSFADE_SECS)
-                            .step_by(0.5)
-                            .custom_formatter(|v, _| if v <= 0.0 { tr("Off").into() } else { format!("{v:.1} s") }),
-                    );
-                    if r.changed() {
-                        self.crossfade_draft = Some(v);
-                    }
-                    if (r.drag_stopped() || (r.changed() && !r.dragged()))
-                        && let Some(v) = self.crossfade_draft.take()
-                    {
-                        send(cx, PlaybackSettings { crossfade_secs: v, ..s.clone() });
-                    }
-                    hint(ui, tr("Blends the end of a track into the next one"));
-                });
-                ui.end_row();
-
-                toggle_row(
-                    ui,
-                    cx,
-                    s,
-                    tr("Gapless"),
-                    tr("No silence between tracks of an album or mix"),
-                    s.gapless,
-                    |s, v| s.gapless = v,
-                );
-                toggle_row(
-                    ui,
-                    cx,
-                    s,
-                    tr("Normalize volume"),
-                    tr("Evens out loud and quiet songs"),
-                    s.normalize,
-                    |s, v| s.normalize = v,
-                );
-                toggle_row(
-                    ui,
-                    cx,
-                    s,
-                    tr("Skip non-music"),
-                    tr("Skips intros, outros and skits in music videos (community SponsorBlock data)"),
-                    s.skip_non_music,
-                    |s, v| s.skip_non_music = v,
-                );
-                toggle_row(
-                    ui,
-                    cx,
-                    s,
-                    tr("Spread artists"),
-                    tr("Shuffle avoids the same artist twice in a row"),
-                    s.spread_artists,
-                    |s, v| s.spread_artists = v,
-                );
-                toggle_row(
-                    ui,
-                    cx,
-                    s,
-                    tr("Prefer Opus"),
-                    tr("YouTube's Opus streams sound better than AAC at the same size"),
-                    s.prefer_opus,
-                    |s, v| s.prefer_opus = v,
-                );
-                toggle_row(
-                    ui,
-                    cx,
-                    s,
-                    tr("Synced lyrics"),
-                    tr("Looks up time-synced lyrics on LRCLIB (sends the song's title and artist to lrclib.net)"),
-                    s.synced_lyrics,
-                    |s, v| s.synced_lyrics = v,
-                );
-            });
+    /// The lines of "Playback": crossfade, normalization, autoplay, what is blocked.
+    pub fn playback(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+        let s = &cx.player.snapshot.settings.clone();
+        form.row(ui, tr("Crossfade"), tr("Blends the end of a track into the next one"), 190.0, |ui| {
+            common::small_handles(ui);
+            let mut v = self.crossfade_draft.unwrap_or(s.crossfade_secs);
+            let r = ui.add(
+                egui::Slider::new(&mut v, 0.0..=MAX_CROSSFADE_SECS)
+                    .step_by(0.5)
+                    .custom_formatter(|v, _| if v <= 0.0 { tr("Off").into() } else { format!("{v:.1} s") }),
+            );
+            if r.changed() {
+                self.crossfade_draft = Some(v);
+            }
+            if (r.drag_stopped() || (r.changed() && !r.dragged()))
+                && let Some(v) = self.crossfade_draft.take()
+            {
+                send(cx, PlaybackSettings { crossfade_secs: v, ..s.clone() });
+            }
         });
+        let mut option = |ui: &mut Ui, title, help, on, set: fn(&mut PlaybackSettings, bool)| {
+            option(ui, cx, form, s, [title, help], on, set);
+        };
+        let help = tr("No silence between tracks of an album or mix");
+        option(ui, tr("Gapless"), help, s.gapless, |s, v| s.gapless = v);
+        let help = tr("Evens out loud and quiet songs");
+        option(ui, tr("Normalize volume"), help, s.normalize, |s, v| s.normalize = v);
+        let help = tr("Skips intros, outros and skits in music videos (community SponsorBlock data)");
+        option(ui, tr("Skip non-music"), help, s.skip_non_music, |s, v| s.skip_non_music = v);
+        let help = tr("Shuffle avoids the same artist twice in a row");
+        option(ui, tr("Spread artists"), help, s.spread_artists, |s, v| s.spread_artists = v);
+        let help = tr("YouTube's Opus streams sound better than AAC at the same size");
+        option(ui, tr("Prefer Opus"), help, s.prefer_opus, |s, v| s.prefer_opus = v);
+        autoplay(ui, cx, form, s);
+        self.blocked(ui, cx, form);
+    }
+
+    /// The lines of "Sound": the equalizer and the effects.
+    pub fn sound(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+        let s = cx.player.snapshot.settings.clone();
+        let on = s.equalizer.enabled;
+        let help = tr("Shapes the sound with ten bands, or a ready-made curve.");
+        option(ui, cx, form, &s, [tr("Equalizer"), help], on, |s, v| s.equalizer.enabled = v);
+        form.block(ui, &[tr("Equalizer")], |ui| self.equalizer(ui, cx, &s));
+        sound_effects(ui, cx, form, &s);
     }
 
     /// During a drag: whether to send the equalizer now; asks for a repaint
@@ -183,24 +129,14 @@ impl PlaybackCards {
         }
     }
 
-    fn equalizer_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
+    /// The curves and the bands.
+    fn equalizer(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
         let eq = &s.equalizer;
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                common::card_title(ui, tr("Equalizer"));
-                ui.add_space(12.0);
-                if buttons::switch(ui, eq.enabled, tr("Equalizer")).clicked() {
-                    let mut n = s.clone();
-                    n.equalizer.enabled = !eq.enabled;
-                    send(cx, n);
-                }
-            });
+        ui.scope(|ui| {
             if let Some(over) = cx.player.snapshot.eq_override.clone() {
-                ui.add_space(10.0);
                 game_override_notice(ui, cx, &over);
+                ui.add_space(space::S);
             }
-            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for p in EQ_PRESETS {
                     if buttons::chip(ui, tr(p.label), eq.preset == p.id).on_hover_text(tr(p.hint)).clicked()
@@ -227,6 +163,7 @@ impl PlaybackCards {
             let mut dragging = false;
             ui.add_enabled_ui(eq.enabled, |ui| {
                 ui.horizontal(|ui| {
+                    common::small_handles(ui);
                     ui.spacing_mut().slider_width = 110.0;
                     for (i, hz) in EQ_BANDS_HZ.iter().enumerate() {
                         ui.vertical(|ui| {
@@ -292,12 +229,11 @@ impl PlaybackCards {
         });
     }
 
-    fn blocklist_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+    /// The blocked artists and songs.
+    fn blocked(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
         self.ensure_blocklist(cx.net);
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            common::card_title(ui, tr("Blocked"));
-            ui.add_space(6.0);
+        form.block(ui, &[tr("Blocked")], |ui| {
+            ui.label(RichText::new(tr("Blocked")).font(theme::strong(theme::size::LABEL)).color(palette::text()));
             match &self.blocklist {
                 Loadable::Ready(b) if b.is_empty() => {
                     hint(ui, tr("Nothing is blocked. Right-click a track and choose \"Don't play this track\" or \"Don't play <artist>\"."));
@@ -319,7 +255,9 @@ impl PlaybackCards {
                 Loadable::Failed(e) => {
                     ui.label(RichText::new(messages::error(e)).color(palette::danger()));
                 }
-                _ => common::loading(ui, tr("Loading")),
+                _ => {
+                    ui.label(RichText::new(tr("Loading…")).color(palette::text_dim()));
+                }
             }
         });
     }
@@ -357,79 +295,54 @@ fn game_override_notice(ui: &mut Ui, cx: &mut Cx<'_>, preset: &str) {
         });
 }
 
-fn label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(palette::text_dim()));
-}
-
 fn hint(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
+    let text = RichText::new(text).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim());
+    ui.add(egui::Label::new(text).wrap());
 }
 
 fn send(cx: &mut Cx<'_>, settings: PlaybackSettings) {
     cx.command(Command::SetPlaybackSettings { settings });
 }
 
-fn toggle_row(
+/// An on/off line changing one of the player's settings.
+fn option(
     ui: &mut Ui,
     cx: &mut Cx<'_>,
+    form: &mut Form,
     s: &PlaybackSettings,
-    title: &str,
-    help: &str,
+    [title, help]: [&str; 2],
     on: bool,
-    set: impl FnOnce(&mut PlaybackSettings, bool),
+    set: fn(&mut PlaybackSettings, bool),
 ) {
-    label(ui, title);
-    ui.horizontal(|ui| {
-        if buttons::switch(ui, on, title).clicked() {
-            let mut n = s.clone();
-            set(&mut n, !on);
-            send(cx, n);
-        }
-        ui.add_space(6.0);
-        hint(ui, help);
-    });
-    ui.end_row();
+    if form.switch(ui, title, help, on) {
+        let mut n = s.clone();
+        set(&mut n, !on);
+        send(cx, n);
+    }
 }
 
-fn autoplay_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Autoplay"));
-        ui.add_space(6.0);
-        hint(ui, tr("What plays when the queue runs out (turn autoplay on in the queue panel)."));
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            for mode in AutoplayMode::ALL {
-                let tip = match mode {
-                    AutoplayMode::Balanced => tr("YouTube Music's usual mix"),
-                    AutoplayMode::Familiar => tr("Artists you play often first (from your listening stats)"),
-                    AutoplayMode::Discover => tr("Artists you have not heard yet"),
-                    AutoplayMode::Popular => tr("The hits of similar artists"),
-                    AutoplayMode::DeepCuts => tr("Lesser-known songs"),
-                };
-                if buttons::chip(ui, tr(mode.label()), s.autoplay.mode == mode).on_hover_text(tip).clicked()
-                    && s.autoplay.mode != mode
-                {
-                    let mut n = s.clone();
-                    n.autoplay.mode = mode;
-                    send(cx, n);
-                }
-            }
-        });
-        ui.add_space(4.0);
-        hint(ui, autoplay_mode_help(s.autoplay.mode));
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if buttons::switch(ui, s.autoplay.songs_only, tr("Songs only")).clicked() {
-                let mut n = s.clone();
-                n.autoplay.songs_only = !s.autoplay.songs_only;
-                send(cx, n);
-            }
-            ui.add_space(6.0);
-            label(ui, tr("Songs only"));
-            hint(ui, tr("Skip music videos in recommendations"));
-        });
-    });
+fn autoplay(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form, s: &PlaybackSettings) {
+    if form.switch(ui, tr("Autoplay"), tr("Similar songs go on when the queue runs out."), cx.player.snapshot.autoplay)
+    {
+        cx.command(Command::SetAutoplay { enabled: !cx.player.snapshot.autoplay });
+    }
+    let modes = AutoplayMode::ALL.map(|mode| (mode, tr(mode.label())));
+    if let Some(mode) =
+        form.choice(ui, tr("What autoplay picks"), autoplay_mode_help(s.autoplay.mode), &modes, Some(s.autoplay.mode))
+    {
+        let mut n = s.clone();
+        n.autoplay.mode = mode;
+        send(cx, n);
+    }
+    let help = tr("Skip music videos in recommendations");
+    option(ui, cx, form, s, [tr("Songs only"), help], s.autoplay.songs_only, |s, v| s.autoplay.songs_only = v);
+}
+
+/// Whether synced lyrics are looked up.
+pub fn synced_lyrics(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+    let s = &cx.player.snapshot.settings.clone();
+    let help = tr("Looks up time-synced lyrics on LRCLIB (sends the song's title and artist to lrclib.net)");
+    option(ui, cx, form, s, [tr("Synced lyrics"), help], s.synced_lyrics, |s, v| s.synced_lyrics = v);
 }
 
 fn blocked_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: &str, text: &str, target: BlockTarget) {
@@ -483,21 +396,14 @@ pub(crate) fn sound_label(e: gengfi_model::settings::SoundEffect) -> &'static st
 }
 
 /// Slowed + reverb, nightcore or bass boost, on top of the equalizer.
-fn sound_card(ui: &mut Ui, cx: &mut Cx<'_>, s: &PlaybackSettings) {
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Sound effects"));
-        ui.add_space(6.0);
-        hint(ui, tr("On everything you play, in game too. Slowed and Nightcore change the speed and the pitch; 8D turns the song around your head (with headphones)."));
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            for e in gengfi_model::settings::SoundEffect::ALL {
-                if crate::widgets::buttons::chip(ui, sound_label(e), s.sound == e).clicked() && s.sound != e {
-                    send(cx, PlaybackSettings { sound: e, ..s.clone() });
-                }
-            }
-        });
-    });
+fn sound_effects(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form, s: &PlaybackSettings) {
+    let effects = gengfi_model::settings::SoundEffect::ALL.map(|e| (e, sound_label(e)));
+    let help = tr(
+        "On everything you play, in game too. Slowed and Nightcore change the speed and the pitch; 8D turns the song around your head (with headphones).",
+    );
+    if let Some(sound) = form.choice(ui, tr("Sound effects"), help, &effects, Some(s.sound)) {
+        send(cx, PlaybackSettings { sound, ..s.clone() });
+    }
 }
 
 #[cfg(test)]
@@ -508,7 +414,7 @@ mod tests {
     fn the_names_of_the_bands_are_under_their_slider() {
         let mut page = PlaybackCards::default();
         let mut stage = crate::testing::Stage::new(vec2(1_000.0, 1_200.0));
-        stage.frame(vec![], &mut |ui, cx| page.show_equalizer_and_more(ui, cx));
+        stage.frame(vec![], &mut |ui, cx| page.sound(ui, cx, &mut Form::new("")));
         for name in ["31", "1k", "16k"] {
             let slider = stage.find(&format!("{name} Hz: +0.0 dB")).rect.center().x;
             let text = stage.place(name).center().x;

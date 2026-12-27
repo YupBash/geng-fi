@@ -1,7 +1,8 @@
-//! Icon buttons, pill buttons, chips, switches and swatches (custom painted).
+//! Icon buttons, text buttons, choices, switches and swatches (custom painted).
 //!
-//! At rest everything is frameless; hover brightens the foreground and draws
-//! a hairline. Only primary buttons are filled (with the accent).
+//! They share one set of states: a quiet fill at rest, a lighter one under the
+//! pointer, a stronger one while pressed, faint text when disabled, and an
+//! accent ring for the keyboard focus. Only primary buttons take the accent.
 
 use crate::i18n::tr;
 use crate::theme::{self, Icon, palette};
@@ -23,7 +24,15 @@ pub fn speak_toggle(response: &Response, role: Role, on: bool, label: &str) {
     response.widget_info(|| WidgetInfo::selected(role, enabled, on, label));
 }
 
-/// Round, frameless icon button.
+/// The ring around the control the keyboard is on.
+pub fn focus_ring(ui: &Ui, response: &Response, rect: egui::Rect, radius: impl Into<CornerRadius>) {
+    if response.has_focus() {
+        let stroke = Stroke::new(2.0, palette::accent());
+        ui.painter().rect_stroke(rect.expand(1.0), radius, stroke, StrokeKind::Outside);
+    }
+}
+
+/// Frameless icon button.
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, tooltip: &str) -> Response {
     icon_toggle(ui, icon, size, false, tooltip)
 }
@@ -38,12 +47,9 @@ pub fn icon_toggle(ui: &mut Ui, icon: Icon, size: f32, active: bool, tooltip: &s
         let pressed = response.is_pointer_button_down_on() && enabled;
         if hovered || pressed {
             let p = palette::current();
-            if p.is_true_black() {
-                ui.painter().circle_stroke(rect.center(), side / 2.0 - 0.5, Stroke::new(1.0, p.hairline));
-            } else {
-                ui.painter().circle_filled(rect.center(), side / 2.0, if pressed { p.active } else { p.hover });
-            }
+            ui.painter().circle_filled(rect.center(), side / 2.0, if pressed { p.active } else { p.hover });
         }
+        focus_ring(ui, &response, rect, CornerRadius::same(theme::RADIUS_PILL));
         let color = match (enabled, active, hovered) {
             (false, _, _) => palette::text_faint(),
             (true, true, _) => palette::accent(),
@@ -98,6 +104,7 @@ pub fn play_button(ui: &mut Ui, playing: bool, loading: bool, diameter: f32) -> 
         for quad in play_pause_quads(rect.center(), diameter * 0.36 * scale, t) {
             ui.painter().add(Shape::convex_polygon(quad.to_vec(), palette::on_accent(), Stroke::NONE));
         }
+        focus_ring(ui, &response, rect, CornerRadius::same(theme::RADIUS_PILL));
         if loading {
             loading_ring(ui, rect.center(), diameter / 2.0 + 4.0);
         }
@@ -117,50 +124,37 @@ fn loading_ring(ui: &Ui, center: Pos2, radius: f32) {
     ui.ctx().request_repaint();
 }
 
-/// Pill-shaped button with an optional leading icon. `primary` uses the accent fill.
+/// Button with an optional leading icon. `primary` uses the accent fill.
 pub fn pill_button(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool) -> Response {
-    pill_button_sized(ui, icon, label, primary, 14.0, 36.0)
+    text_button(ui, icon, label, primary, theme::size::LABEL, theme::CONTROL_HEIGHT)
 }
 
-/// Large primary call-to-action pill (e.g. "Sign in with browser").
+/// The one thing to do on a page (e.g. "Sign in with browser").
 pub fn big_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
-    pill_button_sized(ui, icon, label, true, 16.0, 46.0)
+    text_button(ui, icon, label, true, theme::size::BODY, 44.0)
 }
 
-fn pill_button_sized(
-    ui: &mut Ui,
-    icon: Option<Icon>,
-    label: &str,
-    primary: bool,
-    font_size: f32,
-    height: f32,
-) -> Response {
-    let font = theme::strong(font_size);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    let icon_w = if icon.is_some() { font_size * 1.5 } else { 0.0 };
-    let pad = height * 0.55;
+fn text_button(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool, font_size: f32, height: f32) -> Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::strong(font_size), Color32::PLACEHOLDER);
+    let icon_w = if icon.is_some() { font_size + theme::space::S } else { 0.0 };
+    let pad = if height > theme::CONTROL_HEIGHT_SMALL { theme::space::L } else { theme::space::M };
     let size = vec2(galley.size().x + icon_w + 2.0 * pad, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let enabled = ui.is_enabled();
         let hovered = response.hovered() && enabled;
+        let pressed = response.is_pointer_button_down_on() && enabled;
         let p = palette::current();
-        let (fill, fg, stroke) = match (primary, hovered) {
-            (true, false) => (p.accent, p.on_accent, Stroke::NONE),
-            (true, true) => (p.accent_hover, p.on_accent, Stroke::NONE),
-            (false, false) => (Color32::TRANSPARENT, p.text, Stroke::new(1.0, p.hairline_strong)),
-            (false, true) => {
-                (if p.is_true_black() { Color32::TRANSPARENT } else { p.hover }, p.text, Stroke::new(1.0, p.text_dim))
-            }
+        let (fill, fg) = match (enabled, primary) {
+            (false, _) => (p.hover, p.text_faint),
+            (true, true) if pressed => (p.accent.gamma_multiply(0.85), p.on_accent),
+            (true, true) => (if hovered { p.accent_hover } else { p.accent }, p.on_accent),
+            (true, false) if pressed => (p.hairline_strong, p.text),
+            (true, false) => (if hovered { p.active } else { p.control }, p.text),
         };
-        let (fill, fg) = if enabled {
-            (fill, fg)
-        } else if primary {
-            (p.hairline_strong, p.text_faint)
-        } else {
-            (fill, p.text_faint)
-        };
-        ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
+        let radius = theme::radius_control();
+        ui.painter().rect_filled(rect, radius, fill);
+        focus_ring(ui, &response, rect, radius);
         let mut x = rect.left() + pad;
         if let Some(icon) = icon {
             ui.painter().text(
@@ -179,51 +173,38 @@ fn pill_button_sized(
 }
 
 /// Accent "+ label" button the height of a [`chip`], for the end of a row of
-/// chips: it lines up with them, and its icon and text are centred as one.
+/// chips.
 pub fn chip_add(ui: &mut Ui, label: &str) -> Response {
-    let font = theme::strong(theme::size::SECONDARY + 0.5);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER);
-    let icon_size = font.size;
-    let gap = 6.0;
-    let content_w = icon_size + gap + galley.size().x;
-    let (rect, response) = ui.allocate_exact_size(vec2(content_w + 28.0, 30.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let p = palette::current();
-        let fill = if response.hovered() { p.accent_hover } else { p.accent };
-        ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_PILL), fill);
-        let left = rect.center().x - content_w / 2.0;
-        ui.painter().text(
-            pos2(left + icon_size / 2.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            Icon::Add.glyph(),
-            theme::icon_font(icon_size),
-            p.on_accent,
-        );
-        ui.painter().galley(pos2(left + icon_size + gap, rect.center().y - galley.size().y / 2.0), galley, p.on_accent);
-    }
-    speak(&response, Role::Button, label);
-    response.on_hover_cursor(CursorIcon::PointingHand)
+    text_button(ui, Some(Icon::Add), label, true, theme::size::SECONDARY, theme::CONTROL_HEIGHT_SMALL)
 }
 
-/// Pill-shaped filter chip ("Songs", "Albums", ...). Selected = inverted.
+/// Width of a [`chip`]: that of its label once selected, or the choices next
+/// to it would move.
+pub fn chip_width(ui: &Ui, label: &str) -> f32 {
+    let size = |font| ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER).size().x;
+    let label = size(theme::strong(theme::size::SECONDARY)).max(size(theme::regular(theme::size::SECONDARY)));
+    label + 2.0 * theme::space::M
+}
+
+/// One of a few choices ("Songs", "Albums", ...): plain text, filled when it
+/// is the current one.
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        theme::regular(theme::size::SECONDARY + 0.5),
-        Color32::PLACEHOLDER,
-    );
-    let size = vec2(galley.size().x + 28.0, 30.0);
+    let font = if selected { theme::strong(theme::size::SECONDARY) } else { theme::regular(theme::size::SECONDARY) };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let size = vec2(chip_width(ui, label), theme::CONTROL_HEIGHT_SMALL);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let p = palette::current();
-        let (fill, fg, stroke) = if selected {
-            (p.text, p.bg, Stroke::NONE)
-        } else if response.hovered() {
-            (Color32::TRANSPARENT, p.text, Stroke::new(1.0, p.text_dim))
-        } else {
-            (Color32::TRANSPARENT, p.text_dim, Stroke::new(1.0, p.hairline_strong))
+        let hovered = response.hovered() && ui.is_enabled();
+        let (fill, fg) = match (selected, hovered) {
+            (true, _) => (p.text, p.bg),
+            (false, true) => (p.active, p.text),
+            (false, false) => (p.hover, p.text_dim),
         };
-        ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), fill, stroke, StrokeKind::Inside);
+        let fg = if ui.is_enabled() { fg } else { p.text_faint };
+        let radius = theme::radius_control();
+        ui.painter().rect_filled(rect, radius, fill);
+        focus_ring(ui, &response, rect, radius);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     }
     speak_toggle(&response, Role::Button, selected, label);
@@ -238,16 +219,15 @@ pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
     let t = ui.ctx().animate_bool_with_time(response.id, on, crate::custom::anim(0.14));
     if ui.is_rect_visible(rect) {
         let p = palette::current();
-        let track = crate::color::lerp(Color32::TRANSPARENT, p.accent, t);
-        let stroke = if on {
-            Stroke::NONE
-        } else {
-            Stroke::new(1.0, if response.hovered() { p.text_dim } else { p.hairline_strong })
-        };
-        ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_PILL), track, stroke, StrokeKind::Inside);
+        let enabled = ui.is_enabled();
+        let off = if response.hovered() && enabled { p.hairline_strong } else { p.active };
+        let on_fill = if enabled { p.accent } else { p.accent.gamma_multiply(0.45) };
+        let radius = CornerRadius::same(theme::RADIUS_PILL);
+        ui.painter().rect_filled(rect, radius, crate::color::lerp(off, on_fill, t));
+        focus_ring(ui, &response, rect, radius);
         let r = rect.height() / 2.0 - 4.0;
         let x = egui::lerp(rect.left() + 4.0 + r..=rect.right() - 4.0 - r, t);
-        let knob = crate::color::lerp(p.text_dim, p.on_accent, t);
+        let knob = crate::color::lerp(if enabled { p.text } else { p.text_faint }, p.on_accent, t);
         ui.painter().circle_filled(pos2(x, rect.center().y), r, knob);
     }
     speak_toggle(&response, Role::Switch, on, label);
@@ -275,7 +255,7 @@ pub fn text_link(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) ->
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
+        let hovered = response.hovered() || response.has_focus();
         let color = if hovered { palette::text() } else { color };
         ui.painter().galley_with_override_text_color(rect.min, galley, color);
         if hovered {

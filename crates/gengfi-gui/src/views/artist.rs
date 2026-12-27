@@ -6,7 +6,7 @@ use crate::net::{Msg, Net};
 use crate::places::{Place, PlaceKind};
 use crate::recent::Recent;
 use crate::state::Loadable;
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, Icon, palette, space};
 use crate::views::{Cx, Intent, PlayContext};
 use crate::widgets::card::{self, CardData};
 use crate::widgets::tracks::{TrackListOpts, track_list};
@@ -100,20 +100,21 @@ impl ArtistPage {
             Loadable::Ready(a) => a,
         };
         let s = &artist.summary;
-        ui.add_space(12.0);
+        ui.add_space(space::S);
+        let narrow = ui.available_width() < 640.0;
+        let (side, size) = if narrow { (112.0, theme::size::PAGE_TITLE) } else { (184.0, theme::size::HERO) };
         ui.horizontal(|ui| {
-            art::square(ui, cx.art, &s.thumbnails, 200.0, 100, &s.name, Sense::hover());
-            ui.add_space(24.0);
+            art::square(ui, cx.art, &s.thumbnails, side, (side / 2.0) as u8, &s.name, Sense::hover());
+            ui.add_space(if narrow { space::S } else { space::L });
             ui.vertical(|ui| {
-                ui.add_space(40.0);
-                common::caption(ui, tr("Artist"));
-                ui.add(egui::Label::new(theme::title(&s.name, theme::size::PAGE_TITLE)).wrap());
+                ui.add_space(if narrow { 0.0 } else { space::XXL });
+                ui.add(egui::Label::new(theme::title(&s.name, size)).wrap());
                 if let Some(sub) = s.subtitle.as_deref().filter(|x| !x.is_empty()) {
                     ui.label(RichText::new(sub).color(palette::text_dim()));
                 }
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
+                ui.add_space(space::M);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::Vec2::splat(space::S);
                     if buttons::pill_button(ui, Some(Icon::Shuffle), tr("Shuffle"), true).clicked() {
                         cx.command(Command::PlayArtist { artist_id: s.id.clone(), shuffle: true });
                     }

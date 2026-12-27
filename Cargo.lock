@@ -1835,6 +1835,7 @@ dependencies = [
  "gengfi-model",
  "gengfi-win",
  "image",
+ "memmap2",
  "parking_lot 0.13.0",
  "rfd",
  "serde",

@@ -5,7 +5,7 @@ use crate::net::Msg;
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::{buttons, common};
+use crate::widgets::buttons;
 use egui::{RichText, Ui};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
@@ -66,12 +66,9 @@ impl ScrobbleCard {
         if auth_pending || busy {
             ui.ctx().request_repaint_after(POLL);
         }
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            common::card_title(ui, tr("Scrobbling"));
-            ui.add_space(4.0);
+        ui.scope(|ui| {
+            ui.label(RichText::new(tr("Scrobbling")).font(theme::strong(theme::size::LABEL)).color(palette::text()));
             caption(ui, tr("Sends the songs you listen to to your Last.fm or ListenBrainz profile, once you've heard half of them (or 4 minutes)."));
-            ui.add_space(10.0);
             let doc = match &self.doc {
                 Loadable::Ready(doc) => doc.clone(),
                 Loadable::Failed(_) => {
@@ -111,7 +108,7 @@ impl ScrobbleCard {
     }
 
     fn lastfm(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, doc: &ScrobbleDoc) {
-        ui.label(RichText::new("Last.fm").font(theme::strong(15.0)).color(palette::text()));
+        ui.label(RichText::new("Last.fm").font(theme::strong(theme::size::LABEL)).color(palette::text()));
         match (&doc.lastfm_user, &doc.lastfm_auth_url) {
             (Some(user), _) => {
                 ui.horizontal(|ui| {
@@ -146,7 +143,7 @@ impl ScrobbleCard {
     }
 
     fn listenbrainz(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, doc: &ScrobbleDoc) {
-        ui.label(RichText::new("ListenBrainz").font(theme::strong(15.0)).color(palette::text()));
+        ui.label(RichText::new("ListenBrainz").font(theme::strong(theme::size::LABEL)).color(palette::text()));
         if let Some(user) = &doc.listenbrainz_user {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(trf("Connected as {user}", &[("user", user)])).color(palette::text_dim()));

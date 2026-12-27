@@ -80,7 +80,7 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
         } else {
             crate::widgets::buddy::paint(&layer, buddy, foot, playing, time);
         }
-        if playing {
+        if playing && cx.visible {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -181,17 +181,12 @@ fn now_playing(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect) {
     let title_rect = Rect::from_min_size(pos2(text_left, rect.center().y - 20.0), vec2(text_w, 20.0));
     let title_response = ui.interact(title_rect, ui.scope_id().with("bar-title"), Sense::click());
     menu(&title_response, cx);
-    let title_color = if title_response.hovered() {
-        palette::text()
-    } else {
-        crate::color::lerp(palette::text_dim(), palette::text(), 0.92)
-    };
     let title = common::paint_elided(
         ui,
         pos2(text_left, rect.center().y - 9.0),
         &track.title,
         theme::strong(theme::size::BODY),
-        title_color,
+        palette::text(),
         text_w,
     );
     if title_response.hovered() {
@@ -274,7 +269,7 @@ fn extras(ui: &mut Ui, cx: &mut Cx<'_>, state: &mut BarState, queue_open: bool, 
         let liked = cx.likes.status_of(&track) == LikeStatus::Like;
         let icon = if liked { Icon::HeartFilled } else { Icon::Heart };
         let tip = keys(if liked { tr("Unlike (Ctrl+L)") } else { tr("Like (Ctrl+L)") });
-        let heart = buttons::icon_toggle(ui, icon, 15.0, false, &tip);
+        let heart = buttons::icon_toggle(ui, icon, 15.0, liked, &tip);
         if let Some(at) = state.liked_at {
             let t = at.elapsed().as_secs_f32() / crate::custom::anim(HEARTS_SECS).max(0.001);
             if t < 1.0 {

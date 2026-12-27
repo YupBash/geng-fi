@@ -7,6 +7,7 @@ pub mod card;
 pub mod common;
 pub mod custom_buddy;
 pub mod eq;
+pub mod form;
 pub mod logo;
 pub mod places;
 pub mod slider;

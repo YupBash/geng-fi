@@ -1,17 +1,19 @@
-//! Settings: account first (one-click browser sign-in, plus browser headers,
-//! cookies.txt and the OAuth device flow as other methods, logout), then
-//! playback, equalizer, scrobbling, appearance (applied live), overlay,
-//! updates, daemon connection info and keyboard shortcuts. A row of chips at
-//! the top scrolls to each card.
+//! Settings: one page of options, each on a line with its switch and a
+//! sentence (see [`Form`]). A search field and the list of sections stay at
+//! hand beside them (above them in a narrow window). The account comes first:
+//! one-click browser sign-in, plus browser headers, cookies.txt and the OAuth
+//! device flow as other methods.
 
+use crate::custom::{Corners, CoverStyle, Density, LyricsSize, Motion, SCALES, SeekShape};
 use crate::i18n::{Lang, tr, trf};
 use crate::messages;
 use crate::net::{Msg, Net};
 use crate::shortcuts;
 use crate::state::Loadable;
 use crate::theme::palette::CustomTheme;
-use crate::theme::{self, AccentMode, Icon, ThemeKind, palette};
+use crate::theme::{self, AccentMode, Icon, ThemeKind, palette, space};
 use crate::views::{Cx, Intent};
+use crate::widgets::form::Form;
 use crate::widgets::{buttons, common};
 use egui::{Align, Rect, RichText, Ui, vec2};
 use gengfi_model::service::{
@@ -28,18 +30,18 @@ const BROWSER_POLL: Duration = Duration::from_millis(1500);
 /// Page opened by "Window didn't open?".
 const MUSIC_URL: &str = "https://music.youtube.com";
 
-/// A card of the Settings page that the chips at the top scroll to.
+/// A section of the Settings page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     Account,
     Playback,
-    Equalizer,
-    Scrobbling,
+    Sound,
+    Lyrics,
     Appearance,
-    Overlay,
+    Connections,
+    Games,
     Updates,
     Service,
-    Shortcuts,
 }
 
 impl Section {
@@ -47,38 +49,39 @@ impl Section {
     pub const ALL: [Section; 9] = [
         Section::Account,
         Section::Playback,
-        Section::Equalizer,
-        Section::Scrobbling,
+        Section::Sound,
+        Section::Lyrics,
         Section::Appearance,
-        Section::Overlay,
+        Section::Connections,
+        Section::Games,
         Section::Updates,
         Section::Service,
-        Section::Shortcuts,
     ];
 
-    /// The sections of this computer, in page order.
-    pub fn here() -> impl Iterator<Item = Section> {
-        // The overlay is drawn by Windows only.
-        Self::ALL.into_iter().filter(|s| *s != Section::Overlay || cfg!(windows))
-    }
-
-    /// The title of the card (also the chip's label).
+    /// Its title.
     pub fn label(self) -> &'static str {
         match self {
             Section::Account => tr("Account"),
             Section::Playback => tr("Playback"),
-            Section::Equalizer => tr("Equalizer"),
-            Section::Scrobbling => tr("Scrobbling"),
+            Section::Sound => tr("Sound"),
+            Section::Lyrics => tr("Lyrics"),
             Section::Appearance => tr("Appearance"),
-            Section::Overlay => tr("In-game overlay"),
-            Section::Updates => tr("Updates"),
-            Section::Service => tr("Player service"),
-            Section::Shortcuts => tr("Keyboard shortcuts"),
+            Section::Connections => tr("Connected services"),
+            Section::Games => tr("Games"),
+            Section::Updates => tr("Updates and privacy"),
+            Section::Service => tr("Help and tools"),
         }
     }
 }
 
-/// Draws a card (or a group of cards) with `add`; when `reveal` asks for
+/// Width of the search field and the list of sections beside the options.
+const NAV_WIDTH: f32 = 200.0;
+/// They are beside the options in a page wider than this.
+const NAV_BESIDE: f32 = 800.0;
+/// The options don't stretch further: a switch stays near its text.
+const LINES_WIDTH: f32 = 760.0;
+
+/// Draws a section with `add`; when `reveal` asks for
 /// `section`, scrolls so that its top sits at the top of the page.
 fn anchored(ui: &mut Ui, reveal: &mut Option<Section>, section: Section, add: impl FnOnce(&mut Ui)) {
     let rect = ui.scope(add).response.rect;
@@ -152,8 +155,12 @@ pub struct SettingsPage {
     ended_told: bool,
     /// Playback, equalizer, autoplay and blocklist cards.
     pub playback: crate::views::playback::PlaybackCards,
-    /// Card to scroll to on the next frame.
+    /// Section to scroll to on the next frame.
     reveal: Option<Section>,
+    /// What is typed in the search field.
+    query: String,
+    /// The section at the top of the page, marked in the list.
+    current: Option<Section>,
 }
 
 /// Reads a cookies.txt file with a size limit.
@@ -180,7 +187,7 @@ pub fn clean_path(input: &str) -> PathBuf {
 /// Name of a sign-in method.
 fn method_label(method: AuthMethod) -> &'static str {
     match method {
-        AuthMethod::None => "anonymous",
+        AuthMethod::None => tr("none"),
         AuthMethod::Browser => tr("browser window"),
         AuthMethod::BrowserHeaders => tr("browser headers"),
         AuthMethod::Cookies => "cookies.txt",
@@ -407,47 +414,142 @@ impl SettingsPage {
         self.poll_oauth(ui, cx.net);
         self.poll_browser(ui, cx.net);
         common::page_title(ui, tr("Settings"), None);
-        about_header(ui);
-        ui.add_space(theme::GAP);
         let mut reveal = self.reveal.take();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for section in Section::here() {
-                if buttons::chip(ui, section.label(), false).clicked() {
+        if reveal.is_some() {
+            self.query.clear();
+        }
+        let area = ui.available_rect_before_wrap();
+        let beside = area.width() > NAV_BESIDE;
+        let left = if beside {
+            // It stays on screen while the options scroll.
+            let top = area.top().max(ui.clip_rect().top() + space::L);
+            let nav = Rect::from_min_max(egui::pos2(area.left(), top), ui.clip_rect().max);
+            let nav = nav.with_max_x(area.left() + NAV_WIDTH);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(nav).id_salt("settings-nav"));
+            child.spacing_mut().item_spacing.y = 0.0;
+            self.search_field(&mut child, NAV_WIDTH);
+            child.add_space(space::M);
+            for section in Section::ALL {
+                if nav_row(&mut child, section, self.query.is_empty() && self.current == Some(section)) {
                     reveal = Some(section);
                 }
             }
-        });
-        ui.add_space(theme::GAP);
-        let r = &mut reveal;
-        anchored(ui, r, Section::Account, |ui| self.account_card(ui, cx));
-        ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Playback, |ui| self.playback.show_playback(ui, cx));
-        ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Equalizer, |ui| self.playback.show_equalizer_and_more(ui, cx));
-        ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Scrobbling, |ui| self.scrobble.show(ui, cx));
-        ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Appearance, |ui| {
-            appearance_card(ui, cx);
-            ui.add_space(theme::GAP);
-            look_card(ui, cx);
-            ui.add_space(theme::GAP);
-            self.translation.show(ui, cx);
-        });
-        ui.add_space(theme::GAP);
-        if Section::here().any(|s| s == Section::Overlay) {
-            anchored(ui, r, Section::Overlay, |ui| extensions.overlay_settings_card(ui, cx));
-            ui.add_space(theme::GAP);
+            area.left() + NAV_WIDTH + space::XXL
+        } else {
+            self.search_field(ui, area.width().min(LINES_WIDTH));
+            ui.add_space(space::M);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(space::S, space::S);
+                for section in Section::ALL {
+                    if buttons::chip(ui, section.label(), false).clicked() {
+                        reveal = Some(section);
+                    }
+                }
+            });
+            ui.add_space(space::XL);
+            area.left()
+        };
+        if reveal.is_some() {
+            self.query.clear();
         }
-        anchored(ui, r, Section::Updates, |ui| updates_card(ui, cx));
-        ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Service, |ui| daemon_card(ui, cx, daemon));
-        ui.add_space(theme::GAP);
-        anchored(ui, r, Section::Shortcuts, |ui| shortcuts_card(ui, cx));
+        let lines = Rect::from_min_max(egui::pos2(left, ui.cursor().top()), area.max);
+        let lines = lines.with_max_x(lines.right().min(left + LINES_WIDTH));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(lines).id_salt("settings-lines"), |ui| {
+            let mut form = Form::new(&self.query);
+            for section in Section::ALL {
+                let top = ui.cursor().top();
+                anchored(ui, &mut reveal, section, |ui| {
+                    form.section(ui, section.label(), |ui, form| {
+                        self.lines_of(section, ui, cx, form, daemon, extensions);
+                    });
+                });
+                if section == Section::Account || top <= ui.clip_rect().top() + 120.0 {
+                    self.current = Some(section);
+                }
+            }
+            if form.found() == 0 {
+                let text = trf("No setting matches “{query}”.", &[("query", self.query.trim())]);
+                ui.label(RichText::new(text).color(palette::text_dim()));
+                ui.add_space(space::M);
+                if buttons::pill_button(ui, None, tr("Show every setting"), false).clicked() {
+                    self.query.clear();
+                }
+            }
+        });
         if self.headers_open {
             self.headers_dialog(ui, cx);
         }
+    }
+
+    /// The field that looks for a setting.
+    fn search_field(&mut self, ui: &mut Ui, width: f32) {
+        ui.scope(|ui| {
+            ui.set_max_width(width);
+            let response = common::search_field(ui, &mut self.query, tr("Search the settings"), width);
+            if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.query.clear();
+            }
+        });
+    }
+
+    fn lines_of(
+        &mut self,
+        section: Section,
+        ui: &mut Ui,
+        cx: &mut Cx<'_>,
+        form: &mut Form,
+        daemon: &DaemonInfo,
+        extensions: &mut crate::views::extensions::ExtensionsPage,
+    ) {
+        match section {
+            Section::Account => {
+                let words = [tr("Account"), tr("Sign in"), tr("Log out"), tr("Other methods")];
+                form.block(ui, &words, |ui| self.account(ui, cx));
+                let title = tr("Profile picture");
+                form.block(ui, &[title, tr("Choose an image…")], |ui| {
+                    line_title(ui, title);
+                    let photo = cx.prefs.profile_photo.clone();
+                    image_row(ui, cx, ImageKind::Profile, photo.as_deref());
+                });
+            }
+            Section::Playback => self.playback.playback(ui, cx, form),
+            Section::Sound => self.playback.sound(ui, cx, form),
+            Section::Lyrics => self.lyrics(ui, cx, form),
+            Section::Appearance => appearance(ui, cx, form),
+            Section::Connections => {
+                extensions.discord_option(ui, cx, form);
+                let words = [tr("Scrobbling"), "Last.fm", "ListenBrainz"];
+                form.block(ui, &words, |ui| self.scrobble.show(ui, cx));
+            }
+            Section::Games => extensions.game_options(ui, cx, form),
+            Section::Updates => {
+                updates(ui, cx, form);
+                extensions.usage_option(ui, cx, form);
+            }
+            Section::Service => tools(ui, cx, form, daemon),
+        }
+    }
+
+    fn lyrics(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+        let prefs = cx.prefs;
+        crate::views::playback::synced_lyrics(ui, cx, form);
+        let help = tr("Also show the lyrics in the app's language (sent to MyMemory, or DeepL with your key)");
+        if form.switch(ui, tr("Translate the lyrics"), help, prefs.lyrics_translate) {
+            cx.emit(Intent::SetLyricsTranslate(!prefs.lyrics_translate));
+        }
+        if form.switch(ui, "Romaji", tr("Japanese also in Latin letters"), prefs.lyrics_romaji) {
+            cx.emit(Intent::SetLyricsRomaji(!prefs.lyrics_romaji));
+        }
+        let mut look = prefs.clone();
+        let sizes = LyricsSize::ALL.map(|s| (s, s.label()));
+        if let Some(size) = form.choice(ui, tr("Size of the lyrics"), "", &sizes, Some(prefs.lyrics_size)) {
+            look.lyrics_size = size;
+        }
+        if form.switch(ui, tr("Centered lyrics"), "", prefs.lyrics_center) {
+            look.lyrics_center = !prefs.lyrics_center;
+        }
+        set_look(cx, look);
+        form.block(ui, &[tr("Lyrics translation"), "DeepL", "MyMemory"], |ui| self.translation.show(ui, cx));
     }
 
     /// Scrolls to `section` the next time the page is drawn.
@@ -455,11 +557,8 @@ impl SettingsPage {
         self.reveal = Some(section);
     }
 
-    fn account_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            common::card_title(ui, tr("Account"));
-            ui.add_space(8.0);
+    fn account(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        ui.scope(|ui| {
             let auth = self.auth.clone();
             match &auth {
                 Loadable::Ready(status) => {
@@ -540,11 +639,9 @@ impl SettingsPage {
                 }
             }
 
-            ui.add_space(14.0);
-            common::hairline(ui);
-            ui.add_space(4.0);
+            ui.add_space(space::S);
             let open_oauth = self.oauth.device.is_some();
-            egui::CollapsingHeader::new(RichText::new(tr("Other methods")).font(theme::strong(14.0)))
+            egui::CollapsingHeader::new(RichText::new(tr("Other methods")).font(theme::strong(theme::size::LABEL)))
                 .id_salt("account-other-methods")
                 .default_open(open_oauth)
                 .show(ui, |ui| self.other_methods(ui, cx));
@@ -605,7 +702,7 @@ impl SettingsPage {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label("1. Open");
-                    if buttons::text_link(ui, &url, theme::strong(14.0), palette::text()).clicked() {
+                    if buttons::text_link(ui, &url, theme::strong(theme::size::LABEL), palette::text()).clicked() {
                         cx.emit(Intent::OpenUrl(url.clone()));
                     }
                     if buttons::icon_button(ui, Icon::Copy, 12.0, tr("Copy the URL")).clicked() {
@@ -614,7 +711,7 @@ impl SettingsPage {
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("2. Enter the code"));
-                    ui.label(RichText::new(&code).font(theme::strong(22.0)).color(palette::text()));
+                    ui.label(RichText::new(&code).font(theme::strong(theme::size::SECTION)).color(palette::text()));
                     if buttons::icon_button(ui, Icon::Copy, 12.0, tr("Copy the code")).clicked() {
                         cx.emit(Intent::Copy(code.clone()));
                     }
@@ -788,8 +885,8 @@ impl SettingsPage {
         }
         if self.browser.fallback {
             ui.add_space(8.0);
-            common::card_frame().show(ui, |ui| {
-                ui.label(RichText::new(tr("Sign in manually")).font(theme::strong(14.0)));
+            ui.scope(|ui| {
+                ui.label(RichText::new(tr("Sign in manually")).font(theme::strong(theme::size::LABEL)));
                 let steps = [
                     tr(PRIVATE_WINDOW_STEP),
                     tr("Press F12, open the Network tab and type \"browse\" in the filter box, then click Home."),
@@ -822,7 +919,7 @@ impl SettingsPage {
         let mut close = false;
         let modal = common::dialog(ui.ctx(), "headers-dialog").show(ui.ctx(), |ui| {
             ui.set_width(620.0);
-            ui.label(theme::title(tr("Sign in with browser headers"), theme::size::SECTION + 2.0));
+            ui.label(theme::title(tr("Sign in with browser headers"), theme::size::SECTION));
             ui.add_space(6.0);
             let steps = [
                 tr(PRIVATE_WINDOW_STEP),
@@ -834,7 +931,7 @@ impl SettingsPage {
             ];
             for (i, step) in steps.iter().enumerate() {
                 ui.horizontal_top(|ui| {
-                    ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(14.0)));
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(palette::text_dim()).font(theme::strong(theme::size::LABEL)));
                     ui.add(egui::Label::new(shortcuts::keys(step)).wrap());
                 });
             }
@@ -885,49 +982,48 @@ impl SettingsPage {
     }
 }
 
-/// The app's identity: logo, name, tagline and version.
-fn about_header(ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-        crate::widgets::logo::paint(ui, rect);
-        ui.add_space(8.0);
-        ui.vertical(|ui| {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(gengfi_model::DISPLAY_NAME)
-                    .font(theme::display(theme::size::SECTION + 4.0))
-                    .color(palette::text()),
-            );
-            ui.label(
-                RichText::new(trf(
-                    "{tagline} · version {version}",
-                    &[("tagline", tr(gengfi_model::TAGLINE)), ("version", env!("CARGO_PKG_VERSION"))],
-                ))
-                .font(theme::regular(theme::size::SECONDARY))
-                .color(palette::text_dim()),
-            );
-        });
-    });
+/// Emits the look choices when they changed.
+fn set_look(cx: &mut Cx<'_>, look: crate::prefs::GuiPrefs) {
+    if look != *cx.prefs {
+        cx.emit(Intent::SetLook(Box::new(look)));
+    }
+}
+
+/// The title of a [`Form::block`], written as those of the other lines.
+fn line_title(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).font(theme::strong(theme::size::LABEL)).color(palette::text()));
+}
+
+/// One section in the list beside the options; returns `true` when clicked.
+fn nav_row(ui: &mut Ui, section: Section, current: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), egui::Sense::click());
+    crate::views::sidebar::row_fill(ui, &response, rect, current);
+    let lit = current || response.hovered();
+    let font = if current { theme::strong(theme::size::LABEL) } else { theme::regular(theme::size::LABEL) };
+    let color = if lit { palette::text() } else { palette::text_dim() };
+    let at = egui::pos2(rect.left() + space::M, rect.center().y);
+    common::paint_elided(ui, at, section.label(), font, color, rect.width() - 2.0 * space::M);
+    buttons::speak_toggle(&response, egui::Role::Tab, current, section.label());
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// Automatic updates from GitHub.
-fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
-    use crate::updater::{Outcome, UpdateState};
+fn updates(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
     let on = cx.prefs.auto_update;
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Updates"));
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if buttons::switch(ui, on, tr("Automatic updates")).clicked() {
-                cx.emit(Intent::SetAutoUpdate(!on));
-            }
-            ui.add_space(6.0);
-            ui.label(RichText::new(tr("Automatic updates")).color(palette::text()));
-        });
+    let help = tr("Looks for a new version on GitHub when Geng-fi starts, and installs it.");
+    if form.switch(ui, tr("Automatic updates"), help, on) {
+        cx.emit(Intent::SetAutoUpdate(!on));
+    }
+    form.block(ui, &[tr("Updates"), tr("Version")], |ui| update_state(ui, cx, on));
+}
+
+/// The version in use, and what became of the last update.
+fn update_state(ui: &mut Ui, cx: &mut Cx<'_>, on: bool) {
+    use crate::updater::{Outcome, UpdateState};
+    ui.scope(|ui| {
         let caption = |ui: &mut Ui, text: &str, color: egui::Color32| {
             ui.add(
-                egui::Label::new(RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(color)).wrap(),
+                egui::Label::new(RichText::new(text).font(theme::regular(theme::size::SECONDARY)).color(color)).wrap(),
             );
         };
         if !on {
@@ -997,7 +1093,6 @@ fn updates_card(ui: &mut Ui, cx: &mut Cx<'_>) {
     });
 }
 
-/// Theme, accent and sidebar preferences (applied live, persisted in gui.toml).
 /// A color picker and a `#RRGGBB` field for any accent color.
 fn custom_accent(ui: &mut Ui, cx: &mut Cx<'_>, accent: AccentMode) {
     let current = match accent {
@@ -1033,10 +1128,6 @@ enum ImageKind {
     Profile,
 }
 
-fn background_row(ui: &mut Ui, cx: &mut Cx<'_>, current: Option<&str>) {
-    image_row(ui, cx, ImageKind::Background, current);
-}
-
 /// A picked image file, shared with the thread of the system file dialog.
 type Picked = std::sync::Arc<parking_lot::Mutex<Option<std::path::PathBuf>>>;
 
@@ -1056,7 +1147,7 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
     let picked: Picked = ui.data_mut(|d| d.get_temp_mut_or_default::<Picked>(id.with("picked")).clone());
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
-            if buttons::pill_button(ui, Some(Icon::Add), tr("Choose an image…"), true).clicked() {
+            if buttons::pill_button(ui, Some(Icon::Add), tr("Choose an image…"), false).clicked() {
                 open = true;
                 error = None;
             }
@@ -1080,7 +1171,7 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
                 RichText::new(tr("Your YouTube Music photo, or an image of your choice.")).color(palette::text_faint())
             }
         };
-        ui.label(note.font(theme::regular(theme::size::CAPTION)));
+        ui.label(note.font(theme::regular(theme::size::SECONDARY)));
     });
 
     if open {
@@ -1112,7 +1203,7 @@ fn image_row(ui: &mut Ui, cx: &mut Cx<'_>, kind: ImageKind, current: Option<&str
             let lit = hovering || zone.hovered();
             let accent = palette::accent();
             let fill = if lit { accent.gamma_multiply(0.14) } else { palette::current().surface };
-            ui.painter().rect_filled(rect, 14.0, fill);
+            ui.painter().rect_filled(rect, f32::from(theme::RADIUS_DIALOG), fill);
             dashed_border(ui.painter(), rect.shrink(1.0), if lit { accent } else { palette::text_faint() });
             common::paint_icon(
                 ui,
@@ -1277,7 +1368,7 @@ fn import_companion(ui: &mut Ui, cx: &mut Cx<'_>) {
             let lit = hovering || zone.hovered();
             let accent = palette::accent();
             let fill = if lit { accent.gamma_multiply(0.14) } else { palette::current().surface };
-            ui.painter().rect_filled(rect, 14.0, fill);
+            ui.painter().rect_filled(rect, f32::from(theme::RADIUS_DIALOG), fill);
             dashed_border(ui.painter(), rect.shrink(1.0), if lit { accent } else { palette::text_faint() });
             common::paint_icon(
                 ui,
@@ -1386,325 +1477,196 @@ fn dashed_border(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32
     }
 }
 
-/// App-wide look: interface size, corners, cover, seek bar, ambient glow.
-fn look_card(ui: &mut Ui, cx: &mut Cx<'_>) {
-    use crate::custom::{Corners, CoverStyle, Density, LyricsSize, Motion, SCALES, SeekShape};
-    let prefs = cx.prefs.clone();
+/// Language, theme, accent, and everything else about the look.
+fn appearance(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+    let prefs = cx.prefs;
     let mut look = prefs.clone();
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Personalization"));
-        ui.add_space(10.0);
-        egui::Grid::new("look").num_columns(2).spacing([24.0, 14.0]).show(ui, |ui| {
-            ui.label(RichText::new(tr("Interface size")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for s in SCALES {
-                    if buttons::chip(ui, &format!("{s} %"), prefs.ui_scale == s).clicked() {
-                        look.ui_scale = s;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Density")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for d in Density::ALL {
-                    if buttons::chip(ui, d.label(), prefs.density == d).clicked() {
-                        look.density = d;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Animations")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for m in Motion::ALL {
-                    if buttons::chip(ui, m.label(), prefs.motion == m).clicked() {
-                        look.motion = m;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Lyrics")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for s in LyricsSize::ALL {
-                    if buttons::chip(ui, s.label(), prefs.lyrics_size == s).clicked() {
-                        look.lyrics_size = s;
-                    }
-                }
-                ui.add_space(8.0);
-                if buttons::chip(ui, tr("Centered"), prefs.lyrics_center).clicked() {
-                    look.lyrics_center = !prefs.lyrics_center;
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Corners")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for c in Corners::ALL {
-                    if buttons::chip(ui, c.label(), prefs.corners == c).clicked() {
-                        look.corners = c;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Cover of the playing song")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for c in CoverStyle::ALL {
-                    if buttons::chip(ui, c.label(), prefs.cover_style == c).clicked() {
-                        look.cover_style = c;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Seek bar")).color(palette::text_dim()));
-            ui.horizontal_wrapped(|ui| {
-                for s in SeekShape::ALL {
-                    if buttons::chip(ui, s.label(), prefs.seek_shape == s).clicked() {
-                        look.seek_shape = s;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Glass look")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                if buttons::switch(ui, prefs.glass, tr("Glass look")).clicked() {
-                    look.glass = !prefs.glass;
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(tr("Rounded see-through panels over the blurred cover of the song"))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Ambient background")).color(palette::text_dim()));
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    if buttons::switch(ui, prefs.ambient, tr("Ambient background")).clicked() {
-                        look.ambient = !prefs.ambient;
-                    }
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(tr("Tint the page with the colors of the song's cover"))
-                            .font(theme::regular(theme::size::CAPTION))
-                            .color(palette::text_faint()),
-                    );
-                });
-                ui.label(
-                    RichText::new(tr("Not shown while a background image is set."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
-        });
-    });
-    if look != prefs {
-        cx.emit(Intent::SetLook(Box::new(look)));
+    let help = tr("Automatic follows the language of your computer.");
+    form.row(ui, tr("Language"), help, 210.0, |ui| language_picker(ui, cx));
+    theme_lines(ui, cx, form);
+    accent_line(ui, cx, form);
+
+    let help = tr("The Now playing page takes one calm color from the cover.");
+    if form.switch(ui, tr("Color of the cover"), help, prefs.cover_tint) {
+        look.cover_tint = !prefs.cover_tint;
     }
+    let help = tr("The other pages take it too. Not shown while a background image is set.");
+    if form.switch(ui, tr("Color of the cover on every page"), help, prefs.ambient) {
+        look.ambient = !prefs.ambient;
+    }
+    let help = tr("The whole interface takes the colors of the song's artwork.");
+    if form.switch(ui, tr("Dynamic theme"), help, prefs.dynamic_theme) {
+        cx.emit(Intent::SetDynamicTheme(!prefs.dynamic_theme));
+    }
+    let help = tr("Rounded see-through panels over the blurred cover of the song");
+    if form.switch(ui, tr("Glass look"), help, prefs.glass) {
+        look.glass = !prefs.glass;
+    }
+    let title = tr("Background image");
+    form.block(ui, &[title, tr("Choose an image…")], |ui| {
+        line_title(ui, title);
+        image_row(ui, cx, ImageKind::Background, prefs.background_image.as_deref());
+    });
+
+    let sizes = SCALES.map(|s| format!("{s} %"));
+    let sizes: Vec<(u16, &str)> = SCALES.into_iter().zip(sizes.iter().map(String::as_str)).collect();
+    if let Some(scale) = form.choice(ui, tr("Interface size"), "", &sizes, Some(prefs.ui_scale)) {
+        look.ui_scale = scale;
+    }
+    let options = Density::ALL.map(|d| (d, d.label()));
+    if let Some(density) =
+        form.choice(ui, tr("Density"), tr("Height of the songs in the lists"), &options, Some(prefs.density))
+    {
+        look.density = density;
+    }
+    let options = Corners::ALL.map(|c| (c, c.label()));
+    if let Some(corners) = form.choice(ui, tr("Corners"), "", &options, Some(prefs.corners)) {
+        look.corners = corners;
+    }
+    let options = Motion::ALL.map(|m| (m, m.label()));
+    let help = tr("Off: nothing slides or fades, and pages change at once.");
+    if let Some(motion) = form.choice(ui, tr("Animations"), help, &options, Some(prefs.motion)) {
+        look.motion = motion;
+    }
+    let options = CoverStyle::ALL.map(|c| (c, c.label()));
+    if let Some(style) = form.choice(ui, tr("Cover of the playing song"), "", &options, Some(prefs.cover_style)) {
+        look.cover_style = style;
+    }
+    let options = SeekShape::ALL.map(|s| (s, s.label()));
+    if let Some(shape) = form.choice(ui, tr("Seek bar"), "", &options, Some(prefs.seek_shape)) {
+        look.seek_shape = shape;
+    }
+    companion_lines(ui, cx, form);
+    let help = tr("The ghost at the top of the sidebar nods to the beat of the song.");
+    if form.switch(ui, tr("Nodding mascot"), help, prefs.logo_nods) {
+        cx.emit(Intent::SetLogoNods(!prefs.logo_nods));
+    }
+    let help = tr("Icons only. Also automatic when the window is narrow.");
+    if form.switch(ui, tr("Compact sidebar"), help, prefs.compact_sidebar) {
+        cx.emit(Intent::SetCompactSidebar(!prefs.compact_sidebar));
+    }
+    if cfg!(windows) {
+        form.row(ui, tr("Desktop shortcut"), tr("A Geng-fi icon on the Windows desktop."), 120.0, |ui| {
+            if buttons::pill_button(ui, None, tr("Create"), false).clicked() {
+                cx.emit(Intent::CreateDesktopShortcut);
+            }
+        });
+    }
+    set_look(cx, look);
 }
 
-fn appearance_card(ui: &mut Ui, cx: &mut Cx<'_>) {
-    let prefs = cx.prefs.clone();
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Appearance"));
-        ui.add_space(10.0);
-        egui::Grid::new("appearance").num_columns(2).spacing(vec2(24.0, 14.0)).show(ui, |ui| {
-            ui.label(RichText::new(tr("Language")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                language_picker(ui, cx);
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(tr("Automatic follows the language of your computer."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
-
-            ui.label(RichText::new(tr("Theme")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                for kind in ThemeKind::ALL {
-                    if buttons::chip(ui, kind.label(), prefs.theme == kind).clicked() && prefs.theme != kind {
-                        cx.emit(Intent::SetTheme(kind));
-                    }
+/// The theme, and the colors of one's own.
+fn theme_lines(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+    let current = cx.prefs.theme;
+    // Any custom theme stands for "Custom", which starts from the colors on screen.
+    let custom = match current {
+        ThemeKind::Custom(_) => current,
+        _ => {
+            let p = palette::current();
+            let rgb = |c: egui::Color32| u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
+            ThemeKind::Custom(CustomTheme { background: rgb(p.bg), panels: rgb(p.panel), text: rgb(p.text) })
+        }
+    };
+    let mut kinds: Vec<_> = ThemeKind::ALL.into_iter().map(|k| (k, k.label())).collect();
+    kinds.push((custom, tr("Custom")));
+    let hint = match current {
+        ThemeKind::TrueBlack => tr("Pure black, for OLED screens"),
+        ThemeKind::Dark => tr("Charcoal surfaces, for LCD screens"),
+        ThemeKind::Light => tr("Light surfaces, dark text"),
+        ThemeKind::Custom(_) => tr("Your own colors"),
+    };
+    if let Some(kind) = form.choice(ui, tr("Theme"), hint, &kinds, Some(current)) {
+        cx.emit(Intent::SetTheme(kind));
+    }
+    let ThemeKind::Custom(colors) = current else { return };
+    let help = tr("Pick an accent below. Text is adjusted if it would be hard to read.");
+    let presets = CustomTheme::presets().map(|(name, theme)| (theme, name));
+    if let Some(preset) = form.choice(ui, tr("Your theme"), help, &presets, Some(colors)) {
+        cx.emit(Intent::SetTheme(ThemeKind::Custom(preset)));
+    }
+    form.block(ui, &[tr("Your theme"), tr("Background"), tr("Panels"), tr("Text")], |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let mut next = colors;
+            let fields: [(&str, &mut u32); 3] = [
+                (tr("Background"), &mut next.background),
+                (tr("Panels"), &mut next.panels),
+                (tr("Text"), &mut next.text),
+            ];
+            for (label, value) in fields {
+                let [_, r, g, b] = value.to_be_bytes();
+                let mut c = egui::Color32::from_rgb(r, g, b);
+                let alpha = egui::color_picker::Alpha::Opaque;
+                if egui::color_picker::color_edit_button_srgba(ui, &mut c, alpha).changed() {
+                    *value = u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
                 }
-                let custom = matches!(prefs.theme, ThemeKind::Custom(_));
-                if buttons::chip(ui, tr("Custom"), custom).clicked() && !custom {
-                    // Start from the colors on screen.
-                    let p = palette::current();
-                    let rgb = |c: egui::Color32| u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
-                    let start = CustomTheme { background: rgb(p.bg), panels: rgb(p.panel), text: rgb(p.text) };
-                    cx.emit(Intent::SetTheme(ThemeKind::Custom(start)));
-                }
-                ui.add_space(6.0);
-                let hint = match prefs.theme {
-                    ThemeKind::TrueBlack => tr("Pure black, for OLED screens"),
-                    ThemeKind::Dark => tr("Charcoal surfaces, for LCD screens"),
-                    ThemeKind::Light => tr("Light surfaces, dark text"),
-                    ThemeKind::Custom(_) => tr("Your own colors"),
-                };
-                ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
-            });
-            ui.end_row();
-
-            if let ThemeKind::Custom(current) = prefs.theme {
-                ui.label(RichText::new(tr("Your theme")).color(palette::text_dim()));
-                ui.vertical(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (name, preset) in CustomTheme::presets() {
-                            if buttons::chip(ui, name, current == preset).clicked() && current != preset {
-                                cx.emit(Intent::SetTheme(ThemeKind::Custom(preset)));
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let mut next = current;
-                        let fields: [(&str, &mut u32); 3] = [
-                            (tr("Background"), &mut next.background),
-                            (tr("Panels"), &mut next.panels),
-                            (tr("Text"), &mut next.text),
-                        ];
-                        for (label, value) in fields {
-                            let [_, r, g, b] = value.to_be_bytes();
-                            let mut c = egui::Color32::from_rgb(r, g, b);
-                            if egui::color_picker::color_edit_button_srgba(
-                                ui,
-                                &mut c,
-                                egui::color_picker::Alpha::Opaque,
-                            )
-                            .changed()
-                            {
-                                *value = u32::from_be_bytes([0, c.r(), c.g(), c.b()]);
-                            }
-                            ui.label(RichText::new(label).color(palette::text_dim()));
-                            ui.add_space(12.0);
-                        }
-                        if next != current {
-                            cx.emit(Intent::SetTheme(ThemeKind::Custom(next)));
-                        }
-                    });
-                    ui.label(
-                        RichText::new(tr("Pick an accent below. Text is adjusted if it would be hard to read."))
-                            .font(theme::regular(theme::size::CAPTION))
-                            .color(palette::text_faint()),
-                    );
-                });
-                ui.end_row();
+                ui.label(RichText::new(label).color(palette::text_dim()));
+                ui.add_space(space::M);
             }
-
-            ui.label(RichText::new(tr("Accent")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                let from_art = prefs.accent == AccentMode::FromArtwork;
-                if buttons::chip(ui, AccentMode::FromArtwork.label(), from_art).clicked() && !from_art {
-                    cx.emit(Intent::SetAccent(AccentMode::FromArtwork));
-                }
-                ui.add_space(6.0);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for mode in AccentMode::SWATCHES {
-                    let color = mode.fixed().unwrap_or(palette::GHOST);
-                    if buttons::swatch(ui, color, prefs.accent == mode, mode.label()).clicked() && prefs.accent != mode
-                    {
-                        cx.emit(Intent::SetAccent(mode));
-                    }
-                }
-                ui.add_space(8.0);
-                custom_accent(ui, cx, prefs.accent);
-            });
-            ui.end_row();
-
-            ui.label(RichText::new(tr("Dynamic theme")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                if buttons::switch(ui, prefs.dynamic_theme, tr("Dynamic theme")).clicked() {
-                    cx.emit(Intent::SetDynamicTheme(!prefs.dynamic_theme));
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(tr("The whole interface takes the colors of the song's artwork."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
-
-            ui.label(RichText::new(tr("Nodding mascot")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                if buttons::switch(ui, prefs.logo_nods, tr("Nodding mascot")).clicked() {
-                    cx.emit(Intent::SetLogoNods(!prefs.logo_nods));
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(tr("The ghost at the top of the sidebar nods to the beat of the song."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
-
-            ui.label(RichText::new(tr("Background")).color(palette::text_dim()));
-            background_row(ui, cx, prefs.background_image.as_deref());
-            ui.end_row();
-
-            ui.label(RichText::new(tr("Profile picture")).color(palette::text_dim()));
-            image_row(ui, cx, ImageKind::Profile, prefs.profile_photo.as_deref());
-            ui.end_row();
-
-            ui.label(RichText::new(tr("Seek bar companion")).color(palette::text_dim()));
-            ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for b in crate::widgets::buddy::Buddy::ALL {
-                        if buttons::chip(ui, b.label(), prefs.buddy == b).clicked() && prefs.buddy != b {
-                            cx.emit(Intent::SetBuddy(b));
-                        }
-                    }
-                    imported_companions(ui, cx, &prefs);
-                    if buttons::chip_add(ui, tr("Shimeji")).clicked() {
-                        ui.data_mut(|d| d.insert_temp(companion_import_id(), true));
-                    }
-                });
-                let hint = if crate::widgets::custom_buddy::list().is_empty() {
-                    tr("It walks along the seek bar while the music plays.")
-                } else {
-                    tr("It walks along the seek bar while the music plays. Right-click an imported one to rename or delete it.")
-                };
-                ui.label(RichText::new(hint).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));
-                import_companion(ui, cx);
-                rename_companion(ui);
-            });
-            ui.end_row();
-
-            if cfg!(windows) {
-                ui.label(RichText::new(tr("Desktop shortcut")).color(palette::text_dim()));
-                ui.horizontal(|ui| {
-                    if buttons::pill_button(ui, None, tr("Create"), false).clicked() {
-                        cx.emit(Intent::CreateDesktopShortcut);
-                    }
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(tr("A Geng-fi icon on the Windows desktop."))
-                            .font(theme::regular(theme::size::CAPTION))
-                            .color(palette::text_faint()),
-                    );
-                });
-                ui.end_row();
+            if next != colors {
+                cx.emit(Intent::SetTheme(ThemeKind::Custom(next)));
             }
-
-            ui.label(RichText::new(tr("Compact sidebar")).color(palette::text_dim()));
-            ui.horizontal(|ui| {
-                if buttons::switch(ui, prefs.compact_sidebar, tr("Compact sidebar")).clicked() {
-                    cx.emit(Intent::SetCompactSidebar(!prefs.compact_sidebar));
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(tr("Icons only. Also automatic when the window is narrow."))
-                        .font(theme::regular(theme::size::CAPTION))
-                        .color(palette::text_faint()),
-                );
-            });
-            ui.end_row();
         });
     });
+}
+
+fn accent_line(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+    let accent = cx.prefs.accent;
+    let title = tr("Accent");
+    form.block(ui, &[title, AccentMode::FromArtwork.label()], |ui| {
+        line_title(ui, title);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for mode in AccentMode::SWATCHES {
+                let color = mode.fixed().unwrap_or(palette::GHOST);
+                if buttons::swatch(ui, color, accent == mode, mode.label()).clicked() && accent != mode {
+                    cx.emit(Intent::SetAccent(mode));
+                }
+            }
+            ui.add_space(space::S);
+            let from_art = accent == AccentMode::FromArtwork;
+            if buttons::chip(ui, AccentMode::FromArtwork.label(), from_art).clicked() && !from_art {
+                cx.emit(Intent::SetAccent(AccentMode::FromArtwork));
+            }
+            ui.add_space(space::S);
+            ui.spacing_mut().item_spacing.x = space::S;
+            custom_accent(ui, cx, accent);
+        });
+    });
+}
+
+/// Who walks along the seek bar.
+fn companion_lines(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+    use crate::widgets::buddy::Buddy;
+    let title = tr("Seek bar companion");
+    let hint = if crate::widgets::custom_buddy::list().is_empty() {
+        tr("It walks along the seek bar while the music plays.")
+    } else {
+        tr("It walks along the seek bar while the music plays. Right-click an imported one to rename or delete it.")
+    };
+    form.block(ui, &[title, hint, tr("Shimeji")], |ui| {
+        line_title(ui, title);
+        hint_line(ui, hint);
+        let prefs = cx.prefs;
+        ui.horizontal_wrapped(|ui| {
+            for b in Buddy::ALL {
+                if buttons::chip(ui, b.label(), prefs.buddy == b).clicked() && prefs.buddy != b {
+                    cx.emit(Intent::SetBuddy(b));
+                }
+            }
+            imported_companions(ui, cx, prefs);
+            if buttons::chip_add(ui, tr("Shimeji")).clicked() {
+                ui.data_mut(|d| d.insert_temp(companion_import_id(), true));
+            }
+        });
+        import_companion(ui, cx);
+        rename_companion(ui);
+    });
+}
+
+/// The sentence of a [`Form::block`].
+fn hint_line(ui: &mut Ui, text: &str) {
+    let text = RichText::new(text).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim());
+    ui.add(egui::Label::new(text).wrap());
 }
 
 /// The interface language drop-down ("Automatic" follows the system).
@@ -1741,51 +1703,36 @@ fn copy_row(ui: &mut Ui, cx: &mut Cx<'_>, label: &str, value: &str) {
     });
 }
 
-fn daemon_card(ui: &mut Ui, cx: &mut Cx<'_>, daemon: &DaemonInfo) {
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Player service"));
-        ui.label(
-            RichText::new(tr(
-                "Addresses for other tools: the overlay for OBS, the remote control page and the API for your scripts.",
-            ))
-            .color(palette::text_dim()),
-        );
-        ui.add_space(8.0);
-        if buttons::pill_button(ui, Some(Icon::Diagnostics), tr("Diagnostics"), false).clicked() {
+/// Shortcuts, extensions, diagnostics, and the addresses for other tools.
+fn tools(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form, daemon: &DaemonInfo) {
+    let keys = shortcuts::keys_for(shortcuts::Action::ShowShortcuts);
+    let help = trf("Press {keys} anywhere in the window to see them all.", &[("keys", &keys)]);
+    form.row(ui, tr("Keyboard shortcuts"), &help, 120.0, |ui| {
+        if buttons::pill_button(ui, None, tr("Show"), false).clicked() {
+            cx.emit(Intent::ShowShortcuts);
+        }
+    });
+    let help = tr("The details of the Game companion, OBS, Discord and offline playlists");
+    form.row(ui, tr("Extensions"), help, 120.0, |ui| {
+        if buttons::pill_button(ui, None, tr("Open"), false).clicked() {
+            cx.navigate(crate::nav::Route::Extensions);
+        }
+    });
+    let help = tr("Memory, sound, connection and logs, for when something goes wrong");
+    form.row(ui, tr("Diagnostics"), help, 120.0, |ui| {
+        if buttons::pill_button(ui, None, tr("Open"), false).clicked() {
             cx.navigate(crate::nav::Route::Diagnostics);
         }
-        ui.add_space(8.0);
+    });
+    let title = tr("Addresses for other tools");
+    form.block(ui, &[title, "OBS", "API", tr("Overlay URL"), tr("Remote URL"), tr("Config file")], |ui| {
+        line_title(ui, title);
+        hint_line(ui, tr("The overlay for OBS, the remote control page and the API for your scripts. The overlay and remote URLs contain the access token: share them only with your own devices."));
         copy_row(ui, cx, tr("API base URL"), &daemon.base_url);
         copy_row(ui, cx, tr("Overlay URL"), &daemon.overlay_url);
         copy_row(ui, cx, tr("Remote URL"), &daemon.remote_url);
         if let Some(file) = &daemon.config_file {
             copy_row(ui, cx, tr("Config file"), file);
-        }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(tr(
-                "The overlay and remote URLs contain the access token: share them only with your own devices.",
-            ))
-            .font(theme::regular(theme::size::CAPTION))
-            .color(palette::text_faint()),
-        );
-    });
-}
-
-fn shortcuts_card(ui: &mut Ui, cx: &mut Cx<'_>) {
-    common::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        common::card_title(ui, tr("Keyboard shortcuts"));
-        ui.add_space(4.0);
-        let keys = shortcuts::keys_for(shortcuts::Action::ShowShortcuts);
-        ui.label(
-            RichText::new(trf("Press {keys} anywhere in the window to see them all.", &[("keys", &keys)]))
-                .color(palette::text_dim()),
-        );
-        ui.add_space(10.0);
-        if buttons::pill_button(ui, Some(Icon::Keyboard), tr("Show the keyboard shortcuts"), false).clicked() {
-            cx.emit(Intent::ShowShortcuts);
         }
     });
 }
@@ -1793,13 +1740,6 @@ fn shortcuts_card(ui: &mut Ui, cx: &mut Cx<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_what_works_on_this_computer_is_listed() {
-        let overlay = Section::here().any(|s| s == Section::Overlay);
-        assert_eq!(overlay, cfg!(windows), "the overlay is drawn by Windows");
-        assert_eq!(Section::here().count(), Section::ALL.len() - usize::from(!cfg!(windows)));
-    }
 
     #[test]
     fn a_long_address_leaves_its_copy_button_in_the_card() {
@@ -1849,7 +1789,7 @@ mod tests {
             egui::CentralPanel::default().show(ui, |ui| {
                 let out = egui::ScrollArea::vertical().id_salt("page").show(ui, |ui| {
                     ui.add_space(2000.0);
-                    anchored(ui, reveal, Section::Scrobbling, |ui| {
+                    anchored(ui, reveal, Section::Connections, |ui| {
                         ui.add_space(300.0);
                     });
                     ui.add_space(2000.0);
@@ -1871,7 +1811,7 @@ mod tests {
         frame(&ctx, &mut reveal);
         assert_eq!(reveal, Some(Section::Account), "another card: still pending");
         assert_eq!(frame(&ctx, &mut None), 0.0);
-        reveal = Some(Section::Scrobbling);
+        reveal = Some(Section::Connections);
         frame(&ctx, &mut reveal);
         assert_eq!(reveal, None, "done");
         // The scroll is animated: let it finish.

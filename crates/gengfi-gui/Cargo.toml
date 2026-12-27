@@ -25,6 +25,8 @@ serde_json = { workspace = true }
 toml = { workspace = true }
 ureq = { workspace = true }
 sha2 = { workspace = true }
+# Opens the fonts of other scripts without reading them into memory.
+memmap2 = "0.9.12"
 rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

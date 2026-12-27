@@ -67,7 +67,7 @@ impl WhatsNew {
             ui.set_width(520.0);
             ui.label(theme::title(
                 trf("What's new in Geng-fi {version}", &[("version", &self.version)]),
-                theme::size::SECTION + 2.0,
+                theme::size::SECTION,
             ));
             ui.add_space(10.0);
             egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| match &notes {
@@ -154,7 +154,7 @@ fn draw_notes(ui: &mut egui::Ui, lines: &[NoteLine]) {
         match line {
             NoteLine::Heading(h) => {
                 ui.add_space(6.0);
-                ui.label(theme::title(h, theme::size::BODY + 1.0));
+                ui.label(theme::title(h, theme::size::BODY));
                 ui.add_space(2.0);
             }
             NoteLine::Bullet(b) => {

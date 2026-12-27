@@ -72,6 +72,23 @@ pub fn lighten(c: Color32, amount: f32) -> Color32 {
     from_hsl(h, s, (l + amount).min(1.0))
 }
 
+/// A page color made from a cover's: its hue, held back enough for texts to
+/// stay readable on it. `bg` is the page without it.
+pub fn cover_tint(cover: Color32, bg: Color32) -> Color32 {
+    let (h, s, _) = to_hsl(cover);
+    let light = luminance(bg) > 0.4;
+    // A grey cover has no hue to give.
+    let s = if s < 0.08 { 0.0 } else { (s * 0.55).clamp(0.2, 0.42) };
+    let mut l = if light { 0.88 } else { 0.13 };
+    let mut c = from_hsl(h, s, l);
+    // Greens and yellows are brighter than reds and blues of the same lightness.
+    while !light && luminance(c) > 0.0135 {
+        l -= 0.005;
+        c = from_hsl(h, s, l);
+    }
+    c
+}
+
 /// Linear interpolation in (premultiplied) sRGB space.
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -172,6 +189,20 @@ pub fn pop(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_are_readable_on_the_tint_of_any_cover() {
+        use crate::theme::{Palette, ThemeKind, palette::GHOST};
+        for kind in [ThemeKind::TrueBlack, ThemeKind::Dark, ThemeKind::Light] {
+            let p = Palette::new(kind, GHOST);
+            for hue in 0..36 {
+                let tint = cover_tint(from_hsl(hue as f32 / 36.0, 0.9, 0.5), p.bg);
+                assert!(contrast(p.text, tint) >= 10.0, "{kind:?}, hue {hue}");
+                assert!(contrast(p.text_dim, tint) >= 4.5, "{kind:?}, hue {hue}: {}", contrast(p.text_dim, tint));
+                assert!(contrast(p.text_faint, tint) >= 3.5, "{kind:?}, hue {hue}: {}", contrast(p.text_faint, tint));
+            }
+        }
+    }
 
     #[test]
     fn a_pop_starts_from_nothing_overshoots_and_settles() {

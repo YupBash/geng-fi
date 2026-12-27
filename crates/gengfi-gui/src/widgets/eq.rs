@@ -1,11 +1,11 @@
 //! Tiny 3-bar equalizer glyph marking the current track. It animates only
-//! while audio plays and the window is visible, at no more than ~30 fps.
+//! while audio plays and the window is visible, 15 times a second.
 
 use egui::{CornerRadius, Painter, Rect, Ui, pos2, vec2};
 use std::time::Duration;
 
-/// Repaint period of the animation (~30 fps).
-pub const FRAME: Duration = Duration::from_millis(33);
+/// Repaint period of the animation: the mascot's, so that they share theirs.
+pub const FRAME: Duration = super::logo::NOD_FRAME;
 /// Bar heights when paused (fractions of the glyph height).
 const RESTING: [f32; 3] = [0.45, 0.8, 0.6];
 
@@ -36,6 +36,7 @@ pub fn show(ui: &Ui, rect: Rect, color: egui::Color32, animating: bool) {
     if !ui.is_rect_visible(rect) {
         return;
     }
+    let animating = animating && !crate::custom::still();
     let time = ui.input(|i| i.time);
     paint(ui.painter(), rect, color, bar_heights(time, animating));
     if animating {

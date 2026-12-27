@@ -951,6 +951,7 @@ impl GengfiApp {
                     self.prefs.cover_style = look.cover_style;
                     self.prefs.seek_shape = look.seek_shape;
                     self.prefs.ambient = look.ambient;
+                    self.prefs.cover_tint = look.cover_tint;
                     self.prefs.glass = look.glass;
                     self.prefs.lyrics_size = look.lyrics_size;
                     self.prefs.lyrics_center = look.lyrics_center;
@@ -1256,21 +1257,23 @@ impl GengfiApp {
         // The visualizer draws its own backdrop: the wallpaper showing through it
         // whenever the cover changes size or loads made it flicker.
         let background = background.filter(|_| route != Route::Visualizer);
-        let page_fill = if glass || background.is_some() { egui::Color32::TRANSPARENT } else { palette::bg() };
+        let tinted = (cx.prefs.ambient || cx.prefs.cover_tint && route == Route::NowPlaying) && !cx.prefs.dynamic_theme;
+        let page_fill = if glass || background.is_some() {
+            egui::Color32::TRANSPARENT
+        } else if tinted {
+            cover_tint(ui.ctx(), &mut cx)
+        } else {
+            palette::bg()
+        };
         CentralPanel::default().frame(Frame::new().fill(page_fill)).show(ui, |ui| {
             if glass {
                 // The backdrop is behind the whole window already.
             } else if let Some(texture) = &background {
                 paint_background(ui, texture);
-            } else if cx.prefs.ambient
-                && let Some(track) = cx.player.current_track()
-                && let Some(Some(color)) = cx.art.accent(&track.thumbnails)
-            {
-                paint_ambient(ui, color);
             }
             top_bar(ui, &mut cx, &mut pages.search, can_back, can_forward, link_down);
             // A page fades in when it opens.
-            let fade = crate::custom::anim(0.18);
+            let fade = crate::custom::anim(0.12);
             let shown = self.page_since.elapsed().as_secs_f32();
             if shown < fade {
                 ui.set_opacity((shown / fade).clamp(0.05, 1.0));
@@ -1452,24 +1455,23 @@ fn veil(img: &mut image::RgbaImage, bg: egui::Color32) {
     }
 }
 
-/// A glow of the cover's color from the top of the page, fading out.
-fn paint_ambient(ui: &Ui, color: egui::Color32) {
-    let rect = ui.max_rect();
-    let top = color.gamma_multiply(0.22);
-    let mid = rect.top() + rect.height() * 0.7;
-    let mut mesh = egui::Mesh::default();
-    let clear = egui::Color32::TRANSPARENT;
-    for (p, c) in [
-        (rect.left_top(), top),
-        (rect.right_top(), top),
-        (egui::pos2(rect.right(), mid), clear),
-        (egui::pos2(rect.left(), mid), clear),
-    ] {
-        mesh.colored_vertex(p, c);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(mesh));
+/// The flat color of the page, taken from the song's cover. It glides to the
+/// next song's.
+fn cover_tint(ctx: &egui::Context, cx: &mut Cx<'_>) -> egui::Color32 {
+    let id = egui::Id::unique("cover-tint");
+    let shown = ctx.data(|d| d.get_temp::<egui::Color32>(id));
+    let target = match cx.player.current_track().map(|t| cx.art.accent(&t.thumbnails)) {
+        Some(Some(Some(color))) => crate::color::cover_tint(color, palette::bg()),
+        // The cover isn't there yet: the page keeps the last color meanwhile.
+        Some(None) => shown.unwrap_or(palette::bg()),
+        Some(Some(None)) | None => palette::bg(),
+    };
+    ctx.data_mut(|d| d.insert_temp(id, target));
+    let secs = crate::custom::anim(0.2);
+    let [r, g, b, _] = target.to_array();
+    let [r, g, b] = [("r", r), ("g", g), ("b", b)]
+        .map(|(name, v)| ctx.animate_value_with_time(id.with(name), f32::from(v), secs).round() as u8);
+    egui::Color32::from_rgb(r, g, b)
 }
 
 /// Draws the background image under everything else of the page (call it first).
@@ -1541,9 +1543,9 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if link_down {
                     let pill = Frame::new()
-                        .stroke(Stroke::new(1.0, palette::hairline_strong()))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_PILL))
-                        .inner_margin(Margin::symmetric(12, 5))
+                        .fill(palette::current().control)
+                        .corner_radius(theme::radius_control())
+                        .inner_margin(Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Spinner::new().size(12.0).color(palette::text_dim()));

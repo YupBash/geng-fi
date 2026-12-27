@@ -1,10 +1,12 @@
 //! Library pages: playlists, liked songs, albums, artists and history.
 
 use crate::i18n::{tr, trf};
+use crate::n_;
+use crate::nav::Route;
 use crate::net::{After, Msg, Net};
 use crate::paging::More;
 use crate::state::Loadable;
-use crate::theme::Icon;
+use crate::theme::{self, Icon};
 use crate::views::collection::{apply_playlist, playlist_body};
 use crate::views::{Cx, Intent, PlayContext};
 use crate::widgets::card::{self, CardData};
@@ -15,6 +17,32 @@ use gengfi_model::{AlbumSummary, ArtistSummary, GengfiError, HistorySection, Pag
 
 /// Upper bound on items kept per library grid.
 pub const MAX_LIBRARY_ITEMS: usize = 2000;
+
+/// The pages of the library, as tabs under its title.
+pub const TABS: [(&str, Route); 6] = [
+    (n_!("Playlists"), Route::LibraryPlaylists),
+    (n_!("Albums"), Route::LibraryAlbums),
+    (n_!("Artists"), Route::LibraryArtists),
+    (n_!("History"), Route::History),
+    (n_!("Local files"), Route::LocalFiles),
+    (n_!("Stats"), Route::Stats),
+];
+
+/// The title of the library and its tabs, `open` being the current one.
+pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, open: &Route) {
+    ui.add_space(theme::space::XS);
+    ui.label(theme::title(tr("Library"), theme::size::PAGE_TITLE));
+    ui.add_space(theme::space::M);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(theme::space::S);
+        for (label, route) in &TABS {
+            if buttons::chip(ui, tr(label), route == open).clicked() && route != open {
+                cx.navigate(route.clone());
+            }
+        }
+    });
+    ui.add_space(theme::space::XL);
+}
 
 /// Which library list a request belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,13 +259,13 @@ impl LibraryPages {
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, shelf: Shelf) {
         match shelf {
             Shelf::Playlists => {
-                common::page_title(ui, tr("Playlists"), Some(tr("Your saved and created playlists")));
+                header(ui, cx, &Route::LibraryPlaylists);
                 if buttons::pill_button(ui, Some(Icon::Add), tr("Import from Spotify, Deezer, Apple Music…"), false)
                     .clicked()
                 {
                     cx.emit(Intent::ImportPlaylist);
                 }
-                ui.add_space(10.0);
+                ui.add_space(theme::space::L);
                 let more = match &self.playlists.data {
                     Loadable::Ready(page) if !page.items.is_empty() => {
                         let view = playlists_view(&page.items, cx.prefs, self.show_hidden);
@@ -250,8 +278,8 @@ impl LibraryPages {
                             if buttons::text_link(
                                 ui,
                                 &label,
-                                crate::theme::regular(crate::theme::size::CAPTION),
-                                crate::theme::palette::text_dim(),
+                                theme::regular(theme::size::CAPTION),
+                                theme::palette::text_dim(),
                             )
                             .clicked()
                             {
@@ -279,13 +307,13 @@ impl LibraryPages {
                 }
             }
             Shelf::Albums => {
-                common::page_title(ui, tr("Albums"), Some(tr("Albums saved to your library")));
+                header(ui, cx, &Route::LibraryAlbums);
                 if grid_page(ui, cx, &self.albums, Icon::Album, tr("No saved albums"), CardData::from_album) {
                     self.load_more(shelf, cx.net);
                 }
             }
             Shelf::Artists => {
-                common::page_title(ui, tr("Artists"), Some(tr("Artists you follow or listen to")));
+                header(ui, cx, &Route::LibraryArtists);
                 if grid_page(ui, cx, &self.artists, Icon::Artist, tr("No artists yet"), CardData::from_artist) {
                     self.load_more(shelf, cx.net);
                 }
@@ -304,7 +332,7 @@ impl LibraryPages {
                 }
             }
             Shelf::History => {
-                common::page_title(ui, tr("History"), Some(tr("Recently played on your account")));
+                header(ui, cx, &Route::History);
                 match &self.history {
                     Loadable::Idle | Loadable::Loading => common::loading(ui, tr("Loading your history…")),
                     Loadable::Failed(e) => {
@@ -320,7 +348,7 @@ impl LibraryPages {
                             tr("Tracks you play while signed in show up here."),
                             tr("Search for music"),
                         ) {
-                            cx.navigate(crate::nav::Route::Search);
+                            cx.navigate(Route::Search);
                         }
                     }
                     Loadable::Ready(sections) => {
@@ -372,7 +400,7 @@ fn grid_page<'a, T>(
                 tr("Sign in to see your library. Already signed in? Save something on YouTube Music first."),
                 tr("Open settings"),
             ) {
-                cx.navigate(crate::nav::Route::Settings);
+                cx.navigate(Route::Settings);
             }
             false
         }

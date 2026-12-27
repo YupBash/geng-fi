@@ -190,7 +190,7 @@ impl QueueView {
             egui::RichText::new(crate::format::count(count as u64, tr("track"), tr("tracks")))
                 .color(palette::text_dim()),
         );
-        ui.add_space(6.0);
+        ui.add_space(theme::space::S);
         let items = &queue.items;
         // The song before the current one stays in sight.
         let top_row = current_index.map(|i| i.saturating_sub(1));
@@ -226,16 +226,12 @@ impl QueueView {
                 let is_current = current_id == Some(item.id);
                 let dragging = egui::DragAndDrop::has_payload_of_type::<DragItem>(ui.ctx());
                 let hovered = response.hovered() || (response.contains_pointer() && !dragging);
-                // Hairline-separated rows; fills only in the Dark theme.
                 let p = palette::current();
-                if !p.is_true_black() && (is_current || hovered) {
-                    ui.painter().rect_filled(rect, CornerRadius::same(8), if is_current { p.active } else { p.hover });
+                if is_current || hovered {
+                    let fill = if is_current { p.active } else { p.hover };
+                    ui.painter().rect_filled(rect, theme::radius_control(), fill);
                 }
-                ui.painter().hline(
-                    rect.shrink2(vec2(4.0, 0.0)).x_range(),
-                    rect.bottom() + 0.5,
-                    Stroke::new(1.0, p.hairline),
-                );
+                buttons::focus_ring(ui, &response, rect.shrink(3.0), theme::radius_control());
                 // Dropping on the upper half inserts above the row, on the lower half below it.
                 let pointer_y = ui.ctx().pointer_latest_pos().map_or(rect.center().y, |p| p.y);
                 let gap = if pointer_y < rect.center().y { index } else { index + 1 };
@@ -280,23 +276,17 @@ impl QueueView {
                 let buttons_w = if hovered || !compact { 96.0 } else { 0.0 };
                 let text_left = art_rect.right() + 10.0;
                 let text_w = (rect.right() - buttons_w - 8.0 - text_left).max(20.0);
-                let color = if is_current {
-                    p.accent
-                } else if hovered {
-                    p.text
-                } else {
-                    crate::color::lerp(p.text_dim, p.text, 0.85)
-                };
+                let color = if is_current { p.accent } else { p.text };
                 common::paint_elided(
                     ui,
                     pos2(text_left, rect.center().y - 9.0),
                     &item.track.title,
-                    theme::regular(14.0),
+                    theme::regular(theme::size::LABEL),
                     color,
                     text_w,
                 );
                 let sub = crate::format::track_subtitle(&item.track);
-                let caption = theme::regular(theme::size::CAPTION + 0.5);
+                let caption = theme::regular(theme::size::CAPTION);
                 common::paint_elided(ui, pos2(text_left, rect.center().y + 9.0), &sub, caption, p.text_dim, text_w);
 
                 if buttons_w > 0.0 {

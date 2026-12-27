@@ -3,7 +3,7 @@
 use crate::i18n::tr;
 use crate::messages;
 use crate::paging::More;
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, Icon, palette, space};
 use crate::views::settings::Section;
 use crate::views::{Cx, Intent};
 use crate::widgets::buttons;
@@ -19,6 +19,12 @@ pub fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_width: f32)
     ui.painter().layout_job(job)
 }
 
+/// `text`, cut with an ellipsis if it is wider than `max_width`.
+pub fn elided_text(ui: &Ui, text: &str, font: FontId, max_width: f32) -> String {
+    let galley = elided(ui, text, font, Color32::PLACEHOLDER, max_width);
+    if galley.elided { galley.rows.iter().map(|r| r.text()).collect() } else { text.to_owned() }
+}
+
 /// Paints elided text with its left edge at `pos.x`, vertically centered on `pos.y`.
 pub fn paint_elided(ui: &Ui, pos: Pos2, text: &str, font: FontId, color: Color32, max_width: f32) -> Rect {
     let galley = elided(ui, text, font, color, max_width);
@@ -31,30 +37,82 @@ fn pos2_centered(pos: Pos2, height: f32) -> Pos2 {
     egui::pos2(pos.x, pos.y - height / 2.0)
 }
 
-/// Page title (Bricolage 28) with an optional dim subtitle.
-pub fn page_title(ui: &mut Ui, title: &str, subtitle: Option<&str>) {
-    ui.add_space(6.0);
-    ui.label(theme::title(title, theme::size::PAGE_TITLE));
-    if let Some(sub) = subtitle.filter(|s| !s.is_empty()) {
-        ui.add_space(2.0);
-        ui.label(RichText::new(sub).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
+/// A field that filters what is below it, with a button to empty it.
+pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::CONTROL_HEIGHT_SMALL), egui::Sense::hover());
+    let clear = if text.is_empty() { 0.0 } else { 28.0 };
+    let inner = Rect::from_min_max(rect.min + vec2(36.0, 0.0), rect.max - vec2(space::S + clear, 0.0));
+    ui.painter().rect_filled(rect, theme::radius_control(), palette::current().field);
+    let mut child =
+        ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let field = egui::TextEdit::singleline(text)
+        .hint_text(RichText::new(hint).color(palette::text_dim()))
+        .font(theme::regular(theme::size::LABEL))
+        .char_limit(100)
+        .frame(egui::Frame::NONE)
+        .margin(egui::Margin::ZERO)
+        .align(egui::Align2::LEFT_CENTER)
+        .min_size(vec2(0.0, inner.height()))
+        .desired_width(inner.width());
+    let response = child.add(field);
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(hint));
+    let focused = response.has_focus();
+    paint_icon(ui, egui::pos2(rect.left() + 18.0, rect.center().y), Icon::Search, 13.0, palette::text_dim());
+    if focused {
+        let stroke = egui::Stroke::new(1.0, palette::accent());
+        ui.painter().rect_stroke(rect, theme::radius_control(), stroke, egui::StrokeKind::Inside);
     }
-    ui.add_space(theme::GAP * 1.25);
+    if clear > 0.0 {
+        let at = Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), vec2(24.0, 24.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("clear"));
+        if buttons::icon_button(&mut child, Icon::Close, 10.0, tr("Clear (Esc)")).clicked() {
+            text.clear();
+            response.request_focus();
+        }
+    }
+    response
 }
 
-/// Section heading (Bricolage 18: "Albums", "Top songs"...).
+/// Sliders of `ui` get handles of the size of the other controls (egui's
+/// follow the height of its buttons).
+pub fn small_handles(ui: &mut Ui) {
+    ui.spacing_mut().interact_size.y = 18.0;
+    ui.spacing_mut().button_padding.y = 0.0;
+}
+
+/// A slider with its value, with [`small_handles`].
+pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        small_handles(ui);
+        ui.add(slider)
+    })
+    .inner
+}
+
+/// Page title with an optional dim subtitle.
+pub fn page_title(ui: &mut Ui, title: &str, subtitle: Option<&str>) {
+    ui.add_space(space::XS);
+    ui.label(theme::title(title, theme::size::PAGE_TITLE));
+    if let Some(sub) = subtitle.filter(|s| !s.is_empty()) {
+        ui.add_space(space::XS);
+        ui.label(RichText::new(sub).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
+    }
+    ui.add_space(space::L);
+}
+
+/// Section heading ( "Albums", "Top songs"...).
 pub fn section_title(ui: &mut Ui, title: &str) {
     section_title_with(ui, title, |_| {});
 }
 
 /// Section heading followed by `more` on its line (a "Show all" link).
 pub fn section_title_with(ui: &mut Ui, title: &str, more: impl FnOnce(&mut Ui)) {
-    ui.add_space(theme::GAP * 1.25);
+    ui.add_space(space::XL);
     ui.horizontal(|ui| {
         ui.label(theme::title(title, theme::size::SECTION));
         more(ui);
     });
-    ui.add_space(8.0);
+    ui.add_space(space::S);
 }
 
 /// Centered spinner with a caption.
@@ -193,13 +251,11 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
     });
 }
 
-/// A grouped block: no fill in True black (hairline outline only), the
-/// panel color in Dark.
+/// A grouped block: a quiet fill, no outline.
 pub fn card_frame() -> egui::Frame {
     let p = palette::current();
     egui::Frame::new()
         .fill(p.surface)
-        .stroke(egui::Stroke::new(1.0, p.hairline))
         .corner_radius(egui::CornerRadius::same(theme::radius_card()))
         .inner_margin(egui::Margin::same(20))
 }

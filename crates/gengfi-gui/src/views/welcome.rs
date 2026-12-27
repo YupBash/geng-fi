@@ -4,10 +4,11 @@
 //! from either step.
 
 use crate::i18n::tr;
-use crate::theme::{self, Icon, ThemeKind, palette};
+use crate::theme::{self, Icon, ThemeKind, palette, space};
 use crate::views::extensions::ExtensionsPage;
 use crate::views::{Cx, Intent, settings};
-use crate::widgets::{buttons, common, logo};
+use crate::widgets::form::Form;
+use crate::widgets::{buttons, logo};
 use egui::{Align, Layout, RichText, Sense, Ui, UiBuilder, vec2};
 
 /// Steps of the first-start screen.
@@ -65,7 +66,7 @@ const POINTS: [(Icon, &str); 4] = [
     (Icon::Extensions, crate::n_!("A game mode: lower music, an overlay, pause on death")),
 ];
 
-/// Width of the centered column.
+/// Width of the column in the middle of the window; its texts start at its left.
 const COLUMN: f32 = 440.0;
 
 pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, page: &mut WelcomePage, extensions: &mut ExtensionsPage) {
@@ -73,16 +74,19 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, page: &mut WelcomePage, extensions: &m
     let height = ui.available_height();
     let screen = ui.max_rect();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space((height * 0.10).max(20.0));
-            let width = COLUMN.min(ui.available_width() - 32.0);
+        let width = COLUMN.min(ui.available_width() - space::XXL);
+        let area = ui.available_rect_before_wrap();
+        let left = area.center().x - width / 2.0;
+        let column = egui::Rect::from_x_y_ranges(left..=left + width, area.y_range());
+        ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+            ui.add_space((height * 0.10).max(space::XL));
             action = match page.step {
                 Step::Intro => intro(ui, cx, width),
                 Step::Games => games(ui, cx, extensions, width),
             };
-            ui.add_space(14.0);
+            ui.add_space(space::XL);
             step_dots(ui, page.step);
-            ui.add_space(20.0);
+            ui.add_space(space::XL);
         });
     });
     // "Skip" stays in the top-right corner, whatever the step and the scroll.
@@ -103,7 +107,9 @@ fn intro(ui: &mut Ui, cx: &mut Cx<'_>, width: f32) -> WelcomeAction {
     let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
     logo::paint(ui, rect);
     ui.add_space(12.0);
-    ui.label(RichText::new(tr("Welcome to Geng-fi")).font(theme::display(32.0)).color(palette::text()));
+    ui.label(
+        RichText::new(tr("Welcome to Geng-fi")).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text()),
+    );
     ui.label(
         RichText::new(if cfg!(windows) {
             tr("A light YouTube Music player for Windows.")
@@ -113,19 +119,19 @@ fn intro(ui: &mut Ui, cx: &mut Cx<'_>, width: f32) -> WelcomeAction {
         .font(theme::regular(theme::size::SECONDARY))
         .color(palette::text_dim()),
     );
-    ui.add_space(22.0);
+    ui.add_space(space::XL);
     ui.allocate_ui(vec2(width, 0.0), |ui| {
         ui.set_width(width);
         for (icon, text) in POINTS {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icon.glyph()).font(theme::icon_font(18.0)).color(palette::accent()));
-                ui.add_space(6.0);
+                ui.label(RichText::new(icon.glyph()).font(theme::icon_font(16.0)).color(palette::accent()));
+                ui.add_space(space::S);
                 ui.add(egui::Label::new(RichText::new(tr(text)).color(palette::text())).wrap());
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
         }
-        ui.add_space(14.0);
-        egui::Grid::new("welcome-settings").num_columns(2).spacing(vec2(18.0, 12.0)).show(ui, |ui| {
+        ui.add_space(space::L);
+        egui::Grid::new("welcome-settings").num_columns(2).spacing(vec2(space::L, space::M)).show(ui, |ui| {
             ui.label(RichText::new(tr("Language")).color(palette::text_dim()));
             settings::language_picker(ui, cx);
             ui.end_row();
@@ -141,11 +147,11 @@ fn intro(ui: &mut Ui, cx: &mut Cx<'_>, width: f32) -> WelcomeAction {
             ui.end_row();
         });
     });
-    ui.add_space(26.0);
+    ui.add_space(space::XXL);
     if buttons::big_button(ui, None, tr("Next")).clicked() {
         action = WelcomeAction::Next;
     }
-    ui.add_space(10.0);
+    ui.add_space(space::M);
     let link = buttons::text_link(
         ui,
         tr("Sign in to see your playlists and likes"),
@@ -159,7 +165,7 @@ fn intro(ui: &mut Ui, cx: &mut Cx<'_>, width: f32) -> WelcomeAction {
     ui.label(
         RichText::new(tr("Everything here can be changed later in Settings."))
             .font(theme::regular(theme::size::CAPTION))
-            .color(palette::text_faint()),
+            .color(palette::text_dim()),
     );
     action
 }
@@ -168,11 +174,15 @@ fn games(ui: &mut Ui, cx: &mut Cx<'_>, extensions: &mut ExtensionsPage, width: f
     let mut action = WelcomeAction::None;
     ui.label(RichText::new(Icon::Extensions.glyph()).font(theme::icon_font(40.0)).color(palette::accent()));
     ui.add_space(12.0);
-    ui.label(RichText::new(tr("Do you play games on this PC?")).font(theme::display(28.0)).color(palette::text()));
+    ui.label(
+        RichText::new(tr("Do you play games on this PC?"))
+            .font(theme::display(theme::size::PAGE_TITLE))
+            .color(palette::text()),
+    );
     ui.add_space(4.0);
     ui.allocate_ui(vec2(width, 0.0), |ui| {
         ui.set_width(width);
-        ui.vertical_centered(|ui| {
+        ui.scope(|ui| {
             ui.add(
                 egui::Label::new(
                     RichText::new(tr(
@@ -184,17 +194,14 @@ fn games(ui: &mut Ui, cx: &mut Cx<'_>, extensions: &mut ExtensionsPage, width: f
                 .wrap(),
             );
         });
-        ui.add_space(22.0);
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            extensions.welcome_games(ui, cx);
-        });
+        ui.add_space(space::XL);
+        extensions.game_options(ui, cx, &mut Form::new(""));
     });
-    ui.add_space(26.0);
+    ui.add_space(space::XXL);
     if buttons::big_button(ui, Some(Icon::Play), tr("Start listening")).clicked() {
         action = WelcomeAction::Start;
     }
-    ui.add_space(10.0);
+    ui.add_space(space::M);
     let import = buttons::text_link(
         ui,
         tr("Import a playlist (Spotify, Deezer, Apple Music…)"),
@@ -205,7 +212,7 @@ fn games(ui: &mut Ui, cx: &mut Cx<'_>, extensions: &mut ExtensionsPage, width: f
         action = WelcomeAction::Import;
     }
     ui.add_space(8.0);
-    let back = buttons::text_link(ui, tr("Back"), theme::regular(theme::size::CAPTION), palette::text_faint());
+    let back = buttons::text_link(ui, tr("Back"), theme::regular(theme::size::CAPTION), palette::text_dim());
     if back.clicked() {
         action = WelcomeAction::Back;
     }

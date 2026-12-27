@@ -131,7 +131,7 @@ impl ImportDialog {
         let mut close = false;
         let modal = common::dialog(ctx, "import-form").show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.label(theme::title(tr("Import a playlist"), theme::size::SECTION + 2.0));
+            ui.label(theme::title(tr("Import a playlist"), theme::size::SECTION));
             ui.add_space(4.0);
             close = self.form_body(ui, cx);
         });
@@ -298,7 +298,7 @@ fn panel(ui: &mut Ui, p: &Progress, cancelling: bool) -> Option<Action> {
         _ => tr("Importing a playlist"),
     };
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).font(theme::strong(15.0)).color(palette::text()));
+        ui.label(RichText::new(title).font(theme::strong(theme::size::BODY)).color(palette::text()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if finished && buttons::icon_button(ui, Icon::Close, 11.0, tr("Close")).clicked() {
                 action = Some(Action::Close);
@@ -489,7 +489,7 @@ fn pill(ctx: &egui::Context, p: &Progress) -> bool {
     let fraction = step(p, false).1;
     let area = Area::new(Id::unique("import-pill")).order(Order::Foreground).anchor(Align2::RIGHT_TOP, CORNER_OFFSET);
     let shown = area.show(ctx, |ui| {
-        let frame = floating_frame(ui, CornerRadius::same(theme::RADIUS_PILL), Margin::symmetric(14, 7));
+        let frame = floating_frame(ui, theme::radius_control(), Margin::symmetric(14, 8));
         let inner = frame.show(ui, |ui| {
             ui.horizontal(|ui| {
                 match &p.phase {

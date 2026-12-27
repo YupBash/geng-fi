@@ -5,7 +5,7 @@ use crate::i18n::tr;
 use crate::shortcuts::{self, Shortcut};
 use crate::theme::{self, Icon, palette};
 use crate::widgets::{buttons, common};
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, vec2};
+use egui::{Align, Frame, Layout, Margin, RichText, Ui, vec2};
 
 /// Draws the window; returns `false` once the user closed it.
 pub fn show(ctx: &egui::Context) -> bool {
@@ -14,7 +14,7 @@ pub fn show(ctx: &egui::Context) -> bool {
     let modal = common::dialog(ctx, "shortcuts-window").show(ctx, |ui| {
         ui.set_width(600.0);
         ui.horizontal(|ui| {
-            ui.label(theme::title(tr("Keyboard shortcuts"), theme::size::SECTION + 2.0));
+            ui.label(theme::title(tr("Keyboard shortcuts"), theme::size::SECTION));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if buttons::icon_button(ui, Icon::Close, 12.0, tr("Close (Esc)")).clicked() {
                     close = true;
@@ -71,8 +71,8 @@ fn keys(ui: &mut Ui, shortcut: &Shortcut) {
 /// A key combination drawn as a small hairline keycap.
 fn keycap(ui: &mut Ui, text: &str) {
     Frame::new()
-        .stroke(Stroke::new(1.0, palette::hairline_strong()))
-        .corner_radius(CornerRadius::same(5))
+        .fill(palette::field())
+        .corner_radius(theme::radius_control())
         .inner_margin(Margin::symmetric(7, 2))
         .show(ui, |ui| {
             ui.label(RichText::new(text).font(theme::regular(theme::size::SECONDARY)).color(palette::text()));

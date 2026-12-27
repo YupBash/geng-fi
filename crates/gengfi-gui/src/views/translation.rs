@@ -7,7 +7,7 @@ use crate::net::Msg;
 use crate::state::Loadable;
 use crate::theme::{self, palette};
 use crate::views::{Cx, Intent};
-use crate::widgets::{buttons, common};
+use crate::widgets::buttons;
 use egui::{RichText, Ui};
 use gengfi_model::LyricsTranslationSettings;
 
@@ -60,10 +60,9 @@ impl TranslationCard {
             self.settings = Loadable::Loading;
             cx.net.fetch(|c| Msg::TranslationSettings { result: c.translation_settings(), saved: false });
         }
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            common::card_title(ui, tr("Lyrics translation"));
-            ui.add_space(4.0);
+        ui.scope(|ui| {
+            let title = RichText::new(tr("Lyrics translation")).font(theme::strong(theme::size::LABEL));
+            ui.label(title.color(palette::text()));
             caption(
                 ui,
                 tr("Free and without an account, MyMemory translates a few songs a day. For many more, add a free DeepL key (500,000 characters a month) or your e-mail address (10 times more on MyMemory). A song already translated never counts again."),
