@@ -59,8 +59,23 @@ impl<T> Loadable<T> {
         r.map_or_else(Self::Failed, |v| Self::Ready(Arc::new(v)))
     }
 
-    pub fn is_failed(&self) -> bool {
-        matches!(self, Self::Failed(_))
+    /// Asked again: what is there stays on screen until the answer comes.
+    fn ask(&mut self) {
+        if !matches!(self, Self::Ready(_)) {
+            *self = Self::Loading;
+        }
+    }
+
+    /// The answer. One that failed doesn't take away what was there: its
+    /// error is given back, to be said.
+    fn answer(&mut self, r: gengfi_model::Result<T>) -> Option<GengfiError> {
+        match r {
+            Err(e) if matches!(self, Self::Ready(_)) => Some(e),
+            r => {
+                *self = Self::from(r);
+                None
+            }
+        }
     }
 
     pub fn is_settled(&self) -> bool {
@@ -285,6 +300,10 @@ pub struct MobileApp {
     pub typing: Option<views::field::Typing>,
     /// The keyboard's height, in points from the bottom of the screen.
     pub keyboard: f32,
+    /// The page was pulled down: loading again since then.
+    pub refreshing: Option<Instant>,
+    /// When Home last came.
+    home_at: Option<Instant>,
     /// The last searches, the latest first.
     pub searches: Vec<String>,
     /// A link shared by another app, until the engine is ready; and the song
@@ -366,6 +385,8 @@ impl MobileApp {
             picking: false,
             typing: None,
             keyboard: 0.0,
+            refreshing: None,
+            home_at: None,
             link: None,
             shared: None,
             find: None,
@@ -499,7 +520,7 @@ impl MobileApp {
     }
 
     pub fn load_home(&mut self) {
-        self.shelves = Loadable::Loading;
+        self.shelves.ask();
         self.net.fetch(|c| Msg::Home(c.home()));
     }
 
@@ -534,25 +555,57 @@ impl MobileApp {
                 self.load_playlists();
             }
             LibTab::Albums => {
-                self.albums = Loadable::Loading;
+                self.albums.ask();
                 self.net
                     .fetch(|c| Msg::Albums(every_page(c.library_albums(None), |next| c.library_albums(Some(next)))));
             }
             LibTab::Artists => {
-                self.artists = Loadable::Loading;
+                self.artists.ask();
                 self.net
                     .fetch(|c| Msg::Artists(every_page(c.library_artists(None), |next| c.library_artists(Some(next)))));
             }
             LibTab::History => {
-                self.history = Loadable::Loading;
+                self.history.ask();
                 self.net.fetch(|c| Msg::History(c.history()));
             }
             LibTab::Local | LibTab::Offline => {}
         }
     }
 
+    /// Loads the page on screen again (it was pulled down).
+    pub fn refresh(&mut self, screen: &Screen) {
+        self.refreshing = Some(Instant::now());
+        match screen {
+            Screen::Home => self.load_home(),
+            Screen::Library => self.load_library(true),
+            Screen::Stats => self.load_stats(),
+            Screen::Detail(key) => self.load_detail(key.clone()),
+            _ => self.refreshing = None,
+        }
+    }
+
+    /// Whether pulling `screen` down does something.
+    pub fn refreshes(&self, screen: &Screen) -> bool {
+        match screen {
+            Screen::Home | Screen::Stats | Screen::Detail(_) => true,
+            Screen::Library => self.lib_tab != LibTab::Offline && (self.signed_in() || self.lib_tab == LibTab::Local),
+            _ => false,
+        }
+    }
+
+    /// Back in front of the app: Home again when it is old, or had failed.
+    fn freshen(&mut self) {
+        const OLD: Duration = Duration::from_secs(60 * 60);
+        let old = self.home_at.is_none_or(|t| t.elapsed() > OLD);
+        if self.net.client.is_some() && old && !matches!(self.shelves, Loadable::Idle | Loadable::Loading) {
+            // Not again before a while, should it fail too.
+            self.home_at = Some(Instant::now());
+            self.load_home();
+        }
+    }
+
     pub fn load_playlists(&mut self) {
-        self.playlists = Loadable::Loading;
+        self.playlists.ask();
         self.net
             .fetch(|c| Msg::Playlists(every_page(c.library_playlists(None), |next| c.library_playlists(Some(next)))));
     }
@@ -991,6 +1044,7 @@ impl MobileApp {
         self.artists = Loadable::Idle;
         self.history = Loadable::Idle;
         self.shelves = Loadable::Idle;
+        self.home_at = None;
         self.details.clear();
         self.load_home();
         self.net.fetch(|c| Msg::Auth(c.auth_status()));
@@ -1235,7 +1289,13 @@ impl MobileApp {
                     }
                 }
                 Msg::State(Err(_)) => {}
-                Msg::Home(r) => self.shelves = Loadable::from(r),
+                Msg::Home(r) => {
+                    if r.is_ok() {
+                        self.home_at = Some(Instant::now());
+                    }
+                    let error = self.shelves.answer(r);
+                    self.refreshed(error);
+                }
                 Msg::Search { query, filter, next, result } => {
                     if query == self.search_query && filter == self.search_filter {
                         match next {
@@ -1256,14 +1316,25 @@ impl MobileApp {
                     if let Ok(list) = &r {
                         list.items.iter().for_each(|p| self.mine.seen(&p.id, &p.title, &p.thumbnails));
                     }
-                    self.playlists = Loadable::from(r.map(|p| p.items));
+                    let error = self.playlists.answer(r.map(|p| p.items));
+                    self.refreshed(error);
                 }
                 Msg::PlaylistChanged(Ok((id, change))) => self.playlist_changed(&id, change),
                 Msg::PlaylistChanged(Err(e)) => self.toast(messages::error(&e)),
-                Msg::Albums(r) => self.albums = Loadable::from(r.map(|p| p.items)),
-                Msg::Artists(r) => self.artists = Loadable::from(r.map(|p| p.items)),
-                Msg::History(r) => self.history = Loadable::from(r),
+                Msg::Albums(r) => {
+                    let error = self.albums.answer(r.map(|p| p.items));
+                    self.refreshed(error);
+                }
+                Msg::Artists(r) => {
+                    let error = self.artists.answer(r.map(|p| p.items));
+                    self.refreshed(error);
+                }
+                Msg::History(r) => {
+                    let error = self.history.answer(r);
+                    self.refreshed(error);
+                }
                 Msg::Stats(range, r) => {
+                    self.refreshing = None;
                     if range == self.stats_range {
                         self.stats = Loadable::from(r);
                     }
@@ -1298,7 +1369,10 @@ impl MobileApp {
                 }
                 Msg::LocalStatus(Ok(s)) => self.apply_local_status(s),
                 Msg::LocalStatus(Err(e)) => self.local = Loadable::from(Err(e)),
-                Msg::LocalTracks(r) => self.local = Loadable::from(r),
+                Msg::LocalTracks(r) => {
+                    self.refreshing = None;
+                    self.local = Loadable::from(r);
+                }
                 Msg::Like { id, result } => {
                     if let Ok(Some(status)) = result {
                         self.likes.insert(id, status);
@@ -1313,6 +1387,7 @@ impl MobileApp {
                     if let (DetailKey::Playlist(id), Ok(page)) = (&key, &result) {
                         self.mine.seen(id, &page.title, &page.thumbnails);
                     }
+                    self.refreshed(result.as_ref().err().cloned().filter(|_| self.refreshing.is_some()));
                     // Not for the page on screen when the user moved on since.
                     if let Some((_, page)) = self.details.iter_mut().find(|(k, _)| *k == key)
                         && (result.is_ok() || !matches!(page, Loadable::Ready(_)))
@@ -1334,6 +1409,7 @@ impl MobileApp {
                         Ok(a) if a.signed_in => {
                             self.toast(tr("Signed in"));
                             self.auth = Some(a);
+                            self.shelves = Loadable::Idle;
                             self.load_home();
                             self.load_library(true);
                         }
@@ -1346,6 +1422,16 @@ impl MobileApp {
                 Msg::Done(Ok(())) => {}
             }
         }
+    }
+
+    /// What was loading again came, or not: `error` says why.
+    fn refreshed(&mut self, error: Option<GengfiError>) {
+        if let Some(e) = error
+            && self.refreshing.is_some()
+        {
+            self.toast(messages::error(&e));
+        }
+        self.refreshing = None;
     }
 
     /// Android's back button: a sheet, the lyrics, then the previous screen.
@@ -1396,6 +1482,9 @@ impl eframe::App for MobileApp {
         if now_for != self.insets_for {
             if now_for.1 != self.insets_for.1 {
                 self.in_front = now_for.1.then(Instant::now);
+                if now_for.1 {
+                    self.freshen();
+                }
             }
             self.insets_for = now_for;
             self.insets.0 = None;

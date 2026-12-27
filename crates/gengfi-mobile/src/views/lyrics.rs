@@ -4,7 +4,7 @@ use super::{lerp_color, touch_scroll, touch_scrolled};
 use crate::app::{DIM, Loadable, MobileApp, TEXT, accent};
 use crate::i18n::tr;
 use egui::text::LayoutJob;
-use egui::{Align, Color32, FontId, Galley, Rect, Sense, TextFormat, Ui, pos2, vec2};
+use egui::{Align, FontId, Galley, Rect, Sense, TextFormat, Ui, pos2, vec2};
 use gengfi_model::{LyricLine, Lyrics, LyricsTranslation, VideoId};
 use std::sync::Arc;
 

@@ -450,6 +450,8 @@ struct Fast {
     /// The handle is held, this far below the thumb's top.
     held: bool,
     grab: f32,
+    /// How far the page is pulled down past its top.
+    pull: f32,
     /// Where the held handle sends the page, next frame.
     jump: Option<f32>,
 }
@@ -563,7 +565,44 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
     }
+    pull_down(ui, app, screen, &mut fast.pull, step, offset);
     ui.data_mut(|d| d.insert_temp(fast_id, fast));
+}
+
+/// Pulling a page down from its top loads it again: a disc comes with the
+/// finger, its ring closing until it is far enough.
+fn pull_down(ui: &Ui, app: &mut MobileApp, screen: &Screen, pull: &mut f32, step: f32, offset: f32) {
+    /// The way of the finger that is enough.
+    const ENOUGH: f32 = 110.0;
+    /// An answer that never comes stops being waited for.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+    let down = ui.input(|i| i.pointer.primary_down());
+    if down && offset <= 0.0 && (step > 0.0 || *pull > 0.0) && app.refreshes(screen) {
+        *pull = (*pull + step).clamp(0.0, ENOUGH * 1.4);
+    } else if !down || offset > 0.0 {
+        if *pull >= ENOUGH && !down {
+            app.refresh(screen);
+        }
+        *pull = 0.0;
+    }
+    app.refreshing.take_if(|t| t.elapsed() > PATIENCE);
+    let busy = app.refreshing.is_some();
+    if !busy && *pull <= 12.0 {
+        return;
+    }
+    let area = ui.max_rect();
+    let center = pos2(area.center().x, area.min.y + if busy { 40.0 } else { *pull * 0.5 - 12.0 });
+    let painter = ui.painter().with_clip_rect(area);
+    painter.circle_filled(center, 20.0, RAISED);
+    if busy {
+        return waiting(ui, center, 10.0, accent());
+    }
+    let done = (*pull / ENOUGH).min(1.0);
+    let arc = (0..=24).map(|i| {
+        center + 10.0 * egui::Vec2::angled(i as f32 / 24.0 * done * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2)
+    });
+    let color = if done >= 1.0 { accent() } else { DIM };
+    painter.add(egui::Shape::line(arc.collect(), egui::Stroke::new(2.0, color)));
 }
 
 /// A big page title, with a back arrow under the tabs' own pages.
@@ -1069,6 +1108,32 @@ mod scroll_tests {
         }
         frame(vec![button(from - egui::vec2(0.0, 200.0), false)], 0.2);
         total
+    }
+
+    #[test]
+    fn a_page_pulled_down_is_loaded_again() {
+        use crate::app::Loadable;
+        use crate::net::Msg;
+        let mut phone = crate::testing::Phone::new();
+        let shelf = |title: &str| gengfi_model::Shelf {
+            title: title.into(),
+            items: vec![MediaItem::Track(crate::testing::song("v1", "Aerials"))],
+            ..Default::default()
+        };
+        phone.app.shelves = Loadable::Ready(std::sync::Arc::new(vec![shelf("Before")]));
+        phone.frame(vec![]);
+        phone.swipe(pos2(200.0, 300.0), vec2(0.0, 60.0));
+        assert!(phone.app.refreshing.is_none(), "not far enough");
+        phone.swipe(pos2(200.0, 300.0), vec2(0.0, 300.0));
+        assert!(phone.app.refreshing.is_some() && phone.reads("Before"));
+        // No network: what is there stays.
+        phone.app.net.answer(Msg::Home(Err(GengfiError::network("dns"))));
+        phone.frame(vec![]);
+        assert!(phone.app.refreshing.is_none() && phone.reads("Before"));
+        phone.app.net.answer(Msg::Home(Ok(vec![shelf("After")])));
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        assert!(phone.reads("After"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::app::{DIM, DetailKey, LibTab, Loadable, MobileApp, RAISED, SURFACE, S
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::playlists::Target;
-use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{Command, MediaItem, PlaylistId, SearchFilter, SearchSection, TrackSort};
 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {

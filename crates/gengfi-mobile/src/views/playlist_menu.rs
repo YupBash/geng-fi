@@ -7,7 +7,7 @@ use crate::app::{DIM, Loadable, MobileApp, Sheet, TEXT};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::playlists::{MAX_TITLE, Target};
-use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Rect, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{PlaylistId, Track};
 
 /// The heights of the playlist shown at the top, and of a line.

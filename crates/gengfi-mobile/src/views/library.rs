@@ -5,7 +5,7 @@ use super::{PAD, PRESSED, TOUCH, chip, dim, empty, header, loading, row, section
 use crate::app::{DIM, DetailKey, LibSort, LibTab, Loadable, MobileApp, Screen, Sheet, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use egui::{Rect, Sense, Ui, pos2, vec2};
 
 /// Sorts `items` by their title as asked ("Recent" keeps YouTube Music's order).
 fn sorted<T>(items: &[T], sort: LibSort, title: impl Fn(&T) -> &str) -> Vec<&T> {
