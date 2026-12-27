@@ -815,3 +815,48 @@ section + section {
     background: ButtonFace;
   }
 }
+
+/* The page behind Discord's "Listen on Geng-fi" button (listen/). */
+.listen {
+  display: grid;
+  gap: 32px;
+  align-items: center;
+  padding-block: 48px 96px;
+}
+
+.listen-cover {
+  width: 100%;
+  max-width: 480px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.listen-text {
+  max-width: 46ch;
+  margin-top: 16px;
+  color: var(--dim);
+}
+
+.listen-actions {
+  margin-top: 28px;
+}
+
+.listen-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-top: 24px;
+}
+
+.listen [hidden] {
+  display: none;
+}
+
+@media (min-width: 860px) {
+  .listen {
+    grid-template-columns: 480px 1fr;
+    gap: 56px;
+    min-height: 70vh;
+  }
+}

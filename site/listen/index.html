@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://i.ytimg.com; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<title>Listen on Geng-fi</title>
+<meta name="description" content="Opens a song in Geng-fi, the light YouTube Music player.">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../style.css?v=6ca0a821">
+<script src="listen.js?v=6ca0a821" defer></script>
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="../"><img src="../img/logo.webp" alt="" width="32" height="32">Geng-fi</a>
+</header>
+<main class="wrap listen">
+  <img id="cover" class="listen-cover" alt="" width="480" height="360" hidden>
+  <div>
+    <h1 id="title">Listen on Geng-fi</h1>
+    <p id="text" class="listen-text">This link opens a song in the Geng-fi app.</p>
+    <p id="actions" class="listen-actions" hidden>
+      <a id="open" class="download" href="../">Open in Geng-fi</a>
+    </p>
+    <p id="more" class="listen-more" hidden>
+      <a id="get" href="../#install">Get Geng-fi</a>
+      <a id="ytm" href="https://music.youtube.com/" rel="noreferrer">Play on YouTube Music</a>
+    </p>
+    <p id="hint" class="listen-text" hidden>Nothing happens? Geng-fi has to be installed first, in its latest version.</p>
+  </div>
+</main>
+</body>
+</html>

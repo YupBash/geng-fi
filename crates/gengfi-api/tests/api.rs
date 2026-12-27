@@ -176,7 +176,8 @@ fn catalog_state_and_queue_json() {
     assert!(client.diagnostics().is_ok());
     assert!(client.spectrum(32).unwrap().is_empty(), "the mock host has no audio");
     assert_eq!(client.room().unwrap().role, None);
-    assert!(client.room_host(&Default::default()).is_err(), "the mock host has no rooms");
+    assert!(client.room_host(&Default::default()).is_ok());
+    assert_eq!(host.room_requests.lock().len(), 1);
     assert_eq!(client.room_leave().unwrap().role, None);
     assert!(client.listen("gengfi://listen?v=dQw4w9WgXcQ").is_ok());
     assert!(client.listen("gengfi://listen?v=local:1").is_err(), "not a song's id");

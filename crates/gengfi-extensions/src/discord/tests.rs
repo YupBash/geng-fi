@@ -103,6 +103,7 @@ fn listening_along_is_only_offered_when_the_user_turned_it_on() {
     assert_eq!(f.host.room.lock().role, None);
     // Playing again: open again. The user closes it by hand: off for good.
     f.host.snapshot.lock().status = PlaybackStatus::Playing;
+    ext.on_event(&f.ctx, &Event::StatusChanged { status: PlaybackStatus::Playing });
     ext.on_tick(&f.ctx);
     assert_eq!(f.host.room_requests.lock().len(), 2);
     f.host.room_leave();
