@@ -10,6 +10,8 @@ use gengfi_model::{
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -261,7 +263,8 @@ impl LocalLibrary {
     fn scan(&self) {
         let (folders, known) = {
             let index = self.index.read();
-            (index.folders.clone(), index.files.clone())
+            let known: HashMap<PathBuf, LocalFile> = index.files.iter().map(|f| (f.path.clone(), f.clone())).collect();
+            (index.folders.clone(), known)
         };
         let mut found = Vec::new();
         for folder in &folders {
@@ -280,12 +283,14 @@ impl LocalLibrary {
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map_or(0, |d| d.as_secs());
-                if let Some(same) =
-                    known.iter().find(|f| f.path == path && f.bytes == bytes && f.modified_s == modified_s)
-                {
+                if let Some(same) = known.get(&path).filter(|f| f.bytes == bytes && f.modified_s == modified_s) {
                     return Some(same.clone());
                 }
-                let info = (self.read_info)(&path)?;
+                // A damaged file can make the decoder panic: the scan goes on.
+                let info = catch_unwind(AssertUnwindSafe(|| (self.read_info)(&path))).unwrap_or_else(|_| {
+                    tracing::warn!("local library: cannot read {}", path.display());
+                    None
+                })?;
                 let (name_title, name_artist) = from_file_name(&path);
                 Some(LocalFile {
                     id: file_id(&path),
@@ -493,12 +498,27 @@ impl Catalog for LocalCatalog {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_file_that_panics_the_decoder_does_not_end_the_scan() {
+        let dir = std::env::temp_dir().join(format!("gengfi-local-panic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["damaged.mp3", "good.mp3"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let (info, cover) = fake_reader();
+        let library = LocalLibrary::new(None, info, cover);
+        let status = library.set_folders(vec![dir.clone()]).unwrap();
+        assert_eq!((status.tracks, status.scanning), (1, false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn fake_reader() -> (ReadInfo, ReadCover) {
         let info: ReadInfo = Arc::new(|p: &Path| {
             let name = p.file_name()?.to_str()?;
             if name.starts_with("broken") {
                 return None;
             }
+            assert!(!name.starts_with("damaged"), "the decoder panics");
             Some(FileInfo {
                 title: name.starts_with("tagged").then(|| "Tagged title".to_owned()),
                 artist: name.starts_with("tagged").then(|| "Tagged artist".to_owned()),
