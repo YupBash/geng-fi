@@ -243,6 +243,17 @@ impl SoundEffect {
         Self::Telephone,
     ];
 
+    /// Songs last as long as without it.
+    pub fn keeps_time(self) -> bool {
+        self.speed_permille() == 1_000
+    }
+
+    /// A guest of a room may go from this effect to `to`: any that leaves the
+    /// speed alone, unless the host slowed or sped up the music for everybody.
+    pub fn guest_may_pick(self, to: SoundEffect) -> bool {
+        self == to || self.keeps_time() && to.keeps_time()
+    }
+
     /// Playback speed in thousandths (the pitch follows, like a record).
     pub fn speed_permille(self) -> u32 {
         match self {

@@ -14,20 +14,27 @@ use crate::widgets::{buttons, common};
 use egui::{Align2, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 /// Sidebar width in points.
-pub const WIDTH: f32 = 200.0;
+pub const WIDTH: f32 = 232.0;
 /// Width of the icons-only sidebar.
 pub const COMPACT_WIDTH: f32 = 64.0;
 /// Below this window width the sidebar collapses to icons.
 pub const AUTO_COMPACT_BELOW: f32 = 900.0;
-const ITEM_HEIGHT: f32 = 28.0;
-/// Their height in a window too short for the pages above.
+/// Height of the rows where there is room: they breathe.
+const ITEM_HEIGHT: f32 = 38.0;
+/// Their least height, in a short window.
 const SHORT_ITEM_HEIGHT: f32 = 24.0;
+/// Room taken by the label of the library and the margins around it.
+const GROUPS: f32 = 60.0;
+/// The same for a first pin or playlist under them.
+const FIRST_PLACE: f32 = 80.0;
+/// The rows aren't made smaller than this only to show it.
+const AIRY: f32 = 30.0;
 /// Height of the pins and playlists, which have a cover.
-const PLACE_HEIGHT: f32 = 32.0;
+const PLACE_HEIGHT: f32 = 40.0;
 /// Centre of the icons and covers, from the left edge of a row.
-const ICON_X: f32 = 20.0;
+pub const ICON_X: f32 = 22.0;
 /// Start of the labels.
-const LABEL_X: f32 = 42.0;
+pub const LABEL_X: f32 = 48.0;
 
 /// One page of the list.
 type Item = (Icon, &'static str, Route);
@@ -131,7 +138,7 @@ fn item(ui: &mut Ui, cx: &mut Cx<'_>, item: &Item, current: &Route, compact: boo
 
 /// Room between two groups: their label, or a hairline when compact.
 fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
-    ui.add_space(space::M);
+    ui.add_space(space::L);
     if compact {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         let x = rect.shrink2(vec2(space::M, 0.0)).x_range();
@@ -142,7 +149,7 @@ fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
             ui.add_space(space::M);
             common::caption(ui, text);
         });
-        ui.add_space(space::XS);
+        ui.add_space(space::S);
     }
 }
 
@@ -245,7 +252,8 @@ pub fn show(
         cx.emit(Intent::LoadMyPlaylists);
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    let height = item_height(ui.available_height() - 2.0 * space::S - ACCOUNT_HEIGHT);
+    let places = !cx.prefs.pinned.is_empty() || cx.my_playlists.ready().is_some_and(|p| !p.is_empty());
+    let height = item_height(ui.available_height() - 2.0 * space::S - ACCOUNT_HEIGHT, places);
     let app_rows = APP.len() as f32 * height + 2.0 * space::S;
     // A window with no room for both groups scrolls through them as one.
     let one_list = ui.available_height() - app_rows - ACCOUNT_HEIGHT < LISTEN.len() as f32 * height;
@@ -284,11 +292,13 @@ pub fn show(
     account_line(ui, cx, account, photo, compact);
 }
 
-/// Height of the rows with `room` points for them all: smaller rather than
-/// some of the pages out of sight.
-fn item_height(room: f32) -> f32 {
+/// Height of the rows with `room` points for them all: as airy as the window
+/// allows, with every page in sight.
+fn item_height(room: f32, places: bool) -> f32 {
     let rows = (LISTEN.len() + MINE.len() + APP.len()) as f32;
-    if room < rows * ITEM_HEIGHT + space::M + space::S { SHORT_ITEM_HEIGHT } else { ITEM_HEIGHT }
+    let fits = |room: f32| (room / rows).floor().clamp(SHORT_ITEM_HEIGHT, ITEM_HEIGHT);
+    let pages = fits(room - GROUPS);
+    if places { fits(room - GROUPS - FIRST_PLACE).max(pages.min(AIRY)) } else { pages }
 }
 
 /// The account, which opens its settings, and the keyboard shortcuts.
@@ -382,10 +392,11 @@ mod tests {
     fn every_page_shows_in_a_laptops_window() {
         // The window without the player bar, the logo and the menu button.
         let room = 720.0 - crate::views::player_bar::HEIGHT - 80.0 - ACCOUNT_HEIGHT - 2.0 * space::S;
-        let rows = (LISTEN.len() + MINE.len() + APP.len()) as f32 * item_height(room);
-        assert!(rows + space::M + space::S + 1.0 <= room, "{rows} in {room}");
-        assert_eq!(item_height(700.0), ITEM_HEIGHT);
-        assert_eq!(item_height(300.0), SHORT_ITEM_HEIGHT, "the smallest window scrolls");
+        let rows = (LISTEN.len() + MINE.len() + APP.len()) as f32 * item_height(room, false);
+        assert!(rows + GROUPS <= room, "{rows} in {room}");
+        assert_eq!(item_height(700.0, false), ITEM_HEIGHT);
+        assert_eq!((item_height(560.0, false), item_height(560.0, true)), (33.0, AIRY), "in between: what fits");
+        assert_eq!(item_height(300.0, false), SHORT_ITEM_HEIGHT, "the smallest window scrolls");
     }
 
     #[test]
@@ -412,7 +423,7 @@ mod tests {
             title: title.into(),
             ..Default::default()
         };
-        let mut stage = crate::testing::Stage::new(vec2(WIDTH, 800.0));
+        let mut stage = crate::testing::Stage::new(vec2(WIDTH, 960.0));
         stage.prefs.pinned = vec![Place::new(PlaceKind::Playlist, "PL1", "Pinned one", &[]).unwrap()];
         stage.prefs.hidden_playlists = vec!["PL3".into()];
         let mine = [("LM", "Liked music"), ("PL1", "Pinned one"), ("PL2", "Slow songs"), ("PL3", "Hidden")];

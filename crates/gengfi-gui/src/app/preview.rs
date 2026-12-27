@@ -628,6 +628,13 @@ fn shots() -> Vec<Shot> {
         shot("together", Route::Together),
         with("room", Route::Together, |p| preview_room(p, 3)),
         with("room-full", Route::Together, |p| preview_room(p, 12)),
+        with("room-guest", Route::Together, |p| {
+            preview_room(p, 3);
+            let mut room = p.app.pages.together.status().clone();
+            room.role = Some(gengfi_model::api::RoomRole::Guest);
+            room.invite = None;
+            p.app.pages.together.apply(Ok(room));
+        }),
         with("room-alone", Route::Together, |p| preview_room(p, 0)),
         Shot { set: |p| preview_room(p, 5), ..sized("room-small", Route::Together, 720.0, 540.0, 2.0) },
         shot("extensions", Route::Extensions),

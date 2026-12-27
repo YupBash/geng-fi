@@ -247,6 +247,56 @@ impl Command {
         }
     }
 
+    /// It changes what plays or how: in a listening room, only the host's do.
+    /// Volume, equalizer, other effects, sleep timer and likes stay each one's own.
+    pub fn directs_music(&self, current: &PlaybackSettings) -> bool {
+        match self {
+            Command::Play
+            | Command::Pause
+            | Command::TogglePlay
+            | Command::Stop
+            | Command::Next
+            | Command::Previous
+            | Command::Seek { .. }
+            | Command::SeekBy { .. }
+            | Command::SetShuffle { .. }
+            | Command::ToggleShuffle
+            | Command::SetRepeat { .. }
+            | Command::CycleRepeat
+            | Command::SetAutoplay { .. }
+            | Command::PlayTracks { .. }
+            | Command::PlayPlaylist { .. }
+            | Command::PlayAlbum { .. }
+            | Command::PlayArtist { .. }
+            | Command::PlayVideo { .. }
+            | Command::StartRadio { .. }
+            | Command::Enqueue { .. }
+            | Command::SetUpNext { .. }
+            | Command::RemoveFromQueue { .. }
+            | Command::MoveInQueue { .. }
+            | Command::ClearQueue { .. }
+            | Command::PlayQueueItem { .. }
+            | Command::ShuffleQueue
+            // Blocking the song that plays skips it.
+            | Command::Block { .. } => true,
+            // Nightcore and slowed change the speed: the host sets them for all.
+            Command::SetPlaybackSettings { settings } => !current.sound.guest_may_pick(settings.sound),
+            Command::SetVolume { .. }
+            | Command::ChangeVolume { .. }
+            | Command::SetMuted { .. }
+            | Command::ToggleMute
+            | Command::SetDuck { .. }
+            | Command::SetSleepTimer { .. }
+            | Command::Unblock { .. }
+            | Command::SetEqOverride { .. }
+            | Command::Rate { .. }
+            | Command::ToggleLikeCurrent
+            | Command::Overlay(_)
+            | Command::ShowWindow
+            | Command::Shutdown => false,
+        }
+    }
+
     /// Parses the simple, argument-less command names used by hotkey bindings and
     /// the CLI (`"toggle_play"`, `"next"`, `"volume_up"`, `"overlay_toggle"`, ...).
     pub fn from_action_name(name: &str) -> Option<Command> {
@@ -312,6 +362,23 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_directs_the_music_and_each_one_their_volume() {
+        use crate::settings::SoundEffect;
+        let now = PlaybackSettings::default();
+        let nightcore = PlaybackSettings { sound: SoundEffect::Nightcore, ..now.clone() };
+        let crossfade = PlaybackSettings { crossfade_secs: 4.0, ..now.clone() };
+        assert!(Command::SetPlaybackSettings { settings: nightcore }.directs_music(&now));
+        assert!(!Command::SetPlaybackSettings { settings: crossfade }.directs_music(&now));
+        let bass = PlaybackSettings { sound: SoundEffect::BassBoost, ..now.clone() };
+        let to_bass = Command::SetPlaybackSettings { settings: bass };
+        assert!(!to_bass.directs_music(&now), "each one's own effect");
+        let slowed = PlaybackSettings { sound: SoundEffect::SlowedReverb, ..now.clone() };
+        assert!(to_bass.directs_music(&slowed), "it would leave the host's speed");
+        assert!(Command::Pause.directs_music(&now) && Command::Seek { position_ms: 1 }.directs_music(&now));
+        assert!(!Command::SetVolume { volume: 3 }.directs_music(&now) && !Command::ToggleMute.directs_music(&now));
+    }
 
     #[test]
     fn command_json_shape() {

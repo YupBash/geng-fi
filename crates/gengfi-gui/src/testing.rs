@@ -46,6 +46,7 @@ pub struct Stage {
     pub size: Vec2,
     pub my_playlists: Loadable<Vec<PlaylistSummary>>,
     pub in_room: bool,
+    pub managed: Option<crate::views::Managed>,
     net: Net,
     art: ArtworkCache,
     likes: LikeOverrides,
@@ -70,6 +71,7 @@ impl Stage {
             size,
             my_playlists: Loadable::default(),
             in_room: false,
+            managed: None,
             net,
             art,
             likes: LikeOverrides::default(),
@@ -108,6 +110,7 @@ impl Stage {
             my_playlists: &self.my_playlists,
             in_room: self.in_room,
             room_unread: self.in_room,
+            managed: self.managed.clone(),
         };
         let mut out = self.ctx.run_ui(input, |ui| draw(ui, &mut cx));
         out.textures_delta.clear();

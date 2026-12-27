@@ -193,6 +193,29 @@ pub struct Cx<'a> {
     pub in_room: bool,
     /// Its chat has something new.
     pub room_unread: bool,
+    /// The host of the room directs the music here.
+    pub managed: Option<Managed>,
+}
+
+/// Whose music plays, for a guest of a listening room.
+#[derive(Clone, Debug)]
+pub struct Managed {
+    pub name: String,
+    /// Paused on this PC only: play catches up with the host.
+    pub paused_here: bool,
+}
+
+impl Managed {
+    pub fn label(&self) -> String {
+        crate::i18n::trf("Managed by {name}", &[("name", &self.name)])
+    }
+
+    pub fn why(&self) -> String {
+        crate::i18n::trf(
+            "{name} manages the music in this room. Right-click a song to propose it.",
+            &[("name", &self.name)],
+        )
+    }
 }
 
 impl Cx<'_> {

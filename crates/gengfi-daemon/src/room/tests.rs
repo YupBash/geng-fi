@@ -279,15 +279,14 @@ fn a_cancelled_invitation_no_longer_opens() {
 
 #[test]
 fn the_hosts_speed_is_borrowed_and_given_back() {
-    use gengfi_model::settings::SoundEffect;
     let player = FakePlayer::default();
     let mut local = playing("dQw4w9WgXcQ", 0);
     local.settings.sound = SoundEffect::EightD;
     let mut sound = Borrowed::default();
-    sound.match_speed(&player, &local, 1_000);
+    sound.match_host(&player, &local, 1_000);
     assert!(player.commands.lock().is_empty(), "same speed: the guest's own taste");
-    sound.match_speed(&player, &local, 1_250);
-    sound.match_speed(&player, &local, 1_250);
+    sound.match_host(&player, &local, 1_250);
+    sound.match_host(&player, &local, 1_250);
     let asked = |c: &Command| match c {
         Command::SetPlaybackSettings { settings } => settings.sound,
         other => panic!("{other:?}"),
@@ -296,6 +295,74 @@ fn the_hosts_speed_is_borrowed_and_given_back() {
     player.snapshot.lock().settings.sound = SoundEffect::Nightcore;
     sound.give_back(&player);
     assert_eq!(asked(player.commands.lock().last().unwrap()), SoundEffect::EightD);
+}
+
+#[test]
+fn a_guest_keeps_their_effect_and_nothing_repeats() {
+    let player = FakePlayer::default();
+    let sounds = || {
+        let of = |c: &Command| match c {
+            Command::SetPlaybackSettings { settings } => Some(settings.sound),
+            _ => None,
+        };
+        player.commands.lock().drain(..).filter_map(|c| of(&c)).collect::<Vec<_>>()
+    };
+    let mut local = playing("dQw4w9WgXcQ", 0);
+    local.repeat = RepeatMode::One;
+    let mut sound = Borrowed::default();
+    sound.match_host(&player, &local, 1_000);
+    assert_eq!(player.commands.lock().drain(..).collect::<Vec<_>>(), [Command::SetRepeat { mode: RepeatMode::Off }]);
+    local.repeat = RepeatMode::Off;
+    for own in [SoundEffect::BassBoost, SoundEffect::LoFi] {
+        // The host slows the music down, then not: their own effect is back,
+        // the one they have now and not the first one.
+        local.settings.sound = own;
+        sound.match_host(&player, &local, 1_000);
+        assert_eq!(sounds(), [], "{own:?}: theirs");
+        sound.match_host(&player, &local, 850);
+        assert_eq!(sounds(), [SoundEffect::SlowedReverb]);
+        local.settings.sound = SoundEffect::SlowedReverb;
+        sound.asked = None;
+        sound.match_host(&player, &local, 1_000);
+        assert_eq!(sounds(), [own]);
+        sound.asked = None;
+        local.settings.sound = own;
+        sound.match_host(&player, &local, 1_000);
+    }
+    player.snapshot.lock().settings.sound = SoundEffect::LoFi;
+    sound.give_back(&player);
+    assert_eq!(player.commands.lock().drain(..).collect::<Vec<_>>(), [Command::SetRepeat { mode: RepeatMode::One }]);
+}
+
+#[test]
+fn only_the_host_directs_the_music() {
+    let (host_player, guest_player) = (Arc::new(FakePlayer::default()), Arc::new(FakePlayer::default()));
+    *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    let (room, port, key) = through_tunnel(host_player);
+    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None).expect("joined");
+    let refused = |room: &Room, command: &Command| room.refuses(command, PlaybackSettings::default);
+    let nightcore = Command::SetPlaybackSettings {
+        settings: PlaybackSettings { sound: SoundEffect::Nightcore, ..Default::default() },
+    };
+    for command in [Command::Pause, Command::Next, Command::Seek { position_ms: 1 }, Command::Play] {
+        assert!(refused(&guest, &command), "{command:?}");
+        assert!(!refused(&room, &command), "the host's: {command:?}");
+    }
+    assert!(refused(&guest, &nightcore) && !refused(&room, &nightcore), "the host's, for all");
+    let bass = Command::SetPlaybackSettings {
+        settings: PlaybackSettings { sound: SoundEffect::BassBoost, ..Default::default() },
+    };
+    assert!(!refused(&guest, &bass) && !refused(&room, &bass), "each one's own");
+    assert!(!refused(&guest, &Command::SetVolume { volume: 20 }));
+    // Paused by something else than the user: they can come back.
+    *guest_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    std::thread::sleep(Duration::from_millis(3_200));
+    guest_player.snapshot.lock().status = PlaybackStatus::Paused;
+    wait_for("the pause to be noticed", || guest.status().paused_here);
+    assert!(!refused(&guest, &Command::TogglePlay) && refused(&guest, &Command::Next));
+    room.leave();
+    wait_for("the end", || !guest.status().connected);
+    assert!(!refused(&guest, &Command::Next), "their own music again");
 }
 
 /// The real thing, through Cloudflare: fetches cloudflared, opens a tunnel and

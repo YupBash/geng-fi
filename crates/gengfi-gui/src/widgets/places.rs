@@ -149,7 +149,8 @@ pub fn pin_row(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place, n: usize, open: bool
     if ui.is_rect_visible(rect) {
         crate::views::sidebar::row_fill(ui, &response, rect, open);
         let side = height - 8.0;
-        let center = if compact { rect.center() } else { pos2(rect.left() + 20.0, rect.center().y) };
+        let center =
+            if compact { rect.center() } else { pos2(rect.left() + crate::views::sidebar::ICON_X, rect.center().y) };
         let cover = Rect::from_center_size(center, vec2(side, side));
         paint_cover(ui, cx, cover, place, theme::radius_art().min(4));
         let p = palette::current();
@@ -159,7 +160,7 @@ pub fn pin_row(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place, n: usize, open: bool
             _ => p.text_dim,
         };
         if !compact {
-            let x = rect.left() + 42.0;
+            let x = rect.left() + crate::views::sidebar::LABEL_X;
             let end = if hovered { button.left() } else { rect.right() - 6.0 };
             let font = if open { theme::strong(theme::size::LABEL) } else { theme::regular(theme::size::LABEL) };
             common::paint_elided(ui, pos2(x, rect.center().y), &place.title, font, fg, end - x);

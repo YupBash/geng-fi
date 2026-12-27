@@ -367,6 +367,23 @@ pub struct RoomStatus {
     /// `false` when the host's Geng-fi is too old for the chat.
     #[serde(default)]
     pub can_chat: bool,
+    /// Paused on this PC only (sleep timer, headphones unplugged...) while the
+    /// host plays: `play` catches up with the host (guest only).
+    #[serde(default)]
+    pub paused_here: bool,
+}
+
+impl RoomStatus {
+    /// Name of the host whose music plays here, for a guest.
+    pub fn managed_by(&self) -> Option<&str> {
+        (self.role == Some(RoomRole::Guest) && (self.connected || self.reconnecting)).then_some(&self.host_name)
+    }
+
+    /// `command` is the host's to give, not this PC's.
+    pub fn refuses(&self, command: &crate::Command, current: &crate::PlaybackSettings) -> bool {
+        let catches_up = self.paused_here && matches!(command, crate::Command::Play | crate::Command::TogglePlay);
+        self.managed_by().is_some() && !catches_up && command.directs_music(current)
+    }
 }
 
 /// Longest message of a room's chat, in characters.

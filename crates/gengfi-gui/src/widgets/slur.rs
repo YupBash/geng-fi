@@ -94,6 +94,7 @@ pub fn seek(
     arc_height: f32,
     fraction: f32,
     duration_ms: Option<u64>,
+    movable: bool,
 ) -> Option<SliderChange> {
     let id = preview_id(id_salt);
     let response = ui.interact(rect, id, Sense::click_and_drag());
@@ -102,7 +103,7 @@ pub fn seek(
 
     let mut change = None;
     let mut shown = fraction.clamp(0.0, 1.0);
-    if enabled {
+    if enabled && movable {
         if let Some(pos) = response.interact_pointer_pos() {
             let v = slur.fraction_at(pos.x);
             if response.dragged() {
@@ -124,9 +125,10 @@ pub fn seek(
     }
 
     let percent = f64::from((shown * 100.0).round());
-    response.widget_info(|| egui::WidgetInfo::slider(enabled, percent, crate::i18n::tr("Playback position")));
+    response
+        .widget_info(|| egui::WidgetInfo::slider(enabled && movable, percent, crate::i18n::tr("Playback position")));
     if ui.is_rect_visible(rect) {
-        let active = enabled && (response.hovered() || response.dragged());
+        let active = enabled && movable && (response.hovered() || response.dragged());
         let played = Stroke::new(if active { 2.5 } else { 2.0 }, palette::accent());
         let rest = Stroke::new(
             1.0,

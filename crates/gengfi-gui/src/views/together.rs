@@ -63,6 +63,11 @@ impl TogetherPage {
         }
     }
 
+    #[cfg(test)]
+    pub fn status(&self) -> &RoomStatus {
+        &self.status
+    }
+
     /// Something was said since the room was last looked at.
     pub fn unread(&self) -> bool {
         self.status.role.is_some() && self.status.chat.last().is_some_and(|m| m.id > self.seen)
@@ -93,6 +98,17 @@ impl TogetherPage {
     /// In a room whose chat takes proposals.
     pub fn can_propose(&self) -> bool {
         self.status.role.is_some() && self.status.connected && self.status.can_chat
+    }
+
+    /// Set for a guest: the host directs the music.
+    pub fn managed(&self) -> Option<crate::views::Managed> {
+        let name = self.status.managed_by()?.to_owned();
+        Some(crate::views::Managed { name, paused_here: self.status.paused_here })
+    }
+
+    /// Why `command` can't be given in this room, if it can't.
+    pub fn refusal(&self, command: &Command, settings: &gengfi_model::PlaybackSettings) -> Option<String> {
+        self.managed().filter(|_| self.status.refuses(command, settings)).map(|managed| managed.why())
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, account: Option<&str>) {

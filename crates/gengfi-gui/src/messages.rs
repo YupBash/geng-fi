@@ -33,6 +33,7 @@ const OWN_ERRORS: &[(&str, &str)] = &[
     ),
     ("this file is no longer in the library", n_!("This file isn't in your folders anymore.")),
     ("was moved or deleted", n_!("This file was moved or deleted.")),
+    ("the room's host manages the music", n_!("The host manages the music in this room.")),
     ("engine is busy", n_!("The player is busy. Try again in a moment.")),
 ];
 

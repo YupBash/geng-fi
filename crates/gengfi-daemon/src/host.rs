@@ -170,6 +170,16 @@ impl DaemonHost {
 impl Host for DaemonHost {
     fn dispatch(&self, command: Command) -> Result<()> {
         tracing::debug!(command = command.name(), "dispatch");
+        // Everything the user does comes through here (window, keys, overlay,
+        // scripts); the room itself talks to the engine. Not waited for: a room
+        // being opened holds the lock for long, and we aren't a guest then.
+        let refused = self
+            .room
+            .try_lock_for(std::time::Duration::from_millis(50))
+            .is_some_and(|room| room.as_ref().is_some_and(|r| r.refuses(&command, || self.engine.snapshot().settings)));
+        if refused {
+            return Err(GengfiError::invalid("the room's host manages the music"));
+        }
         match command {
             Command::Overlay(action) => self.overlay_command(action),
             Command::ShowWindow => crate::runtime::show_window(),

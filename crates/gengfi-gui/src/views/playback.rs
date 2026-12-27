@@ -401,7 +401,9 @@ fn sound_effects(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form, s: &PlaybackSett
     let help = tr(
         "On everything you play, in game too. Slowed and Nightcore change the speed and the pitch; 8D turns the song around your head (with headphones).",
     );
-    if let Some(sound) = form.choice(ui, tr("Sound effects"), help, &effects, Some(s.sound)) {
+    // In a friend's room, the speed is the host's.
+    let refused = |e| cx.managed.as_ref().filter(|_| !s.sound.guest_may_pick(e)).map(crate::views::Managed::label);
+    if let Some(sound) = form.choice_among(ui, tr("Sound effects"), help, &effects, Some(s.sound), refused) {
         send(cx, PlaybackSettings { sound, ..s.clone() });
     }
 }
@@ -419,6 +421,21 @@ mod tests {
             let slider = stage.find(&format!("{name} Hz: +0.0 dB")).rect.center().x;
             let text = stage.place(name).center().x;
             assert!((slider - text).abs() <= 1.0, "{name}: slider at {slider}, name at {text}");
+        }
+    }
+
+    #[test]
+    fn a_guest_picks_any_effect_that_keeps_the_speed() {
+        let mut page = PlaybackCards::default();
+        let mut stage = crate::testing::Stage::new(vec2(1_000.0, 1_200.0));
+        stage.managed = Some(crate::views::Managed { name: "Ben".into(), paused_here: false });
+        for (name, allowed) in [("Nightcore", false), ("Slowed + Reverb", false), ("Bass Boosted", true)] {
+            stage.intents.clear();
+            let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| page.sound(ui, cx, &mut Form::new(""));
+            stage.frame(vec![], &mut draw);
+            let at = stage.place(name).center();
+            stage.click_at(at, &mut draw);
+            assert_eq!(!stage.intents.is_empty(), allowed, "{name}");
         }
     }
 

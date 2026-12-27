@@ -9,7 +9,7 @@ use crate::i18n::{tr, trf};
 use crate::nav::Route;
 use crate::shortcuts::keys;
 use crate::theme::{self, Icon, palette};
-use crate::views::{Cx, Intent};
+use crate::views::{Cx, Intent, Managed};
 use crate::widgets::slider::{SliderChange, thin_slider};
 use crate::widgets::{art, buttons, common, slur, tracks};
 use egui::{Align, Align2, CursorIcon, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
@@ -60,7 +60,8 @@ fn slur_progress(ui: &mut Ui, cx: &mut Cx<'_>, rect: Rect, id_salt: &str, rise: 
         (Some(v), Some(d)) => (f64::from(v) * d as f64) as u64,
         _ => cx.player.position(cx.now_ms),
     };
-    let change = slur::seek(ui, id_salt, arc, rise, fraction(cx), duration);
+    // Only the host of a room moves in the song.
+    let change = slur::seek(ui, id_salt, arc, rise, fraction(cx), duration, cx.managed.is_none());
     if let (Some(SliderChange::Committed(v)), Some(d)) = (change, duration) {
         cx.command(Command::Seek { position_ms: (f64::from(v) * d as f64) as u64 });
     }
@@ -229,6 +230,10 @@ fn transport_width(with_modes: bool) -> f32 {
 
 /// Shuffle / previous / play-pause / next / repeat.
 fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
+    if let Some(managed) = cx.managed.clone() {
+        managed_by(ui, cx, &managed);
+        return;
+    }
     let snap = &cx.player.snapshot;
     let (shuffle, repeat, playing) = (snap.shuffle, snap.repeat, cx.player.is_playing());
     let loading = cx.player.is_loading(cx.now_ms);
@@ -253,6 +258,27 @@ fn transport(ui: &mut Ui, cx: &mut Cx<'_>, with_modes: bool) {
         if buttons::icon_toggle(ui, icon, 13.0, repeat != RepeatMode::Off, repeat_label(repeat)).clicked() {
             cx.command(Command::CycleRepeat);
         }
+    }
+}
+
+/// In a friend's room, instead of the transport: who directs the music.
+fn managed_by(ui: &mut Ui, cx: &mut Cx<'_>, managed: &Managed) {
+    ui.spacing_mut().item_spacing.x = 6.0;
+    if managed.paused_here && buttons::play_button(ui, false, cx.player.is_loading(cx.now_ms), 34.0).clicked() {
+        cx.command(Command::Play);
+    }
+    let label = managed.label();
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    buttons::speak(&response, egui::Role::Button, &label);
+    let strength = if response.hovered() { 0.24 } else { 0.15 };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, palette::accent().gamma_multiply(strength));
+    let font = theme::strong(theme::size::SECONDARY);
+    let text = common::elided(ui, &label, font, palette::text(), rect.width() - 44.0);
+    let left = rect.center().x - (text.size().x + 20.0) / 2.0;
+    common::paint_icon(ui, pos2(left + 7.0, rect.center().y), Icon::Radio, 13.0, palette::accent());
+    ui.painter().galley(pos2(left + 20.0, rect.center().y - text.size().y / 2.0), text, palette::text());
+    if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(managed.why()).clicked() {
+        cx.navigate(Route::Together);
     }
 }
 
@@ -335,7 +361,7 @@ fn more_menu(ui: &mut Ui, cx: &mut Cx<'_>, visualizer_open: bool, modes: bool) {
     let sound = cx.player.snapshot.settings.sound != SoundEffect::None;
     let button = buttons::icon_toggle(ui, Icon::More, 14.0, visualizer_open || sleep || sound, tr("More actions"));
     egui::Popup::menu(&button).show(|ui| {
-        if !modes {
+        if !modes && cx.managed.is_none() {
             if ui.selectable_label(shuffle, tr("Shuffle")).clicked() {
                 cx.command(Command::ToggleShuffle);
             }
@@ -371,7 +397,12 @@ fn sound_menu(ui: &mut Ui, cx: &mut Cx<'_>) {
     ui.set_min_width(170.0);
     for e in SoundEffect::ALL {
         let label = crate::views::playback::sound_label(e);
-        if ui.radio(settings.sound == e, label).clicked() && settings.sound != e {
+        let fits = cx.managed.is_none() || settings.sound.guest_may_pick(e);
+        let mut radio = ui.add_enabled(fits, egui::RadioButton::new(settings.sound == e, label));
+        if let Some(managed) = cx.managed.as_ref().filter(|_| !fits) {
+            radio = radio.on_disabled_hover_text(managed.label());
+        }
+        if radio.clicked() && settings.sound != e {
             cx.command(Command::SetPlaybackSettings {
                 settings: gengfi_model::settings::PlaybackSettings { sound: e, ..settings.clone() },
             });
@@ -711,6 +742,20 @@ mod width_tests {
         let mut stage = Stage::new(vec2(width, 540.0));
         stage.load(song("dQw4w9WgXcQ", "Never Gonna Give You Up"));
         stage
+    }
+
+    #[test]
+    fn a_guest_sees_who_directs_the_music_instead_of_the_buttons() {
+        for width in [1280.0, 720.0, 480.0] {
+            let mut stage = stage(width);
+            stage.managed = Some(Managed { name: "Ben".into(), paused_here: false });
+            stage.frame(vec![], &mut draw);
+            stage.frame(vec![], &mut draw);
+            assert!(stage.texts.iter().any(|t| t.starts_with("Managed")), "{width}: {:?}", stage.texts);
+            let named = |start: &str| stage.items.iter().any(|i| i.label.starts_with(start));
+            assert!(!named("Next") && !named("Previous") && !named("Shuffle"), "{width}");
+            assert!(named("Mute"), "{width}: the volume stays theirs");
+        }
     }
 
     fn draw(ui: &mut Ui, cx: &mut Cx<'_>) {

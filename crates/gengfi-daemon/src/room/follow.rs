@@ -206,6 +206,11 @@ impl Follower {
         self.in_step || self.loading.is_some() || self.quiet_until.is_some()
     }
 
+    /// Paused here while the host plays.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
     /// The commands that bring `local` to `remote`, `elapsed_ms` old.
     pub fn next(
         &mut self,

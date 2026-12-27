@@ -32,7 +32,8 @@ use clock::Clock;
 use conn::{Conn, Received};
 use gengfi_model::api::{MAX_ROOM_TEXT, RoomMessage, RoomRole, RoomStatus};
 use gengfi_model::listen::{ListenLink, RoomInvite, clean_name, clean_text};
-use gengfi_model::{Command, GengfiError, PlaybackSettings, PlaybackStatus, PlayerSnapshot, Result, Track};
+use gengfi_model::settings::SoundEffect;
+use gengfi_model::{Command, GengfiError, PlaybackSettings, PlaybackStatus, PlayerSnapshot, RepeatMode, Result, Track};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -258,6 +259,15 @@ impl Room {
 
     pub fn is_host(&self) -> bool {
         self.board.is_some()
+    }
+
+    /// `command` is the host's to give. The settings are only asked of a guest.
+    pub fn refuses(&self, command: &Command, settings: impl FnOnce() -> PlaybackSettings) -> bool {
+        if self.is_host() {
+            return false;
+        }
+        let settings = settings();
+        self.shared.status.lock().refuses(command, &settings)
     }
 
     /// Opens a room on this PC. Nobody can come in before [`Room::open_tunnel`]
@@ -961,7 +971,7 @@ impl Visit {
             }
             let Some(remote) = &remote else { continue };
             let local = self.player.snapshot();
-            sound.match_speed(self.player.as_ref(), &local, remote.speed);
+            sound.match_host(self.player.as_ref(), &local, remote.speed);
             // An older host doesn't say when: as if the message took no time.
             let elapsed = clock
                 .host_time(now())
@@ -971,6 +981,7 @@ impl Visit {
                     tracing::warn!("room: {e}");
                 }
             }
+            self.shared.status.lock().paused_here = follower.held();
         }
     }
 
@@ -1017,20 +1028,31 @@ impl Visit {
 }
 
 /// The host may play with an effect that changes the speed (nightcore, slowed):
-/// following it needs the same speed here. The user's own effect comes back at
-/// the end.
+/// it plays here too. Otherwise the effect is the guest's own. No song repeats
+/// on its own. The user's choices come back at the end.
 #[derive(Default)]
 struct Borrowed {
-    own: Option<gengfi_model::settings::SoundEffect>,
+    own: Option<SoundEffect>,
     asked: Option<Instant>,
+    repeat: Option<RepeatMode>,
 }
 
 impl Borrowed {
-    fn match_speed(&mut self, player: &dyn Player, local: &PlayerSnapshot, speed: u32) {
-        use gengfi_model::settings::SoundEffect;
+    fn match_host(&mut self, player: &dyn Player, local: &PlayerSnapshot, speed: u32) {
+        if local.repeat != RepeatMode::Off && self.repeat.is_none() {
+            self.repeat = Some(local.repeat);
+            let _ = player.dispatch(Command::SetRepeat { mode: RepeatMode::Off });
+        }
         let here = local.settings.sound;
+        if here.speed_permille() == speed {
+            // Back to their own effect, which they may change from now on.
+            if here.keeps_time() && self.own.is_some_and(SoundEffect::keeps_time) {
+                self.own = None;
+            }
+            return;
+        }
         // One request at a time: the snapshot follows a moment later.
-        if here.speed_permille() == speed || self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+        if self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
             return;
         }
         let own = *self.own.get_or_insert(here);
@@ -1045,9 +1067,13 @@ impl Borrowed {
     }
 
     fn give_back(&mut self, player: &dyn Player) {
+        if let Some(mode) = self.repeat.take() {
+            let _ = player.dispatch(Command::SetRepeat { mode });
+        }
         let Some(own) = self.own.take() else { return };
         let settings = player.snapshot().settings;
-        if settings.sound != own {
+        // Unless they picked another one since.
+        if settings.sound != own && (settings.sound == SoundEffect::None || !settings.sound.keeps_time()) {
             let _ =
                 player.dispatch(Command::SetPlaybackSettings { settings: PlaybackSettings { sound: own, ..settings } });
         }

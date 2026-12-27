@@ -670,6 +670,10 @@ impl GengfiApp {
     // ---- actions & intents --------------------------------------------------------
 
     fn command(&mut self, command: Command) {
+        if let Some(why) = self.pages.together.refusal(&command, &self.player.snapshot.settings) {
+            self.toast(ToastKind::Info, why);
+            return;
+        }
         self.player.optimistic(&command, gengfi_model::time::now_ms());
         self.net.command(command);
     }
@@ -1205,6 +1209,7 @@ impl GengfiApp {
             my_playlists: &self.my_playlists,
             in_room: pages.together.can_propose(),
             room_unread: pages.together.unread(),
+            managed: pages.together.managed(),
         };
 
         if !self.prefs.welcome_done {

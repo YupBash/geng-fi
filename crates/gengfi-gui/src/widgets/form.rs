@@ -123,6 +123,19 @@ impl Form {
         options: &[(T, &str)],
         current: Option<T>,
     ) -> Option<T> {
+        self.choice_among(ui, title, help, options, current, |_| None)
+    }
+
+    /// The same, some values being greyed out: `refused` says why.
+    pub fn choice_among<T: PartialEq + Copy>(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        help: &str,
+        options: &[(T, &str)],
+        current: Option<T>,
+        refused: impl Fn(T) -> Option<String>,
+    ) -> Option<T> {
         let labels = options.iter().map(|(_, label)| *label).collect::<Vec<_>>().join(" ");
         if !self.begin(ui, &[title, help, &labels]) {
             return None;
@@ -132,7 +145,9 @@ impl Form {
         control(ui, title, help, width, Layout::left_to_right(Align::Center), |ui| {
             for (value, label) in options {
                 let selected = current == Some(*value);
-                if buttons::chip(ui, label, selected).clicked() && !selected {
+                let why = refused(*value);
+                let chip = ui.add_enabled_ui(why.is_none(), |ui| buttons::chip(ui, label, selected)).inner;
+                if chip.on_disabled_hover_text(why.unwrap_or_default()).clicked() && !selected {
                     picked = Some(*value);
                 }
             }
