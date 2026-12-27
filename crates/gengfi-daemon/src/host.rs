@@ -209,29 +209,64 @@ impl Host for DaemonHost {
         self.room.lock().as_ref().map(crate::room::Room::status).unwrap_or_default()
     }
 
-    fn room_host(&self, name: &str) -> Result<gengfi_model::api::RoomStatus> {
-        if let Some(old) = self.room.lock().take() {
-            old.leave();
+    fn room_host(&self, request: &gengfi_model::api::RoomHostRequest) -> Result<gengfi_model::api::RoomStatus> {
+        if request.tunnel && cfg!(target_os = "android") {
+            return Err(GengfiError::unsupported("a room can't be opened on a phone"));
         }
-        let room = crate::room::Room::host(Arc::new(self.engine.clone()), name, true)?;
+        let mut slot = self.room.lock();
+        // An open room stays, with the guests in it: only ways in are added.
+        let mut room = match slot.take() {
+            Some(room) if room.is_host() => room,
+            Some(room) if request.public => {
+                *slot = Some(room);
+                return Err(GengfiError::invalid("already listening with a friend"));
+            }
+            _ => crate::room::Room::host(Arc::new(self.engine.clone()), &request.name)?,
+        };
+        let opened = if request.tunnel { room.open_tunnel(&self.paths.data_dir.join("cloudflared")) } else { Ok(()) };
+        // The only way in before tunnels: what older clients expect.
+        let opened =
+            opened.and_then(|()| if request.direct || !request.tunnel { room.open_direct(true) } else { Ok(()) });
+        room.opened_for(request.public);
         let status = room.status();
-        *self.room.lock() = Some(room);
-        Ok(status)
+        *slot = Some(room);
+        opened.map(|()| status)
     }
 
     fn room_join(&self, code: &str, name: &str) -> Result<gengfi_model::api::RoomStatus> {
-        if let Some(old) = self.room.lock().take() {
-            old.leave();
+        let mine = self.room.lock().as_ref().map(crate::room::Room::status);
+        if let Some(mine) = mine.as_ref().and_then(|s| s.invite.as_ref())
+            && gengfi_model::listen::ListenLink::parse(code)
+                .and_then(|l| l.room)
+                .is_some_and(|r| r.tunnel == mine.tunnel)
+        {
+            return Err(GengfiError::invalid("this is your own room"));
         }
+        // The room we are in is only left once the other one let us in.
         let room = crate::room::Room::join(Arc::new(self.engine.clone()), code, name)?;
         let status = room.status();
-        *self.room.lock() = Some(room);
+        let old = self.room.lock().replace(room);
+        if let Some(old) = old {
+            old.leave();
+        }
         Ok(status)
     }
 
     fn room_leave(&self) {
-        if let Some(room) = self.room.lock().take() {
+        let room = self.room.lock().take();
+        if let Some(room) = room {
             room.leave();
+        }
+    }
+
+    fn room_unpublish(&self) {
+        let mut slot = self.room.lock();
+        if slot.as_mut().is_some_and(|room| !room.unpublish()) {
+            let room = slot.take();
+            drop(slot);
+            if let Some(room) = room {
+                room.leave();
+            }
         }
     }
 

@@ -38,9 +38,9 @@ jobs:
       # version taken from their content, so a changed file is fetched again.
       - name: Version the stylesheet and script links
         run: |
-          v=$(cat site/style.css site/app.js | sha1sum | cut -c1-8)
-          sed -i -E "s/(style\.css|app\.js)\?v=[0-9a-f]+/\1?v=$v/g" site/index.html site/fr/index.html
-          grep -c "?v=$v" site/index.html site/fr/index.html
+          v=$(cat site/style.css site/app.js site/listen/listen.js | sha1sum | cut -c1-8)
+          sed -i -E "s/(style\.css|app\.js|listen\.js)\?v=[0-9a-f]+/\1?v=$v/g" site/index.html site/fr/index.html site/listen/index.html
+          grep -c "?v=$v" site/index.html site/fr/index.html site/listen/index.html
 
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -57,7 +57,7 @@ jobs:
         run: |
           sleep 20
           bad=0
-          for f in index.html fr/index.html style.css app.js; do
+          for f in index.html fr/index.html listen/index.html style.css app.js listen/listen.js; do
             want=$(wc -c < "site/$f")
             for try in 1 2 3 4 5 6; do
               got=$(curl -fsS "${URL}${f}?check=$GITHUB_RUN_ID-$try" | wc -c)

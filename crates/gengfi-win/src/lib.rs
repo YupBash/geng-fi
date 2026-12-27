@@ -9,6 +9,8 @@
 //!   ducking), read through the public Core Audio API,
 //! * [`dpapi`]: per-user secret encryption,
 //! * [`random`]: secure random bytes for secrets (API token, game keys),
+//! * [`links`]: `gengfi://` links,
+//! * [`child`]: helper programs that never outlive the app,
 //! * [`misc`]: single-instance mutex, user locale, console attach.
 //!
 //! Everything that touches Win32 is behind `cfg(windows)`; other platforms get
@@ -18,10 +20,12 @@
 //! None of these features inject into, read from, or hook other processes.
 
 pub mod audio_meter;
+pub mod child;
 pub mod dpapi;
 #[cfg(windows)]
 mod ffi;
 pub mod hotkey;
+pub mod links;
 pub mod mac_app;
 pub mod media_controls;
 pub mod misc;

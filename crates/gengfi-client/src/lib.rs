@@ -244,13 +244,19 @@ impl Client {
     }
 
     /// Opens a listening room on this PC.
-    pub fn room_host(&self, name: &str) -> Result<gengfi_model::api::RoomStatus> {
-        self.post("/room/host", &gengfi_model::api::RoomHostRequest { name: name.to_owned() })
+    pub fn room_host(&self, request: &gengfi_model::api::RoomHostRequest) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/host", request)
     }
 
     /// Joins a friend's room.
     pub fn room_join(&self, code: &str, name: &str) -> Result<gengfi_model::api::RoomStatus> {
         self.post("/room/join", &gengfi_model::api::RoomJoinRequest { code: code.to_owned(), name: name.to_owned() })
+    }
+
+    /// Hands a "Listen on Geng-fi" link to the running app, which asks the user.
+    pub fn listen(&self, link: &str) -> Result<()> {
+        let body = gengfi_model::api::ListenRequest { link: link.to_owned() };
+        self.post::<_, gengfi_model::api::Ack>("/listen", &body).map(|_| ())
     }
 
     /// Leaves (or closes) the room.

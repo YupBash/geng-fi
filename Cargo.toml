@@ -61,7 +61,9 @@ ureq = { version = "3.5.2", default-features = false, features = ["native-tls", 
 tiny_http = "0.12.0"
 # Opens a port on the home router (UPnP) for listening rooms hosted on this PC.
 igd-next = { version = "0.18.0", features = ["ipv6"] }
-# CDP client for the browser sign-in (plain ws:// to 127.0.0.1 only: no TLS features).
+# TLS for the listening rooms' wss:// (the version ureq already brings).
+native-tls = "0.2.18"
+# CDP client for the browser sign-in and the listening rooms (TLS goes through native-tls directly).
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 # audio
@@ -97,6 +99,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Memory",
     "Win32_System_Threading",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Console",
     "Win32_System_Com",

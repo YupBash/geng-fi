@@ -7,7 +7,8 @@ use crate::theme::{self, Icon, palette, space};
 use crate::views::Cx;
 use crate::widgets::{buttons, common};
 use egui::{RichText, Ui};
-use gengfi_model::api::{RoomRole, RoomStatus};
+use gengfi_model::api::{RoomHostRequest, RoomRole, RoomStatus, TunnelState};
+use gengfi_model::listen::ListenLink;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_secs(1);
@@ -21,7 +22,8 @@ pub struct TogetherPage {
     busy: bool,
     error: Option<String>,
     polled: Option<Instant>,
-    copied: bool,
+    /// What was copied last.
+    copied: Option<String>,
 }
 
 impl TogetherPage {
@@ -52,7 +54,7 @@ impl TogetherPage {
             ui.set_max_width(640.0);
             ui.add(egui::Label::new(
             RichText::new(tr(
-                "One of you opens a room, the others join with its code and hear the same music at the same moment. Each Geng-fi plays the songs on its own: only the song and its position are shared.",
+                "One of you opens a room, the others join with its link and hear the same music at the same moment. Each Geng-fi plays the songs on its own: only the song and its position are shared.",
             ))
             .color(palette::text_dim()),
         ).wrap());
@@ -88,20 +90,24 @@ impl TogetherPage {
             let open = ui
                 .add_enabled_ui(!self.busy, |ui| buttons::pill_button(ui, Some(Icon::Radio), tr("Open a room"), true));
             if open.inner.clicked() {
-                self.busy = true;
-                self.error = None;
-                let name = self.name.clone();
-                cx.net.fetch(move |c| Msg::Room(c.room_host(&name)));
+                self.open(cx, false);
             }
+            ui.add_space(space::S);
+            faint(
+                ui,
+                tr(
+                    "It goes through Cloudflare, so it works behind any router and your address stays hidden. The first time, Geng-fi downloads Cloudflare's program (20 to 55 MB); it only runs while a room is open.",
+                ),
+            );
             ui.add_space(space::XXL);
             ui.label(theme::title(tr("Join a friend"), theme::size::SECTION));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.code)
-                        .hint_text(tr("Paste the room code (GF1.…)"))
+                        .hint_text(tr("Paste the link or the room code"))
                         .desired_width(360.0),
                 );
-                let ok = !self.busy && self.code.trim().starts_with("GF1.");
+                let ok = !self.busy && is_invitation(self.code.trim());
                 if ui.add_enabled_ui(ok, |ui| buttons::pill_button(ui, None, tr("Join"), false)).inner.clicked() {
                     self.busy = true;
                     self.error = None;
@@ -129,29 +135,96 @@ impl TogetherPage {
                     .color(palette::text()),
             );
             ui.add_space(space::S);
-            ui.label(
-                RichText::new(tr("Send this code to your friends (Discord, messages…):")).color(palette::text_dim()),
-            );
-            if let Some(code) = &status.code {
-                ui.horizontal(|ui| {
-                    let shown = crate::format::ellipsize(code, 48);
-                    ui.label(RichText::new(shown).font(egui::FontId::monospace(13.0)));
-                    let label = if self.copied { tr("Copied") } else { tr("Copy the code") };
-                    if buttons::pill_button(ui, Some(Icon::Copy), label, true).clicked() {
-                        ui.ctx().copy_text(code.clone());
-                        self.copied = true;
-                    }
-                });
+            self.link_part(ui, &status);
+            if status.public {
+                ui.add_space(space::S);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr(
+                            "Open to anyone who sees your Discord profile. Closing the room also turns that off.",
+                        ))
+                        .color(palette::text()),
+                    )
+                    .wrap(),
+                );
             }
-            ui.add_space(8.0);
-            for line in reach_lines(&status.reachability) {
-                ui.add(egui::Label::new(RichText::new(line.0).color(line.1)).wrap());
-            }
-            ui.add_space(space::S);
+            ui.add_space(10.0);
+            self.direct_part(ui, cx, &status);
+            ui.add_space(10.0);
             members(ui, &status.members);
             ui.add_space(12.0);
             if buttons::pill_button(ui, None, tr("Close the room"), false).clicked() {
                 self.leave(cx);
+            }
+        });
+    }
+
+    fn open(&mut self, cx: &mut Cx<'_>, direct: bool) {
+        self.busy = true;
+        self.error = None;
+        let request = RoomHostRequest { name: self.name.clone(), tunnel: !direct, direct, public: false };
+        cx.net.fetch(move |c| Msg::Room(c.room_host(&request)));
+    }
+
+    /// The invitation link, or how far it is.
+    fn link_part(&mut self, ui: &mut Ui, status: &RoomStatus) {
+        let waiting = |ui: &mut Ui, text: &str| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0).color(palette::text_dim()));
+                ui.label(RichText::new(text).color(palette::text_dim()));
+            });
+        };
+        match status.tunnel {
+            TunnelState::Off => {}
+            TunnelState::Downloading => waiting(
+                ui,
+                &trf(
+                    "Downloading Cloudflare's program… {percent} %",
+                    &[("percent", &status.tunnel_progress.to_string())],
+                ),
+            ),
+            TunnelState::Starting => waiting(ui, tr("Asking Cloudflare for a link…")),
+            TunnelState::Ready => {
+                let Some(link) = status.invite_link() else { return };
+                ui.label(
+                    RichText::new(tr("Send this link to your friends (Discord, messages…):"))
+                        .color(palette::text_dim()),
+                );
+                self.copy_row(ui, &link, tr("Copy the link"), true);
+            }
+            TunnelState::Failed => {
+                let e = status.tunnel_error.as_deref().unwrap_or_default();
+                let text = trf("The link isn't ready: {e}. Geng-fi keeps trying.", &[("e", e)]);
+                ui.add(egui::Label::new(RichText::new(text).color(palette::danger())).wrap());
+            }
+        }
+    }
+
+    /// The way in without Cloudflare, for friends only.
+    fn direct_part(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, status: &RoomStatus) {
+        let Some(code) = &status.code else {
+            let open = ui.add_enabled_ui(!self.busy, |ui| {
+                buttons::pill_button(ui, None, tr("Get a direct code (without Cloudflare)"), false)
+            });
+            if open.inner.clicked() {
+                self.open(cx, true);
+            }
+            return;
+        };
+        faint(ui, tr("Direct code, without Cloudflare. It holds your IP address: only send it to friends."));
+        self.copy_row(ui, code, tr("Copy the code"), false);
+        for line in reach_lines(&status.reachability) {
+            ui.add(egui::Label::new(RichText::new(line.0).color(line.1)).wrap());
+        }
+    }
+
+    fn copy_row(&mut self, ui: &mut Ui, text: &str, label: &str, primary: bool) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(crate::format::ellipsize(text, 48)).font(egui::FontId::monospace(13.0)));
+            let label = if self.copied.as_deref() == Some(text) { tr("Copied") } else { label };
+            if buttons::pill_button(ui, Some(Icon::Copy), label, primary).clicked() {
+                ui.ctx().copy_text(text.to_owned());
+                self.copied = Some(text.to_owned());
             }
         });
     }
@@ -164,13 +237,15 @@ impl TogetherPage {
             ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)).color(palette::text()));
             if status.connected {
                 ui.label(RichText::new(tr("Your music follows the host's.")).color(palette::text_dim()));
+            } else if status.reconnecting {
+                ui.label(RichText::new(tr("Connection lost: trying again…")).color(palette::text_dim()));
             } else if let Some(e) = &status.error {
                 ui.label(RichText::new(explain(e)).color(palette::danger()));
             }
             ui.add_space(space::S);
             members(ui, &status.members);
             ui.add_space(12.0);
-            let label = if status.connected { tr("Leave the room") } else { tr("Close") };
+            let label = if status.connected || status.reconnecting { tr("Leave the room") } else { tr("Close") };
             if buttons::pill_button(ui, None, label, false).clicked() {
                 self.leave(cx);
             }
@@ -179,9 +254,19 @@ impl TogetherPage {
 
     fn leave(&mut self, cx: &mut Cx<'_>) {
         self.busy = true;
-        self.copied = false;
+        self.copied = None;
         cx.net.fetch(|c| Msg::Room(c.room_leave()));
     }
+}
+
+/// Something the service can join: checked for good there.
+fn is_invitation(text: &str) -> bool {
+    text.starts_with("GF1.") || ListenLink::parse(text).is_some_and(|l| l.room.is_some())
+}
+
+fn faint(ui: &mut Ui, text: &str) {
+    let text = RichText::new(text).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint());
+    ui.add(egui::Label::new(text).wrap());
 }
 
 fn members(ui: &mut Ui, names: &[String]) {
@@ -216,13 +301,14 @@ fn reach_lines(reach: &[String]) -> Vec<(String, egui::Color32)> {
 }
 
 /// The service's (English) reasons, in the interface's language.
-fn explain(e: &str) -> String {
+pub fn explain(e: &str) -> String {
     let known = [
         ("the host closed the room", tr("The host closed the room.")),
         ("lost the connection to the host", tr("Lost the connection to the host.")),
-        ("wrong room code", tr("This code is wrong or the room was closed.")),
+        ("wrong room code", tr("This invitation no longer works: the room was closed.")),
         ("the room is full", tr("The room is full.")),
-        ("this room code isn't valid", tr("This isn't a room code. It starts with GF1.")),
+        ("this room code isn't valid", tr("This isn't an invitation link or a room code.")),
+        ("this is your own room", tr("This is your own room.")),
         (
             "can't reach the room's host",
             tr("Can't reach the host: the room may be closed, or their router keeps friends out."),
@@ -235,6 +321,13 @@ fn explain(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_and_codes_are_invitations() {
+        let link = format!("https://yupbash.github.io/geng-fi/listen/#r=a-b.{}", "0".repeat(32));
+        assert!(is_invitation(&link) && is_invitation("GF1.abc"));
+        assert!(!is_invitation("gengfi://listen?v=dQw4w9WgXcQ") && !is_invitation("hello"), "no room there");
+    }
 
     #[test]
     fn reasons_are_translated_and_reach_is_explained() {

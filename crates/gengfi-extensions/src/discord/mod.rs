@@ -2,7 +2,7 @@
 //! with the title, the artist, the cover and a progress bar).
 //!
 //! It talks to the Discord app running on this PC through its local IPC pipe
-//! ([`ipc`]); nothing is sent over the Internet by Geng-fi. It works out of
+//! ([`ipc`]); nothing else is sent over the Internet, unless `listen_along` is on. It works out of
 //! the box with Geng-fi's own Discord application ([`DEFAULT_CLIENT_ID`]);
 //! `client_id` replaces it with your own application (its name is what Discord
 //! shows after "Listening to"):
@@ -13,8 +13,14 @@
 //! client_id = ""             # empty: Geng-fi's application
 //! show_when_paused = false   # clear the status while paused
 //! show_cover = true          # album art (Discord downloads the image itself)
-//! show_button = true         # "Listen on YouTube Music" + "Also listen on Geng-fi" buttons
+//! show_button = true         # "Listen on Geng-fi" and "What's Geng-fi?" buttons
+//! listen_along = false       # true: anyone who sees the profile can listen along
 //! ```
+//!
+//! "Listen on Geng-fi" opens the song in the visitor's own Geng-fi (through a
+//! page of the website, [`gengfi_model::listen`]). With `listen_along` it also
+//! offers to follow what plays here, through a listening room open while music
+//! plays ([`share`]); the link holds the room's key but no address of this PC.
 //!
 //! Turned off, the extension stays idle. While Discord is closed it retries
 //! every few seconds. Updates follow track, play/pause and seek changes only,
@@ -26,15 +32,18 @@
 //! (which overrides the `config.toml` table) and reconnects if the id changed.
 
 pub mod ipc;
+mod share;
 
 use crate::info::NowInfo;
+use gengfi_model::listen::ListenLink;
 use gengfi_model::paths::write_atomic;
 use gengfi_model::{Event, Result};
 use gengfi_plugin::{ExtHttpRequest, ExtHttpResponse, Extension, ExtensionContext, ExtensionManifest};
 use ipc::{Connection, IpcError, Transport};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use share::{Change, Share};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Extension id.
@@ -69,13 +78,23 @@ pub struct DiscordSettings {
     pub show_when_paused: bool,
     /// Album art as the large image.
     pub show_cover: bool,
-    /// A "Listen on YouTube Music" button linking to the track.
+    /// "Listen on Geng-fi", leading to the song, and "What's Geng-fi?".
     pub show_button: bool,
+    /// The button also lets anyone who sees the profile listen along. Off
+    /// unless the user turns it on; needs `show_button`.
+    pub listen_along: bool,
 }
 
 impl Default for DiscordSettings {
     fn default() -> Self {
-        Self { enabled: true, client_id: String::new(), show_when_paused: false, show_cover: true, show_button: true }
+        Self {
+            enabled: true,
+            client_id: String::new(),
+            show_when_paused: false,
+            show_cover: true,
+            show_button: true,
+            listen_along: false,
+        }
     }
 }
 
@@ -138,8 +157,9 @@ fn cover_url(info: &NowInfo) -> Option<String> {
     (!info.video_id.is_empty()).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", info.video_id))
 }
 
-/// The activity to show for `info` (`None` = nothing / clear).
-pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Option<Value> {
+/// The activity to show for `info` (`None` = nothing / clear). `link` is where
+/// "Listen on Geng-fi" leads.
+pub fn activity(info: &NowInfo, settings: &DiscordSettings, link: Option<&ListenLink>, now_ms: u64) -> Option<Value> {
     if !info.has_track() {
         return None;
     }
@@ -178,8 +198,11 @@ pub fn activity(info: &NowInfo, settings: &DiscordSettings, now_ms: u64) -> Opti
         }
     }
     if settings.show_button {
-        // One button, to the people looking at your profile: Geng-fi's page.
-        a["buttons"] = json!([{ "label": "Listen on Geng-fi", "url": gengfi_model::WEBSITE_URL }]);
+        // For the people looking at your profile (Discord doesn't show you
+        // your own buttons). A file of yours has no page to listen to it.
+        let listen = link.map(|l| json!({ "label": "Listen on Geng-fi", "url": l.web_url() }));
+        let what = json!({ "label": "What's Geng-fi?", "url": gengfi_model::WEBSITE_URL });
+        a["buttons"] = listen.into_iter().chain([what]).collect();
     }
     Some(a)
 }
@@ -249,6 +272,8 @@ pub struct Discord {
     min_gap: Duration,
     retry: Duration,
     pid: u32,
+    share: Share,
+    data_dir: PathBuf,
 }
 
 impl Default for Discord {
@@ -282,6 +307,8 @@ impl Discord {
             min_gap: MIN_GAP,
             retry: RETRY,
             pid: std::process::id(),
+            share: Share::default(),
+            data_dir: PathBuf::new(),
         }
     }
 
@@ -340,11 +367,13 @@ impl Discord {
     /// Sends the current activity if it changed (respecting the rate limit).
     fn sync(&mut self, ctx: &ExtensionContext) {
         self.ensure_connected();
+        self.share(ctx);
         if !self.dirty || self.conn.is_none() {
             return;
         }
         let info = NowInfo::from_snapshot(&ctx.snapshot());
-        let next = activity(&info, &self.settings, gengfi_model::time::now_ms());
+        let link = self.share.link(&info.video_id);
+        let next = activity(&info, &self.settings, link.as_ref(), gengfi_model::time::now_ms());
         if !needs_update(self.shown.as_ref(), next.as_ref()) {
             self.dirty = false;
             return;
@@ -369,6 +398,31 @@ impl Discord {
                 self.disconnect(false);
             }
         }
+    }
+
+    /// Opens or closes the public room, and notices when it is ready.
+    fn share(&mut self, ctx: &ExtensionContext) {
+        let allowed = self.settings.listen_along && self.settings.show_button && self.conn.is_some();
+        let info = if allowed { NowInfo::from_snapshot(&ctx.snapshot()) } else { NowInfo::default() };
+        let playing = info.has_track() && matches!(info.status, "playing" | "buffering" | "loading");
+        let before = self.share.link("");
+        let name = self.user.as_deref().unwrap_or("Geng-fi");
+        if self.share.update(ctx.host().as_ref(), allowed, playing, name) == Change::ClosedByUser {
+            tracing::info!("discord: the room was closed; friends can no longer listen along");
+            self.settings.listen_along = false;
+            if let Err(e) = self.save() {
+                tracing::warn!("discord: {e}");
+            }
+        }
+        if self.share.link("") != before {
+            self.dirty = true;
+        }
+    }
+
+    fn save(&self) -> std::result::Result<(), String> {
+        let json = serde_json::to_vec_pretty(&self.settings).map_err(|e| e.to_string())?;
+        write_atomic(&self.data_dir.join(SETTINGS_FILE), &json)
+            .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))
     }
 
     /// Drops the connection (clearing the activity first when `clear`).
@@ -399,11 +453,15 @@ impl Discord {
         let mut s: DiscordSettings = serde_json::from_slice(body).map_err(|e| format!("Invalid settings: {e}"))?;
         s.client_id = s.client_id.trim().to_owned();
         s.validate()?;
-        let json = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
-        write_atomic(&ctx.data_dir().join(SETTINGS_FILE), &json)
-            .map_err(|e| format!("Couldn't save the settings ({e}). Check that the data folder is writable."))?;
         let id_changed = s.effective_id() != self.settings.effective_id();
-        self.settings = s;
+        let old = std::mem::replace(&mut self.settings, s);
+        if let Err(e) = self.save() {
+            self.settings = old;
+            return Err(e);
+        }
+        if !self.settings.listen_along {
+            self.share.close(ctx.host().as_ref()); // at once, not on the next tick
+        }
         if id_changed {
             // Reconnect on the next tick with the new id (or stay off).
             self.disconnect(true);
@@ -430,6 +488,7 @@ impl Extension for Discord {
     }
 
     fn start(&mut self, ctx: &ExtensionContext) -> Result<()> {
+        self.data_dir = ctx.data_dir().to_owned();
         self.settings = ctx.config_as()?;
         if let Some(saved) = saved_settings(ctx.data_dir()) {
             self.settings = saved;
@@ -487,7 +546,8 @@ impl Extension for Discord {
         }
     }
 
-    fn stop(&mut self, _ctx: &ExtensionContext) {
+    fn stop(&mut self, ctx: &ExtensionContext) {
+        self.share.close(ctx.host().as_ref());
         self.disconnect(true);
     }
 }
