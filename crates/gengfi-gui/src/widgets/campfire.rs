@@ -117,19 +117,121 @@ struct Seats {
     fire: Rect,
 }
 
-/// The log under a photo, which stands on it.
-fn log_of(photo: Rect) -> Rect {
-    let side = photo.width();
-    let (over, high) = ((side * 0.34).round(), (side * 0.36).round());
-    let top = photo.bottom() - (side * 0.05).round();
-    Rect::from_min_max(pos2(photo.left() - over, top), pos2(photo.right() + over, top + high))
+/// A log on the ground, turned as its place around the fire asks.
+#[derive(Clone, Copy)]
+struct Log {
+    center: egui::Pos2,
+    /// From the centre to the sawn end, the one nearer to us.
+    axis: Vec2,
+    /// Half its thickness.
+    thick: f32,
+}
+
+impl Log {
+    /// The log under `photo`, facing the fire: along the circle, seen from
+    /// above at an angle.
+    fn under(photo: Rect, fire: Rect) -> Log {
+        const FLATTER: f32 = 0.55;
+        // Not end on: the photo would hide all of it but a stump.
+        const STEEPEST: f32 = 0.60;
+        let side = photo.width();
+        let thick = side * 0.17;
+        let center = pos2(photo.center().x, photo.bottom() + thick * 0.75);
+        let to_fire = fire.center_bottom() - center;
+        let ground = vec2(to_fire.x, to_fire.y / FLATTER);
+        let along = vec2(-ground.y, ground.x) / ground.length().max(1.0);
+        let seen = vec2(along.x, along.y * FLATTER);
+        let seen = if seen.x < 0.0 { -seen } else { seen };
+        // Steeper little by little up to that, so that no two neighbours lie alike.
+        let angle = seen.angle() / std::f32::consts::FRAC_PI_2 * STEEPEST * 1.25;
+        let mut axis = Vec2::angled(angle.clamp(-STEEPEST, STEEPEST)) * side * 0.92;
+        if axis.y < -0.5 {
+            axis = -axis;
+        }
+        Log { center, axis, thick }
+    }
+
+    fn bounds(&self) -> Rect {
+        let across = self.axis.normalized().rot90().abs() * self.thick;
+        Rect::from_center_size(self.center, (self.axis.abs() + across) * 2.0)
+    }
+
+    /// Bark, and the sawn end with its rings, square by square.
+    fn paint(&self, p: &egui::Painter) {
+        let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        let unit = self.thick / 4.0;
+        let (along, half) = (self.axis.normalized(), self.axis.length() / unit);
+        // Across the trunk, the light coming from above.
+        let across = if along.x < 0.0 { -along.rot90() } else { along.rot90() };
+        let color = |x: f32, y: f32| -> Option<Color32> {
+            let at = vec2(x, y);
+            let (u, v) = (at.dot(along), at.dot(across) * if across.y > 0.0 { 1.0 } else { -1.0 });
+            let from_end = |u: f32| ((u / 2.4).powi(2) + (v / 4.0).powi(2)).sqrt();
+            let end = from_end(u - (half - 2.4));
+            if end <= 1.0 {
+                // The rings.
+                return Some(ink(match end {
+                    e if e > 0.80 => 0x8A5C38,
+                    e if e > 0.52 => 0xDDB27C,
+                    e if e > 0.28 => 0xB98850,
+                    _ => 0xEBC896,
+                }));
+            }
+            let trunk = v.abs() <= 4.0 && u.abs() <= half - 2.4 || from_end(u + half - 2.4) <= 1.0;
+            if !trunk {
+                return None;
+            }
+            // Cracks run along the bark.
+            let (piece, line) = (((u + half) / 4.0).floor() as i32, (v + 4.0).floor() as i32);
+            let crack = (3..=5).contains(&line) && (piece * 5 + line * 3) % 7 < 2;
+            let moss = v < -1.8 && (-half + 2.0..-half + 7.0).contains(&u);
+            Some(ink(match v {
+                _ if moss => 0x4F7A4A,
+                _ if crack => 0x4B2D1B,
+                v if v < -2.6 => 0xA0714A,
+                v if v < -1.4 => 0x85592F,
+                v if v > 2.2 => 0x46291A,
+                _ => 0x6B452B,
+            }))
+        };
+        let size = self.bounds().size() / unit / 2.0;
+        let (w, h) = (size.x.ceil() as i32 + 1, size.y.ceil() as i32 + 1);
+        let run = |x: i32, y: i32, long: i32, color| {
+            let from = self.center + vec2(x as f32, y as f32) * unit;
+            p.rect_filled(Rect::from_min_size(from, vec2(long as f32, 1.0) * unit), 0.0, color);
+        };
+        for shadow in [true, false] {
+            for y in -h..=h {
+                let mut x = -w;
+                while x <= w {
+                    let here = |x: i32| color(x as f32 + 0.5, y as f32 + 0.5);
+                    let Some(ink) = here(x) else {
+                        x += 1;
+                        continue;
+                    };
+                    let mut long = 1;
+                    while here(x + long).is_some_and(|c| shadow || c == ink) {
+                        long += 1;
+                    }
+                    if shadow {
+                        run(x, y + 1, long, Color32::from_rgb(0x10, 0x0E, 0x1A));
+                    } else {
+                        run(x, y, long, ink);
+                    }
+                    x += long;
+                }
+            }
+        }
+    }
 }
 
 /// A photo with the log under it and the name.
-fn tile(photo: Rect) -> Rect {
-    let log = log_of(photo);
+fn tile(photo: Rect, fire: Rect) -> Rect {
+    let log = Log::under(photo, fire).bounds();
     let name = if photo.width() > 60.0 { 28.0 } else { 20.0 };
-    Rect::from_min_max(pos2(log.left() - 2.0, photo.top() - 4.0), pos2(log.right() + 2.0, log.bottom() + name))
+    let all = photo.expand(4.0).union(log);
+    let wide = (all.width() / 2.0).max(photo.width() / 2.0 + 12.0);
+    Rect::from_x_y_ranges(photo.center().x - wide..=photo.center().x + wide, all.top()..=log.bottom() + name)
 }
 
 /// Seats `guests` people in `area` around the fire: as big as they fit.
@@ -138,7 +240,7 @@ fn seats(area: Rect, sky: Rect, guests: usize) -> Seats {
     let mut found = None;
     for side in [64.0f32, 56.0, 48.0, 42.0, 36.0, 30.0, 26.0, 22.0, 18.0] {
         let seats = seats_of(area, guests, side);
-        let tiles: Vec<Rect> = seats.guests.iter().chain([&seats.host]).map(|r| tile(*r)).collect();
+        let tiles: Vec<Rect> = seats.guests.iter().chain([&seats.host]).map(|r| tile(*r, seats.fire)).collect();
         let free = |i: usize| {
             area.contains_rect(tiles[i])
                 && !tiles[i].intersects(seats.fire)
@@ -161,7 +263,7 @@ fn seats_of(area: Rect, guests: usize, side: f32) -> Seats {
     // The host behind the fire, facing everybody.
     let host = Rect::from_center_size(pos2(center.x, fire.top() - 32.0 - big * 0.81), Vec2::splat(big));
     let reach = vec2(
-        (area.width() / 2.0 - side * 0.84 - 4.0).min(area.height() * 0.95),
+        (area.width() / 2.0 - (side * 0.92).max(side / 2.0 + 12.0) - 4.0).min(area.height() * 0.95),
         (area.bottom() - center.y - side * 0.81 - 22.0).max(0.0),
     );
     // Clockwise from the host's side; nobody sits where the host is.
@@ -214,7 +316,7 @@ pub fn paint(
     glow(ui, rect, seats.fire, px);
     song_cloud(ui, cache, sky, song);
     // Those at the back first: a name may touch the seat behind.
-    person(ui, cache, seats.host, host, true, px);
+    person(ui, cache, seats.host, seats.fire, host, true, px);
     let mut order: Vec<usize> = (0..guests.len()).collect();
     order.sort_by(|a, b| seats.guests[*a].top().total_cmp(&seats.guests[*b].top()));
     let mut fire_drawn = false;
@@ -223,7 +325,7 @@ pub fn paint(
             fire(ui, seats.fire, beat);
             fire_drawn = true;
         }
-        person(ui, cache, seats.guests[i], &guests[i], false, px);
+        person(ui, cache, seats.guests[i], seats.fire, &guests[i], false, px);
     }
     if !fire_drawn {
         fire(ui, seats.fire, beat);
@@ -506,44 +608,12 @@ fn fire(ui: &Ui, rect: Rect, beat: u64) {
     block(1.0, 12.0, 14.0, 1.5, LOG_LIGHT);
 }
 
-/// A log lying on the grass: bark, and the sawn end with its rings.
-fn draw_log(p: &egui::Painter, log: Rect) {
-    let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    // Eight squares high, whatever the size.
-    let unit = log.height() / 8.0;
-    let wide = (log.width() / unit).round();
-    let block = |x: f32, y: f32, w: f32, h: f32, color| {
-        p.rect_filled(Rect::from_min_size(log.min + vec2(x, y) * unit, vec2(w, h) * unit), 0.0, color);
-    };
-    // Its shadow, then the trunk, rounder at the edges.
-    block(-1.0, 7.0, wide + 2.0, 2.0, Color32::from_black_alpha(90));
-    block(1.0, 0.0, wide - 3.0, 8.0, ink(0x6B452B));
-    block(0.0, 1.0, 1.0, 6.0, ink(0x55361F));
-    block(1.0, 0.0, wide - 3.0, 1.0, ink(0xA0714A));
-    block(1.0, 1.0, wide - 3.0, 1.0, ink(0x85592F));
-    block(1.0, 6.0, wide - 3.0, 2.0, ink(0x46291A));
-    // Cracks in the bark, a knot, some moss.
-    for (at, y, long) in [(0.08, 3.0, 4.0), (0.30, 4.0, 5.0), (0.55, 3.0, 3.0), (0.66, 5.0, 4.0), (0.18, 5.0, 3.0)] {
-        block((wide * at).round(), y, long, 1.0, ink(0x4B2D1B));
-    }
-    block((wide * 0.46).round(), 3.0, 2.0, 2.0, ink(0x3A2214));
-    block((wide * 0.05).round(), 0.0, 3.0, 1.0, ink(0x4F7A4A));
-    block((wide * 0.05).round() + 1.0, 1.0, 1.0, 1.0, ink(0x4F7A4A));
-    // The sawn end, on the right.
-    let x = wide - 5.0;
-    block(x + 1.0, 0.0, 3.0, 8.0, ink(0x8A5C38));
-    block(x, 1.0, 5.0, 6.0, ink(0x8A5C38));
-    block(x + 1.0, 1.0, 3.0, 6.0, ink(0xDDB27C));
-    block(x + 2.0, 2.0, 1.0, 4.0, ink(0xB98850));
-    block(x + 2.0, 3.0, 1.0, 2.0, ink(0xEBC896));
-}
-
 /// A photo in a pixel frame, on its log, and the name.
-fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, person: &Person<'_>, host: bool, px: f32) {
+fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, fire: Rect, person: &Person<'_>, host: bool, px: f32) {
     let p = ui.painter();
     let edge = px.min(4.0);
-    let log = log_of(photo);
-    draw_log(p, log);
+    let log = Log::under(photo, fire);
+    log.paint(p);
     // The frame leaves its corners out.
     let frame = if host { HOST } else { Color32::from_rgb(0xE8, 0xE4, 0xF2) };
     p.rect_filled(photo.expand2(vec2(edge, 0.0)), 0.0, frame);
@@ -561,7 +631,7 @@ fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, person: &Person<'_>, h
             p.text(photo.center(), Align2::CENTER_CENTER, initial, font, Color32::WHITE);
         }
     }
-    let top = log.bottom() + 4.0;
+    let top = log.bounds().bottom() + 4.0;
     let (font, color) = if host {
         (theme::strong(theme::size::SECTION), Color32::WHITE)
     } else {
@@ -595,7 +665,7 @@ mod tests {
                 let sky = song_place(area);
                 let s = seats(area, sky, guests);
                 assert_eq!(s.guests.len(), guests);
-                let tiles: Vec<Rect> = s.guests.iter().chain([&s.host]).map(|r| tile(*r)).collect();
+                let tiles: Vec<Rect> = s.guests.iter().chain([&s.host]).map(|r| tile(*r, s.fire)).collect();
                 for (i, t) in tiles.iter().enumerate() {
                     assert!(area.contains_rect(*t), "{guests} in {w}x{h}: {t:?}");
                     assert!(!t.intersects(sky), "{guests} in {w}x{h}: in the sky");
@@ -614,5 +684,22 @@ mod tests {
             assert_eq!(r.text().chars().count(), 1);
         }
         assert_eq!(Reaction::read("♥♥"), None);
+    }
+
+    #[test]
+    fn logs_face_the_fire() {
+        let fire = Rect::from_center_size(pos2(400.0, 300.0), Vec2::splat(60.0));
+        let slope = |x: f32, y: f32| {
+            let axis = Log::under(Rect::from_center_size(pos2(x, y), Vec2::splat(50.0)), fire).axis;
+            axis.y / axis.x
+        };
+        // Level behind and in front of it.
+        assert!(slope(400.0, 150.0).abs() < 0.05 && slope(400.0, 450.0).abs() < 0.05);
+        // Like the sides of a circle elsewhere: "/" or "\\", the same on both sides.
+        for (y, sign) in [(200.0, 1.0), (400.0, -1.0)] {
+            let (left, right) = (slope(150.0, y), slope(650.0, y));
+            assert!(right * sign > 0.3, "{right}");
+            assert!((left + right).abs() < 0.01, "{left} {right}");
+        }
     }
 }

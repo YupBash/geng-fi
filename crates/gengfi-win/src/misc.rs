@@ -405,7 +405,12 @@ mod unix_tests {
         assert!(ShowSignal::send(&name));
         assert!(waiter.join().unwrap());
         drop(first);
-        assert!(SingleInstance::acquire(&name).unwrap().is_some(), "free again");
+        // Programs other tests start at this very moment hold it for an instant.
+        let free = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            SingleInstance::acquire(&name).unwrap().is_some()
+        });
+        assert!(free, "free again");
         assert!(!ShowSignal::send(&format!("{name}-nobody")));
     }
 
