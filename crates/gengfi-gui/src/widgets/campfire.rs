@@ -117,10 +117,19 @@ struct Seats {
     fire: Rect,
 }
 
+/// The log under a photo, which stands on it.
+fn log_of(photo: Rect) -> Rect {
+    let side = photo.width();
+    let (over, high) = ((side * 0.34).round(), (side * 0.36).round());
+    let top = photo.bottom() - (side * 0.05).round();
+    Rect::from_min_max(pos2(photo.left() - over, top), pos2(photo.right() + over, top + high))
+}
+
 /// A photo with the log under it and the name.
 fn tile(photo: Rect) -> Rect {
-    let side = photo.width();
-    Rect::from_min_max(photo.min - vec2(12.0, 4.0), photo.max + vec2(12.0, if side > 60.0 { 44.0 } else { 32.0 }))
+    let log = log_of(photo);
+    let name = if photo.width() > 60.0 { 28.0 } else { 20.0 };
+    Rect::from_min_max(pos2(log.left() - 2.0, photo.top() - 4.0), pos2(log.right() + 2.0, log.bottom() + name))
 }
 
 /// Seats `guests` people in `area` around the fire: as big as they fit.
@@ -150,10 +159,10 @@ fn seats_of(area: Rect, guests: usize, side: f32) -> Seats {
     let center = pos2(area.center().x, area.top() + area.height() * if guests > 8 { 0.58 } else { 0.66 });
     let fire = Rect::from_center_size(center, Vec2::splat((side * 1.1).max(48.0)));
     // The host behind the fire, facing everybody.
-    let host = Rect::from_center_size(pos2(center.x, fire.top() - 46.0 - big / 2.0), Vec2::splat(big));
+    let host = Rect::from_center_size(pos2(center.x, fire.top() - 32.0 - big * 0.81), Vec2::splat(big));
     let reach = vec2(
-        (area.width() / 2.0 - side / 2.0 - 14.0).min(area.height() * 0.95),
-        (area.bottom() - center.y - side / 2.0 - 34.0).max(0.0),
+        (area.width() / 2.0 - side * 0.84 - 4.0).min(area.height() * 0.95),
+        (area.bottom() - center.y - side * 0.81 - 22.0).max(0.0),
     );
     // Clockwise from the host's side; nobody sits where the host is.
     let gap = if guests <= 2 { 90.0 } else { 62.0 };
@@ -497,23 +506,44 @@ fn fire(ui: &Ui, rect: Rect, beat: u64) {
     block(1.0, 12.0, 14.0, 1.5, LOG_LIGHT);
 }
 
+/// A log lying on the grass: bark, and the sawn end with its rings.
+fn draw_log(p: &egui::Painter, log: Rect) {
+    let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    // Eight squares high, whatever the size.
+    let unit = log.height() / 8.0;
+    let wide = (log.width() / unit).round();
+    let block = |x: f32, y: f32, w: f32, h: f32, color| {
+        p.rect_filled(Rect::from_min_size(log.min + vec2(x, y) * unit, vec2(w, h) * unit), 0.0, color);
+    };
+    // Its shadow, then the trunk, rounder at the edges.
+    block(-1.0, 7.0, wide + 2.0, 2.0, Color32::from_black_alpha(90));
+    block(1.0, 0.0, wide - 3.0, 8.0, ink(0x6B452B));
+    block(0.0, 1.0, 1.0, 6.0, ink(0x55361F));
+    block(1.0, 0.0, wide - 3.0, 1.0, ink(0xA0714A));
+    block(1.0, 1.0, wide - 3.0, 1.0, ink(0x85592F));
+    block(1.0, 6.0, wide - 3.0, 2.0, ink(0x46291A));
+    // Cracks in the bark, a knot, some moss.
+    for (at, y, long) in [(0.08, 3.0, 4.0), (0.30, 4.0, 5.0), (0.55, 3.0, 3.0), (0.66, 5.0, 4.0), (0.18, 5.0, 3.0)] {
+        block((wide * at).round(), y, long, 1.0, ink(0x4B2D1B));
+    }
+    block((wide * 0.46).round(), 3.0, 2.0, 2.0, ink(0x3A2214));
+    block((wide * 0.05).round(), 0.0, 3.0, 1.0, ink(0x4F7A4A));
+    block((wide * 0.05).round() + 1.0, 1.0, 1.0, 1.0, ink(0x4F7A4A));
+    // The sawn end, on the right.
+    let x = wide - 5.0;
+    block(x + 1.0, 0.0, 3.0, 8.0, ink(0x8A5C38));
+    block(x, 1.0, 5.0, 6.0, ink(0x8A5C38));
+    block(x + 1.0, 1.0, 3.0, 6.0, ink(0xDDB27C));
+    block(x + 2.0, 2.0, 1.0, 4.0, ink(0xB98850));
+    block(x + 2.0, 3.0, 1.0, 2.0, ink(0xEBC896));
+}
+
 /// A photo in a pixel frame, on its log, and the name.
 fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, person: &Person<'_>, host: bool, px: f32) {
     let p = ui.painter();
     let edge = px.min(4.0);
-    // A log to sit on: bark, light on top, and its two cut ends.
-    let high = if photo.width() > 40.0 { 12.0 } else { 9.0 };
-    let log =
-        Rect::from_min_max(photo.left_bottom() + vec2(-11.0, -3.0), photo.right_bottom() + vec2(11.0, high - 3.0));
-    p.rect_filled(log, 0.0, LOG);
-    p.rect_filled(log.with_max_y(log.top() + high / 4.0), 0.0, LOG_LIGHT);
-    let bark = Color32::from_rgb(0x43, 0x2A, 0x1A);
-    p.rect_filled(log.with_min_y(log.bottom() - high / 4.0), 0.0, bark);
-    for x in [log.left(), log.right() - 7.0] {
-        let end = Rect::from_min_size(pos2(x, log.top()), vec2(7.0, high));
-        p.rect_filled(end, 0.0, Color32::from_rgb(0xC0, 0x91, 0x5E));
-        p.rect_filled(end.shrink2(vec2(2.0, high / 4.0)), 0.0, LOG_LIGHT);
-    }
+    let log = log_of(photo);
+    draw_log(p, log);
     // The frame leaves its corners out.
     let frame = if host { HOST } else { Color32::from_rgb(0xE8, 0xE4, 0xF2) };
     p.rect_filled(photo.expand2(vec2(edge, 0.0)), 0.0, frame);
@@ -531,7 +561,7 @@ fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, person: &Person<'_>, h
             p.text(photo.center(), Align2::CENTER_CENTER, initial, font, Color32::WHITE);
         }
     }
-    let top = log.bottom() + 2.0;
+    let top = log.bottom() + 4.0;
     let (font, color) = if host {
         (theme::strong(theme::size::SECTION), Color32::WHITE)
     } else {
