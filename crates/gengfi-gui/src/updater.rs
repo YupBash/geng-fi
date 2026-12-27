@@ -248,6 +248,9 @@ fn open_app(exe: &Path, note: &str) -> Result<(), String> {
         pair.push(home);
         open.arg("--env").arg(pair);
     }
+    if let Some(link) = crate::links::waiting() {
+        open.arg("--env").arg(format!("{}={link}", crate::links::LINK_ENV));
+    }
     let status = open
         .arg(Layout::Mac.root(exe))
         .stdout(std::process::Stdio::null())

@@ -54,6 +54,11 @@
 //! | POST | `/api/v1/open_url` | [`OpenUrlRequest`] | [`Ack`] (opens the URL in the user's default browser; only [`is_allowed_open_url`] URLs) |
 //! | POST | `/api/v1/auth/refresh` | – | `AuthStatus` |
 //! | POST | `/api/v1/auth/logout` | – | [`Ack`] |
+//! | GET | `/api/v1/room` | – | [`RoomStatus`] |
+//! | POST | `/api/v1/room/host` | [`RoomHostRequest`] | [`RoomStatus`] |
+//! | POST | `/api/v1/room/join` | [`RoomJoinRequest`] | [`RoomStatus`] |
+//! | POST | `/api/v1/room/leave` | – | [`RoomStatus`] |
+//! | POST | `/api/v1/listen` | [`ListenRequest`] | [`Ack`] (announces `Event::ListenLink`; the app asks the user before anything plays) |
 //! | GET | `/api/v1/diagnostics` | – | [`crate::diagnostics::Diagnostics`] |
 //! | GET | `/api/v1/extensions` | – | `Vec<ExtensionStatus>` |
 //! | GET | `/api/v1/stats?range=` (week, month, year, all) | – | `StatsReport` (local listening statistics) |
@@ -290,13 +295,31 @@ pub enum RoomRole {
     Guest,
 }
 
+/// How far the way in through Cloudflare is (host only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelState {
+    /// Not asked for.
+    #[default]
+    Off,
+    /// Fetching Cloudflare's program (the first time only).
+    Downloading,
+    /// Waiting for Cloudflare.
+    Starting,
+    /// Friends can come in: [`RoomStatus::invite`] is set.
+    Ready,
+    /// It didn't work ([`RoomStatus::tunnel_error`]); tried again by itself.
+    Failed,
+}
+
 /// The listening room, as `GET /api/v1/room` reports it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomStatus {
     /// `None` when not in a room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoomRole>,
-    /// Code to give friends (host only).
+    /// Code of the direct connection (host only). It holds this PC's addresses:
+    /// for friends, never to be published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// Name of the host.
@@ -305,7 +328,7 @@ pub struct RoomStatus {
     /// Names of the guests connected.
     #[serde(default)]
     pub members: Vec<String>,
-    /// How friends can reach this PC (host only), e.g. "router port opened".
+    /// How friends can reach this PC directly (host only), e.g. "router port opened".
     #[serde(default)]
     pub reachability: Vec<String>,
     /// `false` while joining, or once the host left.
@@ -314,17 +337,60 @@ pub struct RoomStatus {
     /// Why the room ended or couldn't be joined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The way in through Cloudflare (host only).
+    #[serde(default)]
+    pub tunnel: TunnelState,
+    /// Percent of Cloudflare's program fetched ([`TunnelState::Downloading`]).
+    #[serde(default)]
+    pub tunnel_progress: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel_error: Option<String>,
+    /// What a link needs to lead here (host only, once the tunnel is ready).
+    /// It holds no address of this PC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<crate::listen::RoomInvite>,
+    /// The invitation is on the user's Discord profile: anyone may come.
+    #[serde(default)]
+    pub public: bool,
+    /// The connection to the host was lost and is being made again (guest only).
+    #[serde(default)]
+    pub reconnecting: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl RoomStatus {
+    /// The link that invites to this room, for messages (host only).
+    pub fn invite_link(&self) -> Option<String> {
+        let invite = self.invite.clone()?;
+        Some(crate::listen::ListenLink::default().with_room(invite, &self.host_name).web_url())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomHostRequest {
     /// Name shown to the guests.
     pub name: String,
+    /// Let friends in through a Cloudflare tunnel.
+    #[serde(default)]
+    pub tunnel: bool,
+    /// Let friends in directly: on the same network, and from the Internet when
+    /// the router agrees. The default when no way in is named (older clients).
+    #[serde(default)]
+    pub direct: bool,
+    /// The invitation goes on the user's Discord profile.
+    #[serde(default)]
+    pub public: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomJoinRequest {
+    /// An invitation link ([`crate::listen::ListenLink`]) or a room code (`GF1.…`).
     pub code: String,
     /// Name shown to the host.
     pub name: String,
+}
+
+/// Body of `POST /api/v1/listen`: a "Listen on Geng-fi" link opened on this PC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListenRequest {
+    pub link: String,
 }

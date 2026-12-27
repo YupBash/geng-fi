@@ -13,6 +13,7 @@ pub mod extensions;
 pub mod home;
 pub mod import;
 pub mod library;
+pub mod listen_popup;
 pub mod local;
 pub mod now_playing;
 pub mod playback;

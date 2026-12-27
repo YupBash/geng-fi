@@ -84,6 +84,8 @@ struct Pages {
     /// The visualizer window, while open.
     visualizer: crate::views::visualizer::VisualizerPage,
     together: crate::views::together::TogetherPage,
+    /// The question a "Listen on Geng-fi" link opened.
+    listen: Option<crate::views::listen_popup::ListenPopup>,
     /// "What's new", at the first start after an update.
     whats_new: Option<crate::views::whats_new::WhatsNew>,
     blindtest: Option<crate::views::blindtest::Blindtest>,
@@ -292,6 +294,18 @@ impl GengfiApp {
             Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
             Msg::Spectrum(result) => self.pages.visualizer.apply(result),
             Msg::Room(result) => self.pages.together.apply(result),
+            Msg::Listen(answer) => {
+                use crate::views::listen_popup::Next;
+                match self.pages.listen.as_mut().map_or(Next::Stay, |p| p.apply(answer)) {
+                    Next::Stay => {}
+                    Next::Close => self.pages.listen = None,
+                    Next::ShowRoom(status) => {
+                        self.pages.listen = None;
+                        self.pages.together.apply(Ok(*status));
+                        self.intents.push(Intent::Navigate(Route::Together));
+                    }
+                }
+            }
             Msg::PlaylistEdited { id, title, result } => match result {
                 Ok(text) => {
                     crate::places::playlist_edited(&mut self.prefs, id.as_str(), title.as_deref());
@@ -486,6 +500,8 @@ impl GengfiApp {
                 }
             }
             Event::VolumeChanged { .. } => self.game_mode.on_volume_changed(Instant::now()),
+            // From a second launch, which read the link already.
+            Event::ListenLink { link } => crate::links::opened(link),
             Event::Shutdown => self.go_offline(tr("The Geng-fi service stopped. Click Retry to start it again.")),
             _ => {}
         }
@@ -1341,6 +1357,11 @@ impl GengfiApp {
         {
             pages.playlist_edit = None;
         }
+        if let Some(popup) = pages.listen.as_mut()
+            && !popup.show(ui.ctx(), &mut cx)
+        {
+            pages.listen = None;
+        }
         if let Some((id, title)) = pages.blindtest_request.take() {
             pages.blindtest = Some(crate::views::blindtest::Blindtest::new(&mut cx, id, title));
         }
@@ -1579,6 +1600,10 @@ impl eframe::App for GengfiApp {
             && let Some(mark) = self.player.resync_due(gengfi_model::time::now_ms(), Instant::now())
         {
             self.net.fetch(move |c| Msg::Resync { mark, result: c.state().map(Box::new) });
+        }
+        if let Some(link) = crate::links::take() {
+            let popup = crate::views::listen_popup::ListenPopup::new(link, self.pages.settings.account_name());
+            self.pages.listen = Some(popup);
         }
         self.art.drain();
         self.poll_game_mode();

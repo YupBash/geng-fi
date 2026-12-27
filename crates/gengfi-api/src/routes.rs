@@ -307,7 +307,7 @@ pub(crate) fn route(
         ["room", "host"] => {
             need(req, Post)?;
             let body: gengfi_model::api::RoomHostRequest = req.json()?;
-            ok(&host.room_host(&body.name)?)
+            ok(&host.room_host(&body)?)
         }
         ["room", "join"] => {
             need(req, Post)?;
@@ -318,6 +318,15 @@ pub(crate) fn route(
             need(req, Post)?;
             host.room_leave();
             ok(&host.room_status())
+        }
+        ["listen"] => {
+            need(req, Post)?;
+            let body: gengfi_model::api::ListenRequest = req.json()?;
+            let link = gengfi_model::listen::ListenLink::parse(&body.link)
+                .ok_or_else(|| ApiError::bad_request("this isn't a Geng-fi link"))?;
+            // Only announced: the app asks the user before anything plays.
+            host.emit(Event::ListenLink { link });
+            ack()
         }
         ["spectrum"] => {
             need(req, Get)?;

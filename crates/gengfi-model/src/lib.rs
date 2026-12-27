@@ -18,6 +18,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod event;
 pub mod ids;
+pub mod listen;
 pub mod media;
 pub mod offline;
 pub mod paths;
@@ -68,7 +69,8 @@ pub fn project_url() -> String {
 
 /// The download page: the website in `site/`, published to GitHub Pages by
 /// `.github/workflows/pages.yml`. Every "get Geng-fi" link of the app (such
-/// as Discord's "Also listen on Geng-fi" button) points here.
+/// as Discord's "What's Geng-fi?" button) points here, and the page of the
+/// shared songs ([`listen`]) is below it.
 pub const WEBSITE_URL: &str = "https://yupbash.github.io/geng-fi/";
 
 #[cfg(test)]

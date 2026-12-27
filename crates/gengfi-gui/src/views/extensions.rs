@@ -385,6 +385,8 @@ pub struct DiscordSettings {
     pub show_when_paused: bool,
     pub show_cover: bool,
     pub show_button: bool,
+    /// Anyone who sees the profile may listen along.
+    pub listen_along: bool,
 }
 
 /// `GET /ext/discord/status`.
@@ -1677,9 +1679,25 @@ impl ExtensionsPage {
         ) {
             draft.show_cover = !draft.show_cover;
         }
-        if switch_row(ui, draft.show_button, tr("Button"), tr("\"Listen on Geng-fi\" opens the Geng-fi download page."))
-        {
+        if switch_row(
+            ui,
+            draft.show_button,
+            tr("Buttons"),
+            tr("\"Listen on Geng-fi\" opens the song in your friend's Geng-fi. \"What's Geng-fi?\" opens the website."),
+        ) {
             draft.show_button = !draft.show_button;
+        }
+        if draft.show_button
+            && switch_row(
+                ui,
+                draft.listen_along,
+                tr("Friends can listen along from Discord"),
+                tr(
+                    "Anyone who sees your profile can join and follow what you play, whenever music is playing. It goes through Cloudflare, so your address stays hidden. The first time, Geng-fi downloads Cloudflare's program (20 to 55 MB).",
+                ),
+            )
+        {
+            draft.listen_along = !draft.listen_along;
         }
         ui.add_space(4.0);
         caption_wrapped(
@@ -2158,6 +2176,7 @@ mod tests {
             "show_when_paused": false,
             "show_cover": true,
             "show_button": true,
+            "listen_along": false,
             "state": "connected",
             "user": "Ghost Fan",
             "error": null,
@@ -2169,6 +2188,6 @@ mod tests {
         // The save body has exactly the extension's settings fields.
         let body = serde_json::to_value(&doc.settings).unwrap();
         let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["client_id", "enabled", "show_button", "show_cover", "show_when_paused"]);
+        assert_eq!(keys, ["client_id", "enabled", "listen_along", "show_button", "show_cover", "show_when_paused"]);
     }
 }

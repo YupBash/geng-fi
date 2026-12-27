@@ -28,7 +28,7 @@ fn playing_info() -> NowInfo {
 #[test]
 fn the_sound_effect_shows_and_nightcore_ends_sooner() {
     let info = NowInfo { sound: gengfi_model::settings::SoundEffect::Nightcore, ..playing_info() };
-    let a = activity(&info, &DiscordSettings::default(), 1_000_000).expect("activity");
+    let a = activity(&info, &DiscordSettings::default(), None, 1_000_000).expect("activity");
     assert_eq!(a["state"], "Band · Nightcore");
     // 30 s into the song took 24 s; the 200 s song lasts 160 s.
     assert_eq!(a["timestamps"], json!({ "start": 976_000, "end": 1_136_000 }));
@@ -36,15 +36,99 @@ fn the_sound_effect_shows_and_nightcore_ends_sooner() {
 
 #[test]
 fn activity_for_a_playing_track() {
-    let a = activity(&playing_info(), &DiscordSettings::default(), 1_000_000).expect("activity");
+    let a = activity(&playing_info(), &DiscordSettings::default(), None, 1_000_000).expect("activity");
     assert_eq!(a["type"], 2);
     assert_eq!((a["details"].as_str(), a["state"].as_str()), (Some("Song"), Some("Band")));
     assert_eq!(a["timestamps"], json!({ "start": 970_000, "end": 1_170_000 }));
     assert_eq!(a["assets"]["large_image"], "https://lh3.googleusercontent.com/cover=w544-h544");
     assert_eq!(a["assets"]["large_text"], "Record");
-    assert_eq!(a["buttons"][0]["label"], "Listen on Geng-fi");
-    assert_eq!(a["buttons"][0]["url"], gengfi_model::WEBSITE_URL, "the download page, not the source code");
-    assert_eq!(a["buttons"].as_array().unwrap().len(), 1, "no YouTube Music button");
+    // A song nobody else can play (a file): only what Geng-fi is.
+    assert_eq!(a["buttons"], json!([{ "label": "What's Geng-fi?", "url": gengfi_model::WEBSITE_URL }]));
+}
+
+#[test]
+fn the_buttons_lead_to_the_song_and_to_the_website() {
+    let link = Share::default().link("abcdefghijk");
+    let a = activity(&playing_info(), &DiscordSettings::default(), link.as_ref(), 0).unwrap();
+    assert_eq!(
+        a["buttons"],
+        json!([
+            { "label": "Listen on Geng-fi", "url": "https://yupbash.github.io/geng-fi/listen/#v=abcdefghijk" },
+            { "label": "What's Geng-fi?", "url": "https://yupbash.github.io/geng-fi/" },
+        ])
+    );
+    assert_eq!(Share::default().link("local:0123456789"), None);
+}
+
+#[test]
+fn listening_along_is_only_offered_when_the_user_turned_it_on() {
+    use gengfi_model::api::{RoomRole, RoomStatus};
+    use gengfi_model::listen::RoomInvite;
+    let (f, mut ext) = fixture("along", json!({ "client_id": APP_ID }));
+    f.host.set_playing(sample_track("abcdefghijk", "Song", "Band"));
+    ext.start(&f.ctx).unwrap();
+    ext.on_tick(&f.ctx);
+    let button = || f.discord.lock().activities().last().unwrap()["buttons"][0]["url"].as_str().unwrap().to_owned();
+    let song = "https://yupbash.github.io/geng-fi/listen/#v=abcdefghijk";
+    assert!(f.host.room_requests.lock().is_empty(), "no room by default");
+    assert_eq!(button(), song);
+
+    let put = |on: bool| ExtHttpRequest {
+        method: "PUT".into(),
+        path: "/config".into(),
+        body: serde_json::to_vec(&json!({ "client_id": APP_ID, "listen_along": on })).unwrap(),
+        ..Default::default()
+    };
+    ext.on_http(&f.ctx, &put(true)).unwrap();
+    ext.on_tick(&f.ctx);
+    {
+        let requests = f.host.room_requests.lock();
+        assert_eq!(requests.len(), 1);
+        assert_eq!((requests[0].tunnel, requests[0].public, requests[0].direct), (true, true, false), "no address");
+        assert_eq!(requests[0].name, "Ghost Fan");
+    }
+    // The tunnel gets ready a moment later.
+    f.host.room.lock().invite = RoomInvite::new("four-random-words", &"0a".repeat(16));
+    ext.on_tick(&f.ctx);
+    let url = button();
+    assert_eq!(url, format!("{song}&r=four-random-words.{}&n=Ghost%20Fan", "0a".repeat(16)));
+    assert!(url.len() <= gengfi_model::listen::MAX_BUTTON_URL);
+
+    // Paused: kept for a while, then closed.
+    f.host.snapshot.lock().status = PlaybackStatus::Paused;
+    ext.on_tick(&f.ctx);
+    assert!(f.host.room.lock().public);
+    ext.share.idle_for(Duration::from_secs(3_600));
+    ext.on_tick(&f.ctx);
+    assert_eq!(f.host.room.lock().role, None);
+    // Playing again: open again. The user closes it by hand: off for good.
+    f.host.snapshot.lock().status = PlaybackStatus::Playing;
+    ext.on_tick(&f.ctx);
+    assert_eq!(f.host.room_requests.lock().len(), 2);
+    f.host.room_leave();
+    ext.on_tick(&f.ctx);
+    ext.on_tick(&f.ctx);
+    assert_eq!(f.host.room_requests.lock().len(), 2);
+    assert!(!ext.status().settings.listen_along);
+    assert!(!saved_settings(&f.dir).unwrap().listen_along);
+    assert_eq!(button(), song);
+
+    // In a friend's room: their music isn't shared further.
+    *f.host.room.lock() = RoomStatus { role: Some(RoomRole::Guest), ..Default::default() };
+    ext.on_http(&f.ctx, &put(true)).unwrap();
+    ext.on_tick(&f.ctx);
+    assert_eq!(f.host.room_requests.lock().len(), 2);
+    // Turning the switch off, or quitting, closes the room at once.
+    f.host.room_leave();
+    ext.on_tick(&f.ctx);
+    assert!(f.host.room.lock().public);
+    ext.on_http(&f.ctx, &put(false)).unwrap();
+    assert!(!f.host.room.lock().public);
+    ext.on_http(&f.ctx, &put(true)).unwrap();
+    ext.on_tick(&f.ctx);
+    ext.stop(&f.ctx);
+    assert!(!f.host.room.lock().public);
+    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 #[test]
@@ -52,50 +136,50 @@ fn activity_options_and_limits() {
     let mut s = DiscordSettings::default();
     let mut info = playing_info();
     info.status = "paused";
-    assert_eq!(activity(&info, &s, 0), None, "hidden while paused by default");
+    assert_eq!(activity(&info, &s, None, 0), None, "hidden while paused by default");
     s.show_when_paused = true;
-    let paused = activity(&info, &s, 0).unwrap();
+    let paused = activity(&info, &s, None, 0).unwrap();
     assert_eq!(paused["state"], "Band · paused");
     assert!(paused.get("timestamps").is_none(), "no progress bar while paused");
 
     s = DiscordSettings { show_cover: false, show_button: false, ..DiscordSettings::default() };
-    let bare = activity(&playing_info(), &s, 0).unwrap();
+    let bare = activity(&playing_info(), &s, None, 0).unwrap();
     assert!(bare.get("assets").is_none() && bare.get("buttons").is_none());
 
     // Discord's 2..=128 character limits.
     let mut info = playing_info();
     info.title = "x".repeat(300);
     info.artist = "A".into();
-    let a = activity(&info, &DiscordSettings::default(), 0).unwrap();
+    let a = activity(&info, &DiscordSettings::default(), None, 0).unwrap();
     assert_eq!(a["details"].as_str().unwrap().chars().count(), 128);
     assert!(a["details"].as_str().unwrap().ends_with('…'));
     assert_eq!(a["state"].as_str().unwrap().chars().count(), 2);
 
     // Too long a cover URL falls back to YouTube's thumbnail.
     info.thumbnail = format!("https://lh3.googleusercontent.com/{}", "y".repeat(300));
-    let a = activity(&info, &DiscordSettings::default(), 0).unwrap();
+    let a = activity(&info, &DiscordSettings::default(), None, 0).unwrap();
     assert_eq!(a["assets"]["large_image"], "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg");
 
-    assert_eq!(activity(&NowInfo::default(), &DiscordSettings::default(), 0), None);
+    assert_eq!(activity(&NowInfo::default(), &DiscordSettings::default(), None, 0), None);
     let stopped = NowInfo { status: "stopped", ..playing_info() };
-    assert_eq!(activity(&stopped, &DiscordSettings::default(), 0), None);
+    assert_eq!(activity(&stopped, &DiscordSettings::default(), None, 0), None);
 }
 
 #[test]
 fn updates_only_on_real_changes() {
     let s = DiscordSettings::default();
-    let a = activity(&playing_info(), &s, 1_000_000);
+    let a = activity(&playing_info(), &s, None, 1_000_000);
     // One second later, one second further: same start timestamp.
     let later = NowInfo { position_ms: 31_000, ..playing_info() };
-    let b = activity(&later, &s, 1_001_000);
+    let b = activity(&later, &s, None, 1_001_000);
     assert!(!needs_update(a.as_ref(), b.as_ref()));
     // A seek moves the start.
     let seeked = NowInfo { position_ms: 120_000, ..playing_info() };
-    assert!(needs_update(a.as_ref(), activity(&seeked, &s, 1_001_000).as_ref()));
+    assert!(needs_update(a.as_ref(), activity(&seeked, &s, None, 1_001_000).as_ref()));
     // Pause (cleared), new track, first show.
     assert!(needs_update(a.as_ref(), None));
     let other = NowInfo { title: "Other".into(), ..playing_info() };
-    assert!(needs_update(a.as_ref(), activity(&other, &s, 1_000_000).as_ref()));
+    assert!(needs_update(a.as_ref(), activity(&other, &s, None, 1_000_000).as_ref()));
     assert!(needs_update(None, a.as_ref()));
     assert!(!needs_update(None, None));
 }

@@ -12,6 +12,11 @@ path = "src/main.rs"
 
 [dependencies]
 igd-next = { workspace = true }
+# Listening rooms through Cloudflare: the WebSocket, its TLS, and fetching cloudflared.
+tungstenite = { workspace = true }
+native-tls = { workspace = true }
+ureq = { workspace = true }
+sha2 = { workspace = true }
 gengfi-model = { workspace = true }
 gengfi-plugin = { workspace = true }
 gengfi-ytm = { workspace = true }

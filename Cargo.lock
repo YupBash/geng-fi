@@ -1782,13 +1782,17 @@ dependencies = [
  "gengfi-win",
  "gengfi-ytm",
  "igd-next",
+ "native-tls",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
+ "sha2",
  "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "tungstenite",
+ "ureq",
 ]
 
 [[package]]

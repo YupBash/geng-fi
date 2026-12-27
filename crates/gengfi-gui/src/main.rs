@@ -16,6 +16,7 @@ mod game_mode;
 mod glass;
 mod i18n;
 mod import;
+mod links;
 mod lru;
 mod messages;
 mod nav;
@@ -51,7 +52,7 @@ fn main() -> std::process::ExitCode {
         return gengfi_daemon::run_main_from(std::iter::once(program).chain(rest));
     }
     updater::cleanup_previous();
-    match run() {
+    match run(rest.next().as_deref().and_then(links::from_arg)) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
     }
@@ -81,11 +82,23 @@ fn single_instance() -> Option<Option<gengfi_win::SingleInstance>> {
     None
 }
 
-fn run() -> eframe::Result {
+/// `link`: the "Listen on Geng-fi" link this was started with, if any.
+fn run(link: Option<gengfi_model::listen::ListenLink>) -> eframe::Result {
     let Some(instance) = single_instance() else {
         gengfi_win::ShowSignal::send(SHOW_SIGNAL);
+        if let Some(link) = link {
+            links::hand_over(&link);
+        }
         return Ok(());
     };
+    // Someone who just clicked a song isn't waiting for an update.
+    let song_first = link.is_some();
+    if let Some(link) = link.or_else(|| links::from_arg(&std::env::var_os(links::LINK_ENV)?)) {
+        links::opened(link);
+    }
+    // SAFETY: still single-threaded, before any other thread exists.
+    unsafe { std::env::remove_var(links::LINK_ENV) };
+    links::listen();
     let prefs_path = prefs::GuiPrefs::default_path();
     let mut prefs = prefs_path.as_deref().map(prefs::GuiPrefs::load).unwrap_or_default();
     if cfg!(windows) && !prefs.desktop_shortcut_done {
@@ -98,7 +111,8 @@ fn run() -> eframe::Result {
         });
     }
     i18n::apply(prefs.language);
-    match startup_update(&prefs) {
+    let startup = if song_first { Startup::Open(updater::UpdateState::Idle) } else { startup_update(&prefs) };
+    match startup {
         // The update hands the one-window lock over to the new version.
         Startup::Update(exe, release) => update_window::run(exe, release, &prefs, instance),
         Startup::Open(state) => {
@@ -195,6 +209,10 @@ fn run_app(
                 show(&window, &wake_tx);
             }
         });
+    }
+    {
+        let (window, wake_tx) = (window.clone(), wake_tx.clone());
+        links::on_arrival(move || show(&window, &wake_tx));
     }
     loop {
         run_window(prefs, prefs_path.clone(), update, &window)?;

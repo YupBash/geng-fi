@@ -3,6 +3,7 @@
 //! [`MockAccount`]. No network, no audio, no threads of its own.
 
 use crate::{ArtworkBytes, EventReceiver, ExtHttpRequest, ExtHttpResponse, Host};
+use gengfi_model::api::{RoomHostRequest, RoomRole, RoomStatus};
 use gengfi_model::diagnostics::{Diagnostics, ExtensionStatus};
 use gengfi_model::paths::AppPaths;
 use gengfi_model::service::{
@@ -53,6 +54,9 @@ pub struct MockHost {
     pub refused_downloads: Mutex<u32>,
     /// Lyrics choices saved through `set_lyrics_choice`, in order.
     pub lyrics_choices: Mutex<Vec<(VideoId, LyricsChoice)>>,
+    /// The listening room, and the requests that opened it.
+    pub room: Mutex<RoomStatus>,
+    pub room_requests: Mutex<Vec<RoomHostRequest>>,
 }
 
 impl MockHost {
@@ -72,6 +76,8 @@ impl MockHost {
             failing_downloads: Mutex::new(Vec::new()),
             refused_downloads: Mutex::new(0),
             lyrics_choices: Mutex::new(Vec::new()),
+            room: Mutex::default(),
+            room_requests: Mutex::default(),
         })
     }
 
@@ -100,6 +106,23 @@ impl MockHost {
 }
 
 impl Host for MockHost {
+    fn room_status(&self) -> RoomStatus {
+        self.room.lock().clone()
+    }
+    fn room_host(&self, request: &RoomHostRequest) -> Result<RoomStatus> {
+        self.room_requests.lock().push(request.clone());
+        let mut room = self.room.lock();
+        room.role = Some(RoomRole::Host);
+        room.host_name.clone_from(&request.name);
+        room.public |= request.public;
+        Ok(room.clone())
+    }
+    fn room_leave(&self) {
+        *self.room.lock() = RoomStatus::default();
+    }
+    fn room_unpublish(&self) {
+        *self.room.lock() = RoomStatus::default();
+    }
     fn resolve_stream(&self, id: &VideoId) -> Result<StreamInfo> {
         Ok(StreamInfo {
             video_id: id.clone(),

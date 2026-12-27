@@ -129,6 +129,11 @@ pub enum Command {
         #[serde(default)]
         position: EnqueuePosition,
     },
+    /// Replace everything after the current entry with `tracks`, without a
+    /// message (a listening room's next song).
+    SetUpNext {
+        tracks: Vec<Track>,
+    },
     RemoveFromQueue {
         item_id: u64,
     },
@@ -223,6 +228,7 @@ impl Command {
             Command::PlayVideo { .. } => "play_video",
             Command::StartRadio { .. } => "start_radio",
             Command::Enqueue { .. } => "enqueue",
+            Command::SetUpNext { .. } => "set_up_next",
             Command::RemoveFromQueue { .. } => "remove_from_queue",
             Command::MoveInQueue { .. } => "move_in_queue",
             Command::ClearQueue { .. } => "clear_queue",

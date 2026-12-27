@@ -124,6 +124,10 @@ pub enum Event {
         from_ms: u64,
         to_ms: u64,
     },
+    /// A "Listen on Geng-fi" link was opened on this PC: ask what to do with it.
+    ListenLink {
+        link: crate::listen::ListenLink,
+    },
     /// Custom event published by an extension.
     Extension {
         extension: String,
@@ -160,6 +164,7 @@ impl Event {
             Event::BlocklistChanged { .. } => "blocklist_changed",
             Event::SettingsChanged { .. } => "settings_changed",
             Event::SegmentSkipped { .. } => "segment_skipped",
+            Event::ListenLink { .. } => "listen_link",
             Event::Extension { .. } => "extension",
             Event::Shutdown => "shutdown",
         }
@@ -191,6 +196,7 @@ impl Event {
         "blocklist_changed",
         "settings_changed",
         "segment_skipped",
+        "listen_link",
         "extension",
         "shutdown",
     ];
@@ -209,6 +215,7 @@ mod tests {
             Event::VolumeChanged { volume: 3, muted: false },
             Event::Notice { message: "hi".into() },
             Event::GameState { game: "deadlock".into(), running: true },
+            Event::ListenLink { link: crate::listen::ListenLink::song("dQw4w9WgXcQ").unwrap() },
             Event::Shutdown,
         ];
         for e in samples {

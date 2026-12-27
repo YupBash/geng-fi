@@ -2,50 +2,78 @@
 //! Geng-fi connect to it and follow its music (each plays the songs from
 //! YouTube on its own: only "which song, where, playing or not" travels).
 //!
-//! The room listens on its own port, separate from the local API, and only
-//! speaks this protocol to guests holding the room's secret key. Its port is
-//! opened on the home router with UPnP while the room is open.
+//! Friends come in through a Cloudflare tunnel ([`tunnel`]), which works behind
+//! any router and shows nobody this PC's address, or directly ([`router`]) on
+//! the same network and wherever the router opens a port. Both only speak this
+//! protocol ([`conn`]), to guests holding the room's secret key; the local API
+//! is another server, never reachable from here.
 //!
-//! Protocol: one JSON object per line over TCP.
 //! guest → host: `hello` (key, name), `ping`;
 //! host → guest: `welcome` (host name) or `denied`, then `state` and
-//! `members` whenever they change (and every few seconds), `closed`.
+//! `members` whenever they change (and every few seconds), `pong`, `closed`.
+//!
+//! The host stamps each `state` with its clock; guests measure how far their
+//! own clock is from it with `ping` and `pong` ([`clock`]), so the time a
+//! message spends on its way doesn't delay them. Every field added since the
+//! first version is optional: older and newer Geng-fi share a room.
 
+mod clock;
 mod code;
+mod conn;
 mod follow;
 mod router;
+mod tunnel;
 
 pub use code::{RoomCode, decode, encode};
-pub use follow::{RemoteState, plan};
+pub use follow::RemoteState;
 
+use clock::Clock;
+use conn::{Conn, Received};
 use gengfi_model::api::{RoomRole, RoomStatus};
-use gengfi_model::{Command, GengfiError, PlaybackStatus, PlayerSnapshot, Result};
+use gengfi_model::listen::{ListenLink, RoomInvite, clean_name};
+use gengfi_model::{Command, GengfiError, PlaybackSettings, PlaybackStatus, PlayerSnapshot, Result, Track};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// Ports tried first for a room (any free port otherwise).
+/// Ports tried first for direct connections (any free port otherwise).
 const PORTS: std::ops::RangeInclusive<u16> = 47820..=47829;
 /// Most guests in a room.
 pub const MAX_GUESTS: usize = 12;
-/// Longest line accepted from the other side.
-const MAX_LINE: u64 = 64 * 1024;
+/// Connections open at once, those that haven't shown the key yet included.
+const MAX_CONNECTIONS: usize = MAX_GUESTS + 8;
 /// The host repeats its state this often (and on every change).
 const STATE_EVERY: Duration = Duration::from_secs(3);
-/// How long a guest has to say hello.
-const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// A connection silent this long is dropped (guests ping every few seconds).
 const SILENCE: Duration = Duration::from_secs(20);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Messages a guest may send in ten seconds: it only has pings to send.
+const MAX_IN_TEN_SECS: u32 = 40;
+/// How soon the host's changes are noticed, with and without guests.
+const WATCH: Duration = Duration::from_millis(100);
+const WATCH_ALONE: Duration = Duration::from_millis(500);
+/// How long a guest's thread listens before it looks for something to send.
+const TURN: Duration = Duration::from_millis(50);
+/// A guest that lost the host tries again for this long.
+const RETRY_FOR: Duration = Duration::from_secs(120);
+/// A new tunnel may take a moment to be known everywhere.
+const JOIN_TRIES: u32 = 4;
+const STACK: usize = 512 * 1024;
+
+const FULL: &str = "the room is full";
+const WRONG_KEY: &str = "wrong room code";
 
 /// What the room needs from the player.
 pub trait Player: Send + Sync + 'static {
     fn snapshot(&self) -> PlayerSnapshot;
     fn dispatch(&self, command: Command) -> Result<()>;
+    /// The song that comes after the current one, when it is known.
+    fn next_track(&self) -> Option<Track> {
+        None
+    }
 }
 
 impl Player for gengfi_core::engine::EngineHandle {
@@ -55,37 +83,47 @@ impl Player for gengfi_core::engine::EngineHandle {
     fn dispatch(&self, command: Command) -> Result<()> {
         gengfi_core::engine::EngineHandle::dispatch(self, command)
     }
+    fn next_track(&self) -> Option<Track> {
+        let queue = self.queue();
+        queue.items.into_iter().nth(queue.current_index? + 1).map(|i| i.track)
+    }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum Message {
-    Hello { v: u32, key: String, name: String },
-    Ping,
-    Welcome { host: String },
-    Denied { why: String },
+    Hello {
+        v: u32,
+        key: String,
+        name: String,
+        /// Random, the same when a guest comes back after losing the connection.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guest: Option<String>,
+    },
+    Ping {
+        /// The guest's clock, returned in `pong`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
+    },
+    Pong {
+        at: u64,
+        /// The host's clock when it answered.
+        host: u64,
+    },
+    Welcome {
+        host: String,
+    },
+    Denied {
+        why: String,
+    },
     State(RemoteState),
-    Members { names: Vec<String> },
+    Members {
+        names: Vec<String>,
+    },
     Closed,
-}
-
-fn send(stream: &mut TcpStream, msg: &Message) -> std::io::Result<()> {
-    let mut line = serde_json::to_vec(msg).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    stream.write_all(&line)
-}
-
-/// Reads one message; `Ok(None)` at the end of the stream.
-fn receive(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Message>> {
-    let mut line = Vec::new();
-    let n = reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut line)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    if line.last() != Some(&b'\n') {
-        return Err(std::io::Error::other("message too long"));
-    }
-    serde_json::from_slice(&line).map(Some).map_err(std::io::Error::other)
+    /// From a newer version.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Shared state of an open room.
@@ -95,6 +133,36 @@ struct Shared {
     stop: AtomicBool,
 }
 
+/// What every guest is told. Each guest's thread sends what it hasn't yet.
+struct Board {
+    started: Instant,
+    state: Mutex<(u64, Option<RemoteState>)>,
+    members: Mutex<(u64, Vec<String>)>,
+    guests: Mutex<Vec<Guest>>,
+    connections: AtomicUsize,
+    /// Keys that open the room: the direct code's and the tunnel's. Two, so
+    /// that a published invitation can be cancelled without the friends' code.
+    direct_key: String,
+    tunnel_key: Mutex<String>,
+}
+
+impl Board {
+    /// The host's clock, in ms.
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+}
+
+/// A connected guest, as the host sees it.
+struct Guest {
+    id: u64,
+    name: String,
+    /// See `Message::Hello::guest`.
+    token: Option<String>,
+    /// Set when the same guest came back: this connection is a dead one.
+    replaced: Arc<AtomicBool>,
+}
+
 /// An open room (hosted or joined). Dropping it leaves the room.
 pub struct Room {
     shared: Arc<Shared>,
@@ -102,12 +170,30 @@ pub struct Room {
     sockets: Arc<Mutex<Vec<TcpStream>>>,
     listeners: Vec<SocketAddr>,
     mapping: Option<router::Mapping>,
+    /// Host only.
+    board: Option<Arc<Board>>,
+    tunnel: Option<tunnel::Tunnel>,
+    /// The user opened the room for friends, rather than only the Discord switch.
+    for_friends: bool,
+    /// The thread following the host, to wait for: it puts settings back.
+    follower: Option<std::thread::JoinHandle<()>>,
 }
 
 impl std::fmt::Debug for Room {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Room").field("status", &*self.shared.status.lock()).finish_non_exhaustive()
+        f.debug_struct("Room").field("role", &self.shared.status.lock().role).finish_non_exhaustive()
     }
+}
+
+fn new_key() -> Result<String> {
+    gengfi_win::random::hex(gengfi_model::listen::KEY_LEN / 2)
+        .map_err(|e| GengfiError::io(format!("no secure random bytes: {e}")))
+}
+
+/// A name to show, never empty.
+fn name_or_default(name: &str) -> String {
+    let n = clean_name(name);
+    if n.is_empty() { "Geng-fi".into() } else { n }
 }
 
 impl Room {
@@ -115,11 +201,79 @@ impl Room {
         self.shared.status.lock().clone()
     }
 
-    /// Opens a room on this PC. `open_router` asks the home router to let
+    pub fn is_host(&self) -> bool {
+        self.board.is_some()
+    }
+
+    /// Opens a room on this PC. Nobody can come in before [`Room::open_tunnel`]
+    /// or [`Room::open_direct`].
+    pub fn host(player: Arc<dyn Player>, name: &str) -> Result<Room> {
+        let shared = Arc::new(Shared::default());
+        *shared.status.lock() = RoomStatus {
+            role: Some(RoomRole::Host),
+            host_name: name_or_default(name),
+            connected: true,
+            ..Default::default()
+        };
+        let board = Arc::new(Board {
+            started: Instant::now(),
+            state: Mutex::default(),
+            members: Mutex::default(),
+            guests: Mutex::default(),
+            connections: AtomicUsize::new(0),
+            direct_key: new_key()?,
+            tunnel_key: Mutex::new(new_key()?),
+        });
+        let (shared2, board2) = (shared.clone(), board.clone());
+        spawn("gengfi-room-host", move || watch_loop(player, shared2, board2));
+        Ok(Room {
+            shared,
+            sockets: Arc::default(),
+            listeners: Vec::new(),
+            mapping: None,
+            board: Some(board),
+            tunnel: None,
+            for_friends: false,
+            follower: None,
+        })
+    }
+
+    fn board(&self) -> Result<Arc<Board>> {
+        self.board.clone().ok_or_else(|| GengfiError::invalid("only the host can do this"))
+    }
+
+    /// Lets guests in through a Cloudflare tunnel, in the background: see the
+    /// status. Cloudflare's program is kept in `dir`.
+    pub fn open_tunnel(&mut self, dir: &Path) -> Result<()> {
+        if self.tunnel.is_some() {
+            return Ok(());
+        }
+        let port = self.listen_loopback()?;
+        self.tunnel = Some(tunnel::Tunnel::open(dir, port, self.shared.clone(), self.board()?));
+        Ok(())
+    }
+
+    /// Serves the room on this PC only, for cloudflared; the port it is on.
+    fn listen_loopback(&mut self) -> Result<u16> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| GengfiError::io(e.to_string()))?;
+        self.listen(listener, Door::Tunnel)
+    }
+
+    fn listen(&mut self, listener: TcpListener, door: Door) -> Result<u16> {
+        let addr = listener.local_addr().map_err(|e| GengfiError::io(e.to_string()))?;
+        let (shared, board) = (self.shared.clone(), self.board()?);
+        self.listeners.push(addr);
+        spawn("gengfi-room-accept", move || accept_loop(listener, door, shared, board));
+        Ok(addr.port())
+    }
+
+    /// Lets guests in directly: `open_router` asks the home router to let
     /// friends in (UPnP); tests skip it.
-    pub fn host(player: Arc<dyn Player>, name: &str, open_router: bool) -> Result<Room> {
-        let name = clean_name(name);
-        let key = gengfi_win::random::hex(16).map_err(|e| GengfiError::io(format!("no secure random bytes: {e}")))?;
+    pub fn open_direct(&mut self, open_router: bool) -> Result<()> {
+        if self.shared.status.lock().code.is_some() {
+            return Ok(());
+        }
+        let board = self.board()?;
         let (v4, port) = bind_v4()?;
         // IPv6 on the same port when the system has it.
         let v6 = TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)).ok();
@@ -150,78 +304,89 @@ impl Room {
         if mapping.as_ref().is_none_or(|m| m.external_v4.is_none()) {
             reach.push("router-closed".into());
         }
-        let code = encode(&RoomCode { addresses, key: key.clone() });
-
-        let shared = Arc::new(Shared::default());
-        *shared.status.lock() = RoomStatus {
-            role: Some(RoomRole::Host),
-            code: Some(code),
-            host_name: name.clone(),
-            reachability: reach,
-            connected: true,
-            ..Default::default()
-        };
-        let sockets: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
-        let guests: Arc<Mutex<Vec<Guest>>> = Arc::default();
-        let mut listeners = Vec::new();
+        self.mapping = mapping;
         for listener in std::iter::once(v4).chain(v6) {
-            listeners.push(listener.local_addr().map_err(|e| GengfiError::io(e.to_string()))?);
-            let (shared, guests, key, name) = (shared.clone(), guests.clone(), key.clone(), name.clone());
-            spawn("gengfi-room-accept", move || accept_loop(listener, shared, guests, key, name));
+            self.listen(listener, Door::Direct)?;
         }
-        let (shared2, guests2) = (shared.clone(), guests.clone());
-        spawn("gengfi-room-host", move || broadcast_loop(player, shared2, guests2));
-        Ok(Room { shared, sockets, listeners, mapping })
+        let mut status = self.shared.status.lock();
+        status.code = Some(encode(&RoomCode { addresses, key: board.direct_key.clone() }));
+        status.reachability = reach;
+        Ok(())
     }
 
-    /// Joins the room of `code`, following its music on `player`.
+    /// Remembers who the room is open for: the user's friends, and (or) anyone
+    /// who sees the user's Discord profile.
+    pub fn opened_for(&mut self, public: bool) {
+        if public {
+            self.shared.status.lock().public = true;
+        } else {
+            self.for_friends = true;
+        }
+    }
+
+    /// The published invitation stops working. `false` when nobody else was
+    /// invited: the room has no reason to stay open.
+    pub fn unpublish(&mut self) -> bool {
+        if !std::mem::take(&mut self.shared.status.lock().public) {
+            return true;
+        }
+        if !self.for_friends {
+            return false;
+        }
+        if let (Some(board), Ok(key)) = (&self.board, new_key()) {
+            *board.tunnel_key.lock() = key.clone();
+            let mut status = self.shared.status.lock();
+            status.invite = status.invite.take().and_then(|i| RoomInvite::new(&i.tunnel, &key));
+        }
+        true
+    }
+
+    /// Joins the room of `code` (an invitation link or a room code), following
+    /// its music on `player`.
     pub fn join(player: Arc<dyn Player>, code: &str, name: &str) -> Result<Room> {
-        let code = decode(code).ok_or_else(|| GengfiError::invalid("this room code isn't valid"))?;
-        let name = clean_name(name);
-        let mut last = None;
-        let stream = code.addresses.iter().find_map(|addr| match TcpStream::connect_timeout(addr, CONNECT_TIMEOUT) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                last = Some(e);
-                None
+        let way = Way::read(code).ok_or_else(|| GengfiError::invalid("this room code isn't valid"))?;
+        Room::join_by(player, way, name)
+    }
+
+    fn join_by(player: Arc<dyn Player>, way: Way, name: &str) -> Result<Room> {
+        let hello =
+            Message::Hello { v: 2, key: way.key().to_owned(), name: name_or_default(name), guest: new_key().ok() };
+        let mut tries = 0;
+        let (conn, host) = loop {
+            tries += 1;
+            match enter(&way, &hello) {
+                Ok(done) => break done,
+                Err(e) if e.is_transient() && matches!(way, Way::Tunnel(_)) && tries < JOIN_TRIES => {
+                    tracing::debug!("room: {e}; trying again");
+                    std::thread::sleep(Duration::from_millis(1500));
+                }
+                Err(e) => return Err(e),
             }
-        });
-        let Some(mut stream) = stream else {
-            return Err(GengfiError::network(format!(
-                "can't reach the room's host ({})",
-                last.map_or_else(|| "no address".to_owned(), |e| e.to_string())
-            )));
         };
-        let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(HELLO_TIMEOUT)).map_err(|e| GengfiError::io(e.to_string()))?;
-        send(&mut stream, &Message::Hello { v: 1, key: code.key, name })
-            .map_err(|e| GengfiError::network(e.to_string()))?;
-        let mut reader = BufReader::new(stream.try_clone().map_err(|e| GengfiError::io(e.to_string()))?);
-        let host = match receive(&mut reader) {
-            Ok(Some(Message::Welcome { host })) => host,
-            Ok(Some(Message::Denied { why })) => return Err(GengfiError::invalid(why)),
-            _ => return Err(GengfiError::network("the room's host didn't answer")),
-        };
-        let _ = stream.set_read_timeout(Some(SILENCE));
         let shared = Arc::new(Shared::default());
         *shared.status.lock() =
             RoomStatus { role: Some(RoomRole::Guest), host_name: host, connected: true, ..Default::default() };
-        let sockets = Arc::new(Mutex::new(vec![stream.try_clone().map_err(|e| GengfiError::io(e.to_string()))?]));
-        let (shared2, mut pinger) = (shared.clone(), stream);
-        spawn("gengfi-room-ping", move || {
-            while !shared2.stop.load(Ordering::Relaxed) {
-                if send(&mut pinger, &Message::Ping).is_err() {
-                    break;
-                }
-                sleep_unless(&shared2.stop, Duration::from_secs(5));
-            }
-        });
-        let shared3 = shared.clone();
-        spawn("gengfi-room-follow", move || follow_loop(player, reader, shared3));
-        Ok(Room { shared, sockets, listeners: Vec::new(), mapping: None })
+        let sockets = Arc::new(Mutex::new(conn.handle().into_iter().collect::<Vec<_>>()));
+        let visit = Visit { player, way, hello, shared: shared.clone(), sockets: sockets.clone() };
+        let follower = std::thread::Builder::new()
+            .name("gengfi-room-follow".into())
+            .stack_size(STACK)
+            .spawn(move || visit.run(conn))
+            .map_err(|e| GengfiError::internal(format!("cannot start a thread: {e}")))?;
+        Ok(Room {
+            shared,
+            sockets,
+            listeners: Vec::new(),
+            mapping: None,
+            board: None,
+            tunnel: None,
+            for_friends: false,
+            follower: Some(follower),
+        })
     }
 
-    /// Leaves (or closes) the room.
+    /// Leaves (or closes) the room. When it returns, nobody can come in any
+    /// more and Cloudflare's program is gone.
     pub fn leave(mut self) {
         self.close();
     }
@@ -230,8 +395,22 @@ impl Room {
         if self.shared.stop.swap(true, Ordering::SeqCst) {
             return;
         }
+        // Guests are told by their own threads: a moment for the message to
+        // leave before the way it takes is closed.
+        if let Some(board) = &self.board {
+            let until = Instant::now() + Duration::from_millis(700);
+            while !board.guests.lock().is_empty() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if self.tunnel.is_some() && board.members.lock().0 > 0 {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
         for s in self.sockets.lock().drain(..) {
             let _ = s.shutdown(Shutdown::Both);
+        }
+        if let Some(t) = self.tunnel.take() {
+            t.close();
         }
         // Wake the accept loops.
         for addr in &self.listeners {
@@ -244,6 +423,9 @@ impl Room {
         if let Some(m) = self.mapping.take() {
             std::thread::spawn(move || m.close());
         }
+        if let Some(f) = self.follower.take() {
+            let _ = f.join();
+        }
     }
 }
 
@@ -254,7 +436,7 @@ impl Drop for Room {
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
-    if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(f) {
+    if let Err(e) = std::thread::Builder::new().name(name.into()).stack_size(STACK).spawn(f) {
         tracing::warn!("room: cannot start a thread: {e}");
     }
 }
@@ -264,12 +446,6 @@ fn sleep_unless(stop: &AtomicBool, wait: Duration) {
     while !stop.load(Ordering::Relaxed) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-fn clean_name(name: &str) -> String {
-    let n: String = name.chars().filter(|c| !c.is_control()).take(32).collect();
-    let n = n.trim();
-    if n.is_empty() { "Geng-fi".into() } else { n.to_owned() }
 }
 
 fn bind_v4() -> Result<(TcpListener, u16)> {
@@ -305,68 +481,146 @@ fn is_global(ip: &IpAddr) -> bool {
     }
 }
 
-/// A connected guest, as the host sees it.
-struct Guest {
-    name: String,
-    stream: TcpStream,
+/// The way a connection came in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Door {
+    Tunnel,
+    Direct,
 }
 
-fn accept_loop(
-    listener: TcpListener,
-    shared: Arc<Shared>,
-    guests: Arc<Mutex<Vec<Guest>>>,
-    key: String,
-    host_name: String,
-) {
+fn accept_loop(listener: TcpListener, door: Door, shared: Arc<Shared>, board: Arc<Board>) {
     for stream in listener.incoming() {
         if shared.stop.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(stream) = stream else { continue };
-        let (shared, guests, key, host_name) = (shared.clone(), guests.clone(), key.clone(), host_name.clone());
-        spawn("gengfi-room-guest", move || serve_guest(stream, shared, guests, &key, &host_name));
+        let Ok(stream) = stream else {
+            // Out of file handles, for instance: don't spin.
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        if board.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            board.connections.fetch_sub(1, Ordering::SeqCst);
+            continue; // closed at once
+        }
+        let (shared, board) = (shared.clone(), board.clone());
+        spawn("gengfi-room-guest", move || {
+            let conn = match door {
+                Door::Tunnel => Conn::accept(stream),
+                Door::Direct => Conn::direct(stream),
+            };
+            match conn {
+                Ok(conn) => serve_guest(conn, door, &shared, &board),
+                Err(e) => tracing::debug!("room: connection refused ({e})"),
+            }
+            board.connections.fetch_sub(1, Ordering::SeqCst);
+        });
     }
 }
 
-fn serve_guest(stream: TcpStream, shared: Arc<Shared>, guests: Arc<Mutex<Vec<Guest>>>, key: &str, host_name: &str) {
-    let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
-    let _ = stream.set_nodelay(true);
-    let Ok(read_half) = stream.try_clone() else { return };
-    let mut reader = BufReader::new(read_half);
-    let mut writer = stream;
-    let name = match receive(&mut reader) {
-        Ok(Some(Message::Hello { key: k, name, .. })) if same_key(&k, key) => clean_name(&name),
-        Ok(Some(Message::Hello { .. })) => {
-            let _ = send(&mut writer, &Message::Denied { why: "wrong room code".into() });
-            return;
+/// Waits for the first message; `None` when it isn't a proper `hello`.
+fn read_hello(conn: &mut Conn) -> Option<(String, String, Option<String>)> {
+    match conn.receive(conn::HANDSHAKE) {
+        Ok(Received::Message(Message::Hello { key, name, guest, .. })) => {
+            Some((key, name_or_default(&name), guest.filter(|g| (8..=64).contains(&g.len()))))
         }
-        _ => return,
+        _ => None,
+    }
+}
+
+fn serve_guest(mut conn: Conn, door: Door, shared: &Shared, board: &Board) {
+    static IDS: AtomicUsize = AtomicUsize::new(0);
+    let Some((key, name, token)) = read_hello(&mut conn) else { return };
+    let expected = match door {
+        Door::Tunnel => board.tunnel_key.lock().clone(),
+        Door::Direct => board.direct_key.clone(),
     };
+    if !same_key(&key, &expected) {
+        let _ = conn.send(&Message::Denied { why: WRONG_KEY.into() });
+        return conn.close();
+    }
+    let id = IDS.fetch_add(1, Ordering::Relaxed) as u64;
+    let replaced = Arc::new(AtomicBool::new(false));
     {
-        let mut list = guests.lock();
-        if list.len() >= MAX_GUESTS {
-            let _ = send(&mut writer, &Message::Denied { why: "the room is full".into() });
+        let mut guests = board.guests.lock();
+        if token.is_some() {
+            guests.retain(|g| {
+                let same = g.token == token;
+                if same {
+                    g.replaced.store(true, Ordering::Relaxed);
+                }
+                !same
+            });
+        }
+        if guests.len() >= MAX_GUESTS {
+            drop(guests);
+            let _ = conn.send(&Message::Denied { why: FULL.into() });
+            return conn.close();
+        }
+        guests.push(Guest { id, name, token, replaced: replaced.clone() });
+    }
+    publish_members(shared, board);
+    let host = shared.status.lock().host_name.clone();
+    if conn.send(&Message::Welcome { host }).is_ok() {
+        attend(&mut conn, shared, board, &replaced);
+    }
+    conn.close();
+    board.guests.lock().retain(|g| g.id != id);
+    publish_members(shared, board);
+}
+
+/// Tells one guest what happens until either side leaves.
+fn attend(conn: &mut Conn, shared: &Shared, board: &Board, replaced: &AtomicBool) {
+    let (mut state_sent, mut members_sent) = (0, 0);
+    let mut heard = Instant::now();
+    let (mut window, mut count) = (Instant::now(), 0u32);
+    while !replaced.load(Ordering::Relaxed) {
+        if shared.stop.load(Ordering::Relaxed) {
+            let _ = conn.send(&Message::Closed);
             return;
         }
-        if send(&mut writer, &Message::Welcome { host: host_name.to_owned() }).is_err() {
-            return;
+        let (version, state) = board.state.lock().clone();
+        if version != state_sent {
+            state_sent = version;
+            if let Some(state) = state
+                && conn.send(&Message::State(state)).is_err()
+            {
+                return;
+            }
         }
-        let Ok(copy) = writer.try_clone() else { return };
-        list.push(Guest { name: name.clone(), stream: copy });
-    }
-    publish_members(&shared, &guests);
-    let _ = writer.set_read_timeout(Some(SILENCE));
-    let _ = reader.get_ref().set_read_timeout(Some(SILENCE));
-    // Guests only ping; anything else (or silence) ends the connection.
-    while !shared.stop.load(Ordering::Relaxed) {
-        match receive(&mut reader) {
-            Ok(Some(Message::Ping)) => {}
-            _ => break,
+        let (version, names) = board.members.lock().clone();
+        if version != members_sent {
+            members_sent = version;
+            if conn.send(&Message::Members { names }).is_err() {
+                return;
+            }
+        }
+        match conn.receive(TURN) {
+            Ok(Received::Nothing) if heard.elapsed() < SILENCE => {}
+            Ok(Received::Message(message)) => {
+                heard = Instant::now();
+                if window.elapsed() >= Duration::from_secs(10) {
+                    (window, count) = (Instant::now(), 0);
+                }
+                count += 1;
+                if count > MAX_IN_TEN_SECS {
+                    tracing::info!("room: a guest sends too much; dropped");
+                    return;
+                }
+                match message {
+                    Message::Ping { at: Some(at) } => {
+                        if conn.send(&Message::Pong { at, host: board.now() }).is_err() {
+                            return;
+                        }
+                    }
+                    // Older guests ping without a clock; newer ones may know more.
+                    Message::Ping { at: None } | Message::Unknown => {}
+                    // Nothing else is a guest's to say.
+                    _ => return,
+                }
+            }
+            _ => return,
         }
     }
-    let _ = writer.shutdown(Shutdown::Both);
-    guests.lock().retain(|g| g.stream.peer_addr().ok() != writer.peer_addr().ok() || g.name != name);
-    publish_members(&shared, &guests);
 }
 
 /// Compares two keys in constant time.
@@ -374,65 +628,280 @@ fn same_key(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn publish_members(shared: &Shared, guests: &Mutex<Vec<Guest>>) {
-    let names: Vec<String> = guests.lock().iter().map(|g| g.name.clone()).collect();
-    shared.status.lock().members = names.clone();
-    let msg = Message::Members { names };
-    guests.lock().retain_mut(|g| send(&mut g.stream, &msg).is_ok());
+fn publish_members(shared: &Shared, board: &Board) {
+    let names: Vec<String> = board.guests.lock().iter().map(|g| g.name.clone()).collect();
+    shared.status.lock().members.clone_from(&names);
+    let mut members = board.members.lock();
+    *members = (members.0 + 1, names);
 }
 
-fn broadcast_loop(player: Arc<dyn Player>, shared: Arc<Shared>, guests: Arc<Mutex<Vec<Guest>>>) {
-    let mut last: Option<RemoteState> = None;
-    let mut sent_at = Instant::now();
-    let mut known = 0usize;
+/// Follows the host's player and writes what changes on the board.
+fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
+    let mut last: Option<(RemoteState, Instant)> = None;
+    // Reading the queue is only worth it when it changed.
+    let mut queue = None;
+    let mut next = None;
     while !shared.stop.load(Ordering::Relaxed) {
-        let state = RemoteState::of(&player.snapshot());
-        let count = guests.lock().len();
-        let changed = last.as_ref().is_none_or(|l| l.differs(&state)) || count != known;
-        if changed || sent_at.elapsed() >= STATE_EVERY {
-            let msg = Message::State(state.clone());
-            guests.lock().retain_mut(|g| send(&mut g.stream, &msg).is_ok());
-            last = Some(state);
-            sent_at = Instant::now();
-            known = count;
+        let snapshot = player.snapshot();
+        let key = (snapshot.queue_version, snapshot.index, snapshot.repeat);
+        if queue != Some(key) {
+            queue = Some(key);
+            next = (snapshot.repeat != gengfi_model::RepeatMode::One).then(|| player.next_track()).flatten();
         }
-        std::thread::sleep(Duration::from_millis(250));
+        let state = RemoteState::of(&snapshot, next.as_ref(), gengfi_model::time::now_ms(), board.now());
+        if last.as_ref().is_none_or(|(l, at)| at.elapsed() >= STATE_EVERY || l.differs(&state)) {
+            let mut shown = board.state.lock();
+            *shown = (shown.0 + 1, Some(state.clone()));
+            last = Some((state, Instant::now()));
+        }
+        let alone = board.guests.lock().is_empty();
+        std::thread::sleep(if alone { WATCH_ALONE } else { WATCH });
     }
-    let mut list = guests.lock();
-    for g in list.iter_mut() {
-        let _ = send(&mut g.stream, &Message::Closed);
-        let _ = g.stream.shutdown(Shutdown::Both);
-    }
-    list.clear();
 }
 
-fn follow_loop(player: Arc<dyn Player>, mut reader: BufReader<TcpStream>, shared: Arc<Shared>) {
-    let mut follower = follow::Follower::default();
-    let ended = loop {
-        if shared.stop.load(Ordering::Relaxed) {
-            break None;
+/// How a guest reaches the host.
+enum Way {
+    Tunnel(RoomInvite),
+    Direct(RoomCode),
+    /// The tunnel's end on this PC, without Cloudflare.
+    #[cfg(test)]
+    Loopback(u16, String),
+}
+
+impl Way {
+    fn read(code: &str) -> Option<Way> {
+        if let Some(link) = ListenLink::parse(code) {
+            return link.room.map(Way::Tunnel);
         }
-        match receive(&mut reader) {
-            Ok(Some(Message::State(state))) => {
-                for command in follower.next(&player.snapshot(), &state, Instant::now()) {
-                    if let Err(e) = player.dispatch(command) {
-                        tracing::warn!("room: {e}");
+        decode(code).map(Way::Direct)
+    }
+
+    fn key(&self) -> &str {
+        match self {
+            Way::Tunnel(invite) => &invite.key,
+            Way::Direct(code) => &code.key,
+            #[cfg(test)]
+            Way::Loopback(_, key) => key,
+        }
+    }
+
+    fn connect(&self) -> Result<Conn> {
+        let code = match self {
+            Way::Tunnel(invite) => return Conn::connect_tunnel(invite),
+            Way::Direct(code) => code,
+            #[cfg(test)]
+            Way::Loopback(port, _) => {
+                return Conn::connect_loopback(*port, conn::PATH).map_err(|e| GengfiError::network(e.to_string()));
+            }
+        };
+        let mut last = None;
+        for addr in &code.addresses {
+            match Conn::connect_direct(addr) {
+                Ok(c) => return Ok(c),
+                Err(e) => last = Some(e),
+            }
+        }
+        let why = last.map_or_else(|| "no address".to_owned(), |e| e.to_string());
+        Err(GengfiError::network(format!("can't reach the room's host ({why})")))
+    }
+}
+
+/// Connects and shows the key; the host's name when it opens.
+fn enter(way: &Way, hello: &Message) -> Result<(Conn, String)> {
+    let mut conn = way.connect()?;
+    conn.send(hello).map_err(|e| GengfiError::network(format!("can't reach the room's host ({e})")))?;
+    match conn.receive(conn::HANDSHAKE) {
+        Ok(Received::Message(Message::Welcome { host })) => Ok((conn, name_or_default(&host))),
+        // Only our own words are shown, not the host's.
+        Ok(Received::Message(Message::Denied { why })) => {
+            Err(GengfiError::invalid(if why == FULL { FULL } else { WRONG_KEY }))
+        }
+        _ => Err(GengfiError::network("the room's host didn't answer")),
+    }
+}
+
+/// Why following the host stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    /// We left.
+    Left,
+    /// The host closed the room.
+    Closed,
+    /// The connection broke: worth trying again.
+    Lost,
+}
+
+/// A guest's stay in a room.
+struct Visit {
+    player: Arc<dyn Player>,
+    way: Way,
+    hello: Message,
+    shared: Arc<Shared>,
+    sockets: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl Visit {
+    fn run(self, conn: Conn) {
+        let mut follower = follow::Follower::default();
+        let mut sound = Borrowed::default();
+        let mut conn = Some(conn);
+        let ended = loop {
+            let end = match conn.take() {
+                Some(c) => self.follow(c, &mut follower, &mut sound),
+                None => Ended::Lost,
+            };
+            match end {
+                Ended::Left => break None,
+                Ended::Closed => break Some("the host closed the room"),
+                Ended::Lost => match self.come_back() {
+                    Ok(c) => conn = Some(c),
+                    Err(why) => break why,
+                },
+            }
+        };
+        sound.give_back(self.player.as_ref());
+        let mut status = self.shared.status.lock();
+        status.connected = false;
+        status.reconnecting = false;
+        if let Some(why) = ended {
+            status.error = Some(why.into());
+            // Don't keep playing the host's music on our own.
+            if follower.following() && self.player.snapshot().status == PlaybackStatus::Playing {
+                let _ = self.player.dispatch(Command::Pause);
+            }
+        }
+    }
+
+    /// Follows the host until the connection ends.
+    fn follow(&self, mut conn: Conn, follower: &mut follow::Follower, sound: &mut Borrowed) -> Ended {
+        let started = Instant::now();
+        let now = || started.elapsed().as_millis() as u64;
+        let mut clock = Clock::default();
+        let mut remote: Option<RemoteState> = None;
+        let mut remote_since = Instant::now();
+        let mut heard = Instant::now();
+        let mut ping_at = Instant::now();
+        loop {
+            if self.shared.stop.load(Ordering::Relaxed) {
+                conn.close();
+                return Ended::Left;
+            }
+            if Instant::now() >= ping_at {
+                if conn.send(&Message::Ping { at: Some(now()) }).is_err() {
+                    return self.gone();
+                }
+                // A few quick ones first, to know the host's clock.
+                ping_at = Instant::now() + if clock.settled() { Duration::from_secs(5) } else { TURN * 10 };
+            }
+            match conn.receive(Duration::from_millis(250)) {
+                Ok(Received::Nothing) if heard.elapsed() < SILENCE => {}
+                Ok(Received::Message(message)) => {
+                    heard = Instant::now();
+                    match message {
+                        Message::State(state) => {
+                            remote = Some(state.checked());
+                            remote_since = Instant::now();
+                        }
+                        Message::Members { names } => {
+                            self.shared.status.lock().members =
+                                names.iter().take(MAX_GUESTS).map(|n| name_or_default(n)).collect();
+                        }
+                        Message::Pong { at, host } => clock.heard(at, host, now()),
+                        Message::Closed => return Ended::Closed,
+                        _ => {}
                     }
                 }
+                _ => return self.gone(),
             }
-            Ok(Some(Message::Members { names })) => shared.status.lock().members = names,
-            Ok(Some(Message::Closed)) | Ok(None) => break Some("the host closed the room"),
-            Ok(Some(_)) => {}
-            Err(_) => break Some("lost the connection to the host"),
+            let Some(remote) = &remote else { continue };
+            let local = self.player.snapshot();
+            sound.match_speed(self.player.as_ref(), &local, remote.speed);
+            // An older host doesn't say when: as if the message took no time.
+            let elapsed = clock
+                .host_time(now())
+                .map_or_else(|| remote_since.elapsed().as_millis() as u64, |host| host.saturating_sub(remote.at_ms));
+            for command in follower.next(&local, remote, elapsed, Instant::now()) {
+                if let Err(e) = self.player.dispatch(command) {
+                    tracing::warn!("room: {e}");
+                }
+            }
         }
-    };
-    let mut status = shared.status.lock();
-    status.connected = false;
-    if let Some(why) = ended {
-        status.error = Some(why.into());
-        // Don't keep playing the host's music on our own.
-        if player.snapshot().status == PlaybackStatus::Playing {
-            let _ = player.dispatch(Command::Pause);
+    }
+
+    /// The connection ended without a word: we closed it, or it broke.
+    fn gone(&self) -> Ended {
+        if self.shared.stop.load(Ordering::Relaxed) { Ended::Left } else { Ended::Lost }
+    }
+
+    /// Connects again after a loss, waiting longer each time. The music goes on
+    /// meanwhile. `Err(None)`: the user left.
+    fn come_back(&self) -> std::result::Result<Conn, Option<&'static str>> {
+        {
+            let mut status = self.shared.status.lock();
+            status.connected = false;
+            status.reconnecting = true;
+        }
+        let stop = &self.shared.stop;
+        let until = Instant::now() + RETRY_FOR;
+        let mut wait = Duration::from_millis(500);
+        while Instant::now() < until {
+            sleep_unless(stop, wait);
+            if stop.load(Ordering::Relaxed) {
+                return Err(None);
+            }
+            wait = (wait * 2).min(Duration::from_secs(10));
+            match enter(&self.way, &self.hello) {
+                Ok((conn, host)) => {
+                    *self.sockets.lock() = conn.handle().into_iter().collect();
+                    let mut status = self.shared.status.lock();
+                    status.connected = true;
+                    status.reconnecting = false;
+                    status.host_name = host;
+                    return Ok(conn);
+                }
+                // The invitation was cancelled.
+                Err(e) if e.message == WRONG_KEY => return Err(Some("the host closed the room")),
+                Err(e) => tracing::debug!("room: {e}"),
+            }
+        }
+        Err(Some("lost the connection to the host"))
+    }
+}
+
+/// The host may play with an effect that changes the speed (nightcore, slowed):
+/// following it needs the same speed here. The user's own effect comes back at
+/// the end.
+#[derive(Default)]
+struct Borrowed {
+    own: Option<gengfi_model::settings::SoundEffect>,
+    asked: Option<Instant>,
+}
+
+impl Borrowed {
+    fn match_speed(&mut self, player: &dyn Player, local: &PlayerSnapshot, speed: u32) {
+        use gengfi_model::settings::SoundEffect;
+        let here = local.settings.sound;
+        // One request at a time: the snapshot follows a moment later.
+        if here.speed_permille() == speed || self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        let own = *self.own.get_or_insert(here);
+        let sound = if own.speed_permille() == speed {
+            own
+        } else {
+            SoundEffect::ALL.into_iter().find(|s| s.speed_permille() == speed).unwrap_or_default()
+        };
+        self.asked = Some(Instant::now());
+        let settings = PlaybackSettings { sound, ..local.settings.clone() };
+        let _ = player.dispatch(Command::SetPlaybackSettings { settings });
+    }
+
+    fn give_back(&mut self, player: &dyn Player) {
+        let Some(own) = self.own.take() else { return };
+        let settings = player.snapshot().settings;
+        if settings.sound != own {
+            let _ =
+                player.dispatch(Command::SetPlaybackSettings { settings: PlaybackSettings { sound: own, ..settings } });
         }
     }
 }

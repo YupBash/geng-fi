@@ -119,17 +119,23 @@ pub trait Host: Send + Sync {
         gengfi_model::api::RoomStatus::default()
     }
     /// Opens a listening room hosted on this PC.
-    fn room_host(&self, name: &str) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
-        let _ = name;
+    fn room_host(
+        &self,
+        request: &gengfi_model::api::RoomHostRequest,
+    ) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
+        let _ = request;
         Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
     }
-    /// Joins the room of `code`.
+    /// Joins the room of `code` (an invitation link or a room code).
     fn room_join(&self, code: &str, name: &str) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
         let _ = (code, name);
         Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
     }
     /// Leaves (or closes) the room.
     fn room_leave(&self) {}
+    /// The room is no longer public: its published invitation stops working.
+    /// Closes the room, unless the user opened it for friends as well.
+    fn room_unpublish(&self) {}
     /// Image bytes for a thumbnail URL, resized to `size` px when supported,
     /// served from the disk cache when possible.
     fn artwork(&self, url: &str, size: Option<u32>) -> Result<ArtworkBytes>;

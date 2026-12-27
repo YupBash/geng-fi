@@ -42,6 +42,9 @@ unsafe extern "system" {
     pub(crate) fn GetUserDefaultLocaleName(buffer: *mut u16, len: i32) -> i32;
     pub(crate) fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, buffer: *mut u16, len: *mut u32) -> BOOL;
     pub(crate) fn AttachConsole(pid: u32) -> BOOL;
+    pub(crate) fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> HANDLE;
+    pub(crate) fn SetInformationJobObject(job: HANDLE, class: i32, info: *const c_void, size: u32) -> BOOL;
+    pub(crate) fn AssignProcessToJobObject(job: HANDLE, process: HANDLE) -> BOOL;
     pub(crate) fn GetTimeZoneInformation(info: *mut windows_sys::Win32::System::Time::TIME_ZONE_INFORMATION) -> u32;
 }
 
@@ -57,6 +60,14 @@ unsafe extern "system" {
         kind: *mut u32,
         data: *mut c_void,
         size: *mut u32,
+    ) -> u32;
+    pub(crate) fn RegSetKeyValueW(
+        key: *mut c_void,
+        subkey: *const u16,
+        value: *const u16,
+        kind: u32,
+        data: *const c_void,
+        size: u32,
     ) -> u32;
 }
 

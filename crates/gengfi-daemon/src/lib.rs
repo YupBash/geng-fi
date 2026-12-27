@@ -333,6 +333,8 @@ fn run(args: &Args, paths: &AppPaths) -> Result<()> {
         d.stop(&host);
     }
     extensions.stop_all();
+    // Guests are told, and Cloudflare's program stops, while the engine still runs.
+    host.room_leave();
     engine.shutdown();
     if let Some(t) = stats_thread {
         let _ = t.join();
