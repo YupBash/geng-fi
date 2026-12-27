@@ -1534,6 +1534,14 @@ fn appearance(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
     if let Some(motion) = form.choice(ui, tr("Animations"), help, &options, Some(prefs.motion)) {
         look.motion = motion;
     }
+    if cfg!(windows) {
+        let help = tr(
+            "Turn it off if the window doesn't show properly. Close Geng-fi from its tray icon, then open it again.",
+        );
+        if form.switch(ui, tr("Draw with DirectX"), help, prefs.directx) {
+            look.directx = !prefs.directx;
+        }
+    }
     let options = CoverStyle::ALL.map(|c| (c, c.label()));
     if let Some(style) = form.choice(ui, tr("Cover of the playing song"), "", &options, Some(prefs.cover_style)) {
         look.cover_style = style;

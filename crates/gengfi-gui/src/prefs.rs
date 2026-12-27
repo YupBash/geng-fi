@@ -82,6 +82,8 @@ pub struct GuiPrefs {
     pub motion: crate::custom::Motion,
     /// Room taken by lists and controls.
     pub density: crate::custom::Density,
+    /// Windows: draw with DirectX instead of OpenGL (read when a window opens).
+    pub directx: bool,
 }
 
 impl Default for GuiPrefs {
@@ -123,6 +125,7 @@ impl Default for GuiPrefs {
             lyrics_size: Default::default(),
             lyrics_center: false,
             motion: Default::default(),
+            directx: true,
             density: Default::default(),
         }
     }
@@ -167,6 +170,7 @@ struct Loose {
     lyrics_size: Option<toml::Value>,
     lyrics_center: Option<toml::Value>,
     motion: Option<toml::Value>,
+    directx: Option<toml::Value>,
     density: Option<toml::Value>,
 }
 
@@ -238,6 +242,7 @@ impl GuiPrefs {
             lyrics_size: field(loose.lyrics_size).unwrap_or_default(),
             lyrics_center: field(loose.lyrics_center).unwrap_or(false),
             motion: field(loose.motion).unwrap_or_default(),
+            directx: field(loose.directx).unwrap_or(true),
             density: field(loose.density).unwrap_or_default(),
         }
         .sanitized()
@@ -338,6 +343,7 @@ mod tests {
             lyrics_size: crate::custom::LyricsSize::Large,
             lyrics_center: true,
             motion: crate::custom::Motion::Fast,
+            directx: false,
             density: crate::custom::Density::Compact,
         };
         prefs.save(&path).expect("save");

@@ -31,6 +31,8 @@ rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
+# DirectX, for the screens OpenGL flickers on.
+eframe = { workspace = true, features = ["wgpu"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 eframe = { workspace = true, features = ["wgpu"] }

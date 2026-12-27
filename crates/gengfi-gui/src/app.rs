@@ -987,6 +987,7 @@ impl GengfiApp {
                     self.prefs.lyrics_size = look.lyrics_size;
                     self.prefs.lyrics_center = look.lyrics_center;
                     self.prefs.motion = look.motion;
+                    self.prefs.directx = look.directx;
                     self.prefs.density = look.density;
                     crate::custom::set_motion_and_density(&self.ctx, look.motion, look.density);
                     self.ctx.request_repaint();

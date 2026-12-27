@@ -50,6 +50,7 @@ pub fn run(
     let version = release.version.clone();
     crate::run_native(
         options,
+        prefs.directx,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx, &palette);
             let worker = shared.clone();

@@ -124,9 +124,23 @@ fn run(link: Option<gengfi_model::listen::ListenLink>) -> eframe::Result {
 
 /// Opens a window with eframe. macOS draws it with Metal (wgpu): with
 /// OpenGL, macOS keeps three more copies of the window, about 35 MB more on a
-/// Retina screen, 50 MB with the window hidden. Should Metal fail to start,
-/// it opens with OpenGL instead; `GENGFI_RENDERER=glow` forces OpenGL.
-pub fn run_native<'app>(options: eframe::NativeOptions, app: eframe::AppCreator<'app>) -> eframe::Result {
+/// Retina screen, 50 MB with the window hidden. Windows draws it with
+/// DirectX 12 (wgpu), or with OpenGL when `directx` is off: with OpenGL, some
+/// NVIDIA drivers show frames before they are finished. Should Metal or DirectX fail to start, it opens with OpenGL
+/// instead; `GENGFI_RENDERER=glow` forces OpenGL.
+pub fn run_native<'app>(
+    mut options: eframe::NativeOptions,
+    directx: bool,
+    app: eframe::AppCreator<'app>,
+) -> eframe::Result {
+    #[cfg(windows)]
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+        // The chip that draws the desktop: a music player needs no more.
+        setup.power_preference = eframe::wgpu::PowerPreference::LowPower;
+    }
+    options.renderer = preferred_renderer(directx);
+    let first = options.renderer;
     let app = std::rc::Rc::new(std::cell::RefCell::new(Some(app)));
     let run = |renderer| {
         let app = app.clone();
@@ -139,7 +153,6 @@ pub fn run_native<'app>(options: eframe::NativeOptions, app: eframe::AppCreator<
             }),
         )
     };
-    let first = preferred_renderer();
     match run(first) {
         // The renderer failed before the app was created: try OpenGL.
         Err(e) if first != eframe::Renderer::Glow && app.borrow().is_some() => {
@@ -150,9 +163,10 @@ pub fn run_native<'app>(options: eframe::NativeOptions, app: eframe::AppCreator<
     }
 }
 
-fn preferred_renderer() -> eframe::Renderer {
-    #[cfg(target_os = "macos")]
-    if std::env::var_os("GENGFI_RENDERER").is_none_or(|v| v != "glow") {
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn preferred_renderer(directx: bool) -> eframe::Renderer {
+    #[cfg(any(windows, target_os = "macos"))]
+    if (cfg!(target_os = "macos") || directx) && std::env::var_os("GENGFI_RENDERER").is_none_or(|v| v != "glow") {
         return eframe::Renderer::Wgpu;
     }
     eframe::Renderer::Glow
@@ -342,6 +356,7 @@ fn run_window(
     };
     run_native(
         options,
+        prefs.directx,
         Box::new(move |cc| {
             if let Ok(mut w) = window.lock() {
                 *w = Some(cc.egui_ctx.clone());
