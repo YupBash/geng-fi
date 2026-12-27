@@ -584,6 +584,7 @@ fn shots() -> Vec<Shot> {
         shot("stats", Route::Stats),
         shot("together", Route::Together),
         shot("extensions", Route::Extensions),
+        shot("diagnostics", Route::Diagnostics),
         shot("settings", Route::Settings),
         sized("settings-tall", Route::Settings, 1280.0, 6200.0, 1.0),
         sized("settings-small", Route::Settings, 720.0, 540.0, 2.0),

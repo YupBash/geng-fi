@@ -235,13 +235,14 @@ pub fn track_list(
     // playlist may have thousands.
     let height = crate::custom::density().row_height();
     let size = vec2(ui.available_width(), height * tracks.len() as f32);
-    let (list, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (list, whole) = ui.allocate_exact_size(size, Sense::hover());
     let row_rect =
         |index: usize| Rect::from_min_size(list.min + vec2(0.0, height * index as f32), vec2(list.width(), height));
     if scroll_to_selection && let Some(index) = *selected {
         ui.scroll_to_rect(row_rect(index), None);
     }
-    let id = ui.scope_id().with("track-list").with(list_id(tracks));
+    // Its own id: two lists of a page may hold the same songs.
+    let id = whole.id;
     for index in rows_in_sight(list, ui.clip_rect(), height, tracks.len()) {
         let track = &tracks[index];
         let rect = row_rect(index);
@@ -258,11 +259,6 @@ pub fn track_list(
         }
         response.context_menu(|ui| track_menu(ui, cx, tracks, index, opts.context));
     }
-}
-
-/// Tells apart two lists drawn on the same page.
-fn list_id(tracks: &[Track]) -> (usize, Option<&str>) {
-    (tracks.len(), tracks.first().map(|t| t.video_id.as_str()))
 }
 
 /// The rows of a list drawn in `list` that `clip` lets see.
