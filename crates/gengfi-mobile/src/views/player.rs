@@ -1,7 +1,7 @@
 //! The full-screen player, and the sheets sliding up over it: where the
 //! sound goes, the queue, the sound mode, the sleep timer.
 
-use super::{artists, deepen, eased, gradient, text_line};
+use super::{PRESSED, TOUCH, artists, eased, strong, text_line};
 use crate::app::{DIM, Loadable, MobileApp, SURFACE, Sheet, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
@@ -16,7 +16,7 @@ fn time(ms: u64) -> String {
 /// Seek bar across `rect`; dragging previews, releasing seeks.
 fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick: f32) {
     let duration = app.state.as_ref().and_then(|s| s.duration_ms).unwrap_or(0);
-    let r = ui.interact(rect.expand2(vec2(0.0, 14.0)), ui.scope_id().with("seek"), Sense::click_and_drag());
+    let r = ui.interact(rect.expand2(vec2(12.0, 20.0)), ui.scope_id().with("seek"), Sense::click_and_drag());
     let pos_f = |x: f32| ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
     if let Some(p) = r.interact_pointer_pos()
         && (r.dragged() || r.is_pointer_button_down_on())
@@ -34,7 +34,8 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
     ui.painter().rect_filled(track, thick / 2.0, Color32::from_white_alpha(40));
     let done = Rect::from_min_size(track.min, vec2(track.width() * f.clamp(0.0, 1.0), thick));
     ui.painter().rect_filled(done, thick / 2.0, color);
-    ui.painter().circle_filled(pos2(done.max.x, track.center().y), thick * 1.6, color);
+    let grown = if app.seek_drag.is_some() { 2.4 } else { 1.6 };
+    ui.painter().circle_filled(pos2(done.max.x, track.center().y), thick * grown, color);
     if duration > 0 {
         let walking = app.playing() && !crate::perf::economy();
         let time = ui.input(|i| i.time);
@@ -62,7 +63,7 @@ fn seek_bar(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32, thick:
     );
 }
 
-/// The full-screen player: the cover's color fills the page, the cover (or
+/// The full-screen player: on one flat color from the cover, the cover (or
 /// the lyrics), the sound's spectrum, title and artist with the like button,
 /// the seek bar, the controls, then the sound mode, lyrics, visualizer, timer,
 /// queue and menu buttons. With `flying`, the cover is left out: the transition from
@@ -78,30 +79,25 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         }
         return;
     };
-    let tint = app.art.accent(&track.thumbnails).unwrap_or(Color32::from_rgb(60, 60, 80));
-    ui.painter().rect_filled(rect, 0.0, crate::app::bg());
-    gradient(
-        ui,
-        Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + rect.height() * 0.75)),
-        deepen(tint, 105.0),
-        crate::app::bg(),
-    );
+    let tint = app.art.accent(&track.thumbnails).unwrap_or(Color32::from_gray(140));
+    ui.painter().rect_filled(ui.clip_rect(), 0.0, super::cover_tone(app.art.accent(&track.thumbnails)));
     let places = layout(rect);
     // A swipe down closes the player; over the lyrics, it scrolls them.
-    let lyrics_at = Rect::from_min_max(pos2(rect.min.x, places.cover_top), pos2(rect.max.x, places.title_y - 12.0));
+    let lyrics_at = places.lyrics;
     let swipe = super::swipe(&ui.interact(rect, ui.scope_id().with("player-swipe"), Sense::drag()));
     if swipe.is_some_and(|s| {
         s.done && s.by.y > 80.0 && s.by.y > s.by.x.abs() && !(app.show_lyrics && lyrics_at.contains(s.from))
     }) {
         app.back();
     }
-    let pad = 24.0;
-    let w = rect.width() - pad * 2.0;
-    let left = rect.min.x + pad;
+    // The words and the buttons: across the screen, or its right half when it
+    // is turned.
+    let column = places.column;
+    let (left, right, middle, w) = (column.min.x, column.max.x, column.center().x, column.width());
 
     // Top: close, what is playing from, where the sound goes.
     let top = rect.min.y + 8.0;
-    let down = Rect::from_min_size(pos2(rect.min.x + 8.0, top), vec2(48.0, 48.0));
+    let down = Rect::from_min_size(pos2(rect.min.x + 8.0, top), vec2(TOUCH, TOUCH));
     icons::paint(ui.painter(), down.shrink(12.0), Icon::Down, TEXT);
     if ui.interact(down, ui.scope_id().with("close"), Sense::click()).clicked() {
         app.back();
@@ -115,22 +111,22 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         pos2(rect.center().x, top + 14.0),
         egui::Align2::CENTER_CENTER,
         tr("Now playing").to_uppercase(),
-        FontId::proportional(11.5),
-        TEXT.gamma_multiply(0.75),
+        FontId::proportional(12.0),
+        DIM,
     );
     let from = track.album.as_ref().map_or_else(|| artists(&track), |a| a.name.clone());
     let galley = ui.fonts_mut(|f| {
         let mut job =
             egui::text::LayoutJob::single_section(from, egui::TextFormat::simple(FontId::proportional(14.5), TEXT));
-        job.wrap = egui::text::TextWrapping::truncate_at_width(w - 96.0);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 144.0);
         f.layout_job(job)
     });
     ui.painter().galley(pos2(rect.center().x - galley.size().x / 2.0, top + 25.0), galley, TEXT);
 
-    let Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art } = places;
+    let Layout { tools_y, controls_y, seek_y, title_y, bars, art, .. } = places;
     if app.show_lyrics {
         app.want_lyrics();
-        super::lyrics::show(ui, app, Rect::from_min_max(pos2(left, cover_top), pos2(left + w, title_y - 12.0)));
+        super::lyrics::show(ui, app, lyrics_at);
     } else {
         // A sideways swipe on the cover changes the song.
         let cr = ui.interact(art, ui.scope_id().with("cover-swipe"), Sense::click_and_drag());
@@ -142,7 +138,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         if app.look.visualizer {
             visualizer(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, tint, !flying);
         } else if !flying {
-            cover(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, 10.0);
+            cover(ui, app, art.translate(vec2(slide, 0.0)), &track.thumbnails, super::MEDIUM);
         }
         if let Some(swipe) = swipe.filter(|s| s.done) {
             if let Some(command) = super::skip(swipe.by, 70.0) {
@@ -152,19 +148,27 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
             }
         }
         // The spectrum, under the cover (not in economy mode).
-        if !crate::perf::economy() && !app.look.visualizer {
-            let bars = Rect::from_min_size(pos2(left, art.max.y + 14.0), vec2(w, bars_h));
-            spectrum(ui, app, bars, tint);
+        if let Some(bars) = bars.filter(|_| !crate::perf::economy() && !app.look.visualizer) {
+            spectrum(ui, app, bars, vis_colors(tint).0);
         }
     }
 
     // Title, artist and the like button.
-    text_line(ui, pos2(left, title_y), &track.title, 23.0, TEXT, w - 56.0);
-    text_line(ui, pos2(left, title_y + 33.0), &artists(&track), 16.5, TEXT.gamma_multiply(0.7), w - 56.0);
+    let title = super::cut_in(ui, &track.title, strong(22.0), TEXT, w - 56.0);
+    ui.painter().galley(pos2(left, title_y), title, TEXT);
+    text_line(ui, pos2(left, title_y + 32.0), &artists(&track), 16.0, DIM, w - 56.0);
+    // The artist's name opens their page.
+    if let Some(artist) = track.artists.iter().find_map(|a| a.id.clone()) {
+        let name = Rect::from_min_size(pos2(left, title_y + 20.0), vec2(w - 60.0, TOUCH - 4.0));
+        if ui.interact(name, ui.scope_id().with("artist"), Sense::click()).clicked() {
+            app.stack.retain(|s| *s != crate::app::Screen::Player);
+            app.go(crate::app::Screen::Detail(crate::app::DetailKey::Artist(artist)));
+        }
+    }
     let liked = app.liked(&track);
     // A file of the phone is not on YouTube Music: nothing to like.
     let likable = !track.video_id.is_local();
-    let heart = Rect::from_center_size(pos2(rect.max.x - pad - 16.0, title_y + 24.0), vec2(48.0, 48.0));
+    let heart = Rect::from_center_size(pos2(right - 16.0, title_y + 24.0), vec2(48.0, 48.0));
     let hr = ui.interact(heart, ui.scope_id().with("like"), if likable { Sense::click() } else { Sense::hover() });
     let k = ui.ctx().animate_bool_with_time(ui.scope_id().with("liked"), liked, 0.25);
     let size = 26.0 + 6.0 * (k * std::f32::consts::PI).sin();
@@ -185,7 +189,7 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     // Shuffle, previous, play, next, repeat.
     let (shuffle, repeat) = app.state.as_ref().map_or((false, RepeatMode::Off), |s| (s.shuffle, s.repeat));
     let at = |x: f32| pos2(x, controls_y);
-    let play = Rect::from_center_size(at(rect.center().x), vec2(72.0, 72.0));
+    let play = Rect::from_center_size(at(middle), vec2(72.0, 72.0));
     let pr = ui.interact(play, ui.scope_id().with("play"), Sense::click());
     let k = if pr.is_pointer_button_down_on() { 0.92 } else { 1.0 };
     ui.painter().circle_filled(play.center(), 36.0 * k, TEXT);
@@ -204,10 +208,10 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     let span = w / 2.0;
     let buttons = [
         (left + 14.0, Icon::Shuffle, if shuffle { accent() } else { TEXT }, 26.0, Command::ToggleShuffle),
-        (rect.center().x - span * 0.52, Icon::Previous, TEXT, 34.0, Command::Previous),
-        (rect.center().x + span * 0.52, Icon::Next, TEXT, 34.0, Command::Next),
+        (middle - span * 0.52, Icon::Previous, TEXT, 34.0, Command::Previous),
+        (middle + span * 0.52, Icon::Next, TEXT, 34.0, Command::Next),
         (
-            rect.max.x - pad - 14.0,
+            right - 14.0,
             if repeat == RepeatMode::One { Icon::RepeatOne } else { Icon::Repeat },
             if repeat == RepeatMode::Off { TEXT } else { accent() },
             26.0,
@@ -215,8 +219,11 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         ),
     ];
     for (i, (x, icon, color, size, command)) in buttons.into_iter().enumerate() {
-        let hit = Rect::from_center_size(at(x), vec2(64.0, 64.0));
+        let hit = Rect::from_center_size(at(x), vec2(if w < 260.0 { TOUCH } else { 60.0 }, 60.0));
         let r = ui.interact(hit, ui.scope_id().with(("ctl", i)), Sense::click());
+        if r.is_pointer_button_down_on() {
+            ui.painter().circle_filled(at(x), 24.0, PRESSED);
+        }
         let size = if r.is_pointer_button_down_on() { size * 0.88 } else { size };
         icons::paint(ui.painter(), Rect::from_center_size(at(x), vec2(size, size)), icon, color);
         if color == accent() {
@@ -245,10 +252,11 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
     let gap = w / tools.len() as f32;
     for (slot, (icon, on, i)) in tools.into_iter().enumerate() {
         let c = pos2(left + gap * (slot as f32 + 0.5), tools_y);
-        let hit = Rect::from_center_size(c, vec2(gap.min(56.0), 44.0));
+        let hit = Rect::from_center_size(c, vec2(gap.min(56.0), TOUCH));
         let r = ui.interact(hit, ui.scope_id().with(("tool", i)), Sense::click());
-        if on {
-            ui.painter().rect_filled(Rect::from_center_size(c, vec2(48.0, 34.0)), 17.0, accent().gamma_multiply(0.25));
+        if on || r.is_pointer_button_down_on() {
+            let fill = if on { accent().gamma_multiply(0.25) } else { PRESSED };
+            ui.painter().rect_filled(Rect::from_center_size(c, vec2(gap.min(48.0), 36.0)), 18.0, fill);
         }
         icons::paint(ui.painter(), Rect::from_center_size(c, vec2(22.0, 22.0)), icon, if on { accent() } else { TEXT });
         if r.clicked() {
@@ -273,31 +281,45 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
 }
 
 /// Where things go in the full player, from the bottom up; the cover gets
-/// the room left.
+/// the room left. On a wide screen, it is on the left and the rest on the right.
 struct Layout {
+    /// The title, the seek bar and the buttons, from side to side.
+    column: Rect,
     tools_y: f32,
     controls_y: f32,
     seek_y: f32,
     title_y: f32,
-    bars_h: f32,
-    cover_top: f32,
+    /// The spectrum, where there is room for it.
+    bars: Option<Rect>,
+    lyrics: Rect,
     art: Rect,
 }
 
 fn layout(rect: Rect) -> Layout {
-    let w = rect.width() - 48.0;
-    let bottom = rect.max.y - 12.0;
-    let tools_y = bottom - 22.0;
-    let controls_y = tools_y - 74.0;
-    let seek_y = controls_y - 78.0;
-    let title_y = seek_y - 72.0;
-    let bars_h = 36.0;
-    let cover_top = rect.min.y + 8.0 + 66.0;
-    let room = title_y - cover_top - bars_h - 28.0;
-    let side = w.min(room).max(120.0);
-    let art =
-        Rect::from_min_size(pos2(rect.center().x - side / 2.0, cover_top + (room - side) / 2.0), vec2(side, side));
-    Layout { tools_y, controls_y, seek_y, title_y, bars_h, cover_top, art }
+    let pad = if rect.width() < 340.0 { 16.0 } else { 24.0 };
+    let whole = rect.shrink2(vec2(pad, 0.0));
+    let wide = rect.width() > rect.height() * 1.2;
+    let low = rect.height() < 640.0;
+    let bottom = rect.max.y - if low { 4.0 } else { 12.0 };
+    let tools_y = bottom - 24.0;
+    let controls_y = tools_y - if low { 64.0 } else { 76.0 };
+    let seek_y = controls_y - if low { 70.0 } else { 80.0 };
+    let title_y = seek_y - if low { 64.0 } else { 72.0 };
+    let cover_top = rect.min.y + 8.0 + if wide { TOUCH } else { 64.0 };
+    let (column, room) = if wide {
+        let half = whole.width() / 2.0 - pad / 2.0;
+        let column = Rect::from_min_max(pos2(whole.max.x - half, rect.min.y), whole.max);
+        (column, Rect::from_min_max(pos2(whole.min.x, cover_top), pos2(whole.min.x + half, rect.max.y - 16.0)))
+    } else {
+        (whole, Rect::from_min_max(pos2(whole.min.x, cover_top), pos2(whole.max.x, title_y - 16.0)))
+    };
+    // The spectrum goes first when the screen is small.
+    let bars_h = if low || wide { 0.0 } else { 48.0 };
+    let side = whole.width().min(room.width()).min(room.height() - bars_h).max(96.0);
+    let art = Rect::from_center_size(room.center() - vec2(0.0, bars_h / 2.0), vec2(side, side));
+    let bars = (bars_h > 0.0)
+        .then(|| Rect::from_min_size(pos2(column.min.x, art.max.y + 12.0), vec2(column.width(), bars_h - 12.0)));
+    Layout { column, tools_y, controls_y, seek_y, title_y, bars, lyrics: room, art }
 }
 
 /// Where the cover lands in the full player over `rect`, and its rounding,
@@ -309,7 +331,7 @@ pub fn cover_spot(app: &MobileApp, rect: Rect) -> (Rect, f32) {
         return (Rect::from_center_size(art.center(), vec2(r * 2.0, r * 2.0)), r);
     }
     match app.look.cover {
-        crate::look::Cover::Square => (art, 10.0),
+        crate::look::Cover::Square => (art, super::MEDIUM),
         crate::look::Cover::Round => (art, art.width() / 2.0),
         crate::look::Cover::Vinyl => {
             let label = Rect::from_center_size(art.center(), art.size() * 0.6);
@@ -494,7 +516,7 @@ fn vis_sample(levels: &[f32], x: f32) -> f32 {
 }
 
 /// Hue (0..1), saturation, lightness of a color.
-fn to_hsl(c: Color32) -> (f32, f32, f32) {
+pub fn to_hsl(c: Color32) -> (f32, f32, f32) {
     let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0);
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let l = (max + min) / 2.0;
@@ -513,7 +535,7 @@ fn to_hsl(c: Color32) -> (f32, f32, f32) {
     (h / 6.0, s, l)
 }
 
-fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
+pub fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
     let h = h.rem_euclid(1.0);
     let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
     let p = 2.0 * l - q;
@@ -534,13 +556,12 @@ fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
 }
 
 /// Bars rising with the sound, in the cover's color.
-fn spectrum(ui: &mut Ui, app: &mut MobileApp, rect: Rect, tint: Color32) {
+fn spectrum(ui: &mut Ui, app: &mut MobileApp, rect: Rect, color: Color32) {
     let Some(client) = app.net.client.clone() else { return };
     let playing = app.playing();
     let levels = app.spectrum.levels(&client, ui.ctx());
     let n = levels.len().max(1);
     let step = rect.width() / n as f32;
-    let color = super::lerp_color(tint, TEXT, 0.35);
     for (i, v) in levels.iter().enumerate() {
         let v = if playing { *v } else { 0.0 };
         let h = (rect.height() * v).max(3.0);
@@ -601,7 +622,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
             pos2(screen.max.x, screen.max.y + (1.0 - t) * height),
         );
         let filled = Rect::from_min_max(shown.min, pos2(shown.max.x, everything.max.y.max(shown.max.y)));
-        ui.painter().rect_filled(filled, egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 }, SURFACE);
+        ui.painter().rect_filled(filled, egui::CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, SURFACE);
         // Taps on the sheet itself don't close it; its top drags it down
         // (lower, a finger scrolls what the sheet lists).
         let body = ui.interact(shown, ui.scope_id().with("body"), Sense::drag());
@@ -644,7 +665,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
 pub fn sheet_title(ui: &mut Ui, title: &str) {
     ui.horizontal(|ui| {
         ui.add_space(24.0);
-        ui.label(egui::RichText::new(title).font(FontId::proportional(21.0)).strong());
+        ui.label(egui::RichText::new(title).font(strong(19.0)));
     });
     ui.add_space(6.0);
 }
@@ -653,7 +674,7 @@ fn padded_body(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     sheet_title(ui, title);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        ui.spacing_mut().item_spacing = super::CHIPS;
         add(ui);
     });
 }
@@ -682,7 +703,7 @@ fn outputs_body(ui: &mut Ui, outputs: &[gengfi_audio::output::OutputChoice]) -> 
             OutputSort::Usb | OutputSort::Other => (Icon::Output, o.name.clone()),
         };
         if hit.is_pointer_button_down_on() {
-            ui.painter().rect_filled(r_rect, 0.0, Color32::from_white_alpha(10));
+            ui.painter().rect_filled(r_rect, 0.0, PRESSED);
         }
         icons::paint(
             ui.painter(),
@@ -707,13 +728,32 @@ fn outputs_body(ui: &mut Ui, outputs: &[gengfi_audio::output::OutputChoice]) -> 
     picked
 }
 
-/// What plays next: tap a song to jump to it, × to take it out.
+/// A song of the queue being moved by its handle.
+#[derive(Clone, Copy)]
+struct Moving {
+    id: u64,
+    /// Where it was, and how far the finger has gone since (with the list).
+    from: usize,
+    by: f32,
+}
+
+/// The height of a song in the queue.
+const QUEUED: f32 = 64.0;
+
+/// Where a song moved `by` points from `from` lands, among `first..count`.
+fn landing(from: usize, by: f32, first: usize, count: usize) -> usize {
+    let to = from as f32 + (by / QUEUED).round();
+    (to.max(first as f32) as usize).min(count.saturating_sub(1))
+}
+
+/// What plays next: tap a song to jump to it, × to take it out, its handle
+/// to move it. A long press opens its menu.
 fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
     ui.horizontal(|ui| {
         ui.add_space(24.0);
-        ui.label(egui::RichText::new(tr("Queue")).font(FontId::proportional(21.0)).strong());
+        ui.label(egui::RichText::new(tr("Queue")).font(strong(20.0)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(14.0);
+            ui.add_space(12.0);
             if super::chip(ui, tr("Clear"), false).clicked() {
                 app.command(Command::ClearQueue { keep_current: true });
             }
@@ -722,7 +762,6 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
             }
         });
     });
-    ui.add_space(6.0);
     if matches!(app.queue, Loadable::Idle) {
         app.load_queue();
     }
@@ -736,9 +775,27 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
         }
         _ => return super::loading(ui),
     };
+    if queue.items.is_empty() {
+        return super::empty(ui, app, tr("The queue is empty"), tr("Play a song, or add some from their menu."));
+    }
     let area = ui.available_rect_before_wrap();
-    let step = super::touch_scroll(ui, "queue-scroll", area);
+    let handles = Rect::from_min_max(pos2(area.max.x - 56.0, area.min.y), area.max);
+    let moving_id = ui.scope_id().with("queue-moving");
+    let mut moving: Option<Moving> = ui.data(|d| d.get_temp(moving_id));
+    let mut step = super::touch_scroll_except(ui, "queue-scroll", area, Some(handles));
+    let finger = ui.input(|i| i.pointer.interact_pos());
+    if let (Some(m), Some(at)) = (&mut moving, finger) {
+        // Near an end of the list, it comes along.
+        let edge = 56.0;
+        let pull = (area.min.y + edge - at.y).max(0.0) - (at.y - area.max.y + edge).max(0.0);
+        step = (pull / edge).clamp(-1.0, 1.0) * 600.0 * ui.input(|i| i.stable_dt).min(0.05);
+        m.by -= step;
+        ui.ctx().request_repaint();
+    }
     let current = queue.current_index;
+    let start = current.unwrap_or(0);
+    let first = current.map_or(0, |c| c + 1);
+    let count = queue.items.len();
     let out = egui::ScrollArea::vertical()
         .id_salt("queue")
         .animated(step == 0.0)
@@ -751,60 +808,125 @@ fn queue_body(ui: &mut Ui, app: &mut MobileApp) {
             if step != 0.0 {
                 ui.scroll_with_delta_animation(vec2(0.0, step), egui::style::ScrollAnimation::none());
             }
-            let start = current.unwrap_or(0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // The one in the hand, drawn last: over the others.
+            let mut lifted = None;
             for (i, item) in queue.items.iter().enumerate().skip(start) {
-                if i == start + 1 {
-                    ui.add_space(4.0);
+                if Some(i) == current.map(|c| c + 1) {
+                    ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
                         ui.label(egui::RichText::new(tr("Next up")).color(DIM).size(14.0));
                     });
+                    ui.add_space(4.0);
                 }
-                let w = ui.available_width();
-                let (rect, r) = ui.allocate_exact_size(vec2(w, 62.0), Sense::click());
-                if !ui.is_rect_visible(rect) {
+                let (rect, r) = super::whole_line(ui, QUEUED);
+                if moving.is_some_and(|m| m.id == item.id) {
+                    lifted = Some((i, rect));
+                } else if !ui.is_rect_visible(rect.expand(QUEUED)) {
                     continue;
                 }
-                let here = Some(i) == current;
-                if r.is_pointer_button_down_on() {
-                    ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
-                }
-                let art = Rect::from_min_size(pos2(rect.min.x + 20.0, rect.min.y + 7.0), vec2(48.0, 48.0));
-                app.art.paint(ui, &app.net, art, &item.track.thumbnails, 6.0);
-                let x = art.max.x + 12.0;
-                let tw = rect.max.x - x - 64.0;
-                text_line(
-                    ui,
-                    pos2(x, rect.min.y + 11.0),
-                    &item.track.title,
-                    15.5,
-                    if here { accent() } else { TEXT },
-                    tw,
+                // The others make room.
+                let shift = match moving {
+                    Some(m) if m.id != item.id => {
+                        let to = landing(m.from, m.by, first, count);
+                        if i > m.from && i <= to {
+                            -QUEUED
+                        } else if i < m.from && i >= to {
+                            QUEUED
+                        } else {
+                            0.0
+                        }
+                    }
+                    _ => 0.0,
+                };
+                let shift = ui.ctx().animate_value_with_time(
+                    moving_id.with(item.id),
+                    shift,
+                    if moving.is_some() { 0.12 } else { 0.0 },
                 );
-                text_line(ui, pos2(x, rect.min.y + 33.0), &artists(&item.track), 13.5, DIM, tw);
-                if here {
-                    icons::paint(
-                        ui.painter(),
-                        Rect::from_center_size(pos2(rect.max.x - 36.0, rect.center().y), vec2(18.0, 18.0)),
-                        if app.playing() { Icon::Pause } else { Icon::Play },
-                        accent(),
-                    );
-                } else {
-                    let x_rect = Rect::from_center_size(pos2(rect.max.x - 36.0, rect.center().y), vec2(44.0, 44.0));
-                    let xr = ui.interact(x_rect, ui.scope_id().with(("remove", item.id)), Sense::click());
-                    icons::paint(ui.painter(), x_rect.shrink(14.0), Icon::Close, DIM);
-                    if xr.clicked() {
+                let here = Some(i) == current;
+                if !here {
+                    let handle = Rect::from_min_max(pos2(rect.max.x - 56.0, rect.min.y), rect.max);
+                    let hr = ui.interact(handle, moving_id.with(("handle", item.id)), Sense::drag());
+                    if hr.drag_started() {
+                        moving = Some(Moving { id: item.id, from: i, by: 0.0 });
+                    }
+                    if let Some(m) = moving.as_mut().filter(|m| m.id == item.id) {
+                        m.by += hr.drag_delta().y;
+                        if hr.drag_stopped() {
+                            let to = landing(m.from, m.by, first, count);
+                            app.move_queued(m.id, m.from, to);
+                            moving = None;
+                        }
+                    }
+                }
+                if moving.is_some_and(|m| m.id == item.id) {
+                    continue;
+                }
+                if r.is_pointer_button_down_on() {
+                    ui.painter().rect_filled(rect, 0.0, PRESSED);
+                }
+                queued(ui, app, item, rect.translate(vec2(0.0, shift)), here);
+                if !here {
+                    let x_rect = Rect::from_center_size(pos2(rect.max.x - 80.0, rect.center().y), vec2(TOUCH, QUEUED));
+                    if ui.interact(x_rect, ui.scope_id().with(("remove", item.id)), Sense::click()).clicked() {
                         app.command(Command::RemoveFromQueue { item_id: item.id });
                         continue;
                     }
                 }
-                if r.clicked() && !here {
+                if r.secondary_clicked() {
+                    app.open_sheet(Sheet::Song(Box::new(item.track.clone())));
+                } else if r.clicked() && !here {
                     app.command(Command::PlayQueueItem { item_id: item.id });
+                } else if r.clicked() {
+                    app.toggle_play();
                 }
+            }
+            if let (Some(m), Some((i, rect))) = (moving, lifted) {
+                let rect = rect.translate(vec2(0.0, m.by));
+                ui.painter().rect_filled(rect.shrink2(vec2(8.0, 0.0)), super::MEDIUM, crate::app::RAISED);
+                queued(ui, app, &queue.items[i], rect, false);
             }
             ui.add_space(24.0);
         });
+    // The finger is gone without a word (another app came over).
+    if !ui.input(|i| i.pointer.any_down()) {
+        moving = None;
+    }
+    ui.data_mut(|d| match moving {
+        Some(m) => {
+            d.insert_temp(moving_id, m);
+        }
+        None => {
+            d.remove::<Moving>(moving_id);
+        }
+    });
     super::touch_scrolled(ui, "queue-scroll", area, out.state.clamped_offset().y);
+}
+
+/// A song of the queue, painted in `rect`: `here`, it is the one playing.
+fn queued(ui: &Ui, app: &mut MobileApp, item: &gengfi_model::QueueItem, rect: Rect, here: bool) {
+    let art = Rect::from_min_size(pos2(rect.min.x + 24.0, rect.min.y + 8.0), vec2(48.0, 48.0));
+    app.art.paint(ui, &app.net, art, &item.track.thumbnails, super::SMALL);
+    let x = art.max.x + 12.0;
+    let width = rect.max.x - x - if here { 64.0 } else { 108.0 };
+    text_line(ui, pos2(x, rect.min.y + 12.0), &item.track.title, 16.0, if here { accent() } else { TEXT }, width);
+    text_line(ui, pos2(x, rect.min.y + 34.0), &artists(&item.track), 14.0, DIM, width);
+    let at = |from_right: f32, side: f32| {
+        Rect::from_center_size(pos2(rect.max.x - from_right, rect.center().y), vec2(side, side))
+    };
+    if here {
+        icons::paint(ui.painter(), at(36.0, 20.0), if app.playing() { Icon::Pause } else { Icon::Play }, accent());
+        return;
+    }
+    icons::paint(ui.painter(), at(80.0, 16.0), Icon::Close, DIM);
+    // The handle: three lines.
+    let handle = at(32.0, 18.0);
+    for y in [-5.0, 0.0, 5.0] {
+        let line = Rect::from_center_size(handle.center() + vec2(0.0, y), vec2(18.0, 2.0));
+        ui.painter().rect_filled(line, 1.0, DIM);
+    }
 }
 
 /// The playing song's cover in the chosen style.
@@ -876,5 +998,70 @@ mod vis_tests {
         }
         assert_eq!(vis_sample(&[], 0.5), 0.0);
         assert!((vis_sample(&[0.0, 1.0], 0.5) - 0.5).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Screen;
+    use crate::testing::{Phone, song};
+    use gengfi_model::{QueueItem, QueueSnapshot};
+    use std::sync::Arc;
+
+    #[test]
+    fn nothing_overlaps_on_any_screen() {
+        for (w, h) in [(412.0, 892.0), (320.0, 568.0), (277.0, 540.0), (844.0, 366.0), (800.0, 1200.0), (640.0, 320.0)]
+        {
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let l = layout(screen);
+            let words = Rect::from_min_max(pos2(l.column.min.x, l.title_y), pos2(l.column.max.x, l.title_y + 52.0));
+            assert!(screen.contains_rect(l.art) && !l.art.intersects(words), "{w}x{h}: {:?} {words:?}", l.art);
+            assert!(l.title_y >= 56.0 && l.title_y + 52.0 <= l.seek_y, "{w}x{h}");
+            assert!(l.seek_y + 34.0 <= l.controls_y - 36.0 + 8.0, "{w}x{h}: the times are above the buttons");
+            assert!(l.tools_y + 24.0 <= h, "{w}x{h}");
+            if let Some(bars) = l.bars {
+                assert!(!bars.intersects(l.art) && !bars.intersects(words), "{w}x{h}");
+            }
+        }
+    }
+
+    /// The queue open, the first song playing.
+    fn queue() -> Phone {
+        let mut phone = Phone::playing(song("v0", "Song 0"));
+        phone.app.go(Screen::Player);
+        let items =
+            (0..8).map(|i| QueueItem { id: i + 1, track: song(&format!("v{i}"), &format!("Song {i}")), origin: None });
+        let items = items.collect();
+        phone.app.queue =
+            Loadable::Ready(Arc::new(QueueSnapshot { items, current_index: Some(0), ..Default::default() }));
+        phone.app.sheet = Some(Sheet::Queue);
+        phone.frame(vec![]);
+        phone.frame(vec![]);
+        phone
+    }
+
+    #[test]
+    fn a_song_is_moved_by_its_handle() {
+        let mut phone = queue();
+        let from = phone.place("Song 1");
+        let handle = pos2(crate::testing::SIZE.x - 28.0, from.center().y + 8.0);
+        phone.swipe(handle, vec2(0.0, QUEUED * 2.0));
+        assert_eq!(phone.sent(), vec![Command::MoveInQueue { item_id: 2, to_index: 3 }]);
+        // Shown at once.
+        let order = ["Song 2", "Song 3", "Song 1", "Song 4"].map(|t| phone.place(t).top());
+        assert!(order.is_sorted(), "{order:?}");
+        // Never before the song that plays.
+        phone.swipe(pos2(handle.x, phone.place("Song 2").center().y + 8.0), vec2(0.0, -300.0));
+        assert_eq!(phone.sent(), vec![]);
+    }
+
+    #[test]
+    fn a_song_leaves_the_queue_with_its_cross() {
+        let mut phone = queue();
+        phone.tap(pos2(crate::testing::SIZE.x - 80.0, phone.place("Song 2").center().y + 8.0));
+        assert_eq!(phone.sent(), vec![Command::RemoveFromQueue { item_id: 3 }]);
+        phone.hold(phone.place("Song 3").center());
+        assert!(matches!(&phone.app.sheet, Some(Sheet::Song(t)) if t.title == "Song 3"));
     }
 }

@@ -16,12 +16,54 @@ use crate::icons::{self, Icon};
 use egui::{Color32, FontId, Rect, Response, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{Command, GengfiError, MediaItem, Track};
 
-pub const NAV_HEIGHT: f32 = 62.0;
+pub const NAV_HEIGHT: f32 = 64.0;
 pub const MINI_HEIGHT: f32 = 60.0;
-pub const MINI_GAP: f32 = 6.0;
+pub const MINI_GAP: f32 = 4.0;
 pub const PAD: f32 = 16.0;
+/// The rounding of corners: covers in lists; big covers, tiles and cards;
+/// sheets and panels. What is round is round for good.
+pub const SMALL: f32 = 6.0;
+pub const MEDIUM: f32 = 8.0;
+pub const LARGE: f32 = 12.0;
+/// The words on the accent color.
+pub const INK: Color32 = Color32::BLACK;
 /// The least height and width of what a finger taps.
 pub const TOUCH: f32 = 48.0;
+
+/// The bold font, for titles.
+pub fn strong(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(crate::perf::STRONG.into()))
+}
+
+/// The mascot, standing at the middle of a line of its own: the companion
+/// chosen in the settings, else the cat.
+pub fn mascot(ui: &mut Ui, app: &MobileApp, walking: bool) {
+    use crate::look::Buddy;
+    let buddy = if app.look.buddy == Buddy::None { Buddy::Cat } else { app.look.buddy };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
+    let time = ui.input(|i| i.time);
+    let walking = walking && !crate::perf::economy();
+    crate::buddy::paint_scaled(ui.painter(), buddy, rect.center_bottom(), walking, time, 5.0);
+    if walking {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Nothing to show here: the mascot, what is missing, and what to do about it.
+pub fn empty(ui: &mut Ui, app: &MobileApp, title: &str, text: &str) {
+    ui.add_space((ui.clip_rect().height() * 0.12).clamp(16.0, 96.0));
+    mascot(ui, app, false);
+    ui.add_space(12.0);
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(32, 0)).show(ui, |ui| {
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(title).font(strong(18.0)));
+            if !text.is_empty() {
+                ui.label(RichText::new(text).size(14.5).color(DIM));
+            }
+        });
+    });
+    ui.add_space(12.0);
+}
 
 pub fn style(ctx: &egui::Context) {
     // Economy mode: no anti-aliasing fringe around shapes (about half the
@@ -32,7 +74,7 @@ pub fn style(ctx: &egui::Context) {
         use egui::TextStyle::*;
         s.text_styles.insert(Body, FontId::proportional(16.0));
         s.text_styles.insert(Button, FontId::proportional(16.0));
-        s.text_styles.insert(Heading, FontId::proportional(26.0));
+        s.text_styles.insert(Heading, strong(24.0));
         s.text_styles.insert(Small, FontId::proportional(13.0));
         s.spacing.item_spacing = vec2(10.0, 10.0);
         s.spacing.button_padding = vec2(16.0, 10.0);
@@ -49,13 +91,12 @@ pub fn style(ctx: &egui::Context) {
     });
 }
 
-pub fn starting(ui: &mut Ui) {
-    ui.centered_and_justified(|ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() / 2.0 - 40.0);
-            ui.spinner();
-            ui.label(RichText::new(tr("Starting Geng-fi…")).color(DIM));
-        });
+pub fn starting(ui: &mut Ui, app: &MobileApp) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() / 2.0 - 80.0);
+        mascot(ui, app, true);
+        ui.add_space(12.0);
+        ui.label(RichText::new(tr("Starting Geng-fi…")).color(DIM));
     });
 }
 
@@ -67,13 +108,14 @@ pub fn toast(ctx: &egui::Context, text: &str, mini: bool, below: f32) {
         .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -lift))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            egui::Frame::new().fill(Color32::from_rgb(0xEE, 0xEE, 0xF2)).corner_radius(12.0).inner_margin(12.0).show(
-                ui,
-                |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgb(0xEE, 0xEE, 0xF2))
+                .corner_radius(MEDIUM)
+                .inner_margin(egui::Margin::symmetric(16, 12))
+                .show(ui, |ui| {
                     ui.set_max_width(320.0);
-                    ui.label(RichText::new(text).color(Color32::from_rgb(0x10, 0x10, 0x14)));
-                },
-            );
+                    ui.label(RichText::new(text).color(INK));
+                });
         });
 }
 
@@ -83,25 +125,30 @@ pub fn eased(since: std::time::Instant, secs: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-/// A darker, richer version of a cover color, for backgrounds.
-pub fn deepen(c: Color32, brightness: f32) -> Color32 {
-    let [r, g, b, _] = c.to_array();
-    let max = r.max(g).max(b).max(1) as f32;
-    let k = brightness / max;
-    let f = |v: u8| (v as f32 * k).min(255.0) as u8;
-    Color32::from_rgb(f(r), f(g), f(b))
+/// The one flat color a cover gives to the player: its hue, dark enough for
+/// every text on it. A grey cover gives a grey.
+pub fn cover_tone(cover: Option<Color32>) -> Color32 {
+    let Some(color) = cover else { return RAISED };
+    let (hue, saturation, _) = player::to_hsl(color);
+    let saturation = if saturation < 0.08 { 0.0 } else { (saturation * 0.55).clamp(0.20, 0.42) };
+    let mut light = 0.13;
+    loop {
+        let tone = player::from_hsl(hue, saturation, light);
+        // Greens and yellows look lighter than the others.
+        if luminance(tone) < 0.0135 || light < 0.05 {
+            return tone;
+        }
+        light -= 0.005;
+    }
 }
 
-/// `top` at the top of `rect` fading to `bottom` at its bottom.
-pub fn gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.left_bottom(), bottom);
-    mesh.colored_vertex(rect.right_bottom(), bottom);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    ui.painter().add(egui::Shape::mesh(mesh));
+/// How light a color looks (relative luminance, 0..=1).
+fn luminance(c: Color32) -> f32 {
+    let linear = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
 }
 
 /// The whole screen: the page (sliding in) with the mini player and the
@@ -178,10 +225,8 @@ fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
     let Some(track) = app.current().cloned() else { return };
     let (card, mini_art) = mini_card(rect);
     let (spot, spot_round) = player::cover_spot(app, rect);
-    // The player's own color at the top of its page, from the mini player's.
-    let accent_of = app.art.accent(&track.thumbnails);
-    let from = accent_of.map_or(RAISED, |c| deepen(c, 70.0));
-    let to = deepen(accent_of.unwrap_or(Color32::from_rgb(60, 60, 80)), 105.0);
+    // The mini player and the player have the same color.
+    let tone = cover_tone(app.art.accent(&track.thumbnails));
     let smooth = |a: f32, b: f32| {
         let x = ((p - a) / (b - a)).clamp(0.0, 1.0);
         x * x * (3.0 - 2.0 * x)
@@ -192,10 +237,12 @@ fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
         .fixed_pos(rect.min)
         .show(ui.ctx(), |ui| {
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-            ui.set_clip_rect(rect);
-            let shape = lerp_rect(card, rect, p);
-            let radius = 14.0 * (1.0 - p).powi(2);
-            ui.painter().rect_filled(shape, radius, lerp_color(from, to, smooth(0.0, 0.7)));
+            // Under the system's bars too.
+            let all = ui.ctx().content_rect();
+            ui.set_clip_rect(all);
+            let shape = lerp_rect(card, all, p);
+            let radius = MEDIUM * (1.0 - p).powi(2);
+            ui.painter().rect_filled(shape, radius, tone);
             // The mini player's words, fading out as the card grows.
             let fade = 1.0 - smooth(0.0, 0.3);
             if fade > 0.0 {
@@ -220,7 +267,7 @@ fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
                 fly.multiply_opacity(1.0 - smooth(0.2, 0.9));
             }
             let at = lerp_rect(mini_art, spot, p);
-            let round = 8.0 + (spot_round - 8.0) * p;
+            let round = SMALL + (spot_round - SMALL) * p;
             let px = crate::art::Art::pixels(&fly, spot.width());
             app.art.paint_px(&fly, &app.net, at, &track.thumbnails, round, px);
         });
@@ -229,7 +276,7 @@ fn grow(ui: &Ui, app: &mut MobileApp, rect: Rect, p: f32) {
 /// A list moved by hand, between two frames.
 #[derive(Clone, Default)]
 struct Touch {
-    /// The finger's recent heights, with their times (s).
+    /// Where the finger was lately (its height, or sideways), with the times (s).
     trail: Vec<(f64, f32)>,
     /// Glide speed after the finger lifted (points per second).
     speed: f32,
@@ -253,6 +300,17 @@ pub fn touch_scroll(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: 
 /// [`touch_scroll`], but a touch starting in `except` (a handle drawn over
 /// the list) doesn't move the list.
 fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, area: Rect, except: Option<Rect>) -> f32 {
+    touch_scroll_along(ui, key, area, except, 1)
+}
+
+/// [`touch_scroll`] sideways (`axis` 0) or up and down (1).
+fn touch_scroll_along(
+    ui: &Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    area: Rect,
+    except: Option<Rect>,
+    axis: usize,
+) -> f32 {
     /// Fastest glide, in points per second (Android's own fling limit).
     const MAX_SPEED: f32 = 8000.0;
     /// How long the finger's moves are remembered to measure its speed, and
@@ -263,7 +321,15 @@ fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, are
     let mut t: Touch = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let (now, pressed, released, down, origin, pos, delta) = ui.input(|i| {
         let p = &i.pointer;
-        (i.time, p.any_pressed(), p.any_released(), p.primary_down(), p.press_origin(), p.interact_pos(), p.delta().y)
+        (
+            i.time,
+            p.any_pressed(),
+            p.any_released(),
+            p.primary_down(),
+            p.press_origin(),
+            p.interact_pos(),
+            p.delta()[axis],
+        )
     });
     if pressed {
         // A new touch stops the glide (and remembers it, for a repeat swipe).
@@ -275,14 +341,14 @@ fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, are
     let dragging = match (origin, pos) {
         (Some(from), Some(at)) if down && area.contains(from) && !except.is_some_and(|e| e.contains(from)) => {
             let moved = at - from;
-            moved.y.abs() >= moved.x.abs() && moved.y.abs() > 10.0
+            moved[axis].abs() >= moved[1 - axis].abs() && moved[axis].abs() > 10.0
         }
         _ => false,
     };
     if dragging {
         step = delta;
         if let Some(at) = pos {
-            t.trail.push((now, at.y));
+            t.trail.push((now, at[axis]));
             t.trail.retain(|(time, _)| now - time <= WINDOW);
         }
         ui.ctx().request_repaint();
@@ -290,7 +356,7 @@ fn touch_scroll_except(ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug, are
         // The finger's last move, made in the frame it lifted.
         step = delta;
         if let Some(at) = pos {
-            t.trail.push((now, at.y));
+            t.trail.push((now, at[axis]));
         }
         // Speed over the last moves, from the real times of the frames
         // (they come irregularly).
@@ -479,30 +545,28 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
 pub fn header(ui: &mut Ui, app: &mut MobileApp, title: &str, back: bool) {
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        ui.add_space(if back { 6.0 } else { PAD });
-        if back && icon_button(ui, Icon::Back, 44.0, TEXT).clicked() {
+        ui.add_space(if back { 4.0 } else { PAD });
+        if back && icon_button(ui, Icon::Back, TOUCH, TEXT).clicked() {
             app.back();
         }
-        ui.label(RichText::new(title).font(FontId::proportional(30.0)).strong());
+        ui.label(RichText::new(title).font(strong(28.0)));
     });
     ui.add_space(8.0);
 }
 
-/// A soft glow of `color` behind the top of a page (it scrolls with it).
-pub fn glow(ui: &mut Ui, color: Color32, height: f32) {
-    let top = ui.max_rect().top();
-    let rect = Rect::from_min_size(pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), height));
-    gradient(ui, rect, deepen(color, 90.0).gamma_multiply(0.9), Color32::TRANSPARENT);
-}
+/// Chips side by side: their own height keeps the lines apart.
+pub const CHIPS: egui::Vec2 = vec2(8.0, 0.0);
 
 /// A small rounded choice: filled when `on`.
 pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
     let font = FontId::proportional(14.5);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, TEXT);
-    let size = vec2(galley.size().x + 30.0, 36.0);
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    // Taller for the finger than for the eye.
+    let size = vec2(galley.size().x + 30.0, TOUCH);
+    let (touch, r) = ui.allocate_exact_size(size, Sense::click());
+    let rect = touch.shrink2(vec2(0.0, 6.0));
     if ui.is_rect_visible(rect) {
-        let (fill, text) = if on { (accent(), Color32::from_rgb(0x0E, 0x0E, 0x12)) } else { (RAISED, TEXT) };
+        let (fill, text) = if on { (TEXT, INK) } else { (RAISED, TEXT) };
         let fill = if r.is_pointer_button_down_on() { fill.gamma_multiply(0.8) } else { fill };
         ui.painter().rect_filled(rect, 18.0, fill);
         ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, text);
@@ -510,15 +574,15 @@ pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
     r
 }
 
-/// An on/off switch.
-pub fn switch(ui: &mut Ui, on: bool) -> Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(50.0, 30.0), Sense::click());
+/// An on/off switch, moving to where it is set. Only drawn: its whole line
+/// is tapped.
+fn switch(ui: &mut Ui, on: bool) {
+    let (rect, r) = ui.allocate_exact_size(vec2(50.0, 30.0), Sense::hover());
     let k = ui.ctx().animate_bool_with_time(r.id, on, 0.15);
-    let fill = lerp_color(Color32::from_rgb(0x3A, 0x3A, 0x44), accent(), k);
+    let fill = lerp_color(Color32::from_rgb(0x3A, 0x3A, 0x40), accent(), k);
     ui.painter().rect_filled(rect, 15.0, fill);
     let x = egui::lerp(rect.left() + 15.0..=rect.right() - 15.0, k);
     ui.painter().circle_filled(pos2(x, rect.center().y), 11.5, TEXT);
-    r
 }
 
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -531,7 +595,7 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     padded(ui, |ui| {
         egui::Frame::new()
             .fill(SURFACE)
-            .corner_radius(18.0)
+            .corner_radius(LARGE)
             .inner_margin(egui::Margin::symmetric(16, 14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -543,8 +607,9 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A setting with a switch: title, an optional line under it.
 pub fn toggle_row(ui: &mut Ui, title: &str, detail: &str, on: bool) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let line = ui.horizontal(|ui| {
+        ui.set_min_height(TOUCH);
         let w = ui.available_width() - 60.0;
         ui.vertical(|ui| {
             ui.set_width(w);
@@ -554,16 +619,24 @@ pub fn toggle_row(ui: &mut Ui, title: &str, detail: &str, on: bool) -> bool {
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = switch(ui, on).clicked();
+            switch(ui, on);
         });
     });
-    clicked
+    let rect = line.response.rect;
+    let r = ui.interact(rect, line.response.id.with("line"), Sense::click());
+    if r.is_pointer_button_down_on() {
+        ui.painter().set(behind, egui::Shape::rect_filled(rect.expand2(vec2(8.0, 2.0)), MEDIUM, PRESSED));
+    }
+    r.clicked()
 }
+
+/// Over a line or a button while a finger is on it.
+pub const PRESSED: Color32 = Color32::from_rgba_premultiplied(30, 30, 30, 30);
 
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if r.is_pointer_button_down_on() {
-        ui.painter().circle_filled(rect.center(), size / 2.0, Color32::from_white_alpha(18));
+        ui.painter().circle_filled(rect.center(), size / 2.0, PRESSED);
     }
     icons::paint(ui.painter(), rect.shrink(size * 0.22), icon, color);
     r
@@ -571,11 +644,11 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> Respon
 
 /// A section's title with "Show all" at its end: true when it is tapped.
 pub fn section_with_all(ui: &mut Ui, title: &str) -> bool {
-    ui.add_space(10.0);
+    ui.add_space(14.0);
     let mut all = false;
     ui.horizontal(|ui| {
         ui.add_space(PAD);
-        ui.label(RichText::new(title).font(FontId::proportional(20.0)).strong());
+        ui.label(RichText::new(title).font(strong(19.0)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(PAD);
             let text = RichText::new(tr("Show all")).size(14.0).color(accent());
@@ -589,10 +662,10 @@ pub fn section_with_all(ui: &mut Ui, title: &str) -> bool {
 }
 
 pub fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(10.0);
+    ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.add_space(PAD);
-        ui.label(RichText::new(title).font(FontId::proportional(20.0)).strong());
+        ui.label(RichText::new(title).font(strong(19.0)));
     });
 }
 
@@ -650,7 +723,7 @@ pub fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 pub fn loading(ui: &mut Ui) {
     ui.add_space(30.0);
-    ui.vertical_centered(|ui| ui.spinner());
+    ui.vertical_centered(|ui| ui.add(egui::Spinner::new().size(28.0).color(DIM)));
 }
 
 /// One line: cover, two lines of text; the whole row is a button.
@@ -705,6 +778,15 @@ pub fn playlist_row(ui: &mut Ui, app: &mut MobileApp, playlist: &gengfi_model::P
     }
 }
 
+/// Room for a line `height` tall to tap, touching the next one: no dead
+/// space between two songs.
+pub fn whole_line(ui: &mut Ui, height: f32) -> (Rect, Response) {
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    let line = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    ui.spacing_mut().item_spacing.y = gap;
+    line
+}
+
 /// The line itself: its cover (round or not), its title and color, and the
 /// room kept free on the right.
 fn line(
@@ -715,17 +797,16 @@ fn line(
     subtitle: &str,
     right: f32,
 ) -> Response {
-    let w = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(vec2(w, 64.0), Sense::click());
+    let (rect, r) = whole_line(ui, 64.0);
     // Off screen: nothing to lay out (long lists stay fast while scrolling).
     if !ui.is_rect_visible(rect) {
         return r;
     }
     if r.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
+        ui.painter().rect_filled(rect, 0.0, PRESSED);
     }
     let art = Rect::from_min_size(pos2(rect.min.x + PAD, rect.min.y + 6.0), vec2(52.0, 52.0));
-    app.art.paint(ui, &app.net, art, thumbs, if round { 26.0 } else { 6.0 });
+    app.art.paint(ui, &app.net, art, thumbs, if round { 26.0 } else { SMALL });
     let x = art.max.x + 12.0;
     let width = rect.max.x - x - right;
     text_line(ui, pos2(x, rect.min.y + 12.0), title, 16.0, color, width);
@@ -740,10 +821,12 @@ pub fn text_line(ui: &Ui, pos: egui::Pos2, text: &str, size: f32, color: Color32
 
 /// One line of text cut with "…" to `width`, to be painted.
 pub fn cut(ui: &Ui, text: &str, size: f32, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(FontId::proportional(size), color),
-    );
+    cut_in(ui, text, FontId::proportional(size), color, width)
+}
+
+/// The same in another font.
+pub fn cut_in(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(font, color));
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
     ui.fonts_mut(|f| f.layout_job(job))
 }
@@ -758,15 +841,15 @@ pub fn tracks(ui: &mut Ui, app: &mut MobileApp, tracks: &[Track], play: impl Fn(
     let current = app.current().map(|t| t.video_id.clone());
     // Only the rows on screen are drawn; the rest is empty space (a liked
     // list can hold thousands of songs).
-    let gap = ui.spacing().item_spacing.y;
-    let step = ROW + gap;
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    let step = ROW;
     let top = ui.cursor().top();
     let clip = ui.clip_rect();
     let first = (((clip.top() - top) / step).floor().max(0.0) as usize).min(tracks.len());
     let last = ((((clip.bottom() - top) / step).ceil().max(0.0) as usize) + 1).min(tracks.len());
     let skip = |ui: &mut Ui, n: usize| {
         if n > 0 {
-            ui.allocate_space(vec2(ui.available_width(), n as f32 * step - gap));
+            ui.allocate_space(vec2(ui.available_width(), n as f32 * step));
         }
     };
     skip(ui, first);
@@ -776,6 +859,7 @@ pub fn tracks(ui: &mut Ui, app: &mut MobileApp, tracks: &[Track], play: impl Fn(
         }
     }
     skip(ui, tracks.len() - last.max(first));
+    ui.spacing_mut().item_spacing.y = gap;
 }
 
 /// What tapping a home or search item does.
@@ -803,11 +887,9 @@ pub fn item_subtitle(item: &MediaItem) -> String {
 /// The floating mini player and the five tabs.
 pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, show_mini: bool) {
     let nav = Rect::from_min_max(pos2(rect.min.x, rect.max.y - NAV_HEIGHT), rect.max);
-    // The page fades out under the mini player and the tabs.
-    let fade_h = if app.current().is_some() { MINI_HEIGHT + MINI_GAP + 28.0 } else { 24.0 };
-    let fade = Rect::from_min_max(pos2(rect.min.x, nav.min.y - fade_h), pos2(rect.max.x, nav.min.y));
-    gradient(ui, fade, Color32::TRANSPARENT, bg().gamma_multiply(0.92));
-    ui.painter().rect_filled(nav, 0.0, bg());
+    // The page ends at the mini player: nothing shows through around it.
+    let dock = if app.current().is_some() { MINI_HEIGHT + MINI_GAP * 2.0 } else { 0.0 };
+    ui.painter().rect_filled(Rect::from_min_max(nav.min - vec2(0.0, dock), nav.max), 0.0, bg());
     if let Some(track) = app.current().cloned() {
         if show_mini {
             mini(ui, app, &track, rect);
@@ -847,7 +929,7 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, show_mini: bool) {
             pos2(cell.center().x, nav.min.y + 47.0),
             egui::Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.5),
+            FontId::proportional(12.0),
             color,
         );
         if r.clicked() {
@@ -875,14 +957,14 @@ pub fn waiting(ui: &Ui, center: egui::Pos2, radius: f32, color: Color32) {
 fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
     let (card, _) = mini_card(screen);
     let r = ui.interact(card, egui::Id::unique("mini"), Sense::click_and_drag());
-    let tint = app.art.accent(&track.thumbnails).map_or(RAISED, |c| deepen(c, 70.0));
+    let tint = cover_tone(app.art.accent(&track.thumbnails));
     let pressed = r.is_pointer_button_down_on();
     let swipe = swipe(&r);
     let slide = swipe.as_ref().filter(|s| !s.done).map_or(0.0, |s| s.by.x.clamp(-40.0, 40.0));
     let shown = card.translate(vec2(slide, 0.0));
-    ui.painter().rect_filled(shown, 14.0, if pressed { tint.gamma_multiply(0.85) } else { tint });
+    ui.painter().rect_filled(shown, MEDIUM, if pressed { lerp_color(tint, TEXT, 0.08) } else { tint });
     let art = Rect::from_min_size(shown.min + vec2(8.0, 8.0), vec2(44.0, 44.0));
-    app.art.paint(ui, &app.net, art, &track.thumbnails, 8.0);
+    app.art.paint(ui, &app.net, art, &track.thumbnails, SMALL);
     let text_w = shown.width() - 44.0 - 24.0 - 104.0;
     text_line(ui, pos2(art.max.x + 12.0, shown.min.y + 11.0), &track.title, 15.0, TEXT, text_w);
     text_line(ui, pos2(art.max.x + 12.0, shown.min.y + 32.0), &artists(track), 13.0, TEXT.gamma_multiply(0.7), text_w);
@@ -894,8 +976,8 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
         ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * f, 2.0)), 1.0, TEXT);
     }
     let liked = app.liked(track);
-    let heart = Rect::from_center_size(pos2(shown.max.x - 82.0, shown.center().y), vec2(44.0, 44.0));
-    let play = Rect::from_center_size(pos2(shown.max.x - 32.0, shown.center().y), vec2(48.0, 48.0));
+    let heart = Rect::from_center_size(pos2(shown.max.x - 80.0, shown.center().y), vec2(TOUCH, TOUCH));
+    let play = Rect::from_center_size(pos2(shown.max.x - 32.0, shown.center().y), vec2(TOUCH, 60.0));
     // A file of the phone is not on YouTube Music: nothing to like.
     let likable = !track.video_id.is_local();
     let hr = ui.interact(heart, egui::Id::unique("mini-like"), if likable { Sense::click() } else { Sense::hover() });
@@ -903,12 +985,17 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
     if likable {
         icons::paint(
             ui.painter(),
-            heart.shrink(12.0),
+            heart.shrink(13.0),
             if liked { Icon::HeartFilled } else { Icon::Heart },
             if liked { accent() } else { TEXT },
         );
     }
-    icons::paint(ui.painter(), play.shrink(13.0), if app.playing() { Icon::Pause } else { Icon::Play }, TEXT);
+    icons::paint(
+        ui.painter(),
+        play.shrink2(vec2(13.0, 19.0)),
+        if app.playing() { Icon::Pause } else { Icon::Play },
+        TEXT,
+    );
     if app.waiting() {
         waiting(ui, play.center(), 19.0, TEXT);
     }

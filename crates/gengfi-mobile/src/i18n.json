@@ -143,6 +143,14 @@
   "it": "Album",
   "ru": "Альбомы"
  },
+ "Albums you save on YouTube Music come here.": {
+  "fr": "Les albums que vous enregistrez sur YouTube Music arrivent ici.",
+  "es": "Los álbumes que guardes en YouTube Music aparecen aquí.",
+  "de": "Alben, die du in YouTube Music speicherst, erscheinen hier.",
+  "pt": "Os álbuns que você salva no YouTube Music aparecem aqui.",
+  "it": "Gli album che salvi su YouTube Music arrivano qui.",
+  "ru": "Здесь появятся альбомы, сохранённые в YouTube Music."
+ },
  "All": {
   "fr": "Tout",
   "es": "Todo",
@@ -190,6 +198,14 @@
   "pt": "Artistas",
   "it": "Artisti",
   "ru": "Исполнители"
+ },
+ "Artists you follow on YouTube Music come here.": {
+  "fr": "Les artistes que vous suivez sur YouTube Music arrivent ici.",
+  "es": "Los artistas que sigas en YouTube Music aparecen aquí.",
+  "de": "Künstler, denen du auf YouTube Music folgst, erscheinen hier.",
+  "pt": "Os artistas que você segue no YouTube Music aparecem aqui.",
+  "it": "Gli artisti che segui su YouTube Music arrivano qui.",
+  "ru": "Здесь появятся исполнители, на которых вы подписаны в YouTube Music."
  },
  "Autoplay": {
   "fr": "Lecture automatique",
@@ -318,6 +334,14 @@
   "pt": "Procurar músicas novas",
   "it": "Cerca nuovi brani",
   "ru": "Проверить новые треки"
+ },
+ "Check the spelling, or try fewer words.": {
+  "fr": "Vérifiez l'orthographe ou essayez avec moins de mots.",
+  "es": "Revisa la ortografía o prueba con menos palabras.",
+  "de": "Prüf die Schreibweise oder versuch es mit weniger Wörtern.",
+  "pt": "Confira a grafia ou tente com menos palavras.",
+  "it": "Controlla l'ortografia o prova con meno parole.",
+  "ru": "Проверьте написание или попробуйте меньше слов."
  },
  "Checking the playlists for new songs": {
   "fr": "Recherche de nouveaux titres dans les playlists",
@@ -807,6 +831,14 @@
   "it": "Traduzione dei testi",
   "ru": "Перевод текстов"
  },
+ "Make one with New playlist, or add a song to one from its menu.": {
+  "fr": "Créez-en une avec Nouvelle playlist, ou ajoutez un titre depuis son menu.",
+  "es": "Crea una con Nueva playlist o añade una canción desde su menú.",
+  "de": "Leg eine mit Neue Playlist an oder füge einen Titel über sein Menü hinzu.",
+  "pt": "Crie uma com Nova playlist ou adicione uma música pelo menu dela.",
+  "it": "Creane una con Nuova playlist o aggiungi un brano dal suo menu.",
+  "ru": "Создайте плейлист кнопкой «Новый плейлист» или добавьте трек через его меню."
+ },
  "Medium": {
   "fr": "Moyennes",
   "es": "Mediana",
@@ -886,6 +918,14 @@
   "pt": "Sem letra para esta música",
   "it": "Nessun testo per questo brano",
   "ru": "Нет текста для этого трека"
+ },
+ "No music files": {
+  "fr": "Aucun fichier de musique",
+  "es": "Sin archivos de música",
+  "de": "Keine Musikdateien",
+  "pt": "Nenhum arquivo de música",
+  "it": "Nessun file musicale",
+  "ru": "Нет музыкальных файлов"
  },
  "No music files in the Music and Download folders.": {
   "fr": "Aucun fichier de musique dans les dossiers Musique et Téléchargements.",
@@ -975,6 +1015,14 @@
   "it": "Ancora niente scaricato",
   "ru": "Пока ничего не загружено"
  },
+ "Nothing kept offline": {
+  "fr": "Rien de gardé hors ligne",
+  "es": "Nada guardado sin conexión",
+  "de": "Nichts offline gespeichert",
+  "pt": "Nada salvo offline",
+  "it": "Niente salvato offline",
+  "ru": "Ничего не сохранено офлайн"
+ },
  "Nothing listened to in this period yet. Play some music and come back!": {
   "fr": "Rien d'écouté sur cette période. Lancez de la musique et revenez !",
   "es": "Nada escuchado en este periodo. ¡Pon música y vuelve!",
@@ -998,6 +1046,14 @@
   "pt": "Nada tocando",
   "it": "Niente in riproduzione",
   "ru": "Ничего не играет"
+ },
+ "Nothing to show for now": {
+  "fr": "Rien à afficher pour l'instant",
+  "es": "Nada que mostrar por ahora",
+  "de": "Gerade nichts zu zeigen",
+  "pt": "Nada para mostrar agora",
+  "it": "Niente da mostrare per ora",
+  "ru": "Пока нечего показать"
  },
  "Now playing": {
   "fr": "En lecture",
@@ -1150,6 +1206,14 @@
   "pt": "Tocar",
   "it": "Riproduci",
   "ru": "Слушать"
+ },
+ "Play a song, or add some from their menu.": {
+  "fr": "Lancez un titre, ou ajoutez-en depuis leur menu.",
+  "es": "Reproduce una canción o añade algunas desde su menú.",
+  "de": "Spiel einen Titel ab oder füge welche über ihr Menü hinzu.",
+  "pt": "Toque uma música ou adicione algumas pelo menu delas.",
+  "it": "Riproduci un brano o aggiungine dal loro menu.",
+  "ru": "Включите трек или добавьте несколько через их меню."
  },
  "Play next": {
   "fr": "Lire ensuite",
@@ -1735,6 +1799,14 @@
   "it": "Il lettore è occupato. Riprova tra poco.",
   "ru": "Плеер занят. Повторите попытку чуть позже."
  },
+ "The queue is empty": {
+  "fr": "La file d'attente est vide",
+  "es": "La cola está vacía",
+  "de": "Die Warteschlange ist leer",
+  "pt": "A fila está vazia",
+  "it": "La coda è vuota",
+  "ru": "Очередь пуста"
+ },
  "The update could not be verified": {
   "fr": "La mise à jour n'a pas pu être vérifiée",
   "es": "No se pudo verificar la actualización",
@@ -2022,6 +2094,14 @@
   "pt": "Suas curtidas no YouTube Music",
   "it": "I tuoi Mi piace su YouTube Music",
   "ru": "Ваши отметки в YouTube Music"
+ },
+ "Your music, everywhere": {
+  "fr": "Votre musique, partout",
+  "es": "Tu música, en todas partes",
+  "de": "Deine Musik, überall",
+  "pt": "Sua música, em todo lugar",
+  "it": "La tua musica, ovunque",
+  "ru": "Ваша музыка — везде"
  },
  "Your settings and sign-in are kept.": {
   "fr": "Vos réglages et votre connexion sont conservés.",

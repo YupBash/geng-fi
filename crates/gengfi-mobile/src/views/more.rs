@@ -2,7 +2,7 @@
 //! equalizer, sleep timer, look, updates.
 
 use super::field::{self, Field};
-use super::{card, chip, glow, header, section, toggle_row};
+use super::{CHIPS, TOUCH, card, chip, header, section, toggle_row};
 use crate::app::{DIM, Loadable, MobileApp, TEXT, accent};
 use crate::i18n::tr;
 use crate::platform;
@@ -11,7 +11,6 @@ use gengfi_model::Command;
 use gengfi_model::settings::{AutoplayMode, EQ_BANDS_HZ, EQ_MAX_DB, EQ_PRESETS, SoundEffect};
 
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
-    glow(ui, accent(), 200.0);
     header(ui, app, tr("More"), false);
     super::pages::update_card(ui, app);
     account(ui, app);
@@ -91,7 +90,7 @@ fn playback(ui: &mut Ui, app: &mut MobileApp) {
         if state.autoplay {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = CHIPS;
                 for (mode, label) in [
                     (AutoplayMode::Balanced, tr("Balanced")),
                     (AutoplayMode::Familiar, tr("Familiar")),
@@ -112,7 +111,7 @@ fn playback(ui: &mut Ui, app: &mut MobileApp) {
         ui.separator();
         ui.label(RichText::new(tr("Crossfade")).size(16.0));
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            ui.spacing_mut().item_spacing = CHIPS;
             for secs in [0.0f32, 2.0, 4.0, 6.0, 9.0, 12.0] {
                 let label = if secs == 0.0 { tr("Off").to_owned() } else { format!("{secs} s") };
                 if chip(ui, &label, (s.crossfade_secs - secs).abs() < 0.5).clicked() {
@@ -151,7 +150,7 @@ pub fn sound_modes(ui: &mut Ui, app: &mut MobileApp) {
     let current = app.state.as_ref().map(|s| s.settings.sound).unwrap_or_default();
     ui.label(RichText::new(tr("Sound mode")).size(16.0));
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        ui.spacing_mut().item_spacing = CHIPS;
         for e in SoundEffect::ALL {
             let label = match e {
                 SoundEffect::None => tr("Normal"),
@@ -179,7 +178,7 @@ pub fn equalizer(ui: &mut Ui, app: &mut MobileApp) {
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        ui.spacing_mut().item_spacing = CHIPS;
         for p in EQ_PRESETS {
             let label = match p.id {
                 "flat" => tr("Flat"),
@@ -283,7 +282,7 @@ pub fn sleep_timer(ui: &mut Ui, app: &mut MobileApp) {
     }
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        ui.spacing_mut().item_spacing = CHIPS;
         if chip(ui, tr("Off"), timer.is_none()).clicked() {
             app.command(Command::SetSleepTimer { minutes: None, end_of_track: false });
         }
@@ -366,11 +365,11 @@ fn personalization(ui: &mut Ui, app: &mut MobileApp) {
         ui.add_space(2.0);
     };
     card(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        ui.spacing_mut().item_spacing = CHIPS;
         label(ui, tr("Accent color"));
         ui.horizontal_wrapped(|ui| {
             for c in ACCENTS {
-                let (rect, r) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
+                let (rect, r) = ui.allocate_exact_size(vec2(TOUCH, TOUCH), Sense::click());
                 ui.painter().circle_filled(rect.center(), 16.0, rgb(c));
                 if look.accent == c {
                     ui.painter().circle_stroke(rect.center(), 19.5, egui::Stroke::new(2.5, TEXT));

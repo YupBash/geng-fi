@@ -62,7 +62,7 @@ impl Default for Look {
     fn default() -> Self {
         Look {
             accent: ACCENTS[0],
-            black: false,
+            black: true,
             cover: Cover::Square,
             visualizer: false,
             buddy: Buddy::None,
@@ -77,12 +77,18 @@ impl Default for Look {
 
 const FILE: &str = "look.json";
 
+/// The offered text size closest to Android's own (1.0: normal).
+fn nearest_size(scale: f32) -> u16 {
+    let asked = scale * 100.0;
+    SIZES.into_iter().min_by_key(|s| (f32::from(*s) - asked).abs() as u32).unwrap_or(100)
+}
+
 impl Look {
     pub fn load(home: &Path) -> Look {
-        let mut look: Look = std::fs::read_to_string(home.join(FILE))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let kept = std::fs::read_to_string(home.join(FILE)).ok().and_then(|t| serde_json::from_str(&t).ok());
+        // At the first start, the text is as large as in the phone's settings.
+        let mut look: Look =
+            kept.unwrap_or_else(|| Look { text_size: nearest_size(crate::platform::font_scale()), ..Look::default() });
         if !SIZES.contains(&look.text_size) {
             look.text_size = 100;
         }
@@ -104,13 +110,13 @@ impl Look {
     /// Makes the colors current (read by [`accent`] and [`bg`]).
     pub fn apply(&self) {
         ACCENT.store(self.accent, Ordering::Relaxed);
-        BG.store(if self.black { 0x000000 } else { 0x08080A }, Ordering::Relaxed);
+        BG.store(if self.black { 0x000000 } else { 0x141416 }, Ordering::Relaxed);
         crate::perf::set_economy(self.economy.unwrap_or_else(crate::perf::small_phone));
     }
 }
 
 static ACCENT: AtomicU32 = AtomicU32::new(0xA78BFA);
-static BG: AtomicU32 = AtomicU32::new(0x08080A);
+static BG: AtomicU32 = AtomicU32::new(0x000000);
 
 pub fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
@@ -122,4 +128,16 @@ pub fn accent() -> Color32 {
 
 pub fn bg() -> Color32 {
     rgb(BG.load(Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_starts_as_large_as_the_phone_s() {
+        for (scale, size) in [(0.85, 90), (1.0, 100), (1.15, 115), (1.3, 130), (2.0, 130)] {
+            assert_eq!(nearest_size(scale), size, "{scale}");
+        }
+    }
 }

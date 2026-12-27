@@ -1,7 +1,7 @@
 //! What you listened to: time, plays, top songs and artists, by hour.
 
-use super::{PAD, card, chip, dim, glow, header, loading, section, text_line};
-use crate::app::{DIM, Loadable, MobileApp, RAISED, TEXT, accent};
+use super::{PAD, card, chip, empty, header, loading, section, text_line};
+use crate::app::{DIM, Loadable, MobileApp, SURFACE, TEXT, accent};
 use crate::i18n::tr;
 use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
 use gengfi_model::{StatsRange, Thumbnail};
@@ -17,11 +17,10 @@ fn plays(n: u32) -> String {
 }
 
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
-    glow(ui, accent(), 220.0);
     header(ui, app, tr("Stats"), false);
     super::padded(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = super::CHIPS;
             for (range, label) in [
                 (StatsRange::Week, tr("7 days")),
                 (StatsRange::Month, tr("30 days")),
@@ -47,7 +46,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         _ => return loading(ui),
     };
     if report.plays == 0 {
-        dim(ui, tr("Nothing listened to in this period yet. Play some music and come back!"));
+        empty(ui, app, tr("Nothing listened to in this period yet. Play some music and come back!"), "");
         return;
     }
     // Four numbers, two by two.
@@ -57,7 +56,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
         (report.distinct_tracks.to_string(), if report.distinct_tracks == 1 { tr("song") } else { tr("songs") }),
         (report.distinct_artists.to_string(), if report.distinct_artists == 1 { tr("artist") } else { tr("artists") }),
     ];
-    let gap = 10.0;
+    let gap = 8.0;
     let w = (ui.available_width() - PAD * 2.0 - gap) / 2.0;
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0 * 2.0 + gap), Sense::hover());
     for (i, (value, label)) in tiles.iter().enumerate() {
@@ -65,15 +64,9 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             pos2(area.min.x + PAD + (i % 2) as f32 * (w + gap), area.min.y + (i / 2) as f32 * (84.0 + gap)),
             vec2(w, 84.0),
         );
-        ui.painter().rect_filled(tile, 16.0, RAISED);
+        ui.painter().rect_filled(tile, super::MEDIUM, SURFACE);
         let color = if i == 0 { accent() } else { TEXT };
-        ui.painter().text(
-            tile.min + vec2(16.0, 14.0),
-            egui::Align2::LEFT_TOP,
-            value,
-            FontId::proportional(26.0),
-            color,
-        );
+        ui.painter().text(tile.min + vec2(16.0, 14.0), egui::Align2::LEFT_TOP, value, super::strong(28.0), color);
         ui.painter().text(tile.min + vec2(16.0, 52.0), egui::Align2::LEFT_TOP, label, FontId::proportional(14.0), DIM);
     }
     // When during the day.
@@ -142,13 +135,12 @@ fn ranked(
     title: &str,
     sub: &str,
 ) -> egui::Response {
-    let w = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(vec2(w, 60.0), Sense::click());
+    let (rect, r) = super::whole_line(ui, 60.0);
     if !ui.is_rect_visible(rect) {
         return r;
     }
     if r.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_white_alpha(10));
+        ui.painter().rect_filled(rect, 0.0, super::PRESSED);
     }
     ui.painter().text(
         pos2(rect.min.x + PAD + 10.0, rect.center().y),
@@ -160,7 +152,7 @@ fn ranked(
     let mut x = rect.min.x + PAD + 30.0;
     if !thumbs.is_empty() {
         let art = Rect::from_min_size(pos2(x, rect.min.y + 6.0), vec2(48.0, 48.0));
-        app.art.paint(ui, &app.net, art, thumbs, 6.0);
+        app.art.paint(ui, &app.net, art, thumbs, super::SMALL);
         x = art.max.x + 12.0;
     }
     text_line(ui, pos2(x, rect.min.y + 10.0), title, 16.0, TEXT, rect.max.x - x - PAD);

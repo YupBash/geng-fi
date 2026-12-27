@@ -59,7 +59,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
     let width = ui.available_width();
     let (head, _) = ui.allocate_exact_size(vec2(width, HEAD), Sense::hover());
     let art = Rect::from_min_size(head.min + vec2(24.0, 4.0), vec2(48.0, 48.0));
-    app.art.paint(ui, &app.net, art, &track.thumbnails, 6.0);
+    app.art.paint(ui, &app.net, art, &track.thumbnails, super::SMALL);
     let x = art.max.x + 14.0;
     let room = head.max.x - x - 24.0;
     text_line(ui, pos2(x, art.min.y + 4.0), &track.title, 16.5, TEXT, room);
@@ -68,7 +68,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
     for entry in entries(app, track) {
         let (rect, r) = ui.allocate_exact_size(vec2(width, LINE), Sense::click());
         if r.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
+            ui.painter().rect_filled(rect, 0.0, super::PRESSED);
         }
         let at = pos2(rect.min.x + 44.0, rect.center().y);
         let icon = |icon, color| icons::paint(ui.painter(), Rect::from_center_size(at, vec2(26.0, 26.0)), icon, color);

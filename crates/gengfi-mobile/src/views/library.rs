@@ -1,7 +1,7 @@
 //! Your library: playlists, albums, artists and what you listened to, sorted
 //! as you like.
 
-use super::{PAD, chip, dim, glow, header, loading, row, section};
+use super::{PAD, PRESSED, TOUCH, chip, dim, empty, header, loading, row, section};
 use crate::app::{DIM, DetailKey, LibSort, LibTab, Loadable, MobileApp, Screen, Sheet, TEXT, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
@@ -22,11 +22,10 @@ fn sorted<T>(items: &[T], sort: LibSort, title: impl Fn(&T) -> &str) -> Vec<&T> 
 }
 
 pub fn show(ui: &mut Ui, app: &mut MobileApp) {
-    glow(ui, accent(), 200.0);
     header(ui, app, tr("Library"), false);
     if !app.signed_in() && !matches!(app.lib_tab, LibTab::Local | LibTab::Offline) {
-        dim(ui, tr("Sign in to YouTube Music to see your playlists and liked songs."));
-        ui.add_space(6.0);
+        let why = tr("Sign in to YouTube Music to see your playlists and liked songs.");
+        empty(ui, app, tr("Your music, everywhere"), why);
         if super::pages::big_button(ui, tr("Sign in")).clicked() {
             app.sign_in();
         }
@@ -47,7 +46,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     // Which list, and in what order (on two lines when they don't fit).
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, 0)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = super::CHIPS;
             for (tab, label) in [
                 (LibTab::Playlists, tr("Playlists")),
                 (LibTab::Albums, tr("Albums")),
@@ -72,7 +71,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                 LibSort::Az => tr("A to Z"),
                 LibSort::Za => tr("Z to A"),
             };
-            let (rect, r) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::click());
+            let (rect, r) = ui.allocate_exact_size(vec2(180.0, TOUCH), Sense::click());
             icons::paint(
                 ui.painter(),
                 Rect::from_center_size(pos2(rect.min.x + 16.0, rect.center().y), vec2(18.0, 18.0)),
@@ -111,7 +110,12 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             liked_row(ui, app);
             pinned(ui, app);
             match app.playlists.clone() {
-                Loadable::Ready(list) if list.is_empty() => dim(ui, tr("No playlists yet")),
+                Loadable::Ready(list) if list.is_empty() => empty(
+                    ui,
+                    app,
+                    tr("No playlists yet"),
+                    tr("Make one with New playlist, or add a song to one from its menu."),
+                ),
                 Loadable::Ready(list) => {
                     for p in sorted(&list, sort, |p| &p.title) {
                         if !app.mine.is_pinned(&p.id) {
@@ -124,7 +128,9 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             }
         }
         LibTab::Albums => match app.albums.clone() {
-            Loadable::Ready(list) if list.is_empty() => dim(ui, tr("No albums yet")),
+            Loadable::Ready(list) if list.is_empty() => {
+                empty(ui, app, tr("No albums yet"), tr("Albums you save on YouTube Music come here."))
+            }
             Loadable::Ready(list) => {
                 for a in sorted(&list, sort, |a| &a.title) {
                     let sub = a.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -137,7 +143,9 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             _ => loading(ui),
         },
         LibTab::Artists => match app.artists.clone() {
-            Loadable::Ready(list) if list.is_empty() => dim(ui, tr("No artists yet")),
+            Loadable::Ready(list) if list.is_empty() => {
+                empty(ui, app, tr("No artists yet"), tr("Artists you follow on YouTube Music come here."))
+            }
             Loadable::Ready(list) => {
                 for a in sorted(&list, sort, |a| &a.name) {
                     let sub = a.subtitle.clone().unwrap_or_else(|| tr("Artist").to_owned());
@@ -150,7 +158,7 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
             _ => loading(ui),
         },
         LibTab::History => match app.history.clone() {
-            Loadable::Ready(sections) if sections.is_empty() => dim(ui, tr("Nothing played yet")),
+            Loadable::Ready(sections) if sections.is_empty() => empty(ui, app, tr("Nothing played yet"), ""),
             Loadable::Ready(sections) => {
                 for s in sections.iter() {
                     section(ui, &s.title);
@@ -204,7 +212,7 @@ fn local(ui: &mut Ui, app: &mut MobileApp) {
     match app.local.clone() {
         Loadable::Ready(list) if list.is_empty() => {
             if !scanning {
-                dim(ui, tr("No music files in the Music and Download folders."));
+                empty(ui, app, tr("No music files"), tr("No music files in the Music and Download folders."));
             }
         }
         Loadable::Ready(list) => {
@@ -234,8 +242,10 @@ fn offline(ui: &mut Ui, app: &mut MobileApp) {
         return;
     };
     if doc.playlists.is_empty() {
-        dim(
+        empty(
             ui,
+            app,
+            tr("Nothing kept offline"),
             tr(
                 "Open a playlist and press Keep offline: its songs are downloaded in the background, then play even without network.",
             ),
@@ -292,14 +302,14 @@ fn pinned(ui: &mut Ui, app: &mut MobileApp) {
 
 /// "Liked songs" first, on a tile in the accent color.
 fn liked_row(ui: &mut Ui, app: &mut MobileApp) {
-    let w = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(vec2(w, 64.0), Sense::click());
+    let (rect, r) = super::whole_line(ui, 64.0);
+    let w = rect.width();
     if r.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
+        ui.painter().rect_filled(rect, 0.0, PRESSED);
     }
     let art = Rect::from_min_size(pos2(rect.min.x + PAD, rect.min.y + 6.0), vec2(52.0, 52.0));
-    super::gradient(ui, art, accent(), super::deepen(accent(), 90.0));
-    icons::paint(ui.painter(), art.shrink(15.0), Icon::HeartFilled, TEXT);
+    ui.painter().rect_filled(art, super::SMALL, accent());
+    icons::paint(ui.painter(), art.shrink(15.0), Icon::HeartFilled, super::INK);
     let x = art.max.x + 12.0;
     super::text_line(ui, pos2(x, rect.min.y + 12.0), tr("Liked songs"), 16.0, TEXT, w - x - PAD);
     super::text_line(ui, pos2(x, rect.min.y + 35.0), tr("Your likes on YouTube Music"), 14.0, DIM, w - x - PAD);

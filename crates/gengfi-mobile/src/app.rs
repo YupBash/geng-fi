@@ -22,10 +22,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use crate::look::{accent, bg};
-pub const SURFACE: Color32 = Color32::from_rgb(0x18, 0x18, 0x1D);
-pub const RAISED: Color32 = Color32::from_rgb(0x22, 0x22, 0x29);
-pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF7);
-pub const DIM: Color32 = Color32::from_rgb(0xA3, 0xA3, 0xAE);
+/// Panels, sheets, fields: one step above the black.
+pub const SURFACE: Color32 = Color32::from_rgb(0x12, 0x12, 0x13);
+/// What is to be tapped on them: chips, tiles.
+pub const RAISED: Color32 = Color32::from_rgb(0x20, 0x20, 0x22);
+pub const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
+pub const DIM: Color32 = Color32::from_rgb(0xA6, 0xA6, 0xA9);
 
 /// Between two looks for what an Android page left (sign-in, picture).
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -695,6 +697,21 @@ impl MobileApp {
         self.net.fetch(|c| Msg::Queue(c.queue()));
     }
 
+    /// Moves a song of the queue; shown at once, before the engine answers.
+    pub fn move_queued(&mut self, item_id: u64, from: usize, to: usize) {
+        if from == to {
+            return;
+        }
+        if let Loadable::Ready(queue) = &mut self.queue
+            && from < queue.items.len()
+        {
+            let items = &mut Arc::make_mut(queue).items;
+            let item = items.remove(from);
+            items.insert(to.min(items.len()), item);
+        }
+        self.command(Command::MoveInQueue { item_id, to_index: to });
+    }
+
     pub fn run_search(&mut self, query: String) {
         let query = query.trim().to_owned();
         if query.is_empty() {
@@ -1280,7 +1297,7 @@ impl eframe::App for MobileApp {
         let margin = self.insets.1;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(margin)).show(ui, |ui| {
             if self.net.client.is_none() {
-                views::starting(ui);
+                views::starting(ui, self);
                 return;
             }
             // Once the app is up, so the sheet slides in where it can be seen.

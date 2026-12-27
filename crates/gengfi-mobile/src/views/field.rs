@@ -56,7 +56,6 @@ pub fn show(ui: &mut Ui, _app: &mut MobileApp, value: &mut String, field: Field<
         .font(FontId::proportional(FONT))
         .text_color(TEXT)
         .frame(egui::Frame::NONE)
-        .align(egui::Align2::LEFT_CENTER)
         .margin(egui::Margin::ZERO);
     let r = ui.add_sized(ui.available_size(), edit);
     if field.open {

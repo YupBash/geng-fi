@@ -60,7 +60,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, target: &Target) -> bool {
     let width = ui.available_width();
     let (head, _) = ui.allocate_exact_size(vec2(width, HEAD), Sense::hover());
     let art = Rect::from_min_size(head.min + vec2(24.0, 4.0), vec2(48.0, 48.0));
-    app.art.paint(ui, &app.net, art, app.mine.cover(&target.id).unwrap_or(&target.thumbnails), 6.0);
+    app.art.paint(ui, &app.net, art, app.mine.cover(&target.id).unwrap_or(&target.thumbnails), super::SMALL);
     let x = art.max.x + 14.0;
     text_line(ui, pos2(x, art.center().y - 10.0), &target.title, 16.5, TEXT, head.max.x - x - 24.0);
     let mut close = false;
@@ -76,7 +76,7 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, target: &Target) -> bool {
         let color = if matches!(entry, Entry::Delete) { RED } else { TEXT };
         let (rect, r) = ui.allocate_exact_size(vec2(width, LINE), Sense::click());
         if r.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, 0.0, Color32::from_white_alpha(10));
+            ui.painter().rect_filled(rect, 0.0, super::PRESSED);
         }
         text_line(ui, pos2(rect.min.x + 24.0, rect.center().y - 10.0), label, 16.0, color, width - 48.0);
         if r.clicked() {
@@ -152,10 +152,10 @@ pub fn delete_body(ui: &mut Ui, app: &mut MobileApp, target: &Target) -> bool {
         ui.label(RichText::new(text.replace("{title}", &target.title)).color(DIM));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let delete = egui::Button::new(RichText::new(tr("Delete")).strong().color(Color32::BLACK))
+            let delete = egui::Button::new(RichText::new(tr("Delete")).font(super::strong(15.0)).color(super::INK))
                 .fill(RED)
-                .corner_radius(22.0)
-                .min_size(vec2(0.0, 44.0));
+                .corner_radius(super::TOUCH / 2.0)
+                .min_size(vec2(0.0, super::TOUCH));
             if ui.add(delete).clicked() {
                 app.delete_playlist(&target.id, target.title.clone());
                 done = true;
@@ -220,7 +220,7 @@ pub fn add_body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
 /// The dots that open a playlist's menu, in `rect`.
 pub fn dots(ui: &Ui, rect: Rect, r: &egui::Response) {
     if r.is_pointer_button_down_on() {
-        ui.painter().circle_filled(rect.center(), 20.0, Color32::from_white_alpha(18));
+        ui.painter().circle_filled(rect.center(), 20.0, super::PRESSED);
     }
     icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(24.0, 24.0)), Icon::More, DIM);
 }

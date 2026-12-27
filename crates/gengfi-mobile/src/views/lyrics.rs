@@ -26,7 +26,6 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp, rect: Rect) {
     };
     let Some(lyrics) = lyrics.as_ref() else { return centered(ui, rect, tr("No lyrics for this song")) };
     app.want_translation();
-    ui.painter().rect_filled(rect, 18.0, Color32::from_black_alpha(60));
     let translation = match (&app.translation, app.look.lyrics_translate) {
         (Some((id, Loadable::Ready(t))), true) if *id == song => Some(t.clone()).filter(|t| !t.same_language()),
         _ => None,
@@ -160,7 +159,7 @@ fn timed(
         }
         let r = ui.interact(room.intersect(painter.clip_rect()), id.with(i), Sense::click());
         if r.is_pointer_button_down_on() && !moved {
-            painter.rect_filled(room, 12.0, Color32::from_white_alpha(14));
+            painter.rect_filled(room, super::MEDIUM, super::PRESSED);
         }
         if r.clicked() {
             place.until = None;
@@ -277,10 +276,10 @@ fn translate_button(ui: &mut Ui, app: &mut MobileApp, rect: Rect) {
     let label = if loading { tr("Translating…") } else { tr("Translate") };
     let font = FontId::proportional(13.5);
     let width = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), TEXT).size().x) + 24.0;
-    let button = Rect::from_min_size(pos2(rect.max.x - width - 10.0, rect.min.y + 10.0), vec2(width, 28.0));
-    let r = ui.interact(button, ui.scope_id().with("lyrics-translate"), Sense::click());
-    let (fill, text) = if on { (accent(), Color32::BLACK) } else { (Color32::from_white_alpha(28), TEXT) };
-    ui.painter().rect_filled(button, 14.0, fill);
+    let button = Rect::from_min_size(pos2(rect.max.x - width - 10.0, rect.min.y + 10.0), vec2(width, 32.0));
+    let r = ui.interact(button.expand2(vec2(8.0, 8.0)), ui.scope_id().with("lyrics-translate"), Sense::click());
+    let (fill, text) = if on { (accent(), super::INK) } else { (crate::app::RAISED, TEXT) };
+    ui.painter().rect_filled(button, 16.0, fill);
     ui.painter().text(button.center(), egui::Align2::CENTER_CENTER, label, font, text);
     if r.clicked() {
         // One that failed is asked again when turned back on.

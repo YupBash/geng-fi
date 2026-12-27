@@ -1,8 +1,8 @@
 //! Home, search, and a playlist / album / artist.
 
 use super::field::{self, Field};
-use super::{PAD, TEXT, deepen, dim, glow, gradient, header, loading, open_item, row, section, text_line};
-use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, Sheet, accent};
+use super::{MEDIUM, PAD, TEXT, TOUCH, dim, header, loading, open_item, row, section, strong, text_line};
+use crate::app::{DIM, DetailKey, LibTab, Loadable, MobileApp, RAISED, SURFACE, Screen, Sheet, accent};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::playlists::Target;
@@ -10,7 +10,6 @@ use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{Command, MediaItem, PlaylistId, SearchFilter, SearchSection, TrackSort};
 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {
-    glow(ui, accent(), 260.0);
     header(ui, app, tr("Home"), false);
     update_card(ui, app);
     let pins: Vec<MediaItem> = app.mine.pinned().iter().cloned().map(MediaItem::Playlist).collect();
@@ -20,12 +19,7 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     }
     let shelves = match app.shelves.clone() {
         Loadable::Idle | Loadable::Loading => return loading(ui),
-        Loadable::Failed(e) => {
-            if super::failure(ui, &e) {
-                app.load_home();
-            }
-            return;
-        }
+        Loadable::Failed(e) => return home_failed(ui, app, &e),
         Loadable::Ready(shelves) => shelves,
     };
     // Six songs or playlists to start right away, two per line.
@@ -36,6 +30,20 @@ pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     {
         section(ui, &shelf.title);
         shelf_row(ui, app, s, &shelf.items);
+    }
+}
+
+/// Home didn't come: why, and what plays without a network.
+fn home_failed(ui: &mut Ui, app: &mut MobileApp, error: &gengfi_model::GengfiError) {
+    super::empty(ui, app, tr("Nothing to show for now"), &crate::messages::error(error));
+    if big_button(ui, tr("Try again")).clicked() {
+        app.load_home();
+    }
+    for (label, tab) in [(tr("Offline"), LibTab::Offline), (tr("On this phone"), LibTab::Local)] {
+        if big_button(ui, label).clicked() {
+            app.lib_tab = tab;
+            app.go(Screen::Library);
+        }
     }
 }
 
@@ -57,9 +65,9 @@ fn quick_grid(ui: &mut Ui, app: &mut MobileApp, items: &[MediaItem]) {
         let tile = Rect::from_min_size(pos2(x, y), vec2(w, h));
         let r = ui.interact(tile, ui.scope_id().with(("quick", i)), Sense::click());
         let fill = if r.is_pointer_button_down_on() { SURFACE } else { RAISED };
-        ui.painter().rect_filled(tile, 8.0, fill);
+        ui.painter().rect_filled(tile, MEDIUM, fill);
         let art = Rect::from_min_size(tile.min, vec2(h, h));
-        app.art.paint(ui, &app.net, art, app.mine.thumbnails(item), 8.0);
+        app.art.paint(ui, &app.net, art, app.mine.thumbnails(item), MEDIUM);
         text_line(ui, pos2(art.max.x + 10.0, tile.center().y - 9.0), item.title(), 14.0, TEXT, w - h - 16.0);
         if r.clicked() {
             open_item(app, item);
@@ -84,7 +92,9 @@ fn held(app: &mut MobileApp, item: &MediaItem, r: &egui::Response) {
 /// a vertical swipe on a card scrolls the page, a sideways one the row.
 fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
     let id = ui.make_persistent_id(("shelf-x", s));
-    let x: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    // Where it was in the last frame, and how far it had been swiped.
+    let (area, x): (Rect, f32) = ui.data(|d| d.get_temp(id)).unwrap_or((Rect::NOTHING, 0.0));
+    let step = super::touch_scroll_along(ui, id, area.intersect(app.reach), None, 0);
     let out = egui::ScrollArea::horizontal()
         .id_salt(("shelf", s))
         .auto_shrink([false, true])
@@ -92,7 +102,7 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
             drag: egui::scroll_area::DragScroll::Never,
             ..Default::default()
         })
-        .horizontal_scroll_offset(x)
+        .horizontal_scroll_offset((x - step).max(0.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(PAD);
@@ -105,7 +115,7 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
                     }
                     let press = if r.is_pointer_button_down_on() { 4.0 } else { 0.0 };
                     let art = Rect::from_min_size(rect.min, vec2(150.0, 150.0)).shrink(press);
-                    app.art.paint(ui, &app.net, art, app.mine.thumbnails(item), if round { 75.0 } else { 10.0 });
+                    app.art.paint(ui, &app.net, art, app.mine.thumbnails(item), if round { 75.0 } else { MEDIUM });
                     text_line(ui, pos2(rect.min.x, rect.min.y + 158.0), item.title(), 14.0, TEXT, 150.0);
                     text_line(ui, pos2(rect.min.x, rect.min.y + 178.0), &super::item_subtitle(item), 12.5, DIM, 150.0);
                     if r.clicked() {
@@ -117,26 +127,9 @@ fn shelf_row(ui: &mut Ui, app: &mut MobileApp, s: usize, items: &[MediaItem]) {
                 ui.add_space(PAD - 10.0);
             });
         });
-    let area = out.inner_rect;
-    let max = (out.content_size.x - area.width()).max(0.0);
-    let dx = ui.input(|i| {
-        let p = &i.pointer;
-        match (p.press_origin(), p.interact_pos()) {
-            (Some(from), Some(now)) if p.primary_down() && area.contains(from) && app.reach.contains(from) => {
-                let moved = now - from;
-                (moved.x.abs() > moved.y.abs() && moved.x.abs() > 10.0).then(|| p.delta().x)
-            }
-            _ => None,
-        }
-    });
-    let x = match dx {
-        Some(dx) => {
-            ui.ctx().request_repaint();
-            (out.state.clamped_offset().x - dx).clamp(0.0, max)
-        }
-        None => out.state.clamped_offset().x,
-    };
-    ui.data_mut(|d| d.insert_temp(id, x));
+    let x = out.state.clamped_offset().x;
+    super::touch_scrolled(ui, id, out.inner_rect.intersect(app.reach), x);
+    ui.data_mut(|d| d.insert_temp(id, (out.inner_rect, x)));
 }
 
 pub fn search(ui: &mut Ui, app: &mut MobileApp) {
@@ -180,7 +173,7 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         search_filters(ui, app);
     }
     let results = match app.search.clone() {
-        Loadable::Idle => return dim(ui, tr("Find any song on YouTube Music.")),
+        Loadable::Idle => return searched(ui, app),
         Loadable::Loading => return loading(ui),
         Loadable::Failed(e) => {
             if super::failure(ui, &e) {
@@ -191,7 +184,7 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
         Loadable::Ready(results) => results,
     };
     if results.item_count() == 0 {
-        return dim(ui, tr("No results"));
+        return super::empty(ui, app, tr("No results"), tr("Check the spelling, or try fewer words."));
     }
     let all = app.search_filter == SearchFilter::All;
     if let Some(top) = &results.top_result {
@@ -226,6 +219,11 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
     }
 }
 
+/// Nothing searched yet.
+fn searched(ui: &mut Ui, app: &mut MobileApp) {
+    super::empty(ui, app, tr("Find any song on YouTube Music."), "");
+}
+
 /// The kinds of results that can be shown alone.
 fn filters() -> [(SearchFilter, &'static str); 6] {
     [
@@ -241,7 +239,7 @@ fn filters() -> [(SearchFilter, &'static str); 6] {
 fn search_filters(ui: &mut Ui, app: &mut MobileApp) {
     super::padded(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = super::CHIPS;
             for (filter, label) in filters() {
                 let on = app.search_filter == filter;
                 if super::chip(ui, label, on).clicked() && !on {
@@ -302,20 +300,16 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
     };
     let own = if let DetailKey::Playlist(id) = key { app.mine.cover(id) } else { None };
     let thumbnails = own.unwrap_or(&detail.thumbnails).to_vec();
-    // The cover's color behind the top of the page.
-    let tint = app.art.accent(&thumbnails).unwrap_or(accent());
-    let top = ui.max_rect();
-    gradient(ui, Rect::from_min_size(top.min, vec2(top.width(), 420.0)), deepen(tint, 120.0), Color32::TRANSPARENT);
     header(ui, app, "", true);
     let round = matches!(key, DetailKey::Artist(_));
     ui.vertical_centered(|ui| {
         let side = (ui.available_width() * 0.62).min(250.0);
         let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-        app.art.paint(ui, &app.net, rect, &thumbnails, if round { side / 2.0 } else { 10.0 });
+        app.art.paint(ui, &app.net, rect, &thumbnails, if round { side / 2.0 } else { MEDIUM });
     });
     ui.add_space(14.0);
     super::padded(ui, |ui| {
-        ui.label(RichText::new(&detail.title).font(FontId::proportional(24.0)).strong());
+        ui.label(RichText::new(&detail.title).font(strong(24.0)));
         if !detail.subtitle.is_empty() {
             ui.label(RichText::new(&detail.subtitle).color(DIM));
         }
@@ -360,7 +354,7 @@ pub fn detail(ui: &mut Ui, app: &mut MobileApp, key: &DetailKey) {
             let (big, r) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::click());
             let k = if r.is_pointer_button_down_on() { 0.92 } else { 1.0 };
             ui.painter().circle_filled(big.center(), 28.0 * k, accent());
-            icons::paint(ui.painter(), big.shrink(17.0), Icon::Play, Color32::from_rgb(0x0E, 0x0E, 0x12));
+            icons::paint(ui.painter(), big.shrink(17.0), Icon::Play, super::INK);
             if r.clicked() {
                 let c = play(false, 0).unwrap_or_else(|| list_play(0, false));
                 app.command(c);
@@ -421,7 +415,7 @@ fn sort_button(ui: &mut Ui, app: &mut MobileApp) {
             TrackSort::Album => tr("Album"),
             TrackSort::Duration => tr("Duration"),
         };
-        let (rect, r) = ui.allocate_exact_size(vec2(240.0, 36.0), Sense::click());
+        let (rect, r) = ui.allocate_exact_size(vec2(200.0, TOUCH), Sense::click());
         let lit = app.track_sort != TrackSort::Playlist;
         icons::paint(
             ui.painter(),
@@ -508,9 +502,9 @@ pub fn update_card(ui: &mut Ui, app: &mut MobileApp) {
     ui.add_space(4.0);
     let mut clicked = false;
     super::padded(ui, |ui| {
-        egui::Frame::new().fill(SURFACE).corner_radius(16.0).inner_margin(16.0).show(ui, |ui| {
+        egui::Frame::new().fill(SURFACE).corner_radius(super::LARGE).inner_margin(16.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).strong().size(17.0));
+            ui.label(RichText::new(title).font(strong(17.0)));
             ui.label(RichText::new(detail).color(DIM));
             if let Update::Downloading(done, total) = state
                 && total > 0
@@ -540,18 +534,22 @@ pub fn big_button(ui: &mut Ui, label: &str) -> egui::Response {
     ui.horizontal(|ui| {
         ui.add_space(PAD);
         let w = ui.available_width() - PAD;
-        r = Some(
-            ui.add_sized([w, 50.0], egui::Button::new(RichText::new(label).strong()).fill(SURFACE).corner_radius(25.0)),
-        );
+        r = Some(ui.add_sized(
+            [w, TOUCH],
+            egui::Button::new(RichText::new(label).font(strong(16.0))).fill(RAISED).corner_radius(TOUCH / 2.0),
+        ));
     });
     r.expect("button")
 }
 
 /// A pill: filled with the accent when `on`.
 pub fn pill(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
-    let text = RichText::new(label).strong().color(if on { egui::Color32::BLACK } else { crate::app::TEXT });
+    let text = RichText::new(label).font(strong(15.0)).color(if on { super::INK } else { crate::app::TEXT });
     ui.add(
-        egui::Button::new(text).fill(if on { accent() } else { SURFACE }).corner_radius(22.0).min_size(vec2(0.0, 44.0)),
+        egui::Button::new(text)
+            .fill(if on { accent() } else { RAISED })
+            .corner_radius(TOUCH / 2.0)
+            .min_size(vec2(0.0, TOUCH)),
     )
 }
 

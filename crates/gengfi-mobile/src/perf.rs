@@ -94,6 +94,35 @@ pub fn fonts_for(ctx: &egui::Context, text: &str) {
     ctx.set_fonts(fonts);
 }
 
+/// The family of titles.
+pub const STRONG: &str = "strong";
+
+/// Bricolage Grotesque, the title font of the computer's window (SIL OFL).
+const TITLE_TTF: &[u8] = include_bytes!("../../gengfi-gui/assets/fonts/BricolageGrotesque.ttf");
+
+fn weight(weight: f32, size: f32) -> egui::epaint::text::VariationCoords {
+    egui::epaint::text::VariationCoords::new([(b"wght", weight), (b"opsz", size)])
+}
+
+/// Roboto as the phone has it, regular and bold. Read once, and never given
+/// back: on recent phones both weights share the same 2 MB.
+fn phone_fonts() -> Option<&'static [std::sync::Arc<egui::FontData>; 2]> {
+    static FONTS: OnceLock<Option<[std::sync::Arc<egui::FontData>; 2]>> = OnceLock::new();
+    let load = || {
+        let folder = std::env::var_os("GENGFI_FONTS").map_or_else(|| SYSTEM.into(), std::path::PathBuf::from);
+        let read = |name: &str| std::fs::read(folder.join(name)).ok().map(|b| &*Box::leak(b.into_boxed_slice()));
+        let regular = read("Roboto-Regular.ttf")?;
+        // Older phones have a file per weight.
+        let bold = read("Roboto-Bold.ttf").unwrap_or(regular);
+        Some([(regular, 400.0), (bold, 600.0)].map(|(bytes, w)| {
+            let mut data = egui::FontData::from_static(bytes);
+            data.tweak.coords = weight(w, 14.0);
+            std::sync::Arc::new(data)
+        }))
+    };
+    FONTS.get_or_init(load).as_ref()
+}
+
 /// egui's own fonts, plus the two icon fonts (see [`crate::icons`]).
 pub fn base_fonts() -> egui::FontDefinitions {
     use crate::icons::{FILLED, FILLED_TTF, REGULAR, REGULAR_TTF};
@@ -102,8 +131,23 @@ pub fn base_fonts() -> egui::FontDefinitions {
         fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
         fonts.families.insert(egui::FontFamily::Name(name.into()), vec![name.to_owned()]);
     }
+    // The phone's own font for the text; without it (an unusual phone, the
+    // desktop preview), egui's. Titles are in the computer's title font.
+    let mut strong = vec!["title".to_owned()];
+    let mut title = egui::FontData::from_static(TITLE_TTF);
+    title.tweak.coords = weight(660.0, 28.0);
+    fonts.font_data.insert("title".to_owned(), std::sync::Arc::new(title));
+    if let Some([text, bold]) = phone_fonts() {
+        fonts.font_data.insert("text".to_owned(), text.clone());
+        fonts.font_data.insert("text-bold".to_owned(), bold.clone());
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "text".to_owned());
+        // For the letters the title font lacks (Russian).
+        strong.push("text-bold".to_owned());
+    }
     // For the signs the text font lacks, like the note of instrumental songs.
     fonts.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".to_owned());
+    strong.extend_from_slice(&fonts.families[&egui::FontFamily::Proportional]);
+    fonts.families.insert(egui::FontFamily::Name(STRONG.into()), strong);
     fonts
 }
 
