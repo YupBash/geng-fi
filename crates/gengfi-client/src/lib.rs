@@ -259,6 +259,11 @@ impl Client {
         self.post::<_, gengfi_model::api::Ack>("/listen", &body).map(|_| ())
     }
 
+    /// Writes in the room's chat, or proposes a song there.
+    pub fn room_say(&self, request: &gengfi_model::api::RoomSayRequest) -> Result<gengfi_model::api::RoomStatus> {
+        self.post("/room/say", request)
+    }
+
     /// Leaves (or closes) the room.
     pub fn room_leave(&self) -> Result<gengfi_model::api::RoomStatus> {
         self.post("/room/leave", &serde_json::json!({}))

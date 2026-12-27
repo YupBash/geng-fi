@@ -545,6 +545,41 @@ struct Shot {
     set: fn(&mut Preview),
 }
 
+fn preview_room(p: &mut Preview, guests: u8) {
+    use gengfi_model::api::{RoomMessage, RoomRole, RoomStatus, TunnelState};
+    let dir = temp("room");
+    std::fs::create_dir_all(&dir).unwrap();
+    let names = ["Lea", "Nox", "Timo", "Sam", "Ana", "MaximeLongUsername", "Ines", "Jo", "Kim", "Louis", "Zoe", "Hugo"];
+    let photo = |n: u8| Some(cover(&dir, n)[0].url.clone());
+    let say =
+        |id, name: &str, host, text: &str, track| RoomMessage { id, name: name.into(), host, text: text.into(), track };
+    let chat = if guests == 0 {
+        vec![]
+    } else {
+        vec![
+            say(1, "Lea", false, "Hi!", None),
+            say(2, "YupBash", true, "Starting the playlist, tell me what you want to hear next", None),
+            say(3, "Nox", false, "", Some(song(&dir, 1, "Night Drive", "Oslo Winter"))),
+            say(4, "Timo", false, "Yes, that one", None),
+            say(5, "Lea", false, "", Some(song(&dir, 2, "Paper Boats", "Sunday Cooking"))),
+        ]
+    };
+    p.app.pages.together.apply(Ok(RoomStatus {
+        role: Some(RoomRole::Host),
+        host_name: "YupBash".into(),
+        host_photo: photo(4),
+        members: names.iter().take(guests.into()).map(|n| (*n).to_owned()).collect(),
+        // One of them has no photo.
+        photos: (0..guests).map(|n| if n == 2 { None } else { photo(n) }).collect(),
+        connected: true,
+        can_chat: true,
+        chat,
+        tunnel: TunnelState::Ready,
+        invite: gengfi_model::listen::RoomInvite::new("four-random-words", &"0a".repeat(16)),
+        ..Default::default()
+    }));
+}
+
 fn shots() -> Vec<Shot> {
     let usual = vec2(1280.0, 800.0);
     let shot = |name, route| Shot { name, route, size: usual, ppp: PPP, set: |_| {} };
@@ -583,6 +618,10 @@ fn shots() -> Vec<Shot> {
         shot("queue", Route::Queue),
         shot("stats", Route::Stats),
         shot("together", Route::Together),
+        with("room", Route::Together, |p| preview_room(p, 3)),
+        with("room-full", Route::Together, |p| preview_room(p, 12)),
+        with("room-alone", Route::Together, |p| preview_room(p, 0)),
+        Shot { set: |p| preview_room(p, 5), ..sized("room-small", Route::Together, 720.0, 540.0, 2.0) },
         shot("extensions", Route::Extensions),
         shot("diagnostics", Route::Diagnostics),
         shot("settings", Route::Settings),

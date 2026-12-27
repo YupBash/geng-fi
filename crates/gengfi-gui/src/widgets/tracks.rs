@@ -85,6 +85,10 @@ pub fn playing_menu(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, playlist: Optio
 
 /// Everything in a track's menu but playing it.
 fn track_actions(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, context: PlayContext<'_>) {
+    if cx.in_room && ui.button(tr("Propose to the room")).clicked() {
+        cx.emit(Intent::Propose(Box::new(track.clone())));
+        ui.close();
+    }
     if ui.button(tr("Start radio")).clicked() {
         cx.command(Command::StartRadio { video_id: track.video_id.clone() });
     }

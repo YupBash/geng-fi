@@ -160,6 +160,13 @@ impl DaemonHost {
     }
 }
 
+impl DaemonHost {
+    /// Address of the account's photo, shown to the others in a room.
+    fn profile_photo(&self) -> Option<String> {
+        self.ytm.status().account?.photo.into_iter().max_by_key(|t| t.width).map(|t| t.url)
+    }
+}
+
 impl Host for DaemonHost {
     fn dispatch(&self, command: Command) -> Result<()> {
         tracing::debug!(command = command.name(), "dispatch");
@@ -221,7 +228,10 @@ impl Host for DaemonHost {
                 *slot = Some(room);
                 return Err(GengfiError::invalid("already listening with a friend"));
             }
-            _ => crate::room::Room::host(Arc::new(self.engine.clone()), &request.name)?,
+            _ => {
+                let photo = self.profile_photo();
+                crate::room::Room::host(Arc::new(self.engine.clone()), &request.name, photo.as_deref())?
+            }
         };
         let opened = if request.tunnel { room.open_tunnel(&self.paths.data_dir.join("cloudflared")) } else { Ok(()) };
         // The only way in before tunnels: what older clients expect.
@@ -243,13 +253,20 @@ impl Host for DaemonHost {
             return Err(GengfiError::invalid("this is your own room"));
         }
         // The room we are in is only left once the other one let us in.
-        let room = crate::room::Room::join(Arc::new(self.engine.clone()), code, name)?;
+        let room = crate::room::Room::join(Arc::new(self.engine.clone()), code, name, self.profile_photo().as_deref())?;
         let status = room.status();
         let old = self.room.lock().replace(room);
         if let Some(old) = old {
             old.leave();
         }
         Ok(status)
+    }
+
+    fn room_say(&self, request: &gengfi_model::api::RoomSayRequest) -> Result<gengfi_model::api::RoomStatus> {
+        let slot = self.room.lock();
+        let room = slot.as_ref().ok_or_else(|| GengfiError::invalid("not in a room"))?;
+        room.say(&request.text, request.track.as_ref())?;
+        Ok(room.status())
     }
 
     fn room_leave(&self) {

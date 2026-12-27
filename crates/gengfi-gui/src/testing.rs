@@ -45,6 +45,7 @@ pub struct Stage {
     pub now_ms: u64,
     pub size: Vec2,
     pub my_playlists: Loadable<Vec<PlaylistSummary>>,
+    pub in_room: bool,
     net: Net,
     art: ArtworkCache,
     likes: LikeOverrides,
@@ -68,6 +69,7 @@ impl Stage {
             now_ms: 1_000_000,
             size,
             my_playlists: Loadable::default(),
+            in_room: false,
             net,
             art,
             likes: LikeOverrides::default(),
@@ -104,6 +106,7 @@ impl Stage {
             update_reenabled: false,
             game_mode: &Default::default(),
             my_playlists: &self.my_playlists,
+            in_room: self.in_room,
         };
         let mut out = self.ctx.run_ui(input, |ui| draw(ui, &mut cx));
         out.textures_delta.clear();

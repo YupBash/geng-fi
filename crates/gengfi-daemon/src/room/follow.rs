@@ -127,7 +127,7 @@ fn id(track: &Option<Track>) -> Option<&str> {
 /// What is said of a song in a room, whichever side says it: nothing personal
 /// (likes, playlist ids), nothing that isn't on YouTube (a file of the host's),
 /// no text without an end, no picture from an unknown server.
-fn shared(track: &Track) -> Option<Track> {
+pub fn shared(track: &Track) -> Option<Track> {
     if !is_video_id(track.video_id.as_str()) {
         return None;
     }
@@ -161,7 +161,7 @@ fn shared(track: &Track) -> Option<Track> {
     })
 }
 
-fn from_youtube(url: &str) -> bool {
+pub fn from_youtube(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://").filter(|_| url.len() <= 1_000) else { return false };
     let host = rest.split('/').next().unwrap_or_default();
     // Letters, digits, dots: no user name nor port to hide another host behind.

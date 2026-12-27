@@ -313,7 +313,7 @@ pub enum TunnelState {
 }
 
 /// The listening room, as `GET /api/v1/room` reports it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoomStatus {
     /// `None` when not in a room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,6 +328,12 @@ pub struct RoomStatus {
     /// Names of the guests connected.
     #[serde(default)]
     pub members: Vec<String>,
+    /// Address of the host's profile photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_photo: Option<String>,
+    /// Those of the guests, in the order of `members`. May be shorter.
+    #[serde(default)]
+    pub photos: Vec<Option<String>>,
     /// How friends can reach this PC directly (host only), e.g. "router port opened".
     #[serde(default)]
     pub reachability: Vec<String>,
@@ -355,6 +361,42 @@ pub struct RoomStatus {
     /// The connection to the host was lost and is being made again (guest only).
     #[serde(default)]
     pub reconnecting: bool,
+    /// What was said lately, oldest first.
+    #[serde(default)]
+    pub chat: Vec<RoomMessage>,
+    /// `false` when the host's Geng-fi is too old for the chat.
+    #[serde(default)]
+    pub can_chat: bool,
+}
+
+/// Longest message of a room's chat, in characters.
+pub const MAX_ROOM_TEXT: usize = 300;
+
+/// A line of a room's chat: words, or a song proposed to the host.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoomMessage {
+    /// Grows with each message of the room.
+    #[serde(default)]
+    pub id: u64,
+    /// Who said it.
+    #[serde(default)]
+    pub name: String,
+    /// The host said it.
+    #[serde(default)]
+    pub host: bool,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<crate::Track>,
+}
+
+/// Body of `POST /api/v1/room/say`: words, a song to propose, or both.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoomSayRequest {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<crate::Track>,
 }
 
 impl RoomStatus {

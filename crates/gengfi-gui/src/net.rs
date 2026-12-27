@@ -77,6 +77,8 @@ pub enum Msg {
     },
     /// The listening room's status (after a poll, open, join or leave).
     Room(Result<gengfi_model::api::RoomStatus>),
+    /// A song was proposed in the room.
+    Proposed(Box<gengfi_model::api::RoomStatus>),
     /// An answer to the "Listen on Geng-fi" popup.
     Listen(crate::views::listen_popup::Answer),
     /// Spectrum levels for the visualizer.

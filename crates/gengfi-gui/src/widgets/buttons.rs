@@ -129,6 +129,12 @@ pub fn pill_button(ui: &mut Ui, icon: Option<Icon>, label: &str, primary: bool) 
     text_button(ui, icon, label, primary, theme::size::LABEL, theme::CONTROL_HEIGHT)
 }
 
+/// Width a [`pill_button`] without an icon takes.
+pub fn pill_width(ui: &Ui, label: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::strong(theme::size::LABEL), Color32::PLACEHOLDER);
+    galley.size().x + 2.0 * theme::space::L
+}
+
 /// The one thing to do on a page (e.g. "Sign in with browser").
 pub fn big_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
     text_button(ui, icon, label, true, theme::size::BODY, 44.0)

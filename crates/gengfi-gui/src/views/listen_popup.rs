@@ -22,7 +22,7 @@ const COVER: f32 = 96.0;
 pub enum Answer {
     Song(VideoId, Result<Box<Track>>),
     Playing(Result<()>),
-    Joined(Result<RoomStatus>),
+    Joined(Result<Box<RoomStatus>>),
 }
 
 /// What the app does after an answer.
@@ -59,7 +59,7 @@ impl ListenPopup {
                 Next::Stay
             }
             Answer::Playing(Ok(())) => Next::Close,
-            Answer::Joined(Ok(status)) => Next::ShowRoom(Box::new(status)),
+            Answer::Joined(Ok(status)) => Next::ShowRoom(status),
             // The other choice is still there.
             Answer::Playing(Err(e)) => self.failed(messages::error(&e)),
             Answer::Joined(Err(e)) => self.failed(together::explain(&e.message)),
@@ -163,7 +163,7 @@ impl ListenPopup {
                     self.error = None;
                     let link = ListenLink::default().with_room(room.clone(), "").app_url();
                     let name = self.name.clone();
-                    cx.net.fetch(move |c| Msg::Listen(Answer::Joined(c.room_join(&link, &name))));
+                    cx.net.fetch(move |c| Msg::Listen(Answer::Joined(c.room_join(&link, &name).map(Box::new))));
                 }
             }
             if self.link.video_id.is_some() {
@@ -224,6 +224,6 @@ mod tests {
         assert!(!p.busy && p.error.is_some());
         assert_eq!(p.apply(Answer::Playing(Ok(()))), Next::Close);
         let status = RoomStatus::default();
-        assert_eq!(p.apply(Answer::Joined(Ok(status.clone()))), Next::ShowRoom(Box::new(status)));
+        assert_eq!(p.apply(Answer::Joined(Ok(Box::new(status.clone())))), Next::ShowRoom(Box::new(status)));
     }
 }

@@ -85,8 +85,18 @@ function show() {
   }
 }
 
-document.getElementById("open").addEventListener("click", () => {
+const $open = document.getElementById("open");
+$open.addEventListener("click", () => {
   setTimeout(() => (document.getElementById("hint").hidden = false), 1500);
 });
-addEventListener("hashchange", show);
-show();
+// The app opens by itself (the browser may ask first, once); the button stays for browsers that
+// only allow it after a click.
+function start() {
+  show();
+  if ($open.hasAttribute("href") && !document.getElementById("actions").hidden) {
+    location.href = $open.href;
+    setTimeout(() => (document.getElementById("hint").hidden = false), 2500);
+  }
+}
+addEventListener("hashchange", start);
+start();

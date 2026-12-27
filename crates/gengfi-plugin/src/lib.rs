@@ -132,6 +132,14 @@ pub trait Host: Send + Sync {
         let _ = (code, name);
         Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
     }
+    /// Writes in the room's chat, or proposes a song there.
+    fn room_say(
+        &self,
+        request: &gengfi_model::api::RoomSayRequest,
+    ) -> gengfi_model::Result<gengfi_model::api::RoomStatus> {
+        let _ = request;
+        Err(gengfi_model::GengfiError::unsupported("listening rooms are not available here"))
+    }
     /// Leaves (or closes) the room.
     fn room_leave(&self) {}
     /// The room is no longer public: its published invitation stops working.

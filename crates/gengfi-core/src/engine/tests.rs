@@ -958,9 +958,20 @@ fn songs_skipped_over_are_not_looked_up() {
         r.resolver.hold(id);
     }
     r.engine.dispatch(Command::PlayTracks { tracks: tracks(&ids), start_index: 0, origin_title: None }).unwrap();
+    // Every thread is busy with a first song before the others are skipped:
+    // on a slow computer one could still be free, and look the next one up.
+    let busy = |r: &Rig| ids.iter().map(|id| r.resolver.calls_for(id)).sum::<u32>();
+    wait_for("the first lookup", || busy(&r) >= 1);
     for id in &ids[1..] {
+        let before = busy(&r);
         r.engine.dispatch(Command::Next).unwrap();
         wait_for("next", || r.engine.snapshot().current.as_ref().is_some_and(|c| c.track.video_id.as_str() == *id));
+        if matches!(*id, "v2" | "v3") {
+            let until = std::time::Instant::now() + Duration::from_millis(500);
+            while busy(&r) == before && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
     for id in ids {
         r.resolver.release(id);

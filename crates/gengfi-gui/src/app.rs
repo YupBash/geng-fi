@@ -294,6 +294,10 @@ impl GengfiApp {
             Msg::BlindtestTracks(result) => self.pages.blindtest_tracks = Some(result),
             Msg::Spectrum(result) => self.pages.visualizer.apply(result),
             Msg::Room(result) => self.pages.together.apply(result),
+            Msg::Proposed(status) => {
+                self.pages.together.apply(Ok(*status));
+                self.toast(ToastKind::Info, tr("Proposed to the room"));
+            }
             Msg::Listen(answer) => {
                 use crate::views::listen_popup::Next;
                 match self.pages.listen.as_mut().map_or(Next::Stay, |p| p.apply(answer)) {
@@ -834,6 +838,13 @@ impl GengfiApp {
                     };
                     self.net.fetch(move |c| Msg::PlaylistCreated { result: c.create_playlist(&request), title });
                 }
+                Intent::Propose(track) => {
+                    let request = gengfi_model::api::RoomSayRequest { track: Some(*track), ..Default::default() };
+                    self.net.fetch(move |c| match c.room_say(&request) {
+                        Ok(status) => Msg::Proposed(Box::new(status)),
+                        Err(e) => Msg::Failure(crate::views::together::explain(&e.message)),
+                    });
+                }
                 Intent::Copy(text) => {
                     self.ctx.copy_text(text);
                     self.toast(ToastKind::Info, tr("Copied to the clipboard"));
@@ -1192,6 +1203,7 @@ impl GengfiApp {
             update_reenabled: self.update_reenabled,
             game_mode: &self.game_mode,
             my_playlists: &self.my_playlists,
+            in_room: pages.together.can_propose(),
         };
 
         if !self.prefs.welcome_done {

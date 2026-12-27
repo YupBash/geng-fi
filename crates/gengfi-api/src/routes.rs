@@ -314,6 +314,11 @@ pub(crate) fn route(
             let body: gengfi_model::api::RoomJoinRequest = req.json()?;
             ok(&host.room_join(&body.code, &body.name)?)
         }
+        ["room", "say"] => {
+            need(req, Post)?;
+            let body: gengfi_model::api::RoomSayRequest = req.json()?;
+            ok(&host.room_say(&body)?)
+        }
         ["room", "leave"] => {
             need(req, Post)?;
             host.room_leave();

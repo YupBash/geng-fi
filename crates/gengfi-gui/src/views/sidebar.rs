@@ -8,20 +8,22 @@ use crate::nav::Route;
 use crate::places::{Place, PlaceKind};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette, space};
-use crate::views::{Cx, Intent, library};
+use crate::views::{Cx, Intent};
 use crate::widgets::places::pin_row;
 use crate::widgets::{buttons, common};
 use egui::{Align2, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 /// Sidebar width in points.
-pub const WIDTH: f32 = 220.0;
+pub const WIDTH: f32 = 200.0;
 /// Width of the icons-only sidebar.
 pub const COMPACT_WIDTH: f32 = 64.0;
 /// Below this window width the sidebar collapses to icons.
 pub const AUTO_COMPACT_BELOW: f32 = 900.0;
-const ITEM_HEIGHT: f32 = 32.0;
+const ITEM_HEIGHT: f32 = 28.0;
 /// Their height in a window too short for the pages above.
 const SHORT_ITEM_HEIGHT: f32 = 24.0;
+/// Height of the pins and playlists, which have a cover.
+const PLACE_HEIGHT: f32 = 32.0;
 /// Centre of the icons and covers, from the left edge of a row.
 const ICON_X: f32 = 20.0;
 /// Start of the labels.
@@ -39,9 +41,16 @@ const LISTEN: [Item; 5] = [
     (Icon::Radio, n_!("Listen together"), Route::Together),
 ];
 
-/// One's own music: the library's pages are the tabs of [`library::header`].
-const MINE: [Item; 2] =
-    [(Icon::Album, n_!("Library"), Route::LibraryPlaylists), (Icon::Heart, n_!("Liked songs"), Route::LikedSongs)];
+/// One's own music.
+const MINE: [Item; 7] = [
+    (Icon::Playlist, n_!("Playlists"), Route::LibraryPlaylists),
+    (Icon::Heart, n_!("Liked songs"), Route::LikedSongs),
+    (Icon::Album, n_!("Albums"), Route::LibraryAlbums),
+    (Icon::Artist, n_!("Artists"), Route::LibraryArtists),
+    (Icon::History, n_!("History"), Route::History),
+    (Icon::Music, n_!("Local files"), Route::LocalFiles),
+    (Icon::Stats, n_!("Stats"), Route::Stats),
+];
 
 /// The app itself, always at the bottom.
 const APP: [Item; 3] = [
@@ -52,11 +61,6 @@ const APP: [Item; 3] = [
 
 /// Height of the account line, with its hairline and margins.
 const ACCOUNT_HEIGHT: f32 = 60.0;
-
-/// `true` when `route` is reached through `item`.
-fn is_open(item: &Route, route: &Route) -> bool {
-    item == route || *item == Route::LibraryPlaylists && library::TABS.iter().any(|(_, tab)| tab == route)
-}
 
 /// `true` when the sidebar shows icons only.
 pub fn is_compact(window_width: f32, user_compact: bool) -> bool {
@@ -99,7 +103,7 @@ pub fn row_fill(ui: &Ui, response: &egui::Response, rect: Rect, open: bool) {
 
 fn item(ui: &mut Ui, cx: &mut Cx<'_>, item: &Item, current: &Route, compact: bool, height: f32) {
     let (icon, label, route) = (item.0, tr(item.1), &item.2);
-    let selected = is_open(route, current);
+    let selected = route == current;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     if ui.is_rect_visible(rect) {
         row_fill(ui, &response, rect, selected);
@@ -142,9 +146,9 @@ fn group(ui: &mut Ui, label: Option<&str>, compact: bool) {
 /// take their room.
 fn own_places(ui: &mut Ui, cx: &mut Cx<'_>, current: &Route, compact: bool) {
     let row = |ui: &mut Ui, cx: &mut Cx<'_>, n: usize, place: &dyn Fn() -> Option<Place>| {
-        let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ITEM_HEIGHT));
+        let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), PLACE_HEIGHT));
         match ui.is_rect_visible(rect).then(place).flatten() {
-            Some(place) => pin_row(ui, cx, &place, n, *current == place.route(), compact, ITEM_HEIGHT),
+            Some(place) => pin_row(ui, cx, &place, n, *current == place.route(), compact, PLACE_HEIGHT),
             None => {
                 ui.allocate_space(rect.size());
             }
@@ -248,7 +252,7 @@ pub fn show(
         for entry in &LISTEN {
             item(ui, cx, entry, current, compact, height);
         }
-        group(ui, None, compact);
+        group(ui, Some(tr("Library")), compact);
         for entry in &MINE {
             item(ui, cx, entry, current, compact, height);
         }
@@ -371,13 +375,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_page_shows_in_the_smallest_window() {
+    fn every_page_shows_in_a_laptops_window() {
         // The window without the player bar, the logo and the menu button.
-        let room = crate::app::MIN_SIZE.y - crate::views::player_bar::HEIGHT - 80.0 - ACCOUNT_HEIGHT - 2.0 * space::S;
-        assert_eq!(item_height(room), SHORT_ITEM_HEIGHT);
-        let rows = (LISTEN.len() + MINE.len() + APP.len()) as f32 * SHORT_ITEM_HEIGHT;
+        let room = 720.0 - crate::views::player_bar::HEIGHT - 80.0 - ACCOUNT_HEIGHT - 2.0 * space::S;
+        let rows = (LISTEN.len() + MINE.len() + APP.len()) as f32 * item_height(room);
         assert!(rows + space::M + space::S + 1.0 <= room, "{rows} in {room}");
-        assert_eq!(item_height(600.0), ITEM_HEIGHT);
+        assert_eq!(item_height(700.0), ITEM_HEIGHT);
+        assert_eq!(item_height(300.0), SHORT_ITEM_HEIGHT, "the smallest window scrolls");
     }
 
     #[test]
@@ -391,13 +395,10 @@ mod tests {
     }
 
     #[test]
-    fn a_library_page_shows_as_the_library() {
-        for route in [Route::LibraryPlaylists, Route::LibraryAlbums, Route::History, Route::LocalFiles, Route::Stats] {
-            let open: Vec<_> =
-                LISTEN.iter().chain(&MINE).chain(&APP).filter(|i| is_open(&i.2, &route)).map(|i| i.1).collect();
-            assert_eq!(open, ["Library"], "{route:?}");
+    fn every_page_of_the_library_has_its_row() {
+        for (_, tab) in crate::views::library::TABS {
+            assert_eq!(MINE.iter().filter(|i| i.2 == tab).count(), 1, "{tab:?}");
         }
-        assert!(!is_open(&Route::LibraryPlaylists, &Route::LikedSongs), "it has its own row");
     }
 
     #[test]
@@ -407,7 +408,7 @@ mod tests {
             title: title.into(),
             ..Default::default()
         };
-        let mut stage = crate::testing::Stage::new(vec2(WIDTH, 700.0));
+        let mut stage = crate::testing::Stage::new(vec2(WIDTH, 800.0));
         stage.prefs.pinned = vec![Place::new(PlaceKind::Playlist, "PL1", "Pinned one", &[]).unwrap()];
         stage.prefs.hidden_playlists = vec!["PL3".into()];
         let mine = [("LM", "Liked music"), ("PL1", "Pinned one"), ("PL2", "Slow songs"), ("PL3", "Hidden")];

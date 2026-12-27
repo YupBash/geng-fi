@@ -3,6 +3,7 @@
 pub mod art;
 pub mod buddy;
 pub mod buttons;
+pub mod campfire;
 pub mod card;
 pub mod common;
 pub mod custom_buddy;

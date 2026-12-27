@@ -96,6 +96,8 @@ pub enum Intent {
     /// Opens the "Import a playlist" dialog (on the Playlists page).
     OpenImport,
     Copy(String),
+    /// Propose a song in the listening room's chat.
+    Propose(Box<gengfi_model::Track>),
     OpenUrl(String),
     /// Reload the current page.
     Reload,
@@ -187,6 +189,8 @@ pub struct Cx<'a> {
     pub game_mode: &'a crate::game_mode::GameMode,
     /// The user's playlists, for "Add to playlist".
     pub my_playlists: &'a crate::state::Loadable<Vec<gengfi_model::PlaylistSummary>>,
+    /// In a listening room with a chat: songs can be proposed there.
+    pub in_room: bool,
 }
 
 impl Cx<'_> {
