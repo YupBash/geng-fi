@@ -315,16 +315,20 @@ impl TogetherPage {
             }
         }
         {
+            // The songs added, and the one the playlist goes on with.
             let next: Vec<room_queue::Next<'_>> = status
                 .queue
                 .iter()
+                .take(status.queue_added + 1)
                 .map(|track| {
                     let said = |m: &&RoomMessage| m.track.as_ref().is_some_and(|t| t.video_id == track.video_id);
                     let by = status.chat.iter().rev().filter(|m| !m.host).find(said).map(|m| m.name.as_str());
                     room_queue::Next { track, by }
                 })
                 .collect();
-            if room_queue::show(ui, cx.art, songs, planted, &next, status.queue_len, status.directs()) {
+            let (added, then) = next.split_at(status.queue_added.min(next.len()));
+            let then = then.first().map(|song| (song, status.queue_from.as_deref()));
+            if room_queue::show(ui, cx.art, songs, planted, added, then, status.directs()) {
                 cx.navigate(crate::nav::Route::Queue);
             }
         }

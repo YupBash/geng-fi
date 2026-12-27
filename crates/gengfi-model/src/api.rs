@@ -386,6 +386,9 @@ pub struct RoomStatus {
     /// How many of the first ones were added by hand, one by one.
     #[serde(default)]
     pub queue_added: usize,
+    /// Name of the playlist (album…) that goes on after them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_from: Option<String>,
     /// The guest the music was handed to; `None` when it is still the host's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,

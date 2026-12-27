@@ -595,7 +595,8 @@ fn preview_room(p: &mut Preview, guests: u8) {
         .map(|(n, (title, artist))| song(&dir, if n == 0 { 2 } else { n as u8 + 10 }, title, artist))
         .collect(),
         queue_len: 12,
-        queue_added: 1,
+        queue_added: 3,
+        queue_from: Some("Late night drive".into()),
         member_ids: (1..=guests.into()).collect(),
         can_lead: vec![true; guests.into()],
         tunnel: TunnelState::Ready,

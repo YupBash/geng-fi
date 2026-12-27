@@ -95,6 +95,8 @@ pub struct Upcoming {
     pub total: usize,
     /// How many of the first ones were added by hand.
     pub added: usize,
+    /// Name of the playlist that goes on after them.
+    pub from: Option<String>,
 }
 
 impl Upcoming {
@@ -108,6 +110,7 @@ impl Upcoming {
         status.queue = self.tracks;
         status.queue_len = self.total;
         status.queue_added = self.added;
+        status.queue_from = self.from;
     }
 }
 
@@ -132,8 +135,10 @@ impl Player for gengfi_core::engine::EngineHandle {
         let queue = self.queue();
         let first = queue.current_index.map_or(0, |i| i + 1);
         let total = queue.items.len().saturating_sub(first);
+        let goes_on = queue.items.get(first + queue.added);
+        let from = goes_on.and_then(|i| i.origin.as_ref()).and_then(|o| o.title.clone());
         let tracks = queue.items.into_iter().skip(first).take(ROOM_QUEUE).map(|i| i.track).collect();
-        Upcoming { tracks, total, added: queue.added }
+        Upcoming { tracks, total, added: queue.added, from }
     }
 }
 
@@ -212,6 +217,9 @@ enum Message {
         total: usize,
         #[serde(default)]
         added: usize,
+        /// Name of the playlist that goes on after them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        playlist: Option<String>,
     },
     /// What someone in the room said.
     Chat(RoomMessage),
@@ -939,8 +947,8 @@ fn attend(
                         let mut shown = board.state.lock();
                         *shown = (shown.0 + 1, Some(state));
                     }
-                    Message::Queue { from, last, tracks, total, added } if leads => {
-                        if add_page(&mut songs, from, last, &tracks, (total, added)) {
+                    Message::Queue { from, last, tracks, total, added, playlist } if leads => {
+                        if add_page(&mut songs, from, last, &tracks, (total, added, playlist)) {
                             show_queue(shared, board, std::mem::take(&mut songs));
                         }
                     }
@@ -964,7 +972,13 @@ fn attend(
 }
 
 /// Adds a page of the queue to `songs`; `true` at its end.
-fn add_page(songs: &mut Upcoming, from: usize, last: bool, tracks: &[Track], (total, added): (usize, usize)) -> bool {
+fn add_page(
+    songs: &mut Upcoming,
+    from: usize,
+    last: bool,
+    tracks: &[Track],
+    (total, added, playlist): (usize, usize, Option<String>),
+) -> bool {
     if from == 0 {
         songs.tracks.clear();
     }
@@ -972,6 +986,7 @@ fn add_page(songs: &mut Upcoming, from: usize, last: bool, tracks: &[Track], (to
     songs.tracks.extend(tracks.iter().take(room).filter_map(follow::listed));
     songs.total = total.max(songs.tracks.len()).min(100_000);
     songs.added = added.min(songs.tracks.len());
+    songs.from = playlist.map(|p| p.chars().filter(|c| !c.is_control()).take(80).collect());
     last
 }
 
@@ -981,7 +996,14 @@ fn pages(songs: &Upcoming) -> impl Iterator<Item = Message> + '_ {
     (0..count).map(move |n| {
         let from = n * QUEUE_PAGE;
         let tracks = songs.tracks.iter().skip(from).take(QUEUE_PAGE).cloned().collect();
-        Message::Queue { from, last: n + 1 == count, tracks, total: songs.total, added: songs.added }
+        Message::Queue {
+            from,
+            last: n + 1 == count,
+            tracks,
+            total: songs.total,
+            added: songs.added,
+            playlist: songs.from.clone(),
+        }
     })
 }
 
@@ -1303,8 +1325,8 @@ impl Visit {
                                 keep(&mut status.chat, RoomMessage { name, text, track, ..said });
                             }
                         }
-                        Message::Queue { from, last, tracks, total, added } => {
-                            if add_page(&mut queue, from, last, &tracks, (total, added)) {
+                        Message::Queue { from, last, tracks, total, added, playlist } => {
+                            if add_page(&mut queue, from, last, &tracks, (total, added, playlist)) {
                                 std::mem::take(&mut queue).show(&mut self.shared.status.lock());
                             }
                         }

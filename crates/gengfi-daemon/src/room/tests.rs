@@ -15,7 +15,12 @@ impl Player for FakePlayer {
     }
     fn upcoming(&self) -> Upcoming {
         let all = self.upcoming.lock();
-        Upcoming { tracks: all.iter().take(ROOM_QUEUE).cloned().collect(), total: all.len(), added: all.len().min(1) }
+        Upcoming {
+            tracks: all.iter().take(ROOM_QUEUE).cloned().collect(),
+            total: all.len(),
+            added: all.len().min(1),
+            from: Some("Mix".into()),
+        }
     }
     fn dispatch(&self, command: Command) -> Result<()> {
         self.commands.lock().push(command);
@@ -525,6 +530,7 @@ fn guests_see_the_whole_queue_however_long() {
     wait_for("the queue", || guest.status().queue.len() == ROOM_QUEUE);
     let (here, there) = (guest.status(), room.status());
     assert_eq!((&here.queue, here.queue_len), (&there.queue, ROOM_QUEUE + 30), "in the same order");
+    assert_eq!((here.queue_added, here.queue_from.as_deref()), (1, Some("Mix")));
     // One is added, the others are gone.
     *host_player.upcoming.lock() = vec![long(7)];
     host_player.snapshot.lock().queue_version += 1;

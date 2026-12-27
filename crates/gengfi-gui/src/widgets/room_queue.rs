@@ -19,21 +19,24 @@ pub const WIDTH: f32 = 232.0;
 /// Height of a song.
 const HEIGHT: f32 = 50.0;
 const TITLE: f32 = 32.0;
+/// Height of the line above the playlist's song.
+const THEN: f32 = 28.0;
 
 fn ink(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// The board in `rect`, on its posts when `planted`. The songs scroll; `total`
-/// counts those that aren't in `songs` too. Returns whether the title was
-/// clicked, which only the host can do (`opens`).
+/// The board in `rect`, on its posts when `planted`: the songs `added` by hand,
+/// which scroll, then the one song the playlist goes on with (`then`, and the
+/// playlist's name). Returns whether the title was clicked, which only the one
+/// who directs the music can do (`opens`).
 pub fn show(
     ui: &mut Ui,
     cache: &mut ArtworkCache,
     rect: Rect,
     planted: bool,
-    songs: &[Next<'_>],
-    total: usize,
+    added: &[Next<'_>],
+    then: Option<(&Next<'_>, Option<&str>)>,
     opens: bool,
 ) -> bool {
     let inside = board(ui, rect, planted).shrink2(vec2(8.0, 4.0));
@@ -42,8 +45,9 @@ pub fn show(
     ui.painter().text(head.left_center(), Align2::LEFT_CENTER, tr("Up next"), font, campfire::HOST);
     let soft = ink(0xD9BE9C);
     let small = theme::regular(theme::size::CAPTION);
-    if total > 0 {
-        ui.painter().text(head.right_center(), Align2::RIGHT_CENTER, total.to_string(), small.clone(), soft);
+    if !added.is_empty() {
+        let count = added.len().to_string();
+        ui.painter().text(head.right_center(), Align2::RIGHT_CENTER, count, small.clone(), soft);
     }
     let mut clicked = false;
     if opens {
@@ -52,40 +56,50 @@ pub fn show(
         clicked = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Queue")).clicked();
     }
     let rows = inside.with_min_y(inside.top() + TITLE);
-    if songs.is_empty() {
+    if added.is_empty() && then.is_none() {
         let text = tr("Nothing yet. The songs added to the queue show here.").to_owned();
         let text = ui.painter().layout(text, small, soft, rows.width());
         ui.painter().galley(rows.min + vec2(0.0, 6.0), text, soft);
         return clicked;
     }
-    // A very long queue ends with how many are left.
-    let hidden = total.saturating_sub(songs.len());
-    let count = songs.len() + usize::from(hidden > 0);
     ui.scope_builder(egui::UiBuilder::new().max_rect(rows), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical().id_salt("room-songs").auto_shrink([false, false]).show_rows(
-            ui,
-            HEIGHT,
-            count,
-            |ui, shown| {
-                for n in shown {
-                    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
-                    // Between two planks.
-                    ui.painter().rect_filled(row.with_max_y(row.top() + 2.0), 0.0, ink(0x2A190F));
-                    let Some(song) = songs.get(n) else {
-                        let text = trf("and {count} more", &[("count", &hidden.to_string())]);
-                        ui.painter().text(row.left_center(), Align2::LEFT_CENTER, text, small.clone(), soft);
-                        continue;
-                    };
-                    let cover = Rect::from_min_size(row.min + vec2(0.0, 6.0), Vec2::splat(40.0));
-                    art::paint(ui, cache, cover, &song.track.thumbnails, 0, &song.track.title);
-                    let at = pos2(cover.right() + 10.0, cover.center().y);
-                    words(ui, at, row.right() - 8.0 - at.x, song, soft);
-                }
-            },
-        );
+        egui::ScrollArea::vertical().id_salt("room-songs").auto_shrink([false, false]).show(ui, |ui| {
+            for song in added {
+                row(ui, cache, song, soft);
+            }
+            if let Some((song, playlist)) = then {
+                let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), THEN), egui::Sense::hover());
+                let text =
+                    playlist.map_or_else(|| tr("Then").to_owned(), |name| trf("Then: {name}", &[("name", name)]));
+                ui.painter().rect_filled(line.with_max_y(line.top() + 2.0), 0.0, ink(0x2A190F));
+                let at = line.left_center() + vec2(0.0, 2.0);
+                common::paint_elided(
+                    ui,
+                    at,
+                    &text,
+                    theme::strong(theme::size::CAPTION),
+                    campfire::HOST,
+                    line.width() - 8.0,
+                );
+                row(ui, cache, song, soft);
+            }
+        });
     });
     clicked
+}
+
+fn row(ui: &mut Ui, cache: &mut ArtworkCache, song: &Next<'_>, soft: Color32) {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
+    if !ui.is_rect_visible(row) {
+        return;
+    }
+    // Between two planks.
+    ui.painter().rect_filled(row.with_max_y(row.top() + 2.0), 0.0, ink(0x2A190F));
+    let cover = Rect::from_min_size(row.min + vec2(0.0, 6.0), Vec2::splat(40.0));
+    art::paint(ui, cache, cover, &song.track.thumbnails, 0, &song.track.title);
+    let at = pos2(cover.right() + 10.0, cover.center().y);
+    words(ui, at, row.right() - 8.0 - at.x, song, soft);
 }
 
 fn words(ui: &Ui, at: egui::Pos2, room: f32, song: &Next<'_>, soft: Color32) {
@@ -130,18 +144,19 @@ mod tests {
     use crate::testing::{self, Stage};
 
     #[test]
-    fn every_song_can_be_reached() {
-        let tracks: Vec<Track> = (0..30).map(|n| testing::song(&format!("v{n}"), &format!("Song {n}"))).collect();
+    fn the_added_songs_scroll_and_one_song_of_the_playlist_follows() {
+        let tracks: Vec<Track> = (0..40).map(|n| testing::song(&format!("v{n}"), &format!("Song {n}"))).collect();
         let mut stage = Stage::new(vec2(WIDTH, 400.0));
         let mut draw = |ui: &mut Ui, cx: &mut crate::views::Cx<'_>| {
             let next: Vec<Next<'_>> = tracks.iter().map(|track| Next { track, by: None }).collect();
-            show(ui, cx.art, ui.max_rect(), true, &next, 30, false);
+            show(ui, cx.art, ui.max_rect(), true, &next[..30], Some((&next[30], Some("Road trip"))), false);
         };
         stage.frame(vec![], &mut draw);
         assert!(stage.reads("Song 0") && !stage.reads("Song 29"));
         for _ in 0..20 {
             stage.wheel(pos2(WIDTH / 2.0, 250.0), -200.0, &mut draw);
         }
-        assert!(stage.reads("Song 29") && !stage.reads("Song 0"));
+        assert!(stage.reads("Song 29") && stage.reads("Then: Road trip") && stage.reads("Song 30"));
+        assert!(!stage.reads("Song 31"), "not the whole playlist");
     }
 }
