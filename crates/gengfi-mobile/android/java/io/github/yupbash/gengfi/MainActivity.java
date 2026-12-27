@@ -48,11 +48,12 @@ public class MainActivity extends NativeActivity {
     private String shared;
 
     private synchronized void keepShared(Intent intent) {
-        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())
+        boolean link = intent != null && Intent.ACTION_VIEW.equals(intent.getAction());
+        if (intent == null || !(link || Intent.ACTION_SEND.equals(intent.getAction()))
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
             return;
         }
-        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        CharSequence text = link ? intent.getDataString() : intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         // Not again when the screen is made again.
         intent.setAction(Intent.ACTION_MAIN);
         if (text != null) {
