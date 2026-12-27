@@ -145,10 +145,11 @@ impl Control {
                     }
                     Err(_) => break,
                 },
-                recv(self.dec_rx) -> ev => {
-                    if let Ok(ev) = ev {
-                        self.decoder_event(ev);
-                    }
+                recv(self.dec_rx) -> ev => match ev {
+                    Ok(ev) => self.decoder_event(ev),
+                    // The decoder thread is gone: a closed channel is always
+                    // ready and would spin this loop.
+                    Err(_) => self.dec_rx = crossbeam_channel::never(),
                 },
                 default(TICK) => {},
             }

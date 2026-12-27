@@ -15,6 +15,7 @@ use crate::tempo::TempoTracker;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use gengfi_model::{AudioEffects, AudioSource, GengfiError, LoadRequest};
 use rtrb::Producer;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -279,6 +280,15 @@ fn post_process(
     limiter.process(samples, rch, out_rate);
 }
 
+/// Runs a step; a panic inside a decoder (malformed audio) fails that source
+/// only: without this thread, nothing would play until the next restart.
+fn guarded(step: impl FnOnce() -> Step) -> Step {
+    catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|_| {
+        tracing::error!("the audio decoder panicked");
+        Step::Fail(GengfiError::audio("this audio can't be decoded"))
+    })
+}
+
 /// `true` when a probed preload for another key than `current` is waiting.
 fn preload_ready_for(preload: &Option<Preload>, current: u64) -> bool {
     matches!(preload, Some(Preload::Ready(p)) if p.request.key != current)
@@ -419,7 +429,7 @@ impl DecoderThread {
                 }
             }
             self.poll_preload();
-            match self.step() {
+            match guarded(|| self.step()) {
                 Step::Busy => {}
                 Step::Fail(e) => self.fail(e),
                 Step::StartCrossfade { remaining_ms } => self.start_crossfade(remaining_ms),
@@ -570,6 +580,7 @@ impl DecoderThread {
     }
 
     fn fail(&mut self, error: GengfiError) {
+        self.tail = None;
         if let Some(a) = self.active.take() {
             let position_ms = self.render.position_ms();
             tracing::debug!(key = a.key(), %error, position_ms, "audio source failed");
@@ -799,6 +810,12 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn a_panicking_decoder_fails_its_source_only() {
+        assert!(matches!(guarded(|| panic!("malformed packet")), Step::Fail(_)));
+        assert!(matches!(guarded(|| Step::Busy), Step::Busy));
+    }
 
     /// Writes a mono 16-bit WAV sine of `secs` seconds at `RATE`.
     fn write_wav(path: &Path, secs: f32, freq: f32, amp: f32) {
