@@ -20,6 +20,7 @@
 
 pub mod config;
 pub mod http;
+mod registry;
 mod routes;
 pub mod security;
 pub mod server;

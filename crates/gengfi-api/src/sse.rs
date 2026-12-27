@@ -6,27 +6,33 @@
 //! flushed per event) because `tiny_http`'s own chunked encoder buffers 8 KiB,
 //! which would delay events indefinitely.
 
-use crossbeam_channel::{Receiver, RecvTimeoutError};
+use crate::registry::Registry;
+use crossbeam_channel::{Receiver, Sender, select};
 use gengfi_model::Event;
-use registry::Registry;
 use std::io::Write;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Keep-alive comment period.
 pub const PING_INTERVAL: Duration = Duration::from_secs(15);
 /// Maximum simultaneous SSE clients.
 pub const MAX_CLIENTS: usize = 32;
-/// How often writer threads check for server shutdown.
-const POLL: Duration = Duration::from_millis(200);
 
 /// Shared state of all SSE writer threads.
-#[derive(Default)]
 pub struct SseHub {
     clients: AtomicUsize,
-    stop: AtomicBool,
+    /// Dropped at shutdown: the closed channel wakes every writer thread.
+    running: Mutex<Option<Sender<()>>>,
+    stop: Receiver<()>,
     threads: Registry,
+}
+
+impl Default for SseHub {
+    fn default() -> Self {
+        let (tx, stop) = crossbeam_channel::bounded(0);
+        Self { clients: AtomicUsize::new(0), running: Mutex::new(Some(tx)), stop, threads: Registry::default() }
+    }
 }
 
 /// Decrements the client count when a writer thread ends.
@@ -59,7 +65,8 @@ impl SseHub {
     /// Starts streaming `events` to `writer` (the raw connection). Returns
     /// `false` (and drops the writer) when no slot is available.
     pub fn spawn(self: &Arc<Self>, writer: Box<dyn Write + Send>, events: Receiver<Event>) -> std::io::Result<bool> {
-        if self.stop.load(Ordering::Acquire) || !self.try_reserve() {
+        let stopped = self.running.lock().map_or(true, |tx| tx.is_none());
+        if stopped || !self.try_reserve() {
             return Ok(false);
         }
         let guard = ClientGuard(self.clone());
@@ -74,7 +81,9 @@ impl SseHub {
 
     /// Ends every stream and waits (bounded) for the writer threads.
     pub fn shutdown(&self, timeout: Duration) {
-        self.stop.store(true, Ordering::Release);
+        if let Ok(mut tx) = self.running.lock() {
+            *tx = None;
+        }
         self.threads.join_all(timeout);
     }
 }
@@ -92,7 +101,7 @@ fn write_chunk(w: &mut dyn Write, payload: &[u8]) -> std::io::Result<()> {
     w.flush()
 }
 
-fn stream_events(mut w: Box<dyn Write + Send>, events: &Receiver<Event>, stop: &AtomicBool) {
+fn stream_events(mut w: Box<dyn Write + Send>, events: &Receiver<Event>, stop: &Receiver<()>) {
     let head = "HTTP/1.1 200 OK\r\n\
                 Content-Type: text/event-stream; charset=utf-8\r\n\
                 Cache-Control: no-cache\r\n\
@@ -102,31 +111,21 @@ fn stream_events(mut w: Box<dyn Write + Send>, events: &Receiver<Event>, stop: &
     if w.write_all(head.as_bytes()).and_then(|_| w.flush()).is_err() {
         return;
     }
-    let mut last_write = Instant::now();
     let result: std::io::Result<()> = (|| {
         write_chunk(&mut *w, b"retry: 2000\n\n")?;
         loop {
-            if stop.load(Ordering::Acquire) {
-                return Ok(());
-            }
-            match events.recv_timeout(POLL) {
-                Ok(event) => {
-                    let end = matches!(event, Event::Shutdown);
+            select! {
+                recv(stop) -> _ => return Ok(()),
+                recv(events) -> event => {
+                    let Ok(event) = event else { return Ok(()) };
                     if let Some(msg) = format_event(&event) {
                         write_chunk(&mut *w, msg.as_bytes())?;
-                        last_write = Instant::now();
                     }
-                    if end {
+                    if matches!(event, Event::Shutdown) {
                         return Ok(());
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    if last_write.elapsed() >= PING_INTERVAL {
-                        write_chunk(&mut *w, b": ping\n\n")?;
-                        last_write = Instant::now();
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                default(PING_INTERVAL) => write_chunk(&mut *w, b": ping\n\n")?,
             }
         }
     })();
@@ -136,47 +135,11 @@ fn stream_events(mut w: Box<dyn Write + Send>, events: &Receiver<Event>, stop: &
     }
 }
 
-/// Minimal registry of joinable threads (no extra dependency).
-mod registry {
-    use std::sync::Mutex;
-    use std::thread::JoinHandle;
-    use std::time::{Duration, Instant};
-
-    #[derive(Default)]
-    pub struct Registry(Mutex<Vec<JoinHandle<()>>>);
-
-    impl Registry {
-        /// Adds a handle, dropping (detaching) already finished ones.
-        pub fn push(&self, handle: JoinHandle<()>) {
-            if let Ok(mut v) = self.0.lock() {
-                v.retain(|h| !h.is_finished());
-                v.push(handle);
-            }
-        }
-
-        /// Joins all threads that finish before `timeout`; others are detached.
-        pub fn join_all(&self, timeout: Duration) {
-            let handles: Vec<JoinHandle<()>> = match self.0.lock() {
-                Ok(mut v) => std::mem::take(&mut *v),
-                Err(_) => return,
-            };
-            let deadline = Instant::now() + timeout;
-            for h in handles {
-                while !h.is_finished() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                if h.is_finished() {
-                    let _ = h.join();
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gengfi_model::PlaybackStatus;
+    use std::time::Instant;
 
     #[test]
     fn event_format() {

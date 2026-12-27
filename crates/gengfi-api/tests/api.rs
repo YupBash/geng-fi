@@ -331,6 +331,26 @@ fn extension_requests_are_forwarded() {
 }
 
 #[test]
+fn slow_requests_do_not_hold_up_the_others() {
+    let (host, server, client) = start();
+    // Requests to an extension wait here, like a search on a slow network.
+    let busy = host.ext_http_response.lock();
+    let port = server.port();
+    let slow: Vec<_> = (0..8)
+        .map(|_| std::thread::spawn(move || raw(port, "GET", "/api/v1/ext/slow/", &local(port), &auth(), b"").0))
+        .collect();
+    wait_for("the slow requests", || host.ext_http_requests.lock().len() == 8);
+    let t0 = Instant::now();
+    client.next().unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(1), "took {:?}", t0.elapsed());
+    drop(busy);
+    for s in slow {
+        assert_eq!(s.join().unwrap(), 404);
+    }
+    server.shutdown();
+}
+
+#[test]
 fn artwork_bytes_and_content_type() {
     let (_host, server, client) = start();
     let url = "https://lh3.googleusercontent.com/abc=w60-h60";
