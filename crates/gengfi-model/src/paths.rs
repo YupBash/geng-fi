@@ -100,6 +100,14 @@ impl AppPaths {
         for d in [&self.config_dir, &self.data_dir, &self.cache_dir, &self.log_dir] {
             fs::create_dir_all(d)?;
         }
+        // Sign-in, API token and listening history: not for the other users of
+        // the computer. (On Windows the user's folders already are private.)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Not every file system (a USB stick) has permissions.
+            let _ = fs::set_permissions(&self.data_dir, fs::Permissions::from_mode(0o700));
+        }
         Ok(())
     }
 }
@@ -131,7 +139,7 @@ impl RuntimeInfo {
 }
 
 /// Writes `bytes` to `path` atomically (temp file in the same directory + rename),
-/// so readers never observe a half-written file.
+/// so readers never observe a half-written file. Only the user can read it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or_else(|| GengfiError::io("path has no parent directory"))?;
     fs::create_dir_all(dir)?;
@@ -141,14 +149,18 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = dir.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-    {
-        let mut f = fs::File::create(&tmp)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options.open(&tmp).and_then(|mut f| {
         f.write_all(bytes)?;
-        f.sync_all()?;
-    }
+        f.sync_all()
+    });
     // On Windows `rename` replaces an existing destination (MoveFileExW with
     // MOVEFILE_REPLACE_EXISTING under the hood).
-    fs::rename(&tmp, path).inspect_err(|_| {
+    written.and_then(|()| fs::rename(&tmp, path)).inspect_err(|_| {
+        // A full disk, for instance.
         let _ = fs::remove_file(&tmp);
     })?;
     Ok(())
@@ -202,6 +214,20 @@ mod tests {
         assert_eq!(bytes.len(), 64 * 1024);
         assert!(bytes.iter().all(|&b| b == bytes[0]), "a write was torn");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_users_cannot_read_the_data() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("gengfi-private-test-{}", std::process::id()));
+        let paths = AppPaths::portable(root.clone());
+        paths.ensure().unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&paths.data_dir), 0o700);
+        write_atomic(&paths.config_file(), b"x").unwrap();
+        assert_eq!(mode(&paths.config_file()), 0o600);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
