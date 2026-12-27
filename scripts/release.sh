@@ -5,10 +5,13 @@
 # installed copy picks it up (automatic updates on Windows, macOS and Linux,
 # the update card on Android).
 #
-# GitHub's machines build the files (.github/workflows/release.yml); the Mac
-# checks them and publishes. The APK is built there too once the signing key
-# is in the repository's secrets, on the Mac otherwise. GENGFI_BUILD_ON_MAC=1
-# builds everything on the Mac instead, as before (GitHub Actions down).
+# Everything runs at the same time: GitHub's machines build the Windows and
+# Linux files (.github/workflows/release.yml) and test the same commit
+# (ci.yml), while the Mac builds its own app, then the APK unless its signing
+# key is in the repository's secrets. Nothing is tagged or published before
+# all of it succeeded, tests included. GENGFI_MAC_ON_GITHUB=1 has GitHub build
+# the Mac app too (slower: machines are scarce there). GENGFI_BUILD_ON_MAC=1
+# builds everything on the Mac instead (GitHub Actions down): no tests then.
 #
 #   1. Bump `version` in Cargo.toml (e.g. 0.2.15 -> 0.2.16), run
 #      `cargo update -w`, write what's new in release-notes/vX.Y.Z.md (the
@@ -80,16 +83,71 @@ export GENGFI_STATS_URL="${GENGFI_STATS_URL-https://geng-fi.nasofbm.eu/ping}"
 
 on_mac=${GENGFI_BUILD_ON_MAC:-0}
 apk_here=$want_apk
-# The Mac app is built here when GitHub's Mac job was cancelled.
+# The Mac app is built here, unless GitHub is asked to.
 mac_here=0
+[ "${GENGFI_MAC_ON_GITHUB:-0}" = 1 ] || mac_here=$want_mac
+mac_built=0
+apk_built=0
+
+build_mac() {
+    [ $mac_built = 0 ] || return 0
+    scripts/build-mac.sh
+    unzip -p dist/Geng-fi-mac.zip Geng-fi.app/Contents/Info.plist | grep -q "<string>$version</string>" ||
+        die "Geng-fi-mac.zip isn't version $version."
+    files+=(dist/Geng-fi-mac.zip)
+    mac_built=1
+}
+
+export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
+export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
+build_apk() {
+    [ $apk_built = 0 ] || return 0
+    export GENGFI_KEYSTORE="${GENGFI_KEYSTORE:-$HOME/.android/geng-fi-release.jks}"
+    if [ -z "${GENGFI_KEYSTORE_PASS:-}" ]; then
+        GENGFI_KEYSTORE_PASS=$(cat "$HOME/.android/geng-fi-release.pass")
+        export GENGFI_KEYSTORE_PASS
+    fi
+    bash crates/gengfi-mobile/build-apk.sh
+    apk_built=1
+}
+
+# Waits for the tests of commit $1 on GitHub; stops the release if they fail.
+wait_for_tests() {
+    local run="" state="" misses=0
+    for _ in $(seq 40); do
+        run=$(gh run list --workflow ci.yml --commit "$1" -L 5 --json databaseId,conclusion \
+            -q '[.[] | select(.conclusion != "cancelled")][0].databaseId // ""') || run=""
+        [ -n "$run" ] && break
+        sleep 5
+    done
+    [ -n "$run" ] || die "No tests ran on GitHub for $1: start them with \`gh workflow run ci.yml\`, then run this again."
+    say "Waiting for the tests: https://github.com/$repo_slug/actions/runs/$run"
+    while :; do
+        if state=$(gh run view "$run" --json status,conclusion -q '.status + " " + .conclusion' 2>/dev/null); then
+            misses=0
+            [[ $state == completed* ]] && break
+        else
+            misses=$((misses + 1))
+            [ $misses -lt 40 ] || die "Can't reach GitHub to follow the tests."
+        fi
+        sleep 15
+    done
+    [ "$state" = "completed success" ] || die "The tests failed on GitHub ($state): nothing was published."
+}
 
 # ---- On GitHub -----------------------------------------------------------------
 if [ "$on_mac" != 1 ]; then
     only=""
     [ $want_exe = 1 ] && only="$only exe"
-    [ $want_mac = 1 ] && only="$only mac"
+    [ $want_mac = 1 ] && [ $mac_here = 0 ] && only="$only mac"
     [ $want_linux = 1 ] && only="$only linux"
     [ $want_apk = 1 ] && only="$only apk"
+    # Only the Mac app is missing: an empty list would mean everything.
+    if [ -z "$only" ]; then
+        only=" mac"
+        mac_here=0
+    fi
     only=${only# }
     # GitHub builds the pushed commit.
     git push -q origin HEAD
@@ -115,6 +173,11 @@ if [ "$on_mac" != 1 ]; then
     done
     [ -n "$built" ] || die "Can't reach GitHub to check the build: $run_url"
     [ "$built" = "$head" ] || die "GitHub builds $built, not $head: release stopped ($run_url)."
+    # Meanwhile, one after the other so that the Mac doesn't overheat.
+    [ $mac_here = 1 ] && build_mac
+    if [ $want_apk = 1 ] && ! gh secret list --json name -q '.[].name' | grep -qx GENGFI_KEYSTORE_B64; then
+        build_apk
+    fi
     say "Waiting for $run_url"
     # Polled rather than `gh run watch`, which gives up on the first network
     # hiccup and then looks like a failed build: a read that fails is retried.
@@ -128,7 +191,7 @@ if [ "$on_mac" != 1 ]; then
             misses=$((misses + 1))
             [ $misses -lt 20 ] || die "Can't reach GitHub to follow the build: $run_url"
         fi
-        sleep 30
+        sleep 15
     done
     if [ "$state" != "completed success" ]; then
         # GitHub sometimes finds no macOS machine for a while and cancels that
@@ -137,6 +200,7 @@ if [ "$on_mac" != 1 ]; then
             die "The build on GitHub failed ($state): $run_url"
         if [ $want_mac = 1 ] && grep -qx 'mac=cancelled' <<<"$jobs" && ! grep -v '^mac=' <<<"$jobs" | grep -qv '=success$'; then
             say "GitHub's Mac build was cancelled (no macOS machine): building the Mac app on this Mac."
+            build_mac
             mac_here=1
         else
             die "The build on GitHub failed ($state): $run_url"
@@ -177,8 +241,10 @@ if [ "$on_mac" != 1 ]; then
         cp "$got/apk/geng-fi.apk" target/geng-fi.apk
         apk_here=0
     elif [ $want_apk = 1 ]; then
-        say "The APK's signing key isn't on GitHub: building the APK on this Mac."
+        build_apk
+        apk_here=0
     fi
+    wait_for_tests "$head"
 fi
 
 # ---- Windows -------------------------------------------------------------------
@@ -206,10 +272,7 @@ fi
 
 # ---- macOS ---------------------------------------------------------------------
 if { [ "$on_mac" = 1 ] || [ $mac_here = 1 ]; } && [ $want_mac = 1 ]; then
-    scripts/build-mac.sh
-    unzip -p dist/Geng-fi-mac.zip Geng-fi.app/Contents/Info.plist | grep -q "<string>$version</string>" ||
-        die "Geng-fi-mac.zip isn't version $version."
-    files+=(dist/Geng-fi-mac.zip)
+    build_mac
 fi
 
 # ---- Linux ---------------------------------------------------------------------
@@ -225,17 +288,7 @@ fi
 
 # ---- Android -------------------------------------------------------------------
 if [ $want_apk = 1 ]; then
-    export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
-    export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
-    export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
-    if [ $apk_here = 1 ]; then
-        export GENGFI_KEYSTORE="${GENGFI_KEYSTORE:-$HOME/.android/geng-fi-release.jks}"
-        if [ -z "${GENGFI_KEYSTORE_PASS:-}" ]; then
-            GENGFI_KEYSTORE_PASS=$(cat "$HOME/.android/geng-fi-release.pass")
-            export GENGFI_KEYSTORE_PASS
-        fi
-        bash crates/gengfi-mobile/build-apk.sh
-    fi
+    [ $apk_here = 1 ] && build_apk
     build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
     # In-app updates need the same signing certificate as before.
     cert=$("$build_tools/apksigner" verify --print-certs target/geng-fi.apk | sed -nE 's/.*SHA-256 digest: ([0-9a-f]+)/\1/p' | head -1)
