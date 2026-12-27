@@ -89,10 +89,35 @@ impl YtDlpResolver {
                 .find(|l| l.contains("ERROR"))
                 .or_else(|| msg.lines().rev().find(|l| !l.trim().is_empty()))
                 .unwrap_or("yt-dlp failed");
-            return Err(GengfiError::unavailable(format!("yt-dlp: {}", truncate(line.trim(), 300))));
+            let message = format!("yt-dlp: {}", truncate(line.trim(), 300));
+            // An outage must not pass for a song that can't be played.
+            return Err(if is_outage(line) {
+                GengfiError::network(message)
+            } else {
+                GengfiError::unavailable(message)
+            });
         }
         Ok(stdout)
     }
+}
+
+/// `true` when yt-dlp's error says that YouTube couldn't be reached at all.
+fn is_outage(error: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "failed to resolve",
+        "getaddrinfo failed",
+        "nodename nor servname",
+        "name or service not known",
+        "name resolution",
+        "network is unreachable",
+        "network is down",
+        "no route to host",
+        "connection refused",
+        "connection reset",
+        "timed out",
+    ];
+    let error = error.to_ascii_lowercase();
+    !error.contains("http error") && SIGNS.iter().any(|s| error.contains(s))
 }
 
 /// Runs `cmd`, collecting stdout/stderr on helper threads; kills the child (and only
@@ -120,9 +145,12 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<(bool, Vec<u8
             }
         }
     };
+    // Not waited for after a failure: a process yt-dlp started may hold the
+    // pipes open much longer.
+    let status = status?;
     let stdout = out_thread.join().unwrap_or_default();
     let stderr = err_thread.join().unwrap_or_default();
-    Ok((status?.success(), stdout, stderr))
+    Ok((status.success(), stdout, stderr))
 }
 
 fn read_capped(r: Option<impl Read>, cap: u64) -> Vec<u8> {
@@ -185,7 +213,10 @@ pub fn parse_ytdlp_json(v: &Value, id: &VideoId, resolver: &str, now: u64) -> Re
         mime_type,
         itag: fmt.get("format_id").and_then(Value::as_str).and_then(|f| f.parse().ok()),
         bitrate: f64_of(fmt, "abr").map(|kbps| (kbps * 1000.0) as u32),
-        content_length: f64_of(fmt, "filesize").or_else(|| f64_of(fmt, "filesize_approx")).map(|b| b as u64),
+        // Exact or nothing (`filesize_approx` is a guess): the download relies on it.
+        content_length: f64_of(fmt, "filesize")
+            .map(|b| b as u64)
+            .or_else(|| query_param(&url, "clen").and_then(|c| c.parse().ok())),
         duration_ms: duration.map(|d| (d * 1000.0) as u64),
         sample_rate: f64_of(fmt, "asr").map(|r| r as u32),
         channels: f64_of(fmt, "audio_channels").map(|c| c as u16),
@@ -257,10 +288,34 @@ mod tests {
         ]});
         let s = parse_ytdlp_json(&v, &VideoId::new("x"), "yt-dlp", 100).unwrap();
         assert_eq!((s.codec, s.container, s.itag), (AudioCodec::Opus, Container::WebM, Some(251)));
-        assert_eq!(s.content_length, Some(1000));
+        assert_eq!(s.content_length, None, "an estimate is no length");
         assert_eq!(s.duration_ms, Some(10_000));
         assert_eq!(s.expires_at, Some(100 + 6 * 3600));
         assert!(parse_ytdlp_json(&json!({"title": "x"}), &VideoId::new("x"), "yt-dlp", 0).is_err());
+    }
+
+    #[test]
+    fn an_outage_is_told_from_an_unplayable_song() {
+        assert!(is_outage(
+            "ERROR: [youtube] x: Unable to download API page: Failed to resolve 'www.youtube.com' \
+             ([Errno 8] nodename nor servname provided, or not known)"
+        ));
+        assert!(is_outage("ERROR: [youtube] x: Unable to download API page: The read operation timed out"));
+        assert!(!is_outage("ERROR: [youtube] x: Video unavailable. This video is private"));
+        assert!(!is_outage("ERROR: unable to download video data: HTTP Error 403: Forbidden"));
+        assert!(!is_outage("ERROR: [youtube] x: Sign in to confirm you're not a bot"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_does_not_wait_for_the_processes_left_behind() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 5 & sleep 5"]);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let t0 = Instant::now();
+        let e = run_with_timeout(cmd, Duration::from_millis(200)).unwrap_err();
+        assert_eq!(e.kind, gengfi_model::ErrorKind::Network);
+        assert!(t0.elapsed() < Duration::from_secs(3), "took {:?}", t0.elapsed());
     }
 
     #[test]
