@@ -1,6 +1,7 @@
 //! Everything else, as on the computer: account, playback, sound and
 //! equalizer, sleep timer, look, updates.
 
+use super::field::{self, Field};
 use super::{card, chip, glow, header, section, toggle_row};
 use crate::app::{DIM, Loadable, MobileApp, TEXT, accent};
 use crate::i18n::tr;
@@ -325,19 +326,15 @@ fn translation(ui: &mut Ui, app: &mut MobileApp) {
             }
             _ => return,
         };
-        let field = |ui: &mut Ui, value: &mut String, hint: &str, secret: bool| {
-            let edit = egui::TextEdit::singleline(value)
-                .hint_text(RichText::new(hint).color(DIM))
-                .password(secret)
-                .font(egui::FontId::proportional(16.0))
-                .desired_width(ui.available_width());
-            ui.add(edit);
-        };
         ui.label(RichText::new(tr("DeepL key")).size(15.0));
         let hint = if current.deepl_key.is_empty() { tr("Optional").to_owned() } else { current.deepl_key.clone() };
-        field(ui, &mut app.tr_key, &hint, true);
+        let mut key = std::mem::take(&mut app.tr_key);
+        field::boxed(ui, app, &mut key, Field { secret: true, ..Field::new("deepl-key", &hint) });
+        app.tr_key = key;
         ui.label(RichText::new(tr("E-mail for MyMemory")).size(15.0));
-        field(ui, &mut app.tr_email, tr("Optional"), false);
+        let mut email = std::mem::take(&mut app.tr_email);
+        field::boxed(ui, app, &mut email, Field::new("my-memory-email", tr("Optional")));
+        app.tr_email = email;
         ui.horizontal_wrapped(|ui| {
             let changed = !app.tr_key.trim().is_empty() || app.tr_email.trim() != current.email;
             if changed && chip(ui, tr("Save"), true).clicked() {

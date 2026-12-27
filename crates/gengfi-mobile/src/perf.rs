@@ -2,6 +2,7 @@
 //! smaller covers) and the fonts of other scripts, loaded only when a text
 //! needs them (the Japanese/Chinese/Korean one alone is 20 MB).
 
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,19 +29,28 @@ pub fn set_economy(on: bool) {
     ECONOMY.store(on, Ordering::Relaxed);
 }
 
-/// A system font file, and the characters it is for.
-type Script = (&'static str, fn(char) -> bool);
+/// The files a system font may have (Android renames them now and then), and
+/// the characters it is for.
+type Script = (&'static [&'static str], fn(char) -> bool);
+
+/// Where Android keeps its fonts.
+const SYSTEM: &str = "/system/fonts";
 
 /// The system fonts for scripts egui's own font lacks.
 const SCRIPTS: [Script; 5] = [
     (
-        "/system/fonts/NotoSansCJK-Regular.ttc",
+        &["NotoSansCJK-Regular.ttc"],
         |c| matches!(c, '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{FF00}'..='\u{FFEF}'),
     ),
-    ("/system/fonts/NotoSansArabic-Regular.ttf", |c| matches!(c, '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}')),
-    ("/system/fonts/NotoSansDevanagari-Regular.ttf", |c| matches!(c, '\u{0900}'..='\u{097F}')),
-    ("/system/fonts/NotoSansThai-Regular.ttf", |c| matches!(c, '\u{0E00}'..='\u{0E7F}')),
-    ("/system/fonts/NotoSansHebrew-Regular.ttf", |c| matches!(c, '\u{0590}'..='\u{05FF}')),
+    (
+        &["NotoNaskhArabicUI-Regular.ttf", "NotoNaskhArabic-Regular.ttf", "NotoSansArabic-Regular.ttf"],
+        |c| matches!(c, '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}'),
+    ),
+    (&["NotoSansDevanagari-VF.ttf", "NotoSansDevanagari-Regular.ttf", "NotoSansDevanagariUI-Regular.ttf"], |c| {
+        matches!(c, '\u{0900}'..='\u{097F}')
+    }),
+    (&["NotoSansThai-Regular.ttf", "NotoSansThaiUI-Regular.ttf"], |c| matches!(c, '\u{0E00}'..='\u{0E7F}')),
+    (&["NotoSansHebrew-Regular.ttf"], |c| matches!(c, '\u{0590}'..='\u{05FF}')),
 ];
 
 /// Which of [`SCRIPTS`] are loaded.
@@ -64,19 +74,19 @@ pub fn fonts_for(ctx: &egui::Context, text: &str) {
         return;
     }
     let mut fonts = base_fonts();
-    for (i, (path, _)) in SCRIPTS.iter().enumerate() {
+    for (i, (names, _)) in SCRIPTS.iter().enumerate() {
         if !want[i] {
             continue;
         }
         // Not on this phone: nothing to load, and no second try (it stays wanted).
-        if let Ok(bytes) = std::fs::read(path) {
+        let found = names.iter().find_map(|name| Some((name, std::fs::read(Path::new(SYSTEM).join(name)).ok()?)));
+        if let Some((name, bytes)) = found {
             if !loaded[i] {
-                tracing::info!("loading the font {path}");
+                tracing::info!("loading the font {name}");
             }
-            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-            fonts.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            fonts.font_data.insert((*name).to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
             for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                fonts.families.entry(family).or_default().push(name.clone());
+                fonts.families.entry(family).or_default().push((*name).to_owned());
             }
         }
     }

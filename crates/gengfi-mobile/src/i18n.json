@@ -367,14 +367,6 @@
   "it": "Conferma con «Aggiorna» nella finestra aperta da Android.",
   "ru": "Подтвердите «Обновить» в окне Android."
  },
- "Couldn't load this list.": {
-  "fr": "Impossible de charger cette liste.",
-  "es": "No se pudo cargar esta lista.",
-  "de": "Diese Liste konnte nicht geladen werden.",
-  "pt": "Não foi possível carregar esta lista.",
-  "it": "Impossibile caricare questo elenco.",
-  "ru": "Не удалось загрузить список."
- },
  "Cover of the playing song": {
   "fr": "Pochette du titre en cours",
   "es": "Portada de la canción en curso",
@@ -990,6 +982,14 @@
   "pt": "Nada ouvido neste período. Toque música e volte!",
   "it": "Ancora nulla ascoltato in questo periodo. Fai partire la musica e torna!",
   "ru": "За этот период ничего не прослушано. Включите музыку и возвращайтесь!"
+ },
+ "Nothing played yet": {
+  "fr": "Rien d'écouté pour l'instant",
+  "es": "Aún no has escuchado nada",
+  "de": "Noch nichts gehört",
+  "pt": "Nada ouvido ainda",
+  "it": "Ancora niente ascoltato",
+  "ru": "Пока ничего не прослушано"
  },
  "Nothing playing": {
   "fr": "Rien en lecture",

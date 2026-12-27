@@ -267,7 +267,9 @@ pub struct MobileApp {
     pub seek_drag: Option<f32>,
     pub signing_in: bool,
     last_back: Option<Instant>,
-    insets: (Option<Instant>, f32, f32),
+    /// What the bars and the camera take of the screen, in points, and when
+    /// it was last read.
+    insets: (Option<Instant>, egui::Margin),
     /// Window size (points) and focus when the insets were last read.
     insets_for: (egui::Vec2, bool),
     pub look: crate::look::Look,
@@ -277,6 +279,13 @@ pub struct MobileApp {
     pub name_draft: String,
     /// Android's picture picker is open: its answer is looked for often.
     picking: bool,
+    /// The text field the keyboard writes in.
+    pub typing: Option<views::field::Typing>,
+    /// The keyboard's height, in points from the bottom of the screen.
+    pub keyboard: f32,
+    /// When the sign-in page was opened, and since when the app is in front.
+    login_opened: Option<Instant>,
+    in_front: Option<Instant>,
 }
 
 /// What went wrong saving the translation settings, in the phone's language.
@@ -317,6 +326,7 @@ impl MobileApp {
             crate::whats_new::after_update(&home, &files).map(|seen| crate::whats_new::fetch(&cc.egui_ctx, seen));
         let app = Self { whats_new, ..Self::start(&cc.egui_ctx, home, files) };
         crate::update::check(app.update.clone(), cc.egui_ctx.clone());
+        platform::set_screen(&cc.egui_ctx);
         app
     }
 
@@ -332,6 +342,10 @@ impl MobileApp {
             mine: Mine::load(&home),
             name_draft: String::new(),
             picking: false,
+            typing: None,
+            keyboard: 0.0,
+            login_opened: None,
+            in_front: None,
             net: Net::new(ctx.clone()),
             art: Art::default(),
             home,
@@ -399,7 +413,7 @@ impl MobileApp {
             seek_drag: None,
             signing_in: false,
             last_back: None,
-            insets: (None, 0.0, 0.0),
+            insets: (None, egui::Margin::ZERO),
             insets_for: (egui::Vec2::ZERO, false),
         }
     }
@@ -797,7 +811,43 @@ impl MobileApp {
     }
 
     pub fn playing(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| matches!(s.status, PlaybackStatus::Playing | PlaybackStatus::Buffering))
+        self.state.as_ref().is_some_and(|s| {
+            matches!(s.status, PlaybackStatus::Playing | PlaybackStatus::Buffering | PlaybackStatus::Loading)
+        })
+    }
+
+    /// The song is on its way: found, then downloaded.
+    pub fn waiting(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| matches!(s.status, PlaybackStatus::Loading | PlaybackStatus::Buffering))
+    }
+
+    /// Plays or pauses; shown at once, before the engine answers.
+    pub fn toggle_play(&mut self) {
+        let position = self.position_ms();
+        if let Some(state) = self.state.as_mut() {
+            state.position_ms = position;
+            state.status = match state.status {
+                PlaybackStatus::Paused | PlaybackStatus::Stopped => PlaybackStatus::Buffering,
+                _ => PlaybackStatus::Paused,
+            };
+            self.state_at = Instant::now();
+        }
+        self.command(Command::TogglePlay);
+    }
+
+    /// Shuffle and repeat, shown at once too.
+    pub fn toggle_shuffle(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.shuffle = !state.shuffle;
+        }
+        self.command(Command::ToggleShuffle);
+    }
+
+    pub fn cycle_repeat(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.repeat = state.repeat.cycle();
+        }
+        self.command(Command::CycleRepeat);
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -822,6 +872,7 @@ impl MobileApp {
 
     pub fn sign_in(&mut self) {
         self.signing_in = true;
+        self.login_opened = Some(Instant::now());
         platform::start_login();
     }
 
@@ -997,7 +1048,15 @@ impl MobileApp {
         if let Ok(text) = std::fs::read_to_string(&file) {
             let _ = std::fs::remove_file(&file);
             self.signing_in = true;
+            self.login_opened = None;
             self.net.fetch(move |c| Msg::SignedIn(c.login_cookies(&text)));
+        } else if let (Some(opened), Some(front)) = (self.login_opened, self.in_front)
+            && front > opened
+            && front.elapsed() > LOOK_EVERY * 2
+        {
+            // Back from the sign-in page without signing in.
+            self.signing_in = false;
+            self.login_opened = None;
         }
     }
 
@@ -1157,6 +1216,7 @@ impl MobileApp {
 
     /// Android's back button: a sheet, the lyrics, then the previous screen.
     fn on_back(&mut self) {
+        views::field::close(self);
         if self.sheet.is_some() {
             self.sheet = None;
         } else if self.show_lyrics && self.screen() == &Screen::Player {
@@ -1186,7 +1246,7 @@ impl eframe::App for MobileApp {
             (true, false) => Duration::from_millis(1000),
             (false, _) => Duration::from_secs(5),
         });
-        if self.picking {
+        if self.picking || self.login_opened.is_some() {
             ctx.request_repaint_after(LOOK_EVERY);
         }
         // Android's back button (seen by the activity, or as a key by egui).
@@ -1199,16 +1259,25 @@ impl eframe::App for MobileApp {
         // Coming back from another app: read them again right away.
         let now_for = (ctx.content_rect().size(), ctx.input(|i| i.viewport().focused.unwrap_or(true)));
         if now_for != self.insets_for {
+            if now_for.1 != self.insets_for.1 {
+                self.in_front = now_for.1.then(Instant::now);
+            }
             self.insets_for = now_for;
             self.insets.0 = None;
         }
-        if self.insets.0.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
-            let (top, bottom) = platform::insets();
+        // The keyboard slides in and out: followed closely while it is wanted.
+        let every = Duration::from_millis(if self.typing.is_some() || self.keyboard > 0.0 { 60 } else { 1000 });
+        if self.insets.0.is_none_or(|t| t.elapsed() > every) {
             let ppp = ui.pixels_per_point();
-            self.insets = (Some(Instant::now()), top as f32 / ppp, bottom as f32 / ppp);
+            let sizes = platform::insets().map(|px| px as f32 / ppp);
+            let [top, bottom, left, right, _] = sizes.map(|pt| pt.round().min(120.0) as i8);
+            self.insets = (Some(Instant::now()), egui::Margin { top, bottom, left, right });
+            if (self.keyboard - sizes[4]).abs() > 0.5 {
+                self.keyboard = sizes[4];
+                ctx.request_repaint();
+            }
         }
-        let margin =
-            egui::Margin { top: self.insets.1.round() as i8, bottom: self.insets.2.round() as i8, left: 0, right: 0 };
+        let margin = self.insets.1;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(margin)).show(ui, |ui| {
             if self.net.client.is_none() {
                 views::starting(ui);
@@ -1221,12 +1290,14 @@ impl eframe::App for MobileApp {
             }
             views::screen(ui, self);
         });
+        views::field::left(self);
         if let Some((text, at)) = &self.toast {
             if at.elapsed() > Duration::from_secs(3) {
                 self.toast = None;
             } else {
                 ctx.request_repaint_after(Duration::from_secs(3).saturating_sub(at.elapsed()));
-                views::toast(&ctx, text, self.current().is_some());
+                let lift = self.keyboard.max(f32::from(margin.bottom));
+                views::toast(&ctx, text, self.current().is_some() && self.keyboard == 0.0, lift);
             }
         }
     }

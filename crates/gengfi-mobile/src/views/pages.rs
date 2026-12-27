@@ -1,5 +1,6 @@
 //! Home, search, and a playlist / album / artist.
 
+use super::field::{self, Field};
 use super::{PAD, TEXT, deepen, dim, glow, gradient, header, loading, open_item, row, section, text_line};
 use crate::app::{DIM, DetailKey, Loadable, MobileApp, RAISED, SURFACE, Screen, Sheet, accent};
 use crate::i18n::tr;
@@ -153,24 +154,18 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
             DIM,
         );
         let field = Rect::from_min_max(
-            pos2(rect.min.x + 46.0, rect.center().y - 11.0),
+            pos2(rect.min.x + 48.0, rect.center().y - 11.0),
             pos2(rect.max.x - 16.0, rect.center().y + 11.0),
         );
-        let edit = egui::TextEdit::singleline(&mut app.search_draft)
-            .id_salt("search-field")
-            .hint_text(RichText::new(tr("Songs, artists, albums…")).color(DIM))
-            .font(FontId::proportional(16.0))
-            .text_color(crate::app::TEXT)
-            .frame(egui::Frame::NONE)
-            .desired_width(field.width());
-        let out = ui.put(field, edit);
-        if r.clicked() {
-            out.request_focus();
-        }
-        if out.changed() {
+        let mut draft = std::mem::take(&mut app.search_draft);
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(field));
+        let asked = Field { open: r.clicked(), ..Field::new("search", tr("Songs, artists, albums…")) };
+        let said = field::show(&mut inner, app, &mut draft, asked);
+        app.search_draft = draft;
+        if said.changed {
             app.search_typed = Some(std::time::Instant::now());
         }
-        let entered = out.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let entered = said.entered;
         let paused = app.search_typed.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(600));
         let draft = app.search_draft.trim().to_owned();
         if (entered || paused) && !draft.is_empty() && draft != app.search_query {
@@ -178,9 +173,6 @@ pub fn search(ui: &mut Ui, app: &mut MobileApp) {
             app.run_search(draft);
         } else if app.search_typed.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
-        }
-        if entered {
-            out.surrender_focus();
         }
     });
     ui.add_space(6.0);

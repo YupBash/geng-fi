@@ -1,12 +1,13 @@
 //! What can be done with a playlist: its menu, the sheets to name or delete
 //! one, and the choice of a playlist to add a song to.
 
+use super::field::{self, Field};
 use super::{PAD, pages::big_button, pages::pill, text_line};
-use crate::app::{DIM, Loadable, MobileApp, RAISED, Sheet, TEXT};
+use crate::app::{DIM, Loadable, MobileApp, Sheet, TEXT};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::playlists::{MAX_TITLE, Target};
-use egui::{Color32, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use gengfi_model::{PlaylistId, Track};
 
 /// The heights of the playlist shown at the top, and of a line.
@@ -109,8 +110,7 @@ fn act(app: &mut MobileApp, target: &Target, entry: Entry) -> bool {
     true
 }
 
-/// Asks for the name of a playlist; true once done. The field is at the top
-/// of a tall sheet: the keyboard covers the bottom of the screen.
+/// Asks for the name of a playlist; true once done.
 pub fn name_body(ui: &mut Ui, app: &mut MobileApp, naming: &Naming) -> bool {
     let (title, button) = match naming {
         Naming::Rename(_) => (tr("Rename the playlist"), tr("Rename")),
@@ -119,22 +119,14 @@ pub fn name_body(ui: &mut Ui, app: &mut MobileApp, naming: &Naming) -> bool {
     super::player::sheet_title(ui, title);
     let mut entered = false;
     super::padded(ui, |ui| {
-        let edit = egui::TextEdit::singleline(&mut app.name_draft)
-            .id_salt("playlist-name")
-            .char_limit(MAX_TITLE)
-            .hint_text(RichText::new(tr("Name")).color(DIM))
-            .font(FontId::proportional(17.0))
-            .margin(egui::Margin::symmetric(16, 13))
-            .background_color(RAISED)
-            .desired_width(f32::INFINITY);
-        let field = ui.add(edit);
         // The keyboard comes with the sheet, once.
-        let asked = field.id.with("asked");
-        if ui.data(|d| d.get_temp(asked)) != Some(app.sheet_at) {
-            ui.data_mut(|d| d.insert_temp(asked, app.sheet_at));
-            field.request_focus();
-        }
-        entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let asked = egui::Id::unique("name-asked");
+        let open = ui.data(|d| d.get_temp(asked)) != Some(app.sheet_at);
+        ui.data_mut(|d| d.insert_temp(asked, app.sheet_at));
+        let mut name = std::mem::take(&mut app.name_draft);
+        let field = Field { open, longest: MAX_TITLE, ..Field::new("playlist-name", tr("Name")) };
+        entered = field::boxed(ui, app, &mut name, field).entered;
+        app.name_draft = name;
     });
     let name = app.name_draft.trim().to_owned();
     let changed = !matches!(naming, Naming::Rename(target) if target.title == name);

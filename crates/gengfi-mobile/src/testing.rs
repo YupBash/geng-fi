@@ -21,6 +21,9 @@ pub struct Phone {
     /// Every text painted in the last frame, and where.
     painted: Vec<(String, Rect)>,
     time: f64,
+    /// What the graphics card would hold, once pictures are asked for.
+    textures: Option<crate::shots::Textures>,
+    drawn: Vec<egui::ClippedPrimitive>,
 }
 
 impl Phone {
@@ -29,7 +32,8 @@ impl Phone {
         let ctx = egui::Context::default();
         let home = std::env::temp_dir().join(format!("geng-fi-phone-test-{}", std::process::id()));
         let app = MobileApp::start(&ctx, home.clone(), home);
-        let mut phone = Self { app, size: SIZE, ctx, painted: Vec::new(), time: 1.0 };
+        let mut phone =
+            Self { app, size: SIZE, ctx, painted: Vec::new(), time: 1.0, textures: None, drawn: Vec::new() };
         phone.frame(vec![]);
         phone
     }
@@ -62,9 +66,33 @@ impl Phone {
         let app = &mut self.app;
         app.handle(&self.ctx);
         let mut out = self.ctx.run_ui(input, |ui| crate::views::screen(ui, app));
+        if let Some(textures) = &mut self.textures {
+            for (id, deltas) in &out.textures_delta.set {
+                deltas.iter().for_each(|delta| textures.set(*id, delta));
+            }
+            self.drawn = self.ctx.tessellate(out.shapes.clone(), out.pixels_per_point);
+        }
         out.textures_delta.clear();
         self.painted.clear();
         out.shapes.iter().for_each(|s| texts(&s.shape, &mut self.painted));
+    }
+
+    pub fn ctx(&self) -> &egui::Context {
+        &self.ctx
+    }
+
+    /// From now on, what is drawn is kept for [`Phone::picture`].
+    pub fn start_drawing(&mut self) {
+        self.textures = Some(Default::default());
+        self.ctx.set_pixels_per_point(crate::shots::PPP);
+        // The letters are uploaded again, from the start.
+        self.ctx.set_fonts(crate::perf::base_fonts());
+        self.frame(vec![]);
+    }
+
+    /// The last frame, as a picture.
+    pub fn picture(&self) -> image::RgbaImage {
+        self.textures.as_ref().expect("start_drawing").draw(&self.drawn, self.size)
     }
 
     /// Lets `secs` pass, the finger staying as it is.

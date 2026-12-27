@@ -119,7 +119,8 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                         }
                     }
                 }
-                other => status(ui, app, other.is_failed()),
+                Loadable::Failed(e) => failed(ui, app, &e),
+                _ => loading(ui),
             }
         }
         LibTab::Albums => match app.albums.clone() {
@@ -132,7 +133,8 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                     }
                 }
             }
-            other => status(ui, app, other.is_failed()),
+            Loadable::Failed(e) => failed(ui, app, &e),
+            _ => loading(ui),
         },
         LibTab::Artists => match app.artists.clone() {
             Loadable::Ready(list) if list.is_empty() => dim(ui, tr("No artists yet")),
@@ -144,9 +146,11 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                     }
                 }
             }
-            other => status(ui, app, other.is_failed()),
+            Loadable::Failed(e) => failed(ui, app, &e),
+            _ => loading(ui),
         },
         LibTab::History => match app.history.clone() {
+            Loadable::Ready(sections) if sections.is_empty() => dim(ui, tr("Nothing played yet")),
             Loadable::Ready(sections) => {
                 for s in sections.iter() {
                     section(ui, &s.title);
@@ -158,7 +162,8 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
                     });
                 }
             }
-            other => status(ui, app, other.is_failed()),
+            Loadable::Failed(e) => failed(ui, app, &e),
+            _ => loading(ui),
         },
         LibTab::Local => local(ui, app),
         LibTab::Offline => offline(ui, app),
@@ -210,7 +215,8 @@ fn local(ui: &mut Ui, app: &mut MobileApp) {
                 origin_title: Some(tr("On this phone").to_owned()),
             });
         }
-        other => status(ui, app, other.is_failed()),
+        Loadable::Failed(e) => failed(ui, app, &e),
+        _ => loading(ui),
     }
 }
 
@@ -302,13 +308,9 @@ fn liked_row(ui: &mut Ui, app: &mut MobileApp) {
     }
 }
 
-fn status(ui: &mut Ui, app: &mut MobileApp, failed: bool) {
-    if failed {
-        dim(ui, tr("Couldn't load this list."));
-        if super::pages::big_button(ui, tr("Try again")).clicked() {
-            app.load_library(true);
-        }
-    } else {
-        loading(ui);
+/// Why the list isn't there, and "Try again".
+fn failed(ui: &mut Ui, app: &mut MobileApp, error: &gengfi_model::GengfiError) {
+    if super::failure(ui, error) {
+        app.load_library(true);
     }
 }

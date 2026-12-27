@@ -195,8 +195,11 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
         if app.playing() { Icon::Pause } else { Icon::Play },
         Color32::BLACK,
     );
+    if app.waiting() {
+        super::waiting(ui, play.center(), 41.0, TEXT);
+    }
     if pr.clicked() {
-        app.command(Command::TogglePlay);
+        app.toggle_play();
     }
     let span = w / 2.0;
     let buttons = [
@@ -220,7 +223,11 @@ pub fn full(ui: &mut Ui, app: &mut MobileApp, flying: bool) {
             ui.painter().circle_filled(at(x) + vec2(0.0, size / 2.0 + 8.0), 2.5, color);
         }
         if r.clicked() {
-            app.command(command);
+            match command {
+                Command::ToggleShuffle => app.toggle_shuffle(),
+                Command::CycleRepeat => app.cycle_repeat(),
+                command => app.command(command),
+            }
         }
     }
 
@@ -562,6 +569,10 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
     /// The height of a sheet's handle and title.
     const SHEET_TOP: f32 = 72.0;
     let Some(kind) = app.sheet.clone() else { return };
+    // Above the keyboard.
+    let whole = screen;
+    let end = screen.max.y.min(ctx.content_rect().max.y - app.keyboard);
+    let screen = Rect::from_min_max(screen.min, pos2(screen.max.x, end));
     let t = eased(app.sheet_at, 0.26);
     if t < 1.0 {
         ctx.request_repaint();
@@ -574,20 +585,23 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
         Sheet::WhatsNew => screen.height() * 0.75,
         Sheet::Song(track) => super::song_menu::height(app, track),
         Sheet::Playlist(target) => super::playlist_menu::height(app, target),
-        // Tall: the keyboard covers the bottom.
-        Sheet::NamePlaylist(_) => screen.height() * 0.85,
+        Sheet::NamePlaylist(_) => 250.0,
         Sheet::DeletePlaylist(_) => 250.0,
         Sheet::AddTo(_) => screen.height() * 0.75,
     };
     let mut close = false;
     egui::Area::new(egui::Id::unique("sheet")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-        let veil = ui.allocate_rect(screen, Sense::click());
-        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((150.0 * t) as u8));
+        // Behind the system's bars too.
+        let everything = ctx.content_rect();
+        ui.set_clip_rect(everything);
+        let veil = ui.allocate_rect(whole, Sense::click());
+        ui.painter().rect_filled(everything, 0.0, Color32::from_black_alpha((150.0 * t) as u8));
         let shown = Rect::from_min_max(
             pos2(screen.min.x, screen.max.y - height + (1.0 - t) * height),
             pos2(screen.max.x, screen.max.y + (1.0 - t) * height),
         );
-        ui.painter().rect_filled(shown, egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 }, SURFACE);
+        let filled = Rect::from_min_max(shown.min, pos2(shown.max.x, everything.max.y.max(shown.max.y)));
+        ui.painter().rect_filled(filled, egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 }, SURFACE);
         // Taps on the sheet itself don't close it; its top drags it down
         // (lower, a finger scrolls what the sheet lists).
         let body = ui.interact(shown, ui.scope_id().with("body"), Sense::drag());

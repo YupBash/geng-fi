@@ -1,5 +1,6 @@
 //! Screens and the pieces they share, sized for fingers.
 
+pub mod field;
 pub mod library;
 pub mod lyrics;
 pub mod more;
@@ -19,6 +20,8 @@ pub const NAV_HEIGHT: f32 = 62.0;
 pub const MINI_HEIGHT: f32 = 60.0;
 pub const MINI_GAP: f32 = 6.0;
 pub const PAD: f32 = 16.0;
+/// The least height and width of what a finger taps.
+pub const TOUCH: f32 = 48.0;
 
 pub fn style(ctx: &egui::Context) {
     // Economy mode: no anti-aliasing fringe around shapes (about half the
@@ -56,8 +59,10 @@ pub fn starting(ui: &mut Ui) {
     });
 }
 
-pub fn toast(ctx: &egui::Context, text: &str, mini: bool) {
-    let lift = NAV_HEIGHT + if mini { MINI_HEIGHT + MINI_GAP } else { 0.0 } + 16.0;
+/// A short word about what just happened, above the tabs (`below`: what the
+/// system bar or the keyboard takes at the bottom).
+pub fn toast(ctx: &egui::Context, text: &str, mini: bool, below: f32) {
+    let lift = below + NAV_HEIGHT + if mini { MINI_HEIGHT + MINI_GAP } else { 0.0 } + 16.0;
     egui::Area::new(egui::Id::unique("toast"))
         .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -lift))
         .order(egui::Order::Foreground)
@@ -123,7 +128,9 @@ pub fn screen(ui: &mut Ui, app: &mut MobileApp) {
         } else {
             screen.clone()
         };
-        let body = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - NAV_HEIGHT));
+        // The keyboard covers the tabs: the page ends above it.
+        let end = (rect.max.y - NAV_HEIGHT).min(ui.ctx().content_rect().max.y - app.keyboard);
+        let body = Rect::from_min_max(rect.min, pos2(rect.max.x, end.max(rect.min.y + 80.0)));
         let shift = match how {
             Move::Forward => vec2((1.0 - t) * 60.0, 0.0),
             Move::Back => vec2(-(1.0 - t) * 60.0, 0.0),
@@ -728,13 +735,17 @@ fn line(
 
 /// Text cut with "…" to `width`.
 pub fn text_line(ui: &Ui, pos: egui::Pos2, text: &str, size: f32, color: Color32, width: f32) {
+    ui.painter().galley(pos, cut(ui, text, size, color, width), color);
+}
+
+/// One line of text cut with "…" to `width`, to be painted.
+pub fn cut(ui: &Ui, text: &str, size: f32, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         text.to_owned(),
         egui::TextFormat::simple(FontId::proportional(size), color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    ui.painter().galley(pos, galley, color);
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 pub fn artists(track: &Track) -> String {
@@ -851,6 +862,14 @@ pub fn bottom(ui: &mut Ui, app: &mut MobileApp, rect: Rect, show_mini: bool) {
     }
 }
 
+/// An arc turning around a play button: the song is on its way.
+pub fn waiting(ui: &Ui, center: egui::Pos2, radius: f32, color: Color32) {
+    let turn = ui.input(|i| i.time) as f32 * 5.0;
+    let arc = (0..=20).map(|i| center + radius * egui::Vec2::angled(turn + i as f32 / 20.0 * 4.0)).collect();
+    ui.painter().add(egui::Shape::line(arc, egui::Stroke::new(2.0, color)));
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+}
+
 /// The song playing, on a rounded card tinted by its cover: a tap opens the
 /// player, a swipe up too, a swipe sideways changes the song.
 fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
@@ -890,8 +909,11 @@ fn mini(ui: &mut Ui, app: &mut MobileApp, track: &Track, screen: Rect) {
         );
     }
     icons::paint(ui.painter(), play.shrink(13.0), if app.playing() { Icon::Pause } else { Icon::Play }, TEXT);
+    if app.waiting() {
+        waiting(ui, play.center(), 19.0, TEXT);
+    }
     if pr.clicked() {
-        app.command(Command::TogglePlay);
+        app.toggle_play();
     } else if hr.clicked() {
         app.toggle_like(track);
     } else if let Some(swipe) = swipe.filter(|s| s.done) {
