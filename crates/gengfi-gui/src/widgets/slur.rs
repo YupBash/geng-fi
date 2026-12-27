@@ -151,7 +151,7 @@ pub fn seek(
                 let bubble = Rect::from_min_size(pos2(x, bubble_top(dot.y, size.y, screen)), size);
                 layer.rect(
                     bubble,
-                    egui::CornerRadius::same(theme::RADIUS_PILL),
+                    theme::radius_control(),
                     palette::raised(),
                     Stroke::new(1.0, palette::hairline_strong()),
                     egui::StrokeKind::Inside,
@@ -172,12 +172,6 @@ fn bubble_top(dot_y: f32, height: f32, screen: Rect) -> f32 {
     const GAP: f32 = 10.0;
     let above = dot_y - GAP - height;
     if above >= screen.top() + 2.0 { above } else { (dot_y + GAP).min(screen.bottom() - height - 2.0) }
-}
-
-/// Short slur under the active navigation item, centered on `center_x`.
-pub fn paint_nav_mark(painter: &Painter, center_x: f32, baseline: f32, width: f32, color: Color32) {
-    let slur = Slur { left: center_x - width / 2.0, baseline, width, height: 3.0 };
-    painter.add(Shape::line(slur.polyline(0.0, 1.0), Stroke::new(1.6, color)));
 }
 
 /// Extension for drawing translucent hairlines as opaque colors (avoids

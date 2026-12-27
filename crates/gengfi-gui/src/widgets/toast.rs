@@ -99,13 +99,13 @@ impl Toasts {
                     ToastKind::Info => palette::text_dim(),
                     ToastKind::Error => palette::danger(),
                 };
-                // A hairline pill; errors get a red glyph, infos stay neutral.
+                // Errors get a red glyph, infos stay neutral.
                 let mut undo_clicked = false;
                 let frame = Frame::new()
                     .fill(palette::raised())
                     .stroke(Stroke::new(1.0, palette::hairline_strong()))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-                    .inner_margin(Margin::symmetric(16, 8))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_DIALOG))
+                    .inner_margin(Margin::symmetric(16, 10))
                     .shadow(ctx.global_style().visuals.popup_shadow)
                     .show(ui, |ui| {
                         ui.set_max_width(380.0);
@@ -113,7 +113,7 @@ impl Toasts {
                             let icon = if toast.kind == ToastKind::Error { Icon::Warning } else { Icon::Info };
                             ui.label(egui::RichText::new(icon.glyph()).font(theme::icon_font(13.0)).color(accent));
                             let text = egui::RichText::new(&toast.text)
-                                .font(theme::regular(theme::size::SECONDARY + 0.5))
+                                .font(theme::regular(theme::size::LABEL))
                                 .color(palette::text());
                             ui.add(egui::Label::new(text).wrap());
                             if toast.undo.is_some() {
@@ -121,7 +121,7 @@ impl Toasts {
                                 undo_clicked = buttons::text_link(
                                     ui,
                                     tr("Undo"),
-                                    theme::strong(theme::size::SECONDARY + 0.5),
+                                    theme::strong(theme::size::LABEL),
                                     palette::accent(),
                                 )
                                 .clicked();
@@ -130,7 +130,7 @@ impl Toasts {
                     })
                     .response;
                 // An undo toast is dismissed by its button only: a click
-                // sense on the whole pill would take the button's clicks.
+                // sense on the whole message would take the button's clicks.
                 let clicked = toast.undo.is_none() && frame.interact(Sense::click()).clicked();
                 (clicked, undo_clicked)
             });

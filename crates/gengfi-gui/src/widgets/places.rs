@@ -5,12 +5,12 @@ use crate::places::{Place, PlaceKind};
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
 use crate::widgets::{art, buttons, card, common};
-use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, pos2, vec2};
+use egui::{CursorIcon, Rect, Sense, Ui, pos2, vec2};
 use gengfi_model::Command;
 
 /// Height of a tile.
-const TILE: f32 = 60.0;
-const GAP: f32 = 12.0;
+const TILE: f32 = 56.0;
+const GAP: f32 = 8.0;
 /// Tiles shown on Home.
 const SHOWN: usize = 6;
 
@@ -92,21 +92,23 @@ fn tile(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place, width: f32) {
     let playing = current && cx.player.is_playing();
     if ui.is_rect_visible(rect) {
         let p = palette::current();
-        let t = ui.ctx().animate_bool_with_time(response.id, hovered, crate::custom::anim(0.14));
-        let radius = theme::radius_card();
-        ui.painter().rect(
-            rect,
-            CornerRadius::same(radius),
-            crate::color::lerp(p.hover, p.active, t),
-            egui::Stroke::new(1.0, crate::color::lerp(p.hairline, p.hairline_strong, t)),
-            egui::StrokeKind::Inside,
-        );
+        let t = ui.ctx().animate_bool_with_time(response.id, hovered, crate::custom::anim(theme::ANIMATION_SECS));
+        let radius = theme::radius_control();
+        ui.painter().rect_filled(rect, radius, crate::color::lerp(p.hover, p.active, t));
+        buttons::focus_ring(ui, &response, rect, radius);
         let cover = Rect::from_min_size(rect.min, vec2(TILE, TILE)).shrink(6.0);
-        paint_cover(ui, cx, cover, place, radius.saturating_sub(5));
+        paint_cover(ui, cx, cover, place, radius.nw.saturating_sub(4));
         let x = cover.right() + 12.0;
-        let room = button.left() - 8.0 - x;
+        let room = if t > 0.0 || current { button.left() - 8.0 } else { rect.right() - 12.0 } - x;
         let color = if current { p.accent } else { p.text };
-        common::paint_elided(ui, pos2(x, rect.center().y - 9.0), &place.title, theme::strong(14.0), color, room);
+        common::paint_elided(
+            ui,
+            pos2(x, rect.center().y - 9.0),
+            &place.title,
+            theme::strong(theme::size::LABEL),
+            color,
+            room,
+        );
         common::paint_elided(
             ui,
             pos2(x, rect.center().y + 10.0),
@@ -115,11 +117,11 @@ fn tile(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place, width: f32) {
             p.text_dim,
             room,
         );
-        // A quiet arrow, which grows into the round button under the pointer.
+        // The button shows under the pointer, and stays on what plays.
         let t = if current { 1.0 } else { t };
         let fill = if play_response.hovered() { p.accent_hover } else { p.accent };
         ui.painter().circle_filled(button.center(), 19.0 * crate::color::pop(t), fill.gamma_multiply(t));
-        let glyph = crate::color::lerp(p.text_dim, p.on_accent, t);
+        let glyph = p.on_accent.gamma_multiply(t);
         for quad in buttons::play_pause_quads(button.center(), 13.0, if playing { 1.0 } else { 0.0 }) {
             ui.painter().add(egui::Shape::convex_polygon(quad.to_vec(), glyph, egui::Stroke::NONE));
         }
@@ -145,10 +147,11 @@ pub fn pin_row(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place, n: usize, open: bool
     let hovered = response.hovered() || on_button;
     let current = place.is_playing_from(&cx.player.snapshot);
     if ui.is_rect_visible(rect) {
-        let side = if compact { height } else { height.min(30.0) } - 6.0;
-        let center = if compact { rect.center() } else { pos2(rect.left() + 22.0, rect.center().y) };
+        crate::views::sidebar::row_fill(ui, &response, rect, open);
+        let side = height - 8.0;
+        let center = if compact { rect.center() } else { pos2(rect.left() + 20.0, rect.center().y) };
         let cover = Rect::from_center_size(center, vec2(side, side));
-        paint_cover(ui, cx, cover, place, theme::radius_art().min(5));
+        paint_cover(ui, cx, cover, place, theme::radius_art().min(4));
         let p = palette::current();
         let fg = match (current, open || hovered) {
             (true, _) => p.accent,
@@ -156,9 +159,9 @@ pub fn pin_row(ui: &mut Ui, cx: &mut Cx<'_>, place: &Place, n: usize, open: bool
             _ => p.text_dim,
         };
         if !compact {
-            let x = rect.left() + 44.0;
+            let x = rect.left() + 42.0;
             let end = if hovered { button.left() } else { rect.right() - 6.0 };
-            let font = if open { theme::strong(14.0) } else { theme::regular(14.0) };
+            let font = if open { theme::strong(theme::size::LABEL) } else { theme::regular(theme::size::LABEL) };
             common::paint_elided(ui, pos2(x, rect.center().y), &place.title, font, fg, end - x);
             if hovered {
                 let playing = current && cx.player.is_playing();

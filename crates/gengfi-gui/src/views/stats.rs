@@ -51,7 +51,7 @@ impl StatsPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        common::page_title(ui, tr("Stats"), Some(tr("Recorded on this PC only")));
+        crate::views::library::header(ui, cx, &crate::nav::Route::Stats);
         ui.horizontal(|ui| {
             for r in StatsRange::ALL {
                 if buttons::chip(ui, range_label(r), self.range == r).clicked() && self.range != r {
@@ -59,6 +59,8 @@ impl StatsPage {
                     self.load(cx.net);
                 }
             }
+            ui.add_space(theme::space::S);
+            common::caption(ui, tr("Recorded on this PC only"));
         });
         ui.add_space(theme::GAP);
         let report = match &self.data {
@@ -86,13 +88,20 @@ impl StatsPage {
             return;
         }
         crate::views::stats_badges::tiles(ui, &report);
-        ui.add_space(theme::GAP * 1.5);
         crate::views::stats_badges::show(ui, &report);
         ui.add_space(theme::GAP * 1.5);
-        ui.columns(2, |cols| {
-            top_artists(&mut cols[0], &report);
-            top_tracks(&mut cols[1], cx, &report);
-        });
+        if ui.available_width() < 640.0 {
+            top_artists(ui, &report);
+            ui.add_space(theme::space::XL);
+            top_tracks(ui, cx, &report);
+        } else {
+            ui.columns(2, |cols| {
+                cols[1].set_max_width(cols[1].available_width() - theme::space::S);
+                cols[0].set_max_width(cols[0].available_width() - theme::space::S);
+                top_artists(&mut cols[0], &report);
+                top_tracks(&mut cols[1], cx, &report);
+            });
+        }
         ui.add_space(theme::GAP * 1.5);
         hours(ui, &report);
         if !report.by_game.is_empty() {
@@ -112,7 +121,7 @@ fn bar_row(ui: &mut Ui, rank: usize, title: &str, detail: &str, fraction: f32) {
         Align2::LEFT_CENTER,
         format!("{rank}"),
         theme::regular(theme::size::CAPTION),
-        palette::text_faint(),
+        palette::text_dim(),
     );
     let text_left = rect.left() + 26.0;
     let galley = common::elided(ui, title, theme::regular(theme::size::BODY), palette::text(), width - 26.0 - 90.0);
@@ -226,7 +235,7 @@ fn hours(ui: &mut Ui, r: &StatsReport) {
         }
     }
     if let Some((h, ms)) = hovered {
-        resp.on_hover_text(format!("{h:02}:00–{:02}:00 · {}", (h + 1) % 24, duration_words(ms)));
+        resp.on_hover_text(format!("{h:02}:00–{:02}:00: {}", (h + 1) % 24, duration_words(ms)));
     }
 }
 

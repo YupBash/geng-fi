@@ -2,40 +2,115 @@
 //! and can be saved as a picture. Nothing is opened, played or contacted.
 
 use super::*;
-use crate::color;
 use crate::state::Loadable;
 use egui::epaint::{ImageData, Primitive, Vertex};
-use egui::{Color32, Pos2, Rect, TextureId, Vec2, pos2, vec2};
+use egui::{Pos2, Rect, TextureId, Vec2, vec2};
 use gengfi_model::{AlbumSummary, ArtistRef, ArtistSummary, MediaItem, PlaylistSummary, QueueItem, Shelf, Thumbnail};
 use std::collections::HashMap;
 use std::path::Path;
 
 const PPP: f32 = 1.5;
 
-/// A made-up cover: two colors and a disc.
+/// A made-up cover: flat shapes, a different picture for each `n`.
 fn cover(dir: &Path, n: u8) -> Vec<Thumbnail> {
     let path = dir.join(format!("cover-{n}.png"));
-    let hue = f32::from(n) * 0.13;
-    let (a, b) = (color::from_hsl(hue, 0.7, 0.45), color::from_hsl(hue + 0.17, 0.8, 0.22));
-    let img = image::RgbImage::from_fn(300, 300, |x, y| {
-        let disc = (x as f32 - 190.0).hypot(y as f32 - 120.0) < 70.0;
-        let c = if disc { Color32::from_gray(235) } else { color::lerp(a, b, (x + y) as f32 / 600.0) };
-        image::Rgb([c.r(), c.g(), c.b()])
-    });
-    img.save(&path).unwrap();
+    if !path.exists() {
+        draw_cover(n).save(&path).unwrap();
+    }
     crate::views::playlist_edit::local_thumbnails(&path.display().to_string())
+}
+
+fn draw_cover(n: u8) -> image::RgbImage {
+    /// Ground, shape and detail of a sleeve.
+    const INKS: [[u32; 3]; 8] = [
+        [0xD9482B, 0xF6C667, 0x2B1A2E],
+        [0x1F3A5F, 0xE8E1CF, 0xE0633A],
+        [0x0E5C4A, 0xF2B5A7, 0xF4EFE3],
+        [0xE9DFC9, 0x20242B, 0xC5352C],
+        [0x5B2A86, 0xF08A4B, 0xF7E6C4],
+        [0x15171C, 0x9FB7C9, 0xE6E6E6],
+        [0xF2C230, 0x1D4E89, 0xD7263D],
+        [0x7A8F5A, 0xF5EBD8, 0x33401F],
+    ];
+    let [ground, shape, detail] = INKS[usize::from(n) % INKS.len()].map(palette::rgb_color);
+    let side = 300.0f32;
+    image::RgbImage::from_fn(300, 300, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let c = match (n / 3) % 6 {
+            // A sun over the sea.
+            0 if y > side * 0.62 => detail,
+            0 if (x - 150.0).hypot(y - 170.0) < 96.0 => shape,
+            // Stripes, one of them another colour.
+            1 if x > 40.0 && x < 260.0 && (y / 22.0) as u32 % 2 == 1 => {
+                if (y / 22.0) as u32 == 5 {
+                    detail
+                } else {
+                    shape
+                }
+            }
+            // Rings.
+            2 if (((x - 210.0).hypot(y - 90.0) / 30.0) as u32).is_multiple_of(2)
+                && (x - 210.0).hypot(y - 90.0) < 210.0 =>
+            {
+                shape
+            }
+            // A diagonal.
+            3 if x + y > 330.0 => shape,
+            3 if x < 70.0 && y < 70.0 => detail,
+            // Blocks.
+            4 if x < 150.0 && y < 200.0 => shape,
+            4 if x > 180.0 && y > 230.0 => detail,
+            // A figure.
+            5 if (x - 150.0).hypot(y - 110.0) < 52.0 => shape,
+            5 if y > 180.0 && (x - 150.0).abs() < (y - 180.0) * 0.4 + 70.0 => detail,
+            _ => ground,
+        };
+        image::Rgb([c.r(), c.g(), c.b()])
+    })
 }
 
 fn song(dir: &Path, n: u8, title: &str, artist: &str) -> gengfi_model::Track {
     let mut track = crate::testing::song(&format!("v{n}"), title);
-    track.artists = vec![ArtistRef { name: artist.into(), id: None }];
+    track.artists = vec![ArtistRef { name: artist.into(), id: Some(format!("UC{artist}").into()) }];
+    track.duration_ms = Some(134_000 + u64::from(n) * 7_300 % 190_000);
+    track.album = Some(gengfi_model::AlbumRef { name: title.into(), id: Some(format!("AL{n}").into()) });
     track.thumbnails = cover(dir, n);
     track
+}
+
+/// Songs of made-up artists, some in other scripts.
+const SONGS: [(&str, &str); 14] = [
+    ("Slow Harbour", "Mira Volt"),
+    ("Été indien", "Les Marées"),
+    ("Paper Lanterns (Live at the Old Observatory, Extended Version)", "The Quiet Engines, Mira Volt, Oslo Winter"),
+    ("夜のドライブ", "ミナト"),
+    ("Nuit blanche", "Colette Roy"),
+    ("Kitchen Radio", "Sam Orlando"),
+    ("서울의 밤", "하루"),
+    ("Half Past Never", "Oslo Winter"),
+    ("ليل", "نور"),
+    ("Tin Roof", "Dover & Sons"),
+    ("Осень", "Белый шум"),
+    ("Glass Animals of the Sea", "Neptune's Daughter"),
+    ("Midnight Bakery", "Les Marées"),
+    ("Long Way Down 🌊", "Sam Orlando"),
+];
+
+fn songs(dir: &Path, count: usize) -> Vec<gengfi_model::Track> {
+    (0..count)
+        .map(|i| {
+            let (title, artist) = SONGS[i % SONGS.len()];
+            let mut t = song(dir, (i % 24) as u8, title, artist);
+            t.video_id = format!("s{i}").into();
+            t
+        })
+        .collect()
 }
 
 struct Preview {
     app: GengfiApp,
     size: Vec2,
+    ppp: f32,
     time: f64,
     textures: HashMap<TextureId, egui::ColorImage>,
     pointer: Option<Pos2>,
@@ -54,14 +129,14 @@ impl Preview {
         app.pages.whats_new = None;
         let place = |kind, id: &str, title: &str, n| Place::new(kind, id, title, &cover(dir, n)).unwrap();
         app.prefs.recent_places = vec![
-            place(PlaceKind::Playlist, "PL1", "Phonk de minuit", 1),
-            place(PlaceKind::Album, "AL1", "Racine carrée", 2),
-            place(PlaceKind::Artist, "UC1", "Stromae", 3),
+            place(PlaceKind::Playlist, "PL1", "Late trains", 1),
+            place(PlaceKind::Album, "AL1", "Harbour Songs", 2),
+            place(PlaceKind::Artist, "UC1", "Mira Volt", 3),
             place(PlaceKind::Playlist, "PL2", "Une playlist au nom vraiment très long pour voir", 4),
-            place(PlaceKind::Artist, "UC2", "Gotye", 5),
+            place(PlaceKind::Artist, "UC2", "Oslo Winter", 5),
         ];
         app.prefs.pinned = app.prefs.recent_places[..3].to_vec();
-        let track = song(dir, 7, "Somebody That I Used to Know", "Gotye");
+        let track = song(dir, 0, "Slow Harbour", "Mira Volt");
         let snap = &mut app.player.snapshot;
         snap.duration_ms = track.duration_ms;
         let id = Some("PL1".to_owned());
@@ -69,12 +144,11 @@ impl Preview {
         snap.current = Some(QueueItem { id: 1, track, origin });
         snap.status = gengfi_model::PlaybackStatus::Playing;
         snap.tempo = Some(gengfi_model::Tempo { bpm: 120.0, beat_ms: 0 });
-        let name =
-            |n: u8| ["Nuit blanche", "Été indien", "Alors on danse", "Midnight City"][usize::from(n) % 4].to_owned();
+        let name = |n: u8| SONGS[usize::from(n) % SONGS.len()].0.to_owned();
         let items = |from: u8| {
             (from..from + 8)
                 .map(|n| match n % 4 {
-                    0 => MediaItem::Track(song(dir, n, &name(n), "M83")),
+                    0 => MediaItem::Track(song(dir, n, &name(n), "Oslo Winter")),
                     1 => MediaItem::Album(AlbumSummary {
                         id: format!("AL{n}").into(),
                         title: name(n),
@@ -100,7 +174,7 @@ impl Preview {
             Shelf { title: "Musique pour faire la fête".into(), subtitle: None, items: items(10) },
             Shelf { title: "À redécouvrir".into(), subtitle: None, items: items(20) },
         ]);
-        Self { app, size, time: 1.0, textures: HashMap::new(), pointer: None, texts: Vec::new() }
+        Self { app, size, ppp: PPP, time: 1.0, textures: HashMap::new(), pointer: None, texts: Vec::new() }
     }
 
     fn frame(&mut self) -> Vec<egui::ClippedPrimitive> {
@@ -109,11 +183,11 @@ impl Preview {
         let screen = Rect::from_min_size(Pos2::ZERO, self.size);
         let mut input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), ..Default::default() };
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-        viewport.native_pixels_per_point = Some(PPP);
+        viewport.native_pixels_per_point = Some(self.ppp);
         viewport.inner_rect = Some(screen);
         input.events.extend(self.pointer.map(egui::Event::PointerMoved));
         self.app.art.drain();
-        self.app.art.set_pixels_per_point(PPP);
+        self.app.art.set_pixels_per_point(self.ppp);
         self.app.update_palette();
         let mut out = ctx.run_ui(input, |ui| {
             self.app.draw(ui, None);
@@ -158,7 +232,7 @@ impl Preview {
 
     fn save(&mut self, path: &Path) {
         let shapes = self.settle();
-        paint(&shapes, &self.textures, self.size).save(path).unwrap();
+        paint(&shapes, &self.textures, self.size, self.ppp).save(path).unwrap();
     }
 }
 
@@ -167,28 +241,36 @@ fn paint(
     shapes: &[egui::ClippedPrimitive],
     textures: &HashMap<TextureId, egui::ColorImage>,
     size: Vec2,
+    ppp: f32,
 ) -> image::RgbImage {
-    let (w, h) = ((size.x * PPP) as usize, (size.y * PPP) as usize);
+    let (w, h) = ((size.x * ppp) as usize, (size.y * ppp) as usize);
     let mut out = vec![[0.0f32; 3]; w * h];
     for shape in shapes {
         let Primitive::Mesh(mesh) = &shape.primitive else { continue };
         let Some(texture) = textures.get(&mesh.texture_id) else { continue };
         for t in mesh.indices.as_chunks::<3>().0 {
             let v = [0, 1, 2].map(|i| mesh.vertices[t[i] as usize]);
-            triangle(&mut out, w, h, shape.clip_rect, v, texture);
+            triangle(&mut out, [w, h], ppp, shape.clip_rect, v, texture);
         }
     }
     image::RgbImage::from_fn(w as u32, h as u32, |x, y| image::Rgb(out[y as usize * w + x as usize].map(|c| c as u8)))
 }
 
-fn triangle(out: &mut [[f32; 3]], w: usize, h: usize, clip: Rect, v: [Vertex; 3], texture: &egui::ColorImage) {
-    let p = v.map(|v| v.pos * PPP);
+fn triangle(
+    out: &mut [[f32; 3]],
+    [w, h]: [usize; 2],
+    ppp: f32,
+    clip: Rect,
+    v: [Vertex; 3],
+    texture: &egui::ColorImage,
+) {
+    let p = v.map(|v| v.pos * ppp);
     let side = |a: Pos2, b: Pos2, x: f32, y: f32| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
     let area = side(p[0], p[1], p[2].x, p[2].y);
     if area.abs() < 1e-6 {
         return;
     }
-    let (min, max) = ((clip.min * PPP).round(), (clip.max * PPP).round());
+    let (min, max) = ((clip.min * ppp).round(), (clip.max * ppp).round());
     let low =
         |f: fn(Pos2) -> f32, edge: f32| p.iter().map(|p| f(*p)).fold(f32::MAX, f32::min).max(edge).max(0.0) as usize;
     let high = |f: fn(Pos2) -> f32, edge: f32| {
@@ -272,35 +354,282 @@ fn the_settings_stay_in_the_sidebar_with_pins() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Saves pictures of the interface in the folder `GENGFI_PREVIEW`:
+/// Fills every page with made-up music.
+fn furnish(p: &mut Preview, dir: &Path) {
+    use gengfi_model::diagnostics::{ExtensionState, ExtensionStatus};
+    use gengfi_model::stats::{TopArtist, TopTrack};
+    use gengfi_model::{Album, Artist, HistorySection, LyricLine, Lyrics, Page, Playlist, QueueSnapshot};
+    use gengfi_model::{SearchFilter, SearchResults, SearchSection, StatsReport};
+    let app = &mut p.app;
+    let titles =
+        ["Late trains", "Sunday cooking", "Focus", "Rain on the window", "Old friends", "Running, mostly uphill"];
+    let playlists: Vec<PlaylistSummary> = (0..18u8)
+        .map(|n| PlaylistSummary {
+            id: format!("PL{n}").into(),
+            title: titles[usize::from(n) % titles.len()].into(),
+            thumbnails: cover(dir, n + 1),
+            ..Default::default()
+        })
+        .collect();
+    let albums: Vec<AlbumSummary> = (0..14u8)
+        .map(|n| AlbumSummary {
+            id: format!("AL{n}").into(),
+            title: SONGS[usize::from(n)].0.into(),
+            artists: vec![ArtistRef { name: SONGS[usize::from(n)].1.into(), id: None }],
+            thumbnails: cover(dir, n + 3),
+            ..Default::default()
+        })
+        .collect();
+    let artists: Vec<ArtistSummary> = (0..12u8)
+        .map(|n| ArtistSummary {
+            id: format!("UC{n}").into(),
+            name: SONGS[usize::from(n)].1.into(),
+            thumbnails: cover(dir, n + 5),
+            ..Default::default()
+        })
+        .collect();
+    app.my_playlists = Loadable::Ready(playlists.clone());
+    app.pages.library.playlists.data = Loadable::Ready(Page { items: playlists.clone(), continuation: None });
+    app.pages.library.albums.data = Loadable::Ready(Page { items: albums.clone(), continuation: None });
+    app.pages.library.artists.data = Loadable::Ready(Page { items: artists.clone(), continuation: None });
+    let playlist = |id: &str, title: &str, count: usize| Playlist {
+        id: id.into(),
+        title: title.into(),
+        track_count: Some(count as u32),
+        thumbnails: cover(dir, 6),
+        tracks: songs(dir, count),
+        ..Default::default()
+    };
+    app.pages.library.liked = Loadable::Ready(playlist("LM", "Liked songs", 40));
+    app.pages.library.history = Loadable::Ready(vec![
+        HistorySection { title: "Today".into(), tracks: songs(dir, 5) },
+        HistorySection { title: "Yesterday".into(), tracks: songs(dir, 9) },
+    ]);
+    app.pages.playlist.open(&"PL1".into(), &app.net);
+    app.pages.playlist.apply(&"PL1".into(), None, Ok(playlist("PL1", "Late trains", 60)));
+    app.pages.album.open(&"AL2".into(), &app.net);
+    let album = Album { summary: albums[2].clone(), track_count: Some(9), tracks: songs(dir, 9), ..Default::default() };
+    app.pages.album.apply(&"AL2".into(), Ok(album));
+    app.pages.artist.open(&"UC0".into(), &app.net);
+    app.pages.artist.apply(
+        &"UC0".into(),
+        Ok(Artist {
+            summary: artists[0].clone(),
+            top_songs: songs(dir, 5),
+            albums: albums.clone(),
+            related: artists.clone(),
+            ..Default::default()
+        }),
+    );
+    app.pages.search.input = "harbour".into();
+    app.pages.search.submitted = Some("harbour".into());
+    let results = SearchResults {
+        query: "harbour".into(),
+        top_result: Some(MediaItem::Track(song(dir, 0, "Slow Harbour", "Mira Volt"))),
+        sections: vec![
+            SearchSection {
+                title: "Songs".into(),
+                kind: Some(SearchFilter::Songs),
+                items: songs(dir, 4).into_iter().map(MediaItem::Track).collect(),
+            },
+            SearchSection {
+                title: "Albums".into(),
+                kind: Some(SearchFilter::Albums),
+                items: albums.iter().take(6).cloned().map(MediaItem::Album).collect(),
+            },
+        ],
+        ..Default::default()
+    };
+    app.pages.search.apply_results("harbour".into(), SearchFilter::All, None, Ok(results));
+    let queue: Vec<QueueItem> = songs(dir, 30)
+        .into_iter()
+        .enumerate()
+        .map(|(i, track)| QueueItem { id: i as u64 + 1, track, origin: None })
+        .collect();
+    app.pages.queue.apply(Ok(QueueSnapshot { items: queue, current_index: Some(0), ..Default::default() }));
+    let lines = [
+        "The ferry lights are going out",
+        "One by one along the quay",
+        "And somebody is playing slow",
+        "A song they never sang to me",
+        "",
+        "Oh, slow harbour",
+        "Keep a window warm",
+        "I am only half an hour",
+        "And a hundred years from home",
+        "",
+        "The gulls have gone to sleep on ropes",
+        "The clock has given up on time",
+        "There is a coat upon a chair that could be yours, or could be mine",
+        "Oh, slow harbour",
+        "Keep a window warm",
+    ];
+    let line = |(i, text): (usize, &&str)| LyricLine {
+        start_ms: i as u64 * 4_000,
+        text: (*text).to_owned(),
+        ..Default::default()
+    };
+    let lyrics = Lyrics {
+        synced: lines.iter().enumerate().map(line).collect(),
+        source: Some("LRCLIB".into()),
+        ..Default::default()
+    };
+    let video = app.player.current_video().cloned();
+    app.pages.now_playing.ensure(&app.net, video.as_ref());
+    app.pages.now_playing.apply(&"v0".into(), Ok(Some(lyrics)));
+    app.player.snapshot.position_ms = 25_000;
+    app.player.snapshot.captured_at_ms = gengfi_model::time::now_ms();
+    app.player.snapshot.volume = 60;
+    let report = StatsReport {
+        total_played_ms: 92_340_000,
+        plays: 431,
+        distinct_tracks: 118,
+        distinct_artists: 37,
+        top_tracks: (0..10)
+            .map(|i| TopTrack {
+                video_id: format!("s{i}").into(),
+                title: SONGS[i].0.into(),
+                artist: SONGS[i].1.into(),
+                plays: 40 - 3 * i as u32,
+                played_ms: 9_000_000 - 800_000 * i as u64,
+                thumbnail: cover(dir, i as u8).first().map(|t| t.url.clone()),
+            })
+            .collect(),
+        top_artists: (0..10)
+            .map(|i| TopArtist {
+                name: SONGS[i].1.into(),
+                id: None,
+                plays: 60 - 4 * i as u32,
+                played_ms: 15_000_000 - 1_300_000 * i as u64,
+            })
+            .collect(),
+        by_hour_ms: (0..24u64).map(|h| (h * 7 % 13) * (h.min(20)) * 40_000).collect(),
+        ..Default::default()
+    };
+    app.pages.stats.apply(Default::default(), Ok(report));
+    let extension = |id: &str, name: &str, description: &str, state| ExtensionStatus {
+        id: id.into(),
+        name: name.into(),
+        version: "0.2.41".into(),
+        description: description.into(),
+        state,
+        events_dropped: 0,
+        last_error: None,
+    };
+    use ExtensionState::{Disabled, Failed, Running};
+    // Not the paths of this computer: the pictures are shown to others.
+    app.daemon = crate::views::settings::DaemonInfo {
+        base_url: "http://127.0.0.1:26538".into(),
+        overlay_url: "http://127.0.0.1:26538/overlay?token=example".into(),
+        remote_url: "http://127.0.0.1:26538/remote?token=example".into(),
+        config_file: Some("Geng-fi/config.toml".into()),
+    };
+    app.pages.extensions.apply_companion(false, Ok(Default::default()));
+    app.pages.extensions.apply_discord(false, Ok(Default::default()));
+    app.pages.extensions.apply_usage_ping(false, Ok(Default::default()));
+    app.pages.extensions.apply(Ok(vec![
+        extension("game-companion", "Game companion", "Lowers the music while you play and shows an overlay", Running),
+        extension("now-playing", "Now playing", "Shows the current song in OBS", Running),
+        extension("discord", "Discord", "Shows what you listen to on your profile", Disabled),
+        extension("offline", "Offline playlists", "Keeps playlists on this computer", Failed),
+    ]));
+    app.pages.settings.set_auth(gengfi_model::service::AuthStatus::default());
+}
+
+/// A picture to save: its name, the window, and what is on it.
+struct Shot {
+    name: &'static str,
+    route: Route,
+    size: Vec2,
+    ppp: f32,
+    set: fn(&mut Preview),
+}
+
+fn shots() -> Vec<Shot> {
+    let usual = vec2(1280.0, 800.0);
+    let shot = |name, route| Shot { name, route, size: usual, ppp: PPP, set: |_| {} };
+    let with = |name, route, set| Shot { set, ..shot(name, route) };
+    let sized = |name, route, w, h, ppp| Shot { size: vec2(w, h), ppp, ..shot(name, route) };
+    vec![
+        shot("home", Route::Home),
+        with("home-first-start", Route::Home, |p| {
+            p.app.prefs.recent_places.clear();
+            p.app.prefs.pinned.clear();
+            p.app.my_playlists = Loadable::Idle;
+            p.app.player.snapshot.current = None;
+        }),
+        with("home-offline", Route::Home, |p| {
+            let e = gengfi_model::GengfiError::network("io: Connection refused (os error 61)");
+            p.app.pages.home.shelves = Loadable::Failed(e);
+        }),
+        shot("now-playing", Route::NowPlaying),
+        with("now-playing-queue", Route::NowPlaying, |p| p.app.queue_open = true),
+        with("now-playing-no-lyrics", Route::NowPlaying, |p| {
+            p.app.pages.now_playing.apply(&"v0".into(), Ok(None));
+        }),
+        with("now-playing-nothing", Route::NowPlaying, |p| p.app.player.snapshot.current = None),
+        sized("now-playing-wide", Route::NowPlaying, 1920.0, 1080.0, 1.0),
+        sized("now-playing-small", Route::NowPlaying, 720.0, 540.0, 2.0),
+        shot("search", Route::Search),
+        shot("playlists", Route::LibraryPlaylists),
+        shot("albums", Route::LibraryAlbums),
+        shot("artists", Route::LibraryArtists),
+        shot("liked", Route::LikedSongs),
+        shot("history", Route::History),
+        shot("playlist", Route::Playlist("PL1".into())),
+        shot("album", Route::Album("AL2".into())),
+        shot("artist", Route::Artist("UC0".into())),
+        shot("local", Route::LocalFiles),
+        shot("queue", Route::Queue),
+        shot("stats", Route::Stats),
+        shot("together", Route::Together),
+        shot("extensions", Route::Extensions),
+        shot("diagnostics", Route::Diagnostics),
+        shot("settings", Route::Settings),
+        sized("settings-tall", Route::Settings, 1280.0, 6200.0, 1.0),
+        sized("settings-small", Route::Settings, 720.0, 540.0, 2.0),
+        with("settings-search", Route::Settings, |p| p.app.pages.settings.search("music")),
+        with("settings-search-nothing", Route::Settings, |p| p.app.pages.settings.search("zebra")),
+        with("welcome", Route::Home, |p| p.app.prefs.welcome_done = false),
+        // The smallest window with the interface at 150 %.
+        sized("home-tiny", Route::Home, 480.0, 360.0, 3.0),
+        sized("now-playing-tiny", Route::NowPlaying, 480.0, 360.0, 3.0),
+        sized("playlist-tiny", Route::Playlist("PL1".into()), 480.0, 360.0, 3.0),
+        sized("settings-tiny", Route::Settings, 480.0, 360.0, 3.0),
+        sized("home-small", Route::Home, 720.0, 540.0, 2.0),
+        sized("home-wide", Route::Home, 1920.0, 1080.0, 1.0),
+        with("home-light", Route::Home, |p| p.app.prefs.theme = theme::ThemeKind::Light),
+        with("home-dark", Route::Home, |p| p.app.prefs.theme = theme::ThemeKind::Dark),
+        with("home-glass", Route::Home, |p| p.app.prefs.glass = true),
+        with("home-german", Route::Home, |_| crate::i18n::apply(Some(crate::i18n::Lang::De))),
+        with("settings-light", Route::Settings, |p| p.app.prefs.theme = theme::ThemeKind::Light),
+        with("now-playing-light", Route::NowPlaying, |p| p.app.prefs.theme = theme::ThemeKind::Light),
+        with("now-playing-glass", Route::NowPlaying, |p| p.app.prefs.glass = true),
+    ]
+}
+
+/// Saves pictures of every page in the folder `GENGFI_PREVIEW`:
 /// `GENGFI_PREVIEW=/tmp/x cargo test -p gengfi-gui save_pictures -- --ignored`
-/// (`GENGFI_PREVIEW_LOOK=glass` for one look only).
+/// (`GENGFI_PREVIEW_ONLY=home,queue` for those only).
 #[test]
 #[ignore = "writes pictures"]
 fn save_pictures() {
     let dir = PathBuf::from(std::env::var("GENGFI_PREVIEW").expect("GENGFI_PREVIEW"));
-    let size = vec2(1280.0, 800.0);
-    for (name, glass, theme) in [
-        ("black", false, theme::ThemeKind::TrueBlack),
-        ("glass", true, theme::ThemeKind::TrueBlack),
-        ("glass-light", true, theme::ThemeKind::Light),
-    ] {
-        if std::env::var("GENGFI_PREVIEW_LOOK").is_ok_and(|only| only != name) {
+    let only = std::env::var("GENGFI_PREVIEW_ONLY").unwrap_or_default();
+    let covers = dir.join("covers");
+    std::fs::create_dir_all(&covers).unwrap();
+    for shot in shots() {
+        if !only.is_empty() && !only.split(',').any(|o| o == shot.name) {
             continue;
         }
-        crate::i18n::apply(None);
-        let mut p = Preview::new(&dir, size, GuiPrefs { glass, theme, ..Default::default() });
-        p.pointer = Some(pos2(500.0, 130.0));
-        p.save(&dir.join(format!("{name}-home.png")));
-        p.app.nav.push(Route::NowPlaying);
-        p.app.queue_open = true;
-        p.save(&dir.join(format!("{name}-playing.png")));
-        // The hearts of a like, a third of the way.
-        p.app.bar.liked_at = Some(Instant::now().checked_sub(Duration::from_millis(300)).unwrap());
-        let shapes = p.frame();
-        paint(&shapes, &p.textures, size).save(dir.join(format!("{name}-hearts.png"))).unwrap();
-        p.app.nav.push(Route::Settings);
-        p.app.queue_open = false;
-        p.save(&dir.join(format!("{name}-settings.png")));
+        crate::i18n::apply(Some(crate::i18n::Lang::En));
+        let mut p = Preview::new(&covers, shot.size, GuiPrefs { logo_nods: false, ..Default::default() });
+        p.ppp = shot.ppp;
+        furnish(&mut p, &covers);
+        p.app.nav.push(shot.route);
+        p.app.route_changed = true;
+        (shot.set)(&mut p);
+        p.save(&dir.join(format!("{}.png", shot.name)));
     }
+    crate::i18n::apply(None);
 }

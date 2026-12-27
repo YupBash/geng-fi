@@ -2,7 +2,7 @@
 
 use crate::i18n::tr;
 use crate::theme::{self, Icon, palette};
-use egui::{CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2};
+use egui::{RichText, Ui, vec2};
 use gengfi_model::StatsReport;
 
 const HOUR_MS: u64 = 3_600_000;
@@ -159,11 +159,9 @@ pub fn tiles(ui: &mut Ui, r: &StatsReport) {
     });
 }
 
-/// Lays `items` out in equal columns of at least `min_width`, each in a card.
+/// Lays `items` out in equal columns of at least `min_width`.
 fn grid<T>(ui: &mut Ui, items: &[T], min_width: f32, mut cell: impl FnMut(&mut Ui, &T)) {
-    let gap = 12.0;
-    // Margins (2 × 14) and the 1 px stroke on both sides.
-    let chrome = 30.0;
+    let gap = theme::space::XL;
     let available = ui.available_width();
     let cols = (((available + gap) / (min_width + gap)).floor() as usize).clamp(1, items.len().max(1));
     let width = (available - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -171,8 +169,8 @@ fn grid<T>(ui: &mut Ui, items: &[T], min_width: f32, mut cell: impl FnMut(&mut U
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for item in row {
-                card_frame().show(ui, |ui| {
-                    ui.set_width(width - chrome);
+                ui.scope(|ui| {
+                    ui.set_width(width);
                     cell(ui, item);
                 });
             }
@@ -192,35 +190,31 @@ pub fn show(ui: &mut Ui, r: &StatsReport) {
     grid(ui, &all, 230.0, badge);
 }
 
-fn card_frame() -> Frame {
-    Frame::new()
-        .fill(palette::current().surface)
-        .stroke(Stroke::new(1.0, palette::hairline()))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(14, 12))
-}
-
 fn badge(ui: &mut Ui, b: &Badge) {
     let p = palette::current();
     let earned = b.earned();
     ui.horizontal_top(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
-        let fill = if earned { p.accent } else { p.hover };
+        let fill = if earned { p.accent } else { p.control };
         ui.painter().circle_filled(rect.center(), 18.0, fill);
-        let color = if earned { p.on_accent } else { p.text_faint };
+        let color = if earned { p.on_accent } else { p.text_dim };
         crate::widgets::common::paint_icon(ui, rect.center(), b.icon, 15.0, color);
         ui.vertical(|ui| {
             let title_color = if earned { p.text } else { p.text_dim };
-            ui.label(RichText::new(b.title).font(theme::strong(theme::size::BODY)).color(title_color));
+            ui.label(RichText::new(b.title).font(theme::strong(theme::size::LABEL)).color(title_color));
             ui.add(
-                egui::Label::new(RichText::new(b.how).font(theme::regular(theme::size::CAPTION)).color(p.text_faint))
+                egui::Label::new(RichText::new(b.how).font(theme::regular(theme::size::SECONDARY)).color(p.text_dim))
                     .wrap(),
             );
-            ui.add_space(4.0);
+            // What is earned needs no gauge.
+            if earned {
+                return;
+            }
+            ui.add_space(theme::space::XS);
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, 1.5, p.hairline);
+            ui.painter().rect_filled(bar, 1.5, p.control);
             let fill = egui::Rect::from_min_size(bar.min, vec2(bar.width() * b.progress, bar.height()));
-            ui.painter().rect_filled(fill, 1.5, if earned { p.success } else { p.accent });
+            ui.painter().rect_filled(fill, 1.5, p.text_dim);
         });
     });
 }

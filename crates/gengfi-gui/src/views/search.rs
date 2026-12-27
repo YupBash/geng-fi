@@ -386,14 +386,13 @@ impl SearchPage {
             enter = return_key;
         }
 
-        // Hairline at rest, the accent focus ring while typing.
-        let stroke =
-            if focused { Stroke::new(1.0, palette::accent()) } else { Stroke::new(1.0, palette::hairline_strong()) };
+        // The accent ring while typing.
+        let stroke = Stroke::new(1.0, if focused { palette::accent() } else { egui::Color32::TRANSPARENT });
         let frame = Frame::new()
             .fill(palette::field())
             .stroke(stroke)
-            .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-            .inner_margin(Margin::symmetric(14, 8));
+            .corner_radius(theme::radius_control())
+            .inner_margin(Margin::symmetric(14, 6));
         let inner = frame.show(ui, |ui| {
             ui.set_width(width - 30.0);
             ui.horizontal(|ui| {
@@ -403,7 +402,7 @@ impl SearchPage {
                     .hint_text(tr("Search songs, albums, artists, playlists"))
                     .frame(Frame::NONE)
                     // No inner margin and centred text: the frame does the padding,
-                    // so the text sits in the middle of the pill.
+                    // so the text sits in its middle.
                     .margin(Margin::ZERO)
                     .align(egui::Align2::LEFT_CENTER)
                     .min_size(egui::vec2(0.0, 22.0))
@@ -492,7 +491,7 @@ impl SearchPage {
                         for (i, s) in self.suggestions.iter().enumerate() {
                             let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                             if r.hovered() || self.highlighted == Some(i) {
-                                ui.painter().rect_filled(rect, CornerRadius::same(8), palette::hover());
+                                ui.painter().rect_filled(rect, theme::radius_control(), palette::hover());
                             }
                             let icon_center = rect.left_center() + vec2(22.0, 0.0);
                             let text_x = rect.left() + 44.0;
@@ -526,7 +525,7 @@ impl SearchPage {
                                         ui,
                                         egui::pos2(text_x, rect.center().y + 9.0),
                                         &kind,
-                                        theme::regular(theme::size::SECONDARY - 0.5),
+                                        theme::regular(theme::size::CAPTION),
                                         palette::text_dim(),
                                         rect.width() - 52.0,
                                     );
@@ -538,7 +537,7 @@ impl SearchPage {
                                         ui,
                                         egui::pos2(text_x, rect.center().y),
                                         &s.text,
-                                        theme::regular(14.0),
+                                        theme::regular(theme::size::LABEL),
                                         palette::text(),
                                         rect.width() - if self.recent { 88.0 } else { 52.0 },
                                     );
@@ -613,6 +612,8 @@ impl SearchPage {
                     .color(palette::text_dim()),
             );
             ui.add_space(8.0);
+        } else {
+            common::first_section(ui);
         }
         if let Some(top) = &view.top {
             common::section_title(ui, tr("Top result"));
@@ -683,7 +684,7 @@ fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.add_space(10.0);
-                ui.add(egui::Label::new(theme::title(item.title(), theme::size::SECTION + 4.0)).truncate());
+                ui.add(egui::Label::new(theme::title(item.title(), theme::size::SECTION)).truncate());
                 ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {

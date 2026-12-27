@@ -313,7 +313,7 @@ impl VisualizerPage {
                     pos2(center.x, text_y),
                     egui::Align2::CENTER_TOP,
                     format::ellipsize(&song.title, 60),
-                    theme::display(26.0),
+                    theme::display(theme::size::PAGE_TITLE),
                     palette::text(),
                 );
                 painter.text(

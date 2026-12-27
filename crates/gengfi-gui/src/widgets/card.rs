@@ -5,10 +5,10 @@ use crate::i18n::tr;
 use crate::nav::Route;
 use crate::places::{Place, PlaceKind};
 use crate::state::Loadable;
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, Icon, palette, space};
 use crate::views::{Collection, Cx, Intent, PlayContext, enqueue_command, play_command};
 use crate::widgets::{art, buttons, common};
-use egui::{CornerRadius, CursorIcon, Rect, RichText, Sense, Ui, vec2};
+use egui::{CursorIcon, Rect, RichText, Sense, Ui, vec2};
 use gengfi_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Command, EnqueuePosition, MediaItem, PlaylistId, PlaylistSummary,
     Thumbnail, Track,
@@ -217,11 +217,11 @@ fn playlist_menu(ui: &mut Ui, cx: &mut Cx<'_>, id: &PlaylistId, title: &str) {
 
 /// Height of a card of `width` points: the square artwork plus two text lines.
 pub fn card_height(width: f32) -> f32 {
-    width + 50.0
+    width + 48.0
 }
 
 /// Draws one card of `width` points: the artwork tile with its title below.
-/// No background (a faint one on hover in the Dark theme only).
+/// On hover the cover grows a little and shows a play button.
 pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, card_height(width)), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -234,31 +234,24 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     let hovered = response.hovered() || play_response.hovered();
 
     let p = palette::current();
-    if hovered && !p.is_true_black() {
-        ui.painter().rect_filled(
-            rect.expand(8.0),
-            CornerRadius::same(theme::radius_art().saturating_add(4)),
-            p.surface,
-        );
-    }
     let radius = if data.round() { (width / 2.0).min(255.0) as u8 } else { theme::radius_art() };
-    let t = ui.ctx().animate_bool_with_time(response.id, hovered, crate::custom::anim(0.16));
-    art::paint_zoomed(ui, cx.art, art_rect, data.thumbnails, radius, data.title, 1.0 + 0.06 * t);
+    let t = ui.ctx().animate_bool_with_time(response.id, hovered, crate::custom::anim(theme::ANIMATION_SECS));
+    art::paint_zoomed(ui, cx.art, art_rect, data.thumbnails, radius, data.title, 1.0 + 0.04 * t);
+    buttons::focus_ring(ui, &response, art_rect, egui::CornerRadius::same(radius));
     if t > 0.0 {
         let size = crate::color::pop(t);
         let fill = if play_response.hovered() { p.accent_hover } else { p.accent };
         ui.painter().circle_filled(play_rect.center(), 20.0 * size, fill);
         common::paint_icon(ui, play_rect.center() + vec2(1.0, 0.0), Icon::Play, 15.0, p.on_accent.gamma_multiply(t));
     }
-    let title_color = if hovered { p.text } else { crate::color::lerp(p.text_dim, p.text, 0.8) };
     let text_x = rect.left() + 1.0;
-    let size = theme::size::BODY - 0.5;
+    let size = theme::size::LABEL;
     common::paint_elided(
         ui,
         egui::pos2(text_x, art_rect.bottom() + 17.0),
         data.title,
         theme::strong(size),
-        title_color,
+        p.text,
         width - 2.0,
     );
     common::paint_elided(
@@ -291,7 +284,7 @@ pub fn shelf<'a>(
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     cards: impl Iterator<Item = CardData<'a>>,
 ) {
-    const CARD: f32 = 164.0;
+    const CARD: f32 = 152.0;
     let anim_id = ui.make_persistent_id(("shelf-scroll", &id_salt));
     let now = ui.input(|i| i.time);
     let mut area = egui::ScrollArea::horizontal()
@@ -310,13 +303,12 @@ pub fn shelf<'a>(
     }
     let out = area.show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 20.0;
+            ui.spacing_mut().item_spacing.x = space::L;
             for data in cards {
                 card(ui, cx, &data, CARD);
             }
             ui.add_space(8.0);
         });
-        ui.add_space(10.0);
     });
     let view = out.inner_rect;
     let offset = out.state.clamped_offset().x;
@@ -368,7 +360,7 @@ struct ShelfGlide {
 }
 
 impl ShelfGlide {
-    const SECONDS: f64 = 0.28;
+    const SECONDS: f64 = 0.2;
 
     /// The offset at `now`, and whether the slide is over (ease-out cubic).
     fn at(self, now: f64) -> (f32, bool) {

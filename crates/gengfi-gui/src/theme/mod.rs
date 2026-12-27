@@ -16,16 +16,41 @@ pub use palette::{AccentMode, Palette, ThemeKind};
 use egui::{Color32, CornerRadius, FontId, Margin, Shadow, Stroke, TextStyle, Visuals};
 use std::sync::Arc;
 
-/// Type scale (points).
+/// Type scale (points). Every text of the app is one of these sizes, except
+/// the lyrics, whose size is a setting.
 pub mod size {
+    /// The song on the Now playing page, the name on an artist page.
+    pub const HERO: f32 = 38.0;
     pub const PAGE_TITLE: f32 = 28.0;
-    pub const SECTION: f32 = 18.0;
+    pub const SECTION: f32 = 19.0;
     pub const BODY: f32 = 15.0;
+    /// Buttons, list rows, navigation.
+    pub const LABEL: f32 = 14.0;
     pub const SECONDARY: f32 = 13.0;
-    pub const CAPTION: f32 = 11.5;
+    pub const CAPTION: f32 = 12.0;
 }
 
-/// Corner radii.
+/// Spacing scale (points): everything sits on a 4-point grid.
+pub mod space {
+    pub const XS: f32 = 4.0;
+    pub const S: f32 = 8.0;
+    pub const M: f32 = 12.0;
+    pub const L: f32 = 16.0;
+    pub const XL: f32 = 24.0;
+    pub const XXL: f32 = 32.0;
+    pub const XXXL: f32 = 48.0;
+}
+
+/// Height of buttons, fields and segmented choices.
+pub const CONTROL_HEIGHT: f32 = 36.0;
+/// Height of the smaller controls: filters, sort orders, actions in a row.
+pub const CONTROL_HEIGHT_SMALL: f32 = 32.0;
+
+/// Radius of buttons, fields and highlighted rows (follows the corners setting).
+pub fn radius_control() -> CornerRadius {
+    CornerRadius::same(crate::custom::control_radius())
+}
+
 /// Cover radius chosen in Settings (corners).
 pub fn radius_art() -> u8 {
     crate::custom::art_radius()
@@ -36,10 +61,10 @@ pub fn radius_card() -> u8 {
     crate::custom::card_radius()
 }
 pub const RADIUS_DIALOG: u8 = 12;
+/// Only for what is round by nature: switch tracks, progress lines, dots.
 pub const RADIUS_PILL: u8 = 255;
 
-/// Spacing unit used across views.
-pub const GAP: f32 = 16.0;
+pub const GAP: f32 = space::L;
 pub const PAGE_MARGIN: i8 = 32;
 /// Duration of egui's own transitions at the normal animation speed.
 pub const ANIMATION_SECS: f32 = 0.14;
@@ -54,7 +79,7 @@ pub fn install(ctx: &egui::Context, palette: &Palette) -> FontReport {
         style.text_styles = [
             (TextStyle::Small, regular(size::CAPTION)),
             (TextStyle::Body, regular(size::BODY)),
-            (TextStyle::Button, regular(14.0)),
+            (TextStyle::Button, regular(size::LABEL)),
             (TextStyle::Monospace, FontId::monospace(13.0)),
             (TextStyle::Heading, display(size::PAGE_TITLE)),
         ]
@@ -96,7 +121,7 @@ fn apply_visuals(v: &mut Visuals, p: &Palette) {
     v.window_fill = p.raised;
     v.window_stroke = Stroke::new(1.0, p.hairline_strong);
     v.window_corner_radius = CornerRadius::same(RADIUS_DIALOG);
-    v.menu_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(RADIUS_DIALOG);
     // Shadows are invisible on pure black: only the Dark theme gets them.
     if p.is_true_black() {
         v.window_shadow = Shadow::NONE;
@@ -124,19 +149,19 @@ fn apply_visuals(v: &mut Visuals, p: &Palette) {
     v.indent_has_left_vline = false;
     v.handle_shape = egui::style::HandleShape::Circle;
 
-    let radius = CornerRadius::same(8);
+    let radius = radius_control();
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.bg;
     w.noninteractive.weak_bg_fill = p.surface;
     w.noninteractive.bg_stroke = Stroke::new(1.0, p.hairline);
     w.noninteractive.fg_stroke = Stroke::new(1.0, p.text_dim);
     w.noninteractive.corner_radius = radius;
-    // Frameless at rest; hover brightens the text and draws a hairline.
+    // Frameless at rest; hover and press fill the shape.
     for (state, fill, stroke, fg) in [
-        (&mut w.inactive, Color32::TRANSPARENT, p.hairline, p.text),
-        (&mut w.hovered, p.hover, p.hairline_strong, p.text),
-        (&mut w.active, p.active, p.hairline_strong, p.text),
-        (&mut w.open, p.hover, p.hairline, p.text),
+        (&mut w.inactive, Color32::TRANSPARENT, Color32::TRANSPARENT, p.text),
+        (&mut w.hovered, p.hover, Color32::TRANSPARENT, p.text),
+        (&mut w.active, p.active, Color32::TRANSPARENT, p.text),
+        (&mut w.open, p.hover, Color32::TRANSPARENT, p.text),
     ] {
         state.bg_fill = fill;
         state.weak_bg_fill = fill;
@@ -201,7 +226,8 @@ mod tests {
 
     #[test]
     fn type_scale_is_ordered() {
-        let scale = [size::PAGE_TITLE, size::SECTION, size::BODY, size::SECONDARY, size::CAPTION];
+        let scale =
+            [size::HERO, size::PAGE_TITLE, size::SECTION, size::BODY, size::LABEL, size::SECONDARY, size::CAPTION];
         assert!(scale.windows(2).all(|w| w[0] > w[1]));
     }
 

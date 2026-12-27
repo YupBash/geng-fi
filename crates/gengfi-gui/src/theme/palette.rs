@@ -147,12 +147,14 @@ pub struct Palette {
     pub panel: Color32,
     /// Popups, menus and dialogs.
     pub raised: Color32,
-    /// Small fills (chips, placeholders). Equal to `bg` in True black.
+    /// Grouped blocks, placeholders.
     pub surface: Color32,
     /// Hover fill of rows and small buttons (very subtle in True black).
     pub hover: Color32,
     /// Selected row / pressed fill.
     pub active: Color32,
+    /// Buttons at rest, segmented choices.
+    pub control: Color32,
     /// Text field background.
     pub field: Color32,
     /// 1 px separators and outlines.
@@ -173,8 +175,9 @@ pub struct Palette {
 }
 
 const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
-const TEXT_DIM: Color32 = Color32::from_rgb(0x8A, 0x8A, 0x8A);
-const TEXT_FAINT: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x5A);
+const TEXT_DIM: Color32 = Color32::from_rgb(0xA6, 0xA6, 0xA9);
+/// Still 4.5:1 on every dark surface: hints are read too.
+const TEXT_FAINT: Color32 = Color32::from_rgb(0x8C, 0x8C, 0x90);
 
 /// `0xRRGGBB` as a color.
 pub fn rgb_color(rgb: u32) -> Color32 {
@@ -217,12 +220,13 @@ impl Palette {
                 kind,
                 bg: Color32::BLACK,
                 panel: Color32::BLACK,
-                raised: Color32::from_rgb(0x0C, 0x0C, 0x0D),
-                surface: Color32::BLACK,
-                hover: white(10),
-                active: white(18),
-                field: Color32::BLACK,
-                hairline: white(20),
+                raised: Color32::from_rgb(0x12, 0x12, 0x13),
+                surface: Color32::from_rgb(0x0E, 0x0E, 0x0F),
+                hover: white(20),
+                active: white(36),
+                control: white(28),
+                field: white(20),
+                hairline: white(26),
                 hairline_strong: white(46),
                 ..Self::common(kind)
             },
@@ -232,8 +236,9 @@ impl Palette {
                 panel: LIGHTEST_PANEL,
                 raised: Color32::from_rgb(0x23, 0x23, 0x28),
                 surface: Color32::from_rgb(0x1B, 0x1B, 0x1F),
-                hover: Color32::from_rgb(0x23, 0x23, 0x28),
-                active: Color32::from_rgb(0x2B, 0x2B, 0x31),
+                hover: white(16),
+                active: white(30),
+                control: white(23),
                 field: Color32::from_rgb(0x0F, 0x0F, 0x11),
                 hairline: white(20),
                 hairline_strong: white(46),
@@ -245,14 +250,15 @@ impl Palette {
                 panel: Color32::WHITE,
                 raised: Color32::WHITE,
                 surface: Color32::from_rgb(0xEC, 0xEC, 0xF0),
-                hover: Color32::from_rgb(0xE6, 0xE6, 0xEB),
-                active: Color32::from_rgb(0xDC, 0xDC, 0xE3),
+                hover: Color32::from_black_alpha(14),
+                active: Color32::from_black_alpha(32),
+                control: Color32::from_black_alpha(22),
                 field: Color32::WHITE,
                 hairline: Color32::from_black_alpha(26),
                 hairline_strong: Color32::from_black_alpha(70),
                 text: Color32::from_rgb(0x15, 0x15, 0x18),
                 text_dim: Color32::from_rgb(0x5C, 0x5C, 0x66),
-                text_faint: Color32::from_rgb(0x8C, 0x8C, 0x96),
+                text_faint: Color32::from_rgb(0x6A, 0x6A, 0x74),
                 on_accent: Color32::WHITE,
                 danger: Color32::from_rgb(0xC8, 0x2E, 0x2E),
                 success: Color32::from_rgb(0x1E, 0x8E, 0x4E),
@@ -273,20 +279,27 @@ impl Palette {
         let text = color::ensure_contrast(color::ensure_contrast(rgb_color(c.text), bg, 7.0), panel, 7.0);
         let toward = |base: Color32, t: f32| color::lerp(base, text, t);
         let shade = if light { Color32::WHITE } else { Color32::BLACK };
+        // Dim and faint texts too, on the furthest surface they sit on.
+        let raised = toward(panel, 0.06);
+        let quiet = |t: f32| {
+            let c = color::lerp(text, bg, t);
+            [bg, panel, raised, toward(bg, 0.05)].into_iter().fold(c, |c, on| color::ensure_contrast(c, on, 4.6))
+        };
         Self {
             kind: ThemeKind::Custom(c),
             bg,
             panel,
-            raised: toward(panel, 0.06),
+            raised,
             surface: toward(bg, 0.05),
             hover: toward(bg, 0.09),
-            active: toward(bg, 0.15),
+            active: toward(bg, 0.16),
+            control: toward(bg, 0.12),
             field: color::lerp(bg, shade, 0.35),
             hairline: text.gamma_multiply(0.10),
             hairline_strong: text.gamma_multiply(0.26),
             text,
-            text_dim: color::lerp(text, bg, 0.32),
-            text_faint: color::lerp(text, bg, 0.5),
+            text_dim: quiet(0.3),
+            text_faint: quiet(0.46),
             on_accent: if light { Color32::WHITE } else { Color32::BLACK },
             danger: if light { Color32::from_rgb(0xC8, 0x2E, 0x2E) } else { Color32::from_rgb(0xF0, 0x5D, 0x5D) },
             success: if light { Color32::from_rgb(0x1E, 0x8E, 0x4E) } else { Color32::from_rgb(0x5F, 0xD3, 0x8A) },
@@ -303,6 +316,7 @@ impl Palette {
             surface: Color32::BLACK,
             hover: Color32::BLACK,
             active: Color32::BLACK,
+            control: Color32::BLACK,
             field: Color32::BLACK,
             hairline: Color32::BLACK,
             hairline_strong: Color32::BLACK,
@@ -347,10 +361,6 @@ impl Palette {
         self.raised = recolor(self.raised, 0.11);
         self.surface = recolor(self.surface, 0.075);
         self.field = recolor(self.field, 0.04);
-        if !light && !self.is_true_black() {
-            self.hover = recolor(self.hover, 0.12);
-            self.active = recolor(self.active, 0.16);
-        }
         // Accent and text still readable on the tinted surfaces.
         self.text = color::ensure_contrast(self.text, self.panel, 7.0);
         let accent = self.accent;
@@ -372,6 +382,7 @@ impl Palette {
             self.surface = Color32::from_white_alpha(110);
             self.hover = Color32::from_black_alpha(16);
             self.active = Color32::from_black_alpha(30);
+            self.control = Color32::from_black_alpha(20);
             self.field = Color32::from_white_alpha(130);
             self.hairline = Color32::from_black_alpha(26);
             self.hairline_strong = Color32::from_black_alpha(80);
@@ -381,6 +392,7 @@ impl Palette {
             self.surface = white(14);
             self.hover = white(20);
             self.active = white(38);
+            self.control = white(28);
             self.field = Color32::from_black_alpha(80);
             self.hairline = white(28);
             self.hairline_strong = white(66);
@@ -406,6 +418,7 @@ impl Palette {
             surface: mix(self.surface, to.surface),
             hover: mix(self.hover, to.hover),
             active: mix(self.active, to.active),
+            control: mix(self.control, to.control),
             field: mix(self.field, to.field),
             hairline: mix(self.hairline, to.hairline),
             hairline_strong: mix(self.hairline_strong, to.hairline_strong),
@@ -519,11 +532,9 @@ mod tests {
         let p = Palette::new(ThemeKind::TrueBlack, BRASS);
         assert_eq!(p.bg, Color32::BLACK);
         assert_eq!(p.panel, Color32::BLACK);
-        assert_eq!(p.surface, Color32::BLACK);
-        assert_eq!(p.field, Color32::BLACK);
         assert!(p.is_true_black());
-        // Hairline = rgba(255, 255, 255, 0.08).
-        assert_eq!(p.hairline.a(), 20);
+        // Hairline = rgba(255, 255, 255, 0.1).
+        assert_eq!(p.hairline.a(), 26);
     }
 
     #[test]
@@ -536,12 +547,18 @@ mod tests {
     }
 
     #[test]
-    fn shared_text_scale() {
-        for kind in [ThemeKind::TrueBlack, ThemeKind::Dark] {
+    fn every_text_is_readable() {
+        let paper = CustomTheme { background: 0xF5EFE3, panels: 0xFBF7EF, text: 0x2A241C };
+        let night = CustomTheme { background: 0x101820, panels: 0x182430, text: 0xE0E6EC };
+        let kinds = [ThemeKind::TrueBlack, ThemeKind::Dark, ThemeKind::Light];
+        for kind in kinds.into_iter().chain([paper, night].map(ThemeKind::Custom)) {
             let p = Palette::new(kind, BRASS);
-            assert_eq!(p.text, Color32::from_rgb(0xF2, 0xF2, 0xF2));
-            assert_eq!(p.text_dim, Color32::from_rgb(0x8A, 0x8A, 0x8A));
-            assert_eq!(p.text_faint, Color32::from_rgb(0x5A, 0x5A, 0x5A));
+            for (name, text) in [("text", p.text), ("dim", p.text_dim), ("faint", p.text_faint)] {
+                for on in [p.bg, p.panel, p.raised, p.surface] {
+                    let ratio = color::contrast(text, on);
+                    assert!(ratio >= 4.5, "{kind:?}: {name} text on {on:?}: {ratio:.1}");
+                }
+            }
         }
     }
 

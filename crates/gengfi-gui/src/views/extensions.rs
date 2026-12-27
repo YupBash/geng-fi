@@ -10,8 +10,9 @@ use crate::net::{Msg, Net};
 use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent};
+use crate::widgets::form::Form;
 use crate::widgets::{buttons, common};
-use egui::{CornerRadius, RichText, Ui, vec2};
+use egui::{RichText, Ui, vec2};
 use gengfi_model::diagnostics::{ExtensionState, ExtensionStatus};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,8 @@ pub const DISCORD_ID: &str = "discord";
 pub const USAGE_PING_ID: &str = "usage-ping";
 /// Where Discord applications are created.
 const DISCORD_PORTAL: &str = "https://discord.com/developers/applications";
+/// Texts and fields don't stretch across a wide window.
+const DETAILS_WIDTH: f32 = 760.0;
 /// Status re-check after a save (the service connects on its next tick).
 const DISCORD_RECHECK_AFTER_SAVE: std::time::Duration = std::time::Duration::from_secs(3);
 /// Refresh of the match-aware volume status while a game is set up.
@@ -757,110 +760,103 @@ impl ExtensionsPage {
         }
     }
 
-    /// "In-game overlay" card of the Settings page: the Game companion's
-    /// overlay switch, saved as soon as it is flipped.
-    pub fn overlay_settings_card(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+    /// The switches of the Game companion shown in Settings, saved as soon as
+    /// they are flipped.
+    pub fn game_options(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
         let c = &mut self.companion;
         if matches!(c.doc, Loadable::Idle) {
             c.doc = Loadable::Loading;
             cx.net.fetch(|c| Msg::Companion { saved: false, result: c.ext_get(COMPANION_ID, "/config") });
         }
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            common::card_title(ui, tr("In-game overlay"));
-            ui.add_space(6.0);
-            match &c.doc {
-                Loadable::Ready(doc) => {
-                    let on = doc.config.on_start.show_overlay;
-                    if switch_row(
-                        ui,
-                        on,
-                        tr("Show it when a game starts"),
-                        tr("A small now-playing card in the top-right corner of the screen, on top of the game. It goes away when the game closes."),
-                    ) && !c.saving
-                    {
-                        let mut cfg = doc.config.clone();
-                        cfg.on_start.show_overlay = !on;
-                        if let Some(draft) = c.draft.as_mut() {
-                            draft.on_start.show_overlay = !on;
-                        }
-                        c.saving = true;
-                        cx.net.fetch(move |client| Msg::Companion {
-                            saved: true,
-                            result: client.ext_put(COMPANION_ID, "/config", &cfg),
-                        });
-                    }
-                }
-                Loadable::Failed(_) => {
-                    caption_wrapped(ui, tr("Turn on the Game companion in Extensions to show the overlay during games."));
-                    if buttons::pill_button(ui, Some(Icon::Refresh), tr("Try again"), false).clicked() {
-                        c.doc = Loadable::Idle;
-                    }
-                }
-                Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Loading…")),
+        if matches!(c.doc, Loadable::Failed(_)) {
+            return not_running(ui, cx, form, tr("Game companion"));
+        }
+        let ready = c.doc.ready().is_some() && !c.saving;
+        let mut cfg = c.doc.ready().map(|doc| doc.config.clone()).unwrap_or_default();
+        let mut set: Option<fn(&mut CompanionCfg)> = None;
+        ui.add_enabled_ui(ready, |ui| {
+            let help = tr("It goes back up when the game closes.");
+            if form.switch(ui, tr("Lower the music when a game starts"), help, cfg.lowers_music()) {
+                set = Some(|c| c.set_lowers_music(!c.lowers_music()));
             }
-            ui.add_space(4.0);
-            caption_wrapped(
-                ui,
-                tr("Ctrl+Shift+Alt+O shows or hides it at any time. Ctrl+Shift+Alt+I lets you drag it somewhere else, then press it again."),
-            );
+            let help = tr("In Counter-Strike 2, Dota 2, League of Legends and Rocket League.");
+            if form.switch(ui, tr("Lower the music during rounds"), help, cfg.match_volume.enabled) {
+                set = Some(|c| c.match_volume.enabled = !c.match_volume.enabled);
+            }
+            let help = tr("In Discord, TeamSpeak or Mumble. Only the music goes down, and nothing is recorded.");
+            if form.switch(ui, tr("Lower the music while friends talk"), help, cfg.voice.enabled) {
+                set = Some(|c| c.voice.enabled = !c.voice.enabled);
+            }
+            // The overlay is drawn by Windows only.
+            if cfg!(windows) {
+                let help = tr(
+                    "A small now-playing card on top of the game. Ctrl+Shift+Alt+O shows or hides it, Ctrl+Shift+Alt+I lets you drag it.",
+                );
+                if form.switch(ui, tr("In-game overlay"), help, cfg.on_start.show_overlay) {
+                    set = Some(|c| c.on_start.show_overlay = !c.on_start.show_overlay);
+                }
+            }
+        });
+        if let Some(set) = set.filter(|_| ready) {
+            set(&mut cfg);
+            c.saving = true;
+            cx.net.fetch(move |client| Msg::Companion {
+                saved: true,
+                result: client.ext_put(COMPANION_ID, "/config", &cfg),
+            });
+        }
+    }
+
+    /// Discord's switch, in Settings.
+    pub fn discord_option(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+        let d = &mut self.discord;
+        if matches!(d.doc, Loadable::Idle) {
+            d.doc = Loadable::Loading;
+            cx.net.fetch(|c| Msg::Discord { saved: false, result: c.ext_get(DISCORD_ID, "/status") });
+        }
+        if matches!(d.doc, Loadable::Failed(_)) {
+            return not_running(ui, cx, form, tr("Show on Discord"));
+        }
+        let settings = d.doc.ready().map(|doc| doc.settings.clone());
+        let on = settings.as_ref().is_some_and(|s| s.enabled);
+        let help =
+            tr("Your Discord friends see \"Listening to Geng-fi\" with the song. Turn it off to keep it private.");
+        ui.add_enabled_ui(settings.is_some() && !d.saving, |ui| {
+            if form.switch(ui, tr("Show on Discord"), help, on)
+                && let Some(mut body) = settings
+            {
+                body.enabled = !on;
+                d.saving = true;
+                cx.net.fetch(move |client| Msg::Discord {
+                    saved: true,
+                    result: client.ext_put(DISCORD_ID, "/config", &body),
+                });
+            }
         });
     }
 
-    /// The game step of the first-start screen: the two main switches of the
-    /// Game companion, saved as soon as they are flipped.
-    pub fn welcome_games(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        let c = &mut self.companion;
-        if matches!(c.doc, Loadable::Idle) {
-            c.doc = Loadable::Loading;
-            cx.net.fetch(|c| Msg::Companion { saved: false, result: c.ext_get(COMPANION_ID, "/config") });
+    /// The switch of the usage count, in Settings.
+    pub fn usage_option(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form) {
+        let u = &mut self.usage_ping;
+        if matches!(u.doc, Loadable::Idle) {
+            u.doc = Loadable::Loading;
+            cx.net.fetch(|c| Msg::UsagePing { saved: false, result: c.ext_get(USAGE_PING_ID, "/status") });
         }
-        match &c.doc {
-            Loadable::Ready(doc) => {
-                let mut cfg = doc.config.clone();
-                let lowers = cfg.lowers_music();
-                let mut changed = false;
-                if switch_row(
-                    ui,
-                    lowers,
-                    tr("Lower the music when a game starts"),
-                    tr("It goes back up when the game closes."),
-                ) && !c.saving
-                {
-                    cfg.set_lowers_music(!lowers);
-                    if let Some(draft) = c.draft.as_mut() {
-                        draft.set_lowers_music(!lowers);
-                    }
-                    changed = true;
-                }
-                ui.add_space(8.0);
-                let matched = cfg.match_volume.enabled;
-                if switch_row(
-                    ui,
-                    matched,
-                    tr("Match-aware volume (CS2, Dota 2, League of Legends, Rocket League)"),
-                    tr("Quieter during the action, back up between rounds."),
-                ) && !c.saving
-                {
-                    cfg.match_volume.enabled = !matched;
-                    if let Some(draft) = c.draft.as_mut() {
-                        draft.match_volume.enabled = !matched;
-                    }
-                    changed = true;
-                }
-                if changed {
-                    c.saving = true;
-                    cx.net.fetch(move |client| Msg::Companion {
-                        saved: true,
-                        result: client.ext_put(COMPANION_ID, "/config", &cfg),
-                    });
-                }
-            }
-            Loadable::Failed(_) => {
-                caption_wrapped(ui, tr("The Game companion is off. You can turn it on later in Extensions."));
-            }
-            Loadable::Idle | Loadable::Loading => caption_wrapped(ui, tr("Loading…")),
+        if matches!(u.doc, Loadable::Failed(_)) {
+            return not_running(ui, cx, form, tr("Count me"));
         }
+        let on = u.doc.ready().is_some_and(|doc| doc.enabled);
+        let help = tr("Tells the author that one more copy is in use. Never your account or what you listen to.");
+        ui.add_enabled_ui(u.doc.ready().is_some() && !u.saving, |ui| {
+            if form.switch(ui, tr("Count me"), help, on) {
+                u.saving = true;
+                let body = UsagePingSwitch { enabled: !on };
+                cx.net.fetch(move |client| Msg::UsagePing {
+                    saved: true,
+                    result: client.ext_put(USAGE_PING_ID, "/config", &body),
+                });
+            }
+        });
     }
 
     fn ensure_details(&mut self, net: &Net, list: &[ExtensionStatus]) {
@@ -933,7 +929,7 @@ impl ExtensionsPage {
                 Icon::Extensions,
                 tr("No extensions"),
                 tr(
-                    "Turn extensions on in the config file ([extensions] enabled = [...]) and restart Geng-fi. The path is in Settings → Player service.",
+                    "Turn extensions on in the config file ([extensions] enabled = [...]) and restart Geng-fi. The path is in Settings, under Help and tools.",
                 ),
             );
             if buttons::pill_button(ui, Some(Icon::Refresh), tr("Refresh"), false).clicked() {
@@ -946,9 +942,9 @@ impl ExtensionsPage {
         if let Some(ext) = self.open.as_ref().and_then(|id| list.iter().find(|e| &e.id == id)) {
             let back = ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1))
                 || buttons::pill_button(ui, Some(Icon::Back), tr("All extensions"), false).clicked();
-            ui.add_space(10.0);
-            common::card_frame().show(ui, |ui| {
-                ui.set_width(ui.available_width());
+            ui.add_space(theme::space::L);
+            ui.scope(|ui| {
+                ui.set_max_width(DETAILS_WIDTH);
                 self.extension_details(ui, cx, ext, overlay_url);
             });
             if back {
@@ -1138,7 +1134,7 @@ impl ExtensionsPage {
             ui.label(RichText::new(tr("Lower the volume by")).color(palette::text()));
             let mut duck = draft.duck();
             let slider = egui::Slider::new(&mut duck, 0..=MAX_DUCK).suffix(" %").show_value(true);
-            if ui.add(slider).changed() {
+            if common::slider(ui, slider).changed() {
                 draft.set_duck(duck);
             }
         });
@@ -1225,7 +1221,7 @@ impl ExtensionsPage {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr("During the action, lower it by")).color(palette::text()));
                 let mut duck = draft.match_volume.duck_percent.min(MAX_MATCH_DUCK);
-                if ui.add(egui::Slider::new(&mut duck, 0..=MAX_MATCH_DUCK).suffix(" %")).changed() {
+                if common::slider(ui, egui::Slider::new(&mut duck, 0..=MAX_MATCH_DUCK).suffix(" %")).changed() {
                     draft.match_volume.duck_percent = duck;
                 }
             });
@@ -1337,14 +1333,14 @@ impl ExtensionsPage {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr("Music level while someone talks")).color(palette::text()));
                 let mut level = draft.voice.level_percent.min(100);
-                if ui.add(egui::Slider::new(&mut level, 0..=100).suffix(" %")).changed() {
+                if common::slider(ui, egui::Slider::new(&mut level, 0..=100).suffix(" %")).changed() {
                     draft.voice.level_percent = level;
                 }
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr("Sensitivity")).color(palette::text()));
                 let mut sensitivity = draft.voice.sensitivity.min(100);
-                if ui.add(egui::Slider::new(&mut sensitivity, 0..=100).suffix(" %")).changed() {
+                if common::slider(ui, egui::Slider::new(&mut sensitivity, 0..=100).suffix(" %")).changed() {
                     draft.voice.sensitivity = sensitivity;
                 }
             });
@@ -1863,6 +1859,16 @@ fn offline_section(ui: &mut Ui, cx: &mut Cx<'_>) {
 
 /// One extension in the list: name, state and a line of description; a click
 /// opens it.
+/// The line of an option whose extension does not answer.
+fn not_running(ui: &mut Ui, cx: &mut Cx<'_>, form: &mut Form, title: &str) {
+    let help = tr("Its extension is not running. Its page says why.");
+    form.row(ui, title, help, 160.0, |ui| {
+        if buttons::pill_button(ui, None, tr("Extensions"), false).clicked() {
+            cx.navigate(crate::nav::Route::Extensions);
+        }
+    });
+}
+
 fn extension_row(ui: &mut Ui, ext: &ExtensionStatus) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 64.0), egui::Sense::click());
@@ -1870,21 +1876,16 @@ fn extension_row(ui: &mut Ui, ext: &ExtensionStatus) -> egui::Response {
         let p = palette::current();
         let hovered = response.hovered();
         let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::same(theme::radius_card()),
-            if hovered { p.hover } else { p.surface },
-            egui::Stroke::new(1.0, if hovered { p.hairline_strong } else { p.hairline }),
-            egui::StrokeKind::Inside,
-        );
+        painter.rect_filled(rect, theme::radius_control(), if hovered { p.active } else { p.surface });
+        buttons::focus_ring(ui, &response, rect, theme::radius_control());
         let (label, color) = state_badge(ext.state);
-        let badge = painter.layout_no_wrap(label.to_owned(), theme::strong(12.0), color);
+        let badge = painter.layout_no_wrap(label.to_owned(), theme::regular(theme::size::SECONDARY), color);
         let badge_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 44.0 - badge.size().x / 2.0, rect.center().y),
-            badge.size() + egui::vec2(20.0, 6.0),
+            egui::pos2(rect.right() - 40.0 - badge.size().x / 2.0, rect.center().y),
+            badge.size(),
         );
-        painter.rect_filled(badge_rect, CornerRadius::same(theme::RADIUS_PILL), color.gamma_multiply(0.18));
-        painter.galley(badge_rect.center() - badge.size() / 2.0, badge, color);
+        painter.circle_filled(badge_rect.left_center() - egui::vec2(12.0, 0.0), 3.5, color);
+        painter.galley(badge_rect.min, badge, color);
         painter.text(
             egui::pos2(rect.right() - 20.0, rect.center().y),
             egui::Align2::CENTER_CENTER,
@@ -1893,10 +1894,16 @@ fn extension_row(ui: &mut Ui, ext: &ExtensionStatus) -> egui::Response {
             if hovered { p.text } else { p.text_faint },
         );
         let left = rect.left() + 20.0;
-        let text_w = (badge_rect.left() - 16.0 - left).max(20.0);
+        let text_w = (badge_rect.left() - 32.0 - left).max(20.0);
         let name = tr(&ext.name);
-        let title =
-            common::paint_elided(ui, egui::pos2(left, rect.top() + 22.0), name, theme::display(15.0), p.text, text_w);
+        let title = common::paint_elided(
+            ui,
+            egui::pos2(left, rect.top() + 22.0),
+            name,
+            theme::display(theme::size::BODY),
+            p.text,
+            text_w,
+        );
         let version_w = text_w - title.width() - 8.0;
         if version_w > 20.0 {
             common::paint_elided(
@@ -1928,7 +1935,7 @@ fn extension_row(ui: &mut Ui, ext: &ExtensionStatus) -> egui::Response {
 
 fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
     ui.horizontal(|ui| {
-        ui.label(theme::title(tr(&ext.name), 16.0));
+        ui.label(theme::title(tr(&ext.name), theme::size::SECTION));
         ui.label(
             RichText::new(format!("v{}", ext.version))
                 .font(theme::regular(theme::size::SECONDARY))
@@ -1936,13 +1943,9 @@ fn extension_header(ui: &mut Ui, ext: &ExtensionStatus) {
         );
         let (label, color) = state_badge(ext.state);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            egui::Frame::new()
-                .fill(color.gamma_multiply(0.18))
-                .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-                .inner_margin(egui::Margin::symmetric(10, 3))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(label).font(theme::strong(12.0)).color(color));
-                });
+            ui.label(RichText::new(label).font(theme::regular(theme::size::SECONDARY)).color(color));
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, color);
         });
     });
     ui.label(RichText::new(&ext.id).font(theme::regular(theme::size::CAPTION)).color(palette::text_faint()));

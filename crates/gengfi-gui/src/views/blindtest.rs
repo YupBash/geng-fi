@@ -129,7 +129,7 @@ impl Blindtest {
         let modal = common::dialog(ctx, "blindtest").backdrop_color(palette::bg()).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.horizontal(|ui| {
-                ui.label(theme::title(tr("Blindtest"), theme::size::SECTION + 2.0));
+                ui.label(theme::title(tr("Blindtest"), theme::size::SECTION));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if buttons::icon_button(ui, crate::theme::Icon::Close, 14.0, tr("Quit")).clicked() {
                         open = false;
@@ -190,9 +190,7 @@ impl Blindtest {
                             (None, _) => (tr("Time's up!").to_owned(), palette::danger()),
                             _ => (tr("Wrong!").to_owned(), palette::danger()),
                         };
-                        ui.label(
-                            RichText::new(verdict.0).font(theme::display(theme::size::BODY + 1.0)).color(verdict.1),
-                        );
+                        ui.label(RichText::new(verdict.0).font(theme::display(theme::size::BODY)).color(verdict.1));
                         ui.label(RichText::new(format!("{} — {}", answer.title, format::artists(&answer.artists))));
                     });
                 });

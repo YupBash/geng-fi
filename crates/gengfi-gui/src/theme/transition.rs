@@ -4,7 +4,7 @@ use super::Palette;
 use std::time::{Duration, Instant};
 
 /// Duration of a palette cross-fade.
-pub const FADE: Duration = Duration::from_millis(400);
+pub const FADE: Duration = Duration::from_millis(200);
 
 /// The displayed palette, easing towards the latest target.
 #[derive(Clone, Debug)]

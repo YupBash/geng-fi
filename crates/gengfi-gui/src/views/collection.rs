@@ -10,7 +10,7 @@ use crate::paging::More;
 use crate::places::{Place, PlaceKind};
 use crate::recent::Recent;
 use crate::state::Loadable;
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, Icon, palette, space};
 use crate::views::{Collection, Cx, Intent, PlayContext, queueable};
 use crate::widgets::tracks::{TrackListOpts, track_list};
 use crate::widgets::{art, buttons, common};
@@ -56,24 +56,24 @@ pub struct Header<'a> {
 /// Draws a detail header and returns the button pressed.
 pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
     let mut action = HeaderAction::None;
-    ui.add_space(12.0);
+    ui.add_space(space::S);
+    // A narrow window keeps its room for the title.
+    let narrow = ui.available_width() < 640.0;
+    let side = if narrow { 128.0 } else { 208.0 };
     ui.horizontal(|ui| {
-        let side = 208.0;
-        let radius = if h.round { 104 } else { theme::radius_art() };
+        let radius = if h.round { (side / 2.0) as u8 } else { theme::radius_art() };
         art::square(ui, cx.art, h.thumbnails, side, radius, h.title, Sense::hover());
-        ui.add_space(28.0);
+        ui.add_space(if narrow { space::S } else { space::L });
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - 8.0).max(200.0));
-            ui.add_space(24.0);
-            common::caption(ui, h.kind);
-            ui.add_space(4.0);
+            ui.set_max_width((ui.available_width() - space::S).max(160.0));
+            ui.add_space(if narrow { 0.0 } else { space::XL });
             ui.add(
                 egui::Label::new(
                     RichText::new(h.title).font(theme::display(theme::size::PAGE_TITLE)).color(palette::text()),
                 )
                 .wrap(),
             );
-            ui.add_space(6.0);
+            ui.add_space(space::XS);
             if !h.artists.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -100,20 +100,21 @@ pub fn header(ui: &mut Ui, cx: &mut Cx<'_>, h: &Header<'_>) -> HeaderAction {
                     }
                 });
             }
-            if !h.meta.is_empty() {
-                ui.add_space(2.0);
-                common::meta_row(ui, &h.meta, palette::text_dim());
+            let kind = Some(h.kind).filter(|k| !k.is_empty() && *k != h.title);
+            let meta: Vec<String> = kind.map(str::to_owned).into_iter().chain(h.meta.iter().cloned()).collect();
+            if !meta.is_empty() {
+                common::meta_row(ui, &meta, palette::text_dim());
             }
             if let Some(d) = h.description.filter(|d| !d.trim().is_empty()) {
-                ui.add_space(4.0);
-                let text = RichText::new(format::ellipsize(d.trim(), 280))
+                ui.add_space(space::XS);
+                let text = RichText::new(format::ellipsize(d.trim(), if narrow { 120 } else { 280 }))
                     .font(theme::regular(theme::size::SECONDARY))
-                    .color(palette::text_faint());
+                    .color(palette::text_dim());
                 ui.add(egui::Label::new(text).wrap());
             }
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
+            ui.add_space(space::M);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(space::S);
                 if buttons::pill_button(ui, Some(Icon::Play), tr("Play"), true).clicked() {
                     action = HeaderAction::Play;
                 }
@@ -538,7 +539,7 @@ pub fn sort_label(s: TrackSort) -> &'static str {
 fn sort_row(ui: &mut Ui, sort: &mut TrackSort, query: &mut String) -> bool {
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(space::S);
         ui.label(RichText::new(tr("Sort by")).font(theme::regular(theme::size::SECONDARY)).color(palette::text_dim()));
         for s in TrackSort::ALL {
             if buttons::chip(ui, sort_label(s), *sort == s).clicked() && *sort != s {
@@ -546,57 +547,18 @@ fn sort_row(ui: &mut Ui, sort: &mut TrackSort, query: &mut String) -> bool {
                 changed = true;
             }
         }
-        ui.add_space(10.0);
+        ui.add_space(space::S);
         changed |= playlist_search(ui, query);
     });
-    ui.add_space(8.0);
+    ui.add_space(space::S);
     changed
 }
 
-/// Inside height of the playlist search field (30 with its stroke, like a chip).
-const FIELD_HEIGHT: f32 = 28.0;
-
 /// The search field of a playlist page. True when it changed.
 pub(crate) fn playlist_search(ui: &mut Ui, query: &mut String) -> bool {
-    use egui::{CornerRadius, Frame, Margin, Stroke};
-    let id = egui::Id::unique("playlist-search");
-    let focused = ui.memory(|m| m.has_focus(id));
-    let mut changed = false;
-    let stroke =
-        if focused { Stroke::new(1.0, palette::accent()) } else { Stroke::new(1.0, palette::hairline_strong()) };
-    Frame::new()
-        .fill(palette::field())
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-        .inner_margin(Margin::symmetric(12, 0))
-        .show(ui, |ui| {
-            // As tall as the chips next to it (30 with the stroke): the
-            // theme's floor for a text field is 30 on its own.
-            ui.spacing_mut().interact_size.y = FIELD_HEIGHT;
-            ui.horizontal(|ui| {
-                ui.set_min_height(FIELD_HEIGHT);
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new(Icon::Search.glyph()).font(theme::icon_font(12.0)).color(palette::text_dim()));
-                let response = ui.add(
-                    egui::TextEdit::singleline(query)
-                        .id(id)
-                        .hint_text(tr("Search in the playlist"))
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .min_size(egui::vec2(0.0, FIELD_HEIGHT))
-                        .align(egui::Align2::LEFT_CENTER)
-                        .font(theme::regular(theme::size::SECONDARY))
-                        .char_limit(100)
-                        .desired_width(170.0),
-                );
-                changed |= response.changed();
-                if !query.is_empty() && buttons::icon_button(ui, Icon::Close, 9.0, tr("Clear (Esc)")).clicked() {
-                    query.clear();
-                    changed = true;
-                }
-            });
-        });
-    changed
+    let before = query.len();
+    let changed = common::search_field(ui, query, tr("Search in the playlist"), 220.0).changed();
+    changed || query.len() != before
 }
 
 /// Album detail page.

@@ -108,7 +108,11 @@ impl eframe::App for UpdateApp {
                 let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), egui::Sense::hover());
                 crate::widgets::logo::paint(ui, rect);
                 ui.add_space(12.0);
-                ui.label(RichText::new(tr("Updating Geng-fi")).font(theme::display(22.0)).color(palette::text()));
+                ui.label(
+                    RichText::new(tr("Updating Geng-fi"))
+                        .font(theme::display(theme::size::SECTION))
+                        .color(palette::text()),
+                );
                 ui.label(
                     RichText::new(trf(
                         "Version {old} → {new}",

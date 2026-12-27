@@ -1,7 +1,8 @@
 //! Fonts: Bricolage Grotesque (embedded, OFL) for titles, Segoe UI Variable /
 //! Segoe UI (loaded from Windows at runtime) for text, Segoe Fluent Icons for
 //! icons, egui's bundled fonts as fallbacks, and system fonts for other
-//! scripts loaded lazily.
+//! scripts loaded lazily. Where Segoe UI is missing (macOS, Linux), the text
+//! is Bricolage Grotesque too, in its cut for small sizes.
 
 use egui::epaint::text::{Blob, FontTweak, VariationCoords};
 use egui::{FontData, FontDefinitions, FontFamily, FontId};
@@ -84,8 +85,19 @@ pub fn definitions() -> (FontDefinitions, FontReport) {
     if is_font(BRICOLAGE) {
         let blob: Blob = Arc::new(BRICOLAGE);
         defs.font_data
-            .insert("bricolage".into(), instance(&blob, &[(b"wght", 640.0), (b"opsz", 28.0), (b"wdth", 100.0)]));
+            .insert("bricolage".into(), instance(&blob, &[(b"wght", 660.0), (b"opsz", 28.0), (b"wdth", 100.0)]));
         display.push("bricolage".into());
+        // Without Segoe UI, the text comes from the same file, in its cut for
+        // small sizes: egui's own font has a single, light weight.
+        if text.is_empty() {
+            for (name, weight) in [("bricolage-text", 420.0), ("bricolage-semibold", 600.0)] {
+                let coords: [(&[u8; 4], f32); 3] = [(b"wght", weight), (b"opsz", 14.0), (b"wdth", 100.0)];
+                defs.font_data.insert(name.into(), instance(&blob, &coords));
+            }
+            text.push("bricolage-text".into());
+            semibold.push("bricolage-semibold".into());
+            report.text_font = Some("Bricolage Grotesque".into());
+        }
         report.display_font = Some("Bricolage Grotesque".into());
     }
 
@@ -161,43 +173,52 @@ pub fn fallback_font_file(c: char) -> Option<&'static str> {
         | 0x20000..=0x2FA1F => "msyh.ttc",
         0x0900..=0x0DFF => "Nirmala.ttc",
         0x0E00..=0x0EFF => "LeelawUI.ttf",
-        0x0590..=0x06FF | 0x0750..=0x077F | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF => "segoeui.ttf",
+        0x0590..=0x05FF | 0xFB1D..=0xFB4F => "segoeui.ttf",
+        0x0600..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => "tahoma.ttf",
         0x1F000..=0x1FAFF | 0x2600..=0x27BF => "seguiemj.ttf",
         0x2000..=0x2BFF | 0x1D400..=0x1D7FF => "seguisym.ttf",
         _ => return None,
     })
 }
 
+/// Opens a system font without reading it into memory: a font of Asian scripts
+/// weighs up to 55 MB, of which a list of songs needs a few pages.
+fn map_font(path: &Path) -> Option<Blob> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: the fonts of the system are replaced as a whole by its updates,
+    // never written in place.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    is_font(&map).then(|| -> Blob { Arc::new(map) })
+}
+
 /// The system font standing for Windows' `file` (see [`fallback_font_file`]).
 #[cfg(windows)]
-fn system_font(file: &str) -> Option<Vec<u8>> {
-    read_font(file)
+fn system_font(file: &str) -> Option<Blob> {
+    map_font(&Path::new(FONT_DIR).join(file))
 }
 
 /// The system font standing for Windows' `file` (see [`fallback_font_file`]):
 /// macOS's own font for the script.
 #[cfg(target_os = "macos")]
-fn system_font(file: &str) -> Option<Vec<u8>> {
+fn system_font(file: &str) -> Option<Blob> {
     let candidates: &[&str] = match file {
         "malgun.ttf" => &["AppleSDGothicNeo.ttc"],
         "YuGothM.ttc" => &["ヒラギノ角ゴシック W3.ttc", "Hiragino Sans GB.ttc"],
         "msyh.ttc" => &["Hiragino Sans GB.ttc", "STHeiti Light.ttc"],
         "Nirmala.ttc" => &["Kohinoor.ttc"],
         "LeelawUI.ttf" => &["ThonburiUI.ttc"],
-        "segoeui.ttf" => &["SFHebrew.ttf", "SFArabic.ttf"],
+        "segoeui.ttf" => &["SFHebrew.ttf"],
+        "tahoma.ttf" => &["SFArabic.ttf"],
         "seguisym.ttf" | "seguiemj.ttf" => &["Apple Symbols.ttf"],
         _ => &[],
     };
-    candidates.iter().find_map(|name| {
-        let path = Path::new("/System/Library/Fonts").join(name);
-        std::fs::read(path).ok().filter(|b| is_font(b))
-    })
+    candidates.iter().find_map(|name| map_font(&Path::new("/System/Library/Fonts").join(name)))
 }
 
 /// The system font standing for Windows' `file` (see [`fallback_font_file`]):
 /// the one fontconfig picks for the script's language.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn system_font(file: &str) -> Option<Vec<u8>> {
+fn system_font(file: &str) -> Option<Blob> {
     let lang = match file {
         "malgun.ttf" => "ko",
         "YuGothM.ttc" => "ja",
@@ -205,16 +226,17 @@ fn system_font(file: &str) -> Option<Vec<u8>> {
         "Nirmala.ttc" => "hi",
         "LeelawUI.ttf" => "th",
         "segoeui.ttf" => "he",
+        "tahoma.ttf" => "ar",
         "seguisym.ttf" | "seguiemj.ttf" => "und-zsym",
         _ => return None,
     };
     let out = std::process::Command::new("fc-match").args(["-f", "%{file}", &format!(":lang={lang}")]).output().ok()?;
     let path = String::from_utf8(out.stdout).ok()?;
-    std::fs::read(path.trim()).ok().filter(|b| is_font(b))
+    map_font(Path::new(path.trim()))
 }
 
 /// Loads Windows fonts lazily, only when text needs a glyph that the
-/// installed fonts lack (a CJK font alone weighs 10-20 MB).
+/// installed fonts lack.
 #[derive(Default)]
 pub struct SystemFallback {
     loaded: parking_lot::Mutex<std::collections::HashMap<&'static str, Option<Blob>>>,
@@ -223,14 +245,7 @@ pub struct SystemFallback {
 impl egui::FontProvider for SystemFallback {
     fn font_for(&self, request: &egui::FallbackRequest<'_>) -> Option<egui::FontInsert> {
         let file = fallback_font_file(request.cluster.chars().next()?)?;
-        let blob = self
-            .loaded
-            .lock()
-            .entry(file)
-            .or_insert_with(|| {
-                system_font(file).filter(|b| b.len() <= 32 * 1024 * 1024).map(|b| -> Blob { Arc::new(b) })
-            })
-            .clone()?;
+        let blob = self.loaded.lock().entry(file).or_insert_with(|| system_font(file)).clone()?;
         Some(egui::FontInsert {
             name: format!("system:{file}"),
             data: FontData::from_blob(blob, 0),
@@ -277,12 +292,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn every_script_has_its_font() {
+        for c in ['한', 'の', '中', 'ह', 'ไ', 'ש', 'ل'] {
+            let file = fallback_font_file(c).expect("a font");
+            assert!(system_font(file).is_some(), "{c}: {file}");
+        }
+    }
+
+    #[test]
     fn fallback_fonts_by_script() {
         assert_eq!(fallback_font_file('한'), Some("malgun.ttf"));
         assert_eq!(fallback_font_file('の'), Some("YuGothM.ttc"));
         assert_eq!(fallback_font_file('中'), Some("msyh.ttc"));
         assert_eq!(fallback_font_file('ह'), Some("Nirmala.ttc"));
         assert_eq!(fallback_font_file('ש'), Some("segoeui.ttf"));
+        assert_eq!(fallback_font_file('ل'), Some("tahoma.ttf"));
         assert_eq!(fallback_font_file('🎵'), Some("seguiemj.ttf"));
         assert_eq!(fallback_font_file('a'), None);
     }

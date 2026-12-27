@@ -3,7 +3,7 @@
 
 use crate::i18n::{tr, trf};
 use crate::net::Msg;
-use crate::theme::{self, Icon, palette};
+use crate::theme::{self, Icon, palette, space};
 use crate::views::Cx;
 use crate::widgets::{buttons, common};
 use egui::{RichText, Ui};
@@ -48,20 +48,23 @@ impl TogetherPage {
             self.name = account.unwrap_or_default().to_owned();
         }
         common::page_title(ui, tr("Listen together"), None);
-        ui.label(
+        ui.scope(|ui| {
+            ui.set_max_width(640.0);
+            ui.add(egui::Label::new(
             RichText::new(tr(
                 "One of you opens a room, the others join with its code and hear the same music at the same moment. Each Geng-fi plays the songs on its own: only the song and its position are shared.",
             ))
             .color(palette::text_dim()),
-        );
-        ui.add_space(18.0);
+        ).wrap());
+        });
+        ui.add_space(space::XL);
         match self.status.role {
             None => self.lobby(ui, cx),
             Some(RoomRole::Host) => self.hosting(ui, cx),
             Some(RoomRole::Guest) => self.guesting(ui, cx),
         }
         if let Some(e) = &self.error {
-            ui.add_space(10.0);
+            ui.add_space(space::S);
             ui.add(egui::Label::new(RichText::new(e).color(palette::danger())).wrap());
         }
     }
@@ -69,19 +72,19 @@ impl TogetherPage {
     fn lobby(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if let Some(e) = &self.status.error {
             ui.label(RichText::new(explain(e)).color(palette::text_dim()));
-            ui.add_space(10.0);
+            ui.add_space(space::S);
         }
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(tr("Your name")).color(palette::text_dim()));
-            ui.add(egui::TextEdit::singleline(&mut self.name).char_limit(32).desired_width(260.0));
-            ui.add_space(14.0);
+        ui.scope(|ui| {
+            ui.set_max_width(640.0);
+            let name = ui.label(RichText::new(tr("Your name")).color(palette::text_dim()));
+            ui.add(egui::TextEdit::singleline(&mut self.name).char_limit(32).desired_width(260.0)).labelled_by(name.id);
+            ui.add_space(space::XL);
             ui.label(theme::title(tr("Open a room"), theme::size::SECTION));
             ui.label(
                 RichText::new(tr("Your friends follow your music. Keep Geng-fi open while the room lasts."))
-                    .color(palette::text_faint()),
+                    .color(palette::text_dim()),
             );
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             let open = ui
                 .add_enabled_ui(!self.busy, |ui| buttons::pill_button(ui, Some(Icon::Radio), tr("Open a room"), true));
             if open.inner.clicked() {
@@ -90,7 +93,7 @@ impl TogetherPage {
                 let name = self.name.clone();
                 cx.net.fetch(move |c| Msg::Room(c.room_host(&name)));
             }
-            ui.add_space(18.0);
+            ui.add_space(space::XXL);
             ui.label(theme::title(tr("Join a friend"), theme::size::SECTION));
             ui.horizontal(|ui| {
                 ui.add(
@@ -107,7 +110,7 @@ impl TogetherPage {
                 }
             });
             if self.busy {
-                ui.add_space(6.0);
+                ui.add_space(space::S);
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(RichText::new(tr("One moment…")).color(palette::text_dim()));
@@ -118,14 +121,14 @@ impl TogetherPage {
 
     fn hosting(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let status = self.status.clone();
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        ui.scope(|ui| {
+            ui.set_max_width(640.0);
             ui.label(
                 RichText::new(tr("Your room is open"))
                     .font(theme::display(theme::size::SECTION))
-                    .color(palette::accent()),
+                    .color(palette::text()),
             );
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             ui.label(
                 RichText::new(tr("Send this code to your friends (Discord, messages…):")).color(palette::text_dim()),
             );
@@ -144,7 +147,7 @@ impl TogetherPage {
             for line in reach_lines(&status.reachability) {
                 ui.add(egui::Label::new(RichText::new(line.0).color(line.1)).wrap());
             }
-            ui.add_space(10.0);
+            ui.add_space(space::S);
             members(ui, &status.members);
             ui.add_space(12.0);
             if buttons::pill_button(ui, None, tr("Close the room"), false).clicked() {
@@ -155,16 +158,16 @@ impl TogetherPage {
 
     fn guesting(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let status = self.status.clone();
-        common::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        ui.scope(|ui| {
+            ui.set_max_width(640.0);
             let title = trf("Listening with {host}", &[("host", &status.host_name)]);
-            ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)).color(palette::accent()));
+            ui.label(RichText::new(title).font(theme::display(theme::size::SECTION)).color(palette::text()));
             if status.connected {
                 ui.label(RichText::new(tr("Your music follows the host's.")).color(palette::text_dim()));
             } else if let Some(e) = &status.error {
                 ui.label(RichText::new(explain(e)).color(palette::danger()));
             }
-            ui.add_space(10.0);
+            ui.add_space(space::S);
             members(ui, &status.members);
             ui.add_space(12.0);
             let label = if status.connected { tr("Leave the room") } else { tr("Close") };
@@ -189,7 +192,7 @@ fn members(ui: &mut Ui, names: &[String]) {
     };
     ui.label(RichText::new(title).color(palette::text_dim()));
     for n in names {
-        ui.label(format!("• {n}"));
+        ui.label(RichText::new(n).font(theme::strong(theme::size::LABEL)).color(palette::text()));
     }
 }
 
@@ -197,11 +200,11 @@ fn members(ui: &mut Ui, names: &[String]) {
 fn reach_lines(reach: &[String]) -> Vec<(String, egui::Color32)> {
     let mut out = Vec::new();
     if reach.iter().any(|r| r.starts_with("router:")) {
-        out.push((tr("Your router opened the way: friends can join from anywhere.").to_owned(), palette::text_faint()));
+        out.push((tr("Your router opened the way: friends can join from anywhere.").to_owned(), palette::text_dim()));
     } else if reach.iter().any(|r| r.starts_with("ipv6:")) {
         out.push((
             tr("Your router didn't open a port, but friends with IPv6 (most French boxes) can still join, as can friends on your Wi-Fi.").to_owned(),
-            palette::text_faint(),
+            palette::text_dim(),
         ));
     } else {
         out.push((

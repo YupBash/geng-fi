@@ -38,6 +38,9 @@ const HEADBOP_GAIN: f32 = 1.8;
 
 /// Beats in one loop: the head goes down on every beat.
 pub const BEATS_PER_LOOP: u32 = 2;
+/// Time between two pictures of the nodding head: smooth enough for a small
+/// drawing, and half the work of the usual 30 a second.
+pub const NOD_FRAME: std::time::Duration = std::time::Duration::from_millis(66);
 
 /// The frame of the loop at `phase` (0..1 over [`BEATS_PER_LOOP`] beats, 0 on
 /// a beat): the head is down on each beat.

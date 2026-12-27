@@ -231,20 +231,23 @@ pub fn track_list(
             play_row(cx, tracks, i, opts.context);
         }
     }
-    let width = ui.available_width();
-    let old_spacing = ui.spacing().item_spacing.y;
-    // Rows touch; hairlines separate them.
-    ui.spacing_mut().item_spacing.y = 0.0;
-    for (index, track) in tracks.iter().enumerate() {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(width, crate::custom::density().row_height()), Sense::click());
+    // Rows touch; hairlines separate them. Only those in sight are made: a
+    // playlist may have thousands.
+    let height = crate::custom::density().row_height();
+    let size = vec2(ui.available_width(), height * tracks.len() as f32);
+    let (list, whole) = ui.allocate_exact_size(size, Sense::hover());
+    let row_rect =
+        |index: usize| Rect::from_min_size(list.min + vec2(0.0, height * index as f32), vec2(list.width(), height));
+    if scroll_to_selection && let Some(index) = *selected {
+        ui.scroll_to_rect(row_rect(index), None);
+    }
+    // Its own id: two lists of a page may hold the same songs.
+    let id = whole.id;
+    for index in rows_in_sight(list, ui.clip_rect(), height, tracks.len()) {
+        let track = &tracks[index];
+        let rect = row_rect(index);
+        let response = ui.interact(rect, id.with(index), Sense::click());
         let is_selected = *selected == Some(index);
-        if is_selected && scroll_to_selection {
-            response.scroll_to_me(None);
-        }
-        if !ui.is_rect_visible(rect) {
-            continue;
-        }
         row(ui, cx, tracks, index, track, rect, &response, is_selected, opts);
         let name = format!("{}, {}", track.title, format::track_subtitle(track));
         buttons::speak_toggle(&response, egui::Role::ListItem, is_selected, &name);
@@ -256,7 +259,13 @@ pub fn track_list(
         }
         response.context_menu(|ui| track_menu(ui, cx, tracks, index, opts.context));
     }
-    ui.spacing_mut().item_spacing.y = old_spacing;
+}
+
+/// The rows of a list drawn in `list` that `clip` lets see.
+fn rows_in_sight(list: Rect, clip: Rect, height: f32, count: usize) -> std::ops::Range<usize> {
+    let first = ((clip.top() - list.top()) / height).floor().max(0.0) as usize;
+    let last = ((clip.bottom() - list.top()) / height).ceil().max(0.0) as usize;
+    first.min(count)..last.min(count)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -275,31 +284,21 @@ fn row(
     let current = cx.is_current(&track.video_id);
     let painter = ui.painter().clone();
     let p = palette::current();
-    // Separation by hairlines; hover brightens the row text (and fills
-    // faintly in the Dark theme only).
-    let inner = rect.shrink2(vec2(4.0, 0.0));
     if is_selected {
-        painter.rect_stroke(
-            inner.shrink(1.0),
-            CornerRadius::same(8),
-            Stroke::new(1.0, p.hairline_strong),
-            StrokeKind::Inside,
-        );
-    } else if hovered && !p.is_true_black() {
-        painter.rect_filled(inner, CornerRadius::same(8), p.hover);
+        painter.rect_filled(rect, theme::radius_control(), p.active);
+    } else if hovered {
+        painter.rect_filled(rect, theme::radius_control(), p.hover);
+    } else {
+        painter.hline(rect.shrink2(vec2(theme::space::S, 0.0)).x_range(), rect.bottom(), Stroke::new(1.0, p.hairline));
     }
-    if !is_selected {
-        painter.hline(inner.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.hairline));
-    }
+    buttons::focus_ring(ui, response, rect.shrink(3.0), theme::radius_control());
     let dim = !track.available;
     let title_color = if current {
         p.accent
     } else if dim {
         p.text_faint
-    } else if hovered {
-        p.text
     } else {
-        crate::color::lerp(p.text_dim, p.text, 0.85)
+        p.text
     };
     let playing = current && cx.player.is_playing() && cx.visible;
 
@@ -395,7 +394,7 @@ fn row(
         ui,
         pos2(text_left, text_top),
         &track.title,
-        theme::regular(theme::size::BODY - 0.5),
+        theme::regular(theme::size::LABEL),
         title_color,
         main_width,
     );
@@ -448,13 +447,17 @@ pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id:
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing.x = 0.0;
     for (i, artist) in track.artists.iter().enumerate() {
+        // The last one that fits is cut with an ellipsis.
+        if child.available_width() < 16.0 {
+            break;
+        }
         if i > 0 {
             child.label(RichText::new(", ").font(font.clone()).color(palette::text_dim()));
         }
         let text = RichText::new(&artist.name).font(font.clone()).color(palette::text_dim());
         match &artist.id {
             Some(artist_id) => {
-                let r = child.add(egui::Label::new(text).sense(Sense::click()));
+                let r = child.add(egui::Label::new(text).truncate().sense(Sense::click()));
                 if r.hovered() {
                     child.painter().hline(
                         r.rect.x_range(),
@@ -468,7 +471,7 @@ pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id:
                 r.on_hover_cursor(CursorIcon::PointingHand);
             }
             None => {
-                child.label(text);
+                child.add(egui::Label::new(text).truncate());
             }
         }
     }
@@ -477,6 +480,16 @@ pub fn artist_links(ui: &mut Ui, cx: &mut Cx<'_>, track: &Track, rect: Rect, id:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_rows_in_sight_are_drawn() {
+        let list = Rect::from_min_size(pos2(0.0, 100.0), vec2(500.0, 56.0 * 5000.0));
+        let see = |top: f32| rows_in_sight(list, Rect::from_min_size(pos2(0.0, top), vec2(500.0, 560.0)), 56.0, 5000);
+        assert_eq!(see(0.0), 0..9, "the start, under a header");
+        assert_eq!(see(100.0 + 56.0 * 100.5), 100..111);
+        assert_eq!(see(100.0 + 56.0 * 4995.0), 4995..5000, "the end");
+        assert!(see(-5000.0).is_empty() && see(1e7).is_empty());
+    }
 
     #[test]
     fn keyboard_selection() {

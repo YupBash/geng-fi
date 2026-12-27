@@ -21,7 +21,7 @@ pub fn show(ui: &mut Ui, phase: &Phase) -> bool {
         let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
         logo::paint(ui, rect);
         ui.add_space(14.0);
-        ui.label(theme::title(gengfi_model::DISPLAY_NAME, 34.0));
+        ui.label(theme::title(gengfi_model::DISPLAY_NAME, theme::size::HERO));
         ui.label(
             RichText::new(tr(gengfi_model::TAGLINE))
                 .font(theme::regular(theme::size::SECONDARY))

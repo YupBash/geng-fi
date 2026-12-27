@@ -69,6 +69,8 @@ pub struct GuiPrefs {
     pub seek_shape: crate::custom::SeekShape,
     /// Tint the page with the colors of the song's cover.
     pub ambient: bool,
+    /// The Now playing page takes the color of the cover.
+    pub cover_tint: bool,
     /// Glass look: rounded see-through panels over the blurred cover.
     pub glass: bool,
     /// Lyrics also shown in the interface's language.
@@ -115,6 +117,7 @@ impl Default for GuiPrefs {
             cover_style: Default::default(),
             seek_shape: Default::default(),
             ambient: false,
+            cover_tint: true,
             glass: false,
             lyrics_translate: false,
             lyrics_size: Default::default(),
@@ -159,6 +162,7 @@ struct Loose {
     cover_style: Option<toml::Value>,
     seek_shape: Option<toml::Value>,
     ambient: Option<toml::Value>,
+    cover_tint: Option<toml::Value>,
     lyrics_translate: Option<toml::Value>,
     lyrics_size: Option<toml::Value>,
     lyrics_center: Option<toml::Value>,
@@ -229,6 +233,7 @@ impl GuiPrefs {
             cover_style: field(loose.cover_style).unwrap_or_default(),
             seek_shape: field(loose.seek_shape).unwrap_or_default(),
             ambient: field(loose.ambient).unwrap_or(false),
+            cover_tint: field(loose.cover_tint).unwrap_or(true),
             lyrics_translate: field(loose.lyrics_translate).unwrap_or(false),
             lyrics_size: field(loose.lyrics_size).unwrap_or_default(),
             lyrics_center: field(loose.lyrics_center).unwrap_or(false),
@@ -328,6 +333,7 @@ mod tests {
             cover_style: crate::custom::CoverStyle::Vinyl,
             seek_shape: crate::custom::SeekShape::Straight,
             ambient: true,
+            cover_tint: false,
             lyrics_translate: true,
             lyrics_size: crate::custom::LyricsSize::Large,
             lyrics_center: true,

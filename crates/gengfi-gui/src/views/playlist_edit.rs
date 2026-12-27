@@ -66,7 +66,7 @@ impl EditDialog {
                 EditKind::Image => tr("Custom cover"),
                 EditKind::Delete => tr("Delete the playlist?"),
             };
-            ui.label(theme::title(heading, theme::size::SECTION + 2.0));
+            ui.label(theme::title(heading, theme::size::SECTION));
             ui.add_space(8.0);
             match self.request.kind {
                 EditKind::Rename => open = self.rename_body(ui, cx),
