@@ -35,6 +35,7 @@ pub const PATH: &str = "/room";
 
 /// What [`Conn::receive`] found.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // read and used at once, never stored
 pub enum Received {
     Message(Message),
     /// Nothing in the time given.

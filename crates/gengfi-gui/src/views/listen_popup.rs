@@ -130,7 +130,7 @@ impl ListenPopup {
             ui.add_space(6.0);
             ui.vertical(|ui| match &self.song {
                 Loadable::Ready(t) => {
-                    ui.add(egui::Label::new(theme::title(&clean_text(&t.title, 120), theme::size::SECTION)).wrap());
+                    ui.add(egui::Label::new(theme::title(clean_text(&t.title, 120), theme::size::SECTION)).wrap());
                     ui.add(
                         egui::Label::new(RichText::new(clean_text(&t.artist_line(), 120)).color(palette::text_dim()))
                             .wrap(),

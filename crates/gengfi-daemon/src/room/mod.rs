@@ -91,6 +91,7 @@ impl Player for gengfi_core::engine::EngineHandle {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // read and used at once, never stored
 enum Message {
     Hello {
         v: u32,
