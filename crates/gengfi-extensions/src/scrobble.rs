@@ -507,6 +507,26 @@ fn builtin_lastfm() -> Option<(String, String)> {
     (!key.is_empty() && !secret.is_empty()).then(|| (key.to_owned(), secret.to_owned()))
 }
 
+/// How long the network thread may sleep: jobs wake it.
+fn network_wait(shared: &Shared, since_retry: Duration) -> Duration {
+    if shared.lastfm_token.is_some() {
+        // The user is approving Geng-fi on last.fm.
+        Duration::from_secs(3)
+    } else if !shared.pending.is_empty() {
+        RETRY_EVERY.saturating_sub(since_retry).max(Duration::from_secs(1))
+    } else {
+        Duration::from_secs(3600)
+    }
+}
+
+/// Forgets a waiting listen once sent. The account may have been disconnected
+/// meanwhile, and its listens with it.
+fn settle(pending: &mut Vec<(Service, Listen)>, sent: &(Service, Listen)) {
+    if pending.first() == Some(sent) {
+        pending.remove(0);
+    }
+}
+
 /// The network thread: sends listens in order, keeps the failed ones.
 fn network_loop(jobs: crossbeam_channel::Receiver<Job>, shared: Arc<Mutex<Shared>>, data_dir: PathBuf) {
     let (key, secret) = lastfm_key().unwrap_or_default();
@@ -536,7 +556,8 @@ fn network_loop(jobs: crossbeam_channel::Receiver<Job>, shared: Arc<Mutex<Shared
         save(&pending_path, &s.pending);
     };
     loop {
-        let job = match jobs.recv_timeout(Duration::from_secs(3)) {
+        let wait = network_wait(&shared.lock(), last_retry.elapsed());
+        let job = match jobs.recv_timeout(wait) {
             Ok(job) => Some(job),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
@@ -622,7 +643,7 @@ fn network_loop(jobs: crossbeam_channel::Receiver<Job>, shared: Arc<Mutex<Shared
                 match send(service, &listen, true, &settings) {
                     Ok(()) | Err(SendError::Drop(_)) => {
                         let mut s = shared.lock();
-                        s.pending.remove(0);
+                        settle(&mut s.pending, &(service, listen));
                         s.sent += 1;
                         save(&pending_path, &s.pending);
                     }
@@ -703,6 +724,7 @@ impl Extension for Scrobble {
                     s.settings.listenbrainz_token.clear();
                     s.settings.listenbrainz_user.clear();
                     s.pending.retain(|(svc, _)| *svc != Service::Listenbrainz);
+                    save(&self.data_dir.join(PENDING_FILE), &s.pending);
                     save(&self.data_dir.join(SETTINGS_FILE), &s.settings);
                     drop(s);
                     ExtHttpResponse::json(&self.status())
@@ -726,6 +748,7 @@ impl Extension for Scrobble {
                 s.settings.lastfm_user.clear();
                 s.lastfm_token = None;
                 s.pending.retain(|(svc, _)| *svc != Service::Lastfm);
+                save(&self.data_dir.join(PENDING_FILE), &s.pending);
                 save(&self.data_dir.join(SETTINGS_FILE), &s.settings);
                 drop(s);
                 Some(ExtHttpResponse::json(&self.status()))
@@ -773,6 +796,30 @@ mod tests {
             ("format".to_owned(), "json".to_owned()),
         ];
         assert_eq!(lastfm_signature(&params, "SECRET"), md5_hex(b"api_keyKEYmethodauth.getSessiontokenTOKSECRET"));
+    }
+
+    #[test]
+    fn a_listen_sent_after_its_account_is_gone_is_no_problem() {
+        let listen = listen_of(&track("Song", "Artist", TrackKind::Song, 60_000), 5).unwrap();
+        let entry = (Service::Lastfm, listen);
+        let mut pending = vec![entry.clone()];
+        settle(&mut pending, &entry);
+        assert!(pending.is_empty());
+        settle(&mut pending, &entry);
+        pending.push((Service::Listenbrainz, entry.1.clone()));
+        settle(&mut pending, &entry);
+        assert_eq!(pending.len(), 1, "not the listen that was sent");
+    }
+
+    #[test]
+    fn the_network_thread_only_wakes_with_something_to_do() {
+        let mut shared = Shared::default();
+        assert_eq!(network_wait(&shared, Duration::ZERO), Duration::from_secs(3600));
+        let listen = listen_of(&track("Song", "Artist", TrackKind::Song, 60_000), 5).unwrap();
+        shared.pending.push((Service::Lastfm, listen));
+        assert_eq!(network_wait(&shared, Duration::ZERO), RETRY_EVERY);
+        shared.lastfm_token = Some(("t".into(), Instant::now()));
+        assert_eq!(network_wait(&shared, Duration::ZERO), Duration::from_secs(3));
     }
 
     #[test]
