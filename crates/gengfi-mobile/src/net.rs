@@ -9,9 +9,8 @@ use gengfi_model::{
     AlbumSummary, ArtistSummary, HistorySection, Lyrics, Page, PlayerSnapshot, PlaylistSummary, QueueSnapshot, Result,
     SearchFilter, SearchResults, Shelf, StatsRange, StatsReport, VideoId,
 };
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub enum Msg {
@@ -82,14 +81,61 @@ pub struct Net {
     rx: Receiver<Msg>,
     pub client: Option<Client>,
     ctx: egui::Context,
-    /// Ask the player's state now (after a command).
-    poke: Arc<AtomicBool>,
-    /// When the screen was last drawn (ms since 1970): no polling unseen.
-    drawn: Arc<AtomicU64>,
+    follow: Arc<Follow>,
     polling: bool,
     /// For tests: the commands sent to the player.
     #[cfg(test)]
     pub sent: std::cell::RefCell<Vec<gengfi_model::Command>>,
+}
+
+/// What the thread following the player waits for. It sleeps for good while the
+/// screen isn't seen: a phone in a pocket has nothing to redraw.
+#[derive(Default)]
+struct Follow {
+    wanted: Mutex<Wanted>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Wanted {
+    /// Ask the player's state now (after a command).
+    poke: bool,
+    /// When the screen was last drawn.
+    drawn: Option<Instant>,
+    /// The interface is gone.
+    closed: bool,
+}
+
+/// A screen not drawn for this long isn't seen.
+const UNSEEN: Duration = Duration::from_secs(8);
+
+impl Follow {
+    fn change(&self, change: impl FnOnce(&mut Wanted)) {
+        change(&mut self.wanted.lock().unwrap_or_else(|e| e.into_inner()));
+        self.changed.notify_all();
+    }
+
+    /// Waits until the state is to be asked (`next` at the earliest, or at
+    /// once when poked: true then); `None` when the interface is gone.
+    fn wait(&self, next: Instant) -> Option<bool> {
+        let mut wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if wanted.closed {
+                return None;
+            }
+            if std::mem::take(&mut wanted.poke) {
+                return Some(true);
+            }
+            let now = Instant::now();
+            wanted = if wanted.drawn.is_none_or(|at| at.elapsed() >= UNSEEN) {
+                self.changed.wait(wanted).unwrap_or_else(|e| e.into_inner())
+            } else if now >= next {
+                return Some(false);
+            } else {
+                self.changed.wait_timeout(wanted, next - now).unwrap_or_else(|e| e.into_inner()).0
+            };
+        }
+    }
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -117,10 +163,6 @@ fn pool() -> &'static Mutex<Sender<Job>> {
     })
 }
 
-fn now_ms() -> u64 {
-    gengfi_model::time::now_ms()
-}
-
 impl Net {
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = channel();
@@ -129,8 +171,10 @@ impl Net {
             rx,
             client: None,
             ctx,
-            poke: Arc::new(AtomicBool::new(true)),
-            drawn: Arc::new(AtomicU64::new(now_ms())),
+            follow: Arc::new(Follow {
+                wanted: Mutex::new(Wanted { poke: true, ..Default::default() }),
+                ..Default::default()
+            }),
             polling: false,
             #[cfg(test)]
             sent: Default::default(),
@@ -150,12 +194,11 @@ impl Net {
 
     /// The screen was drawn: the player's state is worth following.
     pub fn drawn(&self) {
-        self.drawn.store(now_ms(), Ordering::Relaxed);
-    }
-
-    /// Ask the player's state at once (something was just changed).
-    pub fn poke(&self) {
-        self.poke.store(true, Ordering::Relaxed);
+        let mut wanted = self.follow.wanted.lock().unwrap_or_else(|e| e.into_inner());
+        let unseen = wanted.drawn.replace(Instant::now()).is_none_or(|at| at.elapsed() >= UNSEEN);
+        if unseen {
+            self.follow.changed.notify_all();
+        }
     }
 
     /// Follows the player's state on one thread: asks it every second or so
@@ -166,23 +209,22 @@ impl Net {
         if std::mem::replace(&mut self.polling, true) {
             return;
         }
-        let (tx, ctx, poke, drawn) = (self.tx.clone(), self.ctx.clone(), self.poke.clone(), self.drawn.clone());
+        let (tx, ctx, follow) = (self.tx.clone(), self.ctx.clone(), self.follow.clone());
         let _ = std::thread::Builder::new().name("gengfi-state".into()).spawn(move || {
             let mut last: Option<(PlayerSnapshot, Instant)> = None;
             let mut next = Instant::now();
-            loop {
-                std::thread::sleep(Duration::from_millis(40));
-                let poked = poke.swap(false, Ordering::Relaxed);
-                let seen = now_ms().saturating_sub(drawn.load(Ordering::Relaxed)) < 8_000;
-                if !poked && (Instant::now() < next || !seen) {
-                    continue;
-                }
+            while let Some(poked) = follow.wait(next) {
                 let Ok(state) = client.state() else {
                     next = Instant::now() + Duration::from_millis(1500);
                     continue;
                 };
-                let playing = state.status == PlaybackStatus::Playing;
-                next = Instant::now() + Duration::from_millis(if playing { 1000 } else { 1500 });
+                next = Instant::now()
+                    + Duration::from_millis(match state.status {
+                        // A song about to start: heard and seen together.
+                        PlaybackStatus::Loading | PlaybackStatus::Buffering => 300,
+                        PlaybackStatus::Playing => 1000,
+                        _ => 1500,
+                    });
                 let changed = match &last {
                     None => true,
                     Some((old, at)) => {
@@ -218,15 +260,51 @@ impl Net {
     pub fn command(&self, command: gengfi_model::Command) {
         #[cfg(test)]
         self.sent.borrow_mut().push(command.clone());
-        let poke = self.poke.clone();
+        let follow = self.follow.clone();
         self.fetch(move |c| {
             let done = c.command(&command);
-            poke.store(true, Ordering::Relaxed);
+            follow.change(|w| w.poke = true);
             Msg::Done(done)
         });
     }
 
     pub fn poll(&self) -> Vec<Msg> {
         self.rx.try_iter().collect()
+    }
+}
+
+/// The window was closed (the music may go on): its threads end with it.
+impl Drop for Net {
+    fn drop(&mut self) {
+        self.follow.change(|w| w.closed = true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_player_is_followed_only_while_the_screen_is_seen() {
+        let follow = Arc::new(Follow::default());
+        let (tx, asked) = channel();
+        let thread = std::thread::spawn({
+            let follow = follow.clone();
+            move || {
+                while let Some(poked) = follow.wait(Instant::now()) {
+                    let _ = tx.send(poked);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        });
+        let a_moment = Duration::from_millis(60);
+        assert!(asked.recv_timeout(a_moment).is_err(), "nothing drawn yet");
+        follow.change(|w| w.poke = true);
+        assert_eq!(asked.recv_timeout(Duration::from_secs(5)), Ok(true), "a command was sent");
+        assert!(asked.recv_timeout(a_moment).is_err(), "once");
+        follow.change(|w| w.drawn = Some(Instant::now()));
+        assert_eq!(asked.recv_timeout(Duration::from_secs(5)), Ok(false), "on screen");
+        follow.change(|w| w.closed = true);
+        thread.join().unwrap();
     }
 }
