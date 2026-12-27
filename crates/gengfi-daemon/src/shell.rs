@@ -28,6 +28,8 @@ const OVERLAY_STATE_FILE: &str = "overlay_state.json";
 const OVERLAY_ART_PX: u32 = 256;
 /// Overlay refresh period while visible.
 const REFRESH: Duration = Duration::from_secs(1);
+/// The same while hidden: a safety net, in case an event was dropped.
+const HIDDEN_WAIT: Duration = Duration::from_secs(60);
 /// Artwork size handed to the Windows media controls (Windows downloads it).
 const MEDIA_ART_PX: u32 = 300;
 /// A reported position this far from the extrapolated one is a seek.
@@ -395,7 +397,11 @@ struct Feeder {
 
 impl Feeder {
     /// How long to wait before the next periodic refresh.
-    fn wait(&self) -> Duration {
+    fn wait(&self, visible: bool) -> Duration {
+        if !visible {
+            // Events do the rest, showing the overlay included.
+            return HIDDEN_WAIT;
+        }
         match self.next_line_in {
             Some(d) => d.clamp(Duration::from_millis(30), REFRESH),
             None => REFRESH,
@@ -408,7 +414,8 @@ impl Feeder {
         loop {
             let mut dirty = false;
             let mut position = None;
-            let wait = self.wait();
+            let visible = self.overlay.as_ref().is_some_and(|o| o.is_visible());
+            let wait = self.wait(visible);
             crossbeam_channel::select! {
                 recv(self.stop) -> _ => break,
                 recv(self.events) -> ev => match ev {
@@ -418,7 +425,6 @@ impl Feeder {
                 },
                 default(wait) => {}
             }
-            let visible = self.overlay.as_ref().is_some_and(|o| o.is_visible());
             if dirty || (visible && last_refresh.elapsed() >= wait) {
                 self.refresh();
                 last_refresh = Instant::now();

@@ -229,7 +229,7 @@ impl Extension for Scripts {
     }
 
     fn tick_interval(&self) -> Option<Duration> {
-        (self.config.watch || self.any_handler("on_tick", 0)).then_some(TICK)
+        if self.any_handler("on_tick", 0) { Some(TICK) } else { self.config.watch.then_some(RESCAN) }
     }
 
     fn on_tick(&mut self, _ctx: &ExtensionContext) {

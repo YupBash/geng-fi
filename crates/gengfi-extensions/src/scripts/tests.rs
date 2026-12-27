@@ -137,7 +137,7 @@ fn reloads_changed_added_and_removed_files() {
     let f = fixture("reload", &[("one.rhai", "fn on_start() { set_volume(10); }")], serde_json::Value::Null);
     let mut ext = Scripts::new();
     ext.start(&f.ctx).unwrap();
-    assert_eq!(ext.tick_interval(), Some(TICK));
+    assert_eq!(ext.tick_interval(), Some(RESCAN), "no on_tick: only the folder to watch");
     assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 10 }]);
 
     // Different length guarantees a new stamp even with coarse mtimes.

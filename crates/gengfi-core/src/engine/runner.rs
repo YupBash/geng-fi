@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 /// Engine tick period (timers, prefetch, history, session saves).
 pub(crate) const TICK: Duration = Duration::from_millis(250);
 /// Delay before skipping a track that failed to play.
+/// The same while nothing plays and nothing is due (results and commands wake
+/// the thread at once).
+const IDLE_TICK: Duration = Duration::from_secs(1);
 const ERROR_SKIP_DELAY: Duration = Duration::from_millis(1500);
 /// Playback stops after this many failures in a row.
 const MAX_CONSECUTIVE_FAILURES: u32 = 3;
@@ -266,7 +269,6 @@ impl Runner {
         let mut audio_rx = self.audio.events();
         let commands = self.commands.clone();
         let results = self.results.clone();
-        let tick = crossbeam_channel::tick(TICK);
         loop {
             select! {
                 recv(commands) -> msg => match msg {
@@ -274,6 +276,7 @@ impl Runner {
                     Ok(Msg::Shutdown) | Err(_) => break,
                 },
                 recv(audio_rx) -> ev => match ev {
+            let tick = crossbeam_channel::at(self.last_tick + self.tick_period());
                     Ok(ev) => self.guarded(|r| r.handle_audio(ev)),
                     Err(_) => {
                         tracing::warn!("audio event channel closed");
@@ -295,6 +298,11 @@ impl Runner {
         if let Err(p) = catch_unwind(AssertUnwindSafe(|| f(self))) {
             let msg = super::worker::panic_message(&*p);
             tracing::error!("engine handler panicked: {msg}");
+    fn tick_period(&self) -> Duration {
+        let due = self.skip_at.is_some() || self.retry_at.is_some() || self.sleep_deadline.is_some();
+        if due || self.dirty || self.snap.status.is_active() { TICK } else { IDLE_TICK }
+    }
+
             self.emit(Event::Error { error: GengfiError::internal(format!("engine error: {msg}")), video_id: None });
         }
         self.publish_snapshot();
@@ -1307,7 +1315,9 @@ impl Runner {
 
     fn on_tick(&mut self) {
         let now = Instant::now();
-        let dt = now.saturating_duration_since(self.last_tick);
+        // Not the time a late tick adds: the first one after an idle stretch,
+        // or the computer asleep.
+        let dt = now.saturating_duration_since(self.last_tick).min(TICK * 2);
         self.last_tick = now;
 
         if let Some(at) = self.skip_at

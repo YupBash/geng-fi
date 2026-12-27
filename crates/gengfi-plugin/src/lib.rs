@@ -76,7 +76,8 @@ pub trait Extension: Send {
 
     fn on_event(&mut self, _ctx: &ExtensionContext, _event: &Event) {}
 
-    /// Period of [`Extension::on_tick`], or `None` for no ticks.
+    /// Period of [`Extension::on_tick`], or `None` for no ticks. Asked again
+    /// after each hook, so it may follow what the extension is doing.
     fn tick_interval(&self) -> Option<Duration> {
         None
     }

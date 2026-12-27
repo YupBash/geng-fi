@@ -244,15 +244,20 @@ fn run_extension(
         Ok(Err(e)) => return set_failed(&status, format!("start failed: {e}")),
         Err(p) => return set_failed(&status, panic_text(p)),
     }
-    let interval = match catch_unwind(AssertUnwindSafe(|| ext.tick_interval())) {
-        Ok(i) => i.map(|d| d.max(MIN_TICK)),
-        Err(p) => return set_failed(&status, panic_text(p)),
+    // Asked again after each hook: an extension may tick faster while it has
+    // something to follow.
+    let interval = |ext: &dyn Extension| {
+        catch_unwind(AssertUnwindSafe(|| ext.tick_interval())).map(|i| i.map(|d| d.max(MIN_TICK))).map_err(panic_text)
     };
-    let mut next_tick = interval.map(|i| Instant::now() + i);
+    let mut last_tick = Instant::now();
+    let mut every = match interval(&*ext) {
+        Ok(i) => i,
+        Err(e) => return set_failed(&status, e),
+    };
     let mut events = events;
     let mut http = http;
     loop {
-        let wait = next_tick.map(|t| t.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_secs(3600));
+        let wait = every.map_or(Duration::from_secs(3600), |i| i.saturating_sub(last_tick.elapsed()));
         let outcome: std::result::Result<(), String> = select! {
             recv(stop) -> _ => break,
             recv(events) -> ev => match ev {
@@ -285,14 +290,16 @@ fn run_extension(
         if let Err(e) = outcome {
             return set_failed(&status, e);
         }
-        if let (Some(due), Some(every)) = (next_tick, interval)
-            && Instant::now() >= due
-        {
+        if every.is_some_and(|i| last_tick.elapsed() >= i) {
             if let Err(p) = catch_unwind(AssertUnwindSafe(|| ext.on_tick(&ctx))) {
                 return set_failed(&status, panic_text(p));
             }
-            next_tick = Some(Instant::now() + every);
+            last_tick = Instant::now();
         }
+        every = match interval(&*ext) {
+            Ok(i) => i,
+            Err(e) => return set_failed(&status, e),
+        };
     }
     let stopped = catch_unwind(AssertUnwindSafe(|| ext.stop(&ctx)));
     let mut s = status.lock();

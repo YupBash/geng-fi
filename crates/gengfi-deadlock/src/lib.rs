@@ -1093,7 +1093,9 @@ impl Extension for GameCompanion {
     }
 
     fn tick_interval(&self) -> Option<Duration> {
-        Some(TICK)
+        // Without a game there is only the process list to look at.
+        let following = self.active.is_some() || self.matched.is_some() || self.rocket.is_some();
+        Some(if following { TICK } else { Duration::from_secs(self.config.poll_secs.max(1)) })
     }
 
     fn on_tick(&mut self, ctx: &ExtensionContext) {
@@ -1355,7 +1357,7 @@ mod tests {
         let mut f = fixture(serde_json::json!({"on_start": {"show_overlay": true}}));
         f.ext.start(&f.ctx).unwrap();
         assert!(f.host.take_commands().is_empty());
-        assert_eq!(f.ext.tick_interval(), Some(TICK));
+        assert_eq!(f.ext.tick_interval(), Some(Duration::from_secs(3)), "only the process list to look at");
 
         f.set_procs(&["explorer.exe", "deadlock.exe"]);
         f.tick();
@@ -1461,13 +1463,14 @@ mod tests {
             s.status = PlaybackStatus::Paused;
         }
         f.ext.start(&f.ctx).unwrap();
-        assert_eq!(f.ext.tick_interval(), Some(TICK));
+        assert_eq!(f.ext.tick_interval(), Some(Duration::from_secs(5)));
         f.set_procs(&["deadlock.exe"]);
         f.tick();
         assert!(f.host.take_commands().is_empty(), "deadlock is not watched in this config");
         f.set_procs(&["robloxplayerbeta.exe"]);
         f.tick();
         assert_eq!(f.host.take_commands(), vec![Command::SetVolume { volume: 20 }, eq_on(), Command::Play]);
+        assert_eq!(f.ext.tick_interval(), Some(TICK), "a game to follow");
         f.set_procs(&[]);
         f.tick();
         assert_eq!(f.host.take_commands(), vec![eq_off(), Command::Pause]);
