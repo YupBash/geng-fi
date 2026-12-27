@@ -107,6 +107,7 @@ impl Stage {
             game_mode: &Default::default(),
             my_playlists: &self.my_playlists,
             in_room: self.in_room,
+            room_unread: self.in_room,
         };
         let mut out = self.ctx.run_ui(input, |ui| draw(ui, &mut cx));
         out.textures_delta.clear();

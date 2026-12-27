@@ -1204,6 +1204,7 @@ impl GengfiApp {
             game_mode: &self.game_mode,
             my_playlists: &self.my_playlists,
             in_room: pages.together.can_propose(),
+            room_unread: pages.together.unread(),
         };
 
         if !self.prefs.welcome_done {
@@ -1602,7 +1603,7 @@ fn top_bar(ui: &mut Ui, cx: &mut Cx<'_>, search: &mut SearchPage, can_back: bool
 }
 
 impl eframe::App for GengfiApp {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Bounded per frame so a burst of results never stalls a frame.
         for _ in 0..256 {
             match self.net.try_recv() {
@@ -1618,6 +1619,9 @@ impl eframe::App for GengfiApp {
         if let Some(link) = crate::links::take() {
             let popup = crate::views::listen_popup::ListenPopup::new(link, self.pages.settings.account_name());
             self.pages.listen = Some(popup);
+        }
+        if let Some(next) = self.pages.together.follow(&self.net) {
+            ctx.request_repaint_after(next);
         }
         self.art.drain();
         self.poll_game_mode();

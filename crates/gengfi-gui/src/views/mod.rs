@@ -191,6 +191,8 @@ pub struct Cx<'a> {
     pub my_playlists: &'a crate::state::Loadable<Vec<gengfi_model::PlaylistSummary>>,
     /// In a listening room with a chat: songs can be proposed there.
     pub in_room: bool,
+    /// Its chat has something new.
+    pub room_unread: bool,
 }
 
 impl Cx<'_> {

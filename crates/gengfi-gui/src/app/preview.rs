@@ -564,7 +564,7 @@ fn preview_room(p: &mut Preview, guests: u8) {
             say(5, "Lea", false, "", Some(song(&dir, 2, "Paper Boats", "Sunday Cooking"))),
         ]
     };
-    p.app.pages.together.apply(Ok(RoomStatus {
+    let room = RoomStatus {
         role: Some(RoomRole::Host),
         host_name: "YupBash".into(),
         host_photo: photo(4),
@@ -577,7 +577,15 @@ fn preview_room(p: &mut Preview, guests: u8) {
         tunnel: TunnelState::Ready,
         invite: gengfi_model::listen::RoomInvite::new("four-random-words", &"0a".repeat(16)),
         ..Default::default()
-    }));
+    };
+    p.app.pages.together.apply(Ok(room.clone()));
+    if guests > 0 {
+        // Said just now: bubbles.
+        let mut room = room;
+        room.chat.push(say(6, "Nox", false, "♥", None));
+        room.chat.push(say(7, "Lea", false, "I love this one", None));
+        p.app.pages.together.apply(Ok(room));
+    }
 }
 
 fn shots() -> Vec<Shot> {

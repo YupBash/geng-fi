@@ -5,7 +5,7 @@ use crate::i18n::{tr, trf};
 use crate::net::Msg;
 use crate::theme::{self, Icon, palette, space};
 use crate::views::Cx;
-use crate::widgets::campfire::{self, Person};
+use crate::widgets::campfire::{self, Person, Reaction, Says, Song};
 use crate::widgets::{art, buttons, common};
 use egui::{Color32, Rect, RichText, Ui, pos2, vec2};
 use gengfi_model::api::{RoomHostRequest, RoomMessage, RoomRole, RoomSayRequest, RoomStatus, TunnelState};
@@ -15,7 +15,11 @@ use gengfi_model::{Command, Track};
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(700);
+/// The same while another page shows.
+const POLL_AWAY: Duration = Duration::from_secs(3);
 const CHAT_WIDTH: f32 = 320.0;
+/// How long a bubble stays above who spoke.
+const BUBBLE: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Default)]
 pub struct TogetherPage {
@@ -30,6 +34,10 @@ pub struct TogetherPage {
     polled: Option<Instant>,
     /// What was copied last.
     copied: Option<String>,
+    /// The last message each side of the picture knows: seen here, and when the
+    /// new ones came (for the bubbles).
+    seen: u64,
+    heard: Vec<(u64, Instant)>,
 }
 
 impl TogetherPage {
@@ -40,10 +48,46 @@ impl TogetherPage {
                 if s.role.is_some() {
                     self.error = None;
                 }
+                let same_room = self.status.role.is_some() && self.status.host_name == s.host_name;
+                let known = self.status.chat.last().map_or(0, |m| m.id);
+                if same_room {
+                    self.heard.retain(|(_, at)| at.elapsed() < BUBBLE);
+                    self.heard.extend(s.chat.iter().filter(|m| m.id > known).map(|m| (m.id, Instant::now())));
+                } else {
+                    self.heard.clear();
+                    self.seen = 0;
+                }
                 self.status = s;
             }
             Err(e) => self.error = Some(explain(&e.message)),
         }
+    }
+
+    /// Something was said since the room was last looked at.
+    pub fn unread(&self) -> bool {
+        self.status.role.is_some() && self.status.chat.last().is_some_and(|m| m.id > self.seen)
+    }
+
+    /// Keeps up with the room while another page shows. Returns when to look
+    /// again.
+    pub fn follow(&mut self, net: &crate::net::Net) -> Option<Duration> {
+        self.status.role?;
+        if self.polled.is_none_or(|t| t.elapsed() >= POLL_AWAY) && !self.busy {
+            self.polled = Some(Instant::now());
+            net.fetch(|c| Msg::Room(c.room()));
+        }
+        Some(POLL_AWAY)
+    }
+
+    /// What `name` said a moment ago.
+    fn just_said(&self, name: &str, host: bool) -> Option<Says<'_>> {
+        let recent = |id| self.heard.iter().any(|(n, at)| *n == id && at.elapsed() < BUBBLE);
+        let message = self.status.chat.iter().rev().find(|m| m.host == host && m.name == name && recent(m.id))?;
+        Some(match (Reaction::read(&message.text), &message.track) {
+            (Some(reaction), _) => Says::Reaction(reaction),
+            (None, Some(track)) if message.text.is_empty() => Says::Words(&track.title),
+            _ => Says::Words(&message.text),
+        })
     }
 
     /// In a room whose chat takes proposals.
@@ -61,6 +105,7 @@ impl TogetherPage {
             self.name = account.unwrap_or_default().to_owned();
         }
         if self.status.role.is_some() {
+            self.seen = self.status.chat.last().map_or(0, |m| m.id);
             self.room(ui, cx);
             self.error_line(ui);
             return;
@@ -178,7 +223,7 @@ impl TogetherPage {
         let wide = rect.width() >= 760.0;
         let (scene, area, chat) = if wide {
             let chat = Rect::from_min_max(
-                pos2(rect.left() + space::M, rect.top() + (height * 0.3).max(space::M)),
+                pos2(rect.left() + space::M, rect.top() + space::M),
                 pos2(rect.left() + space::M + CHAT_WIDTH, rect.bottom() - space::M),
             );
             (rect, rect.with_min_x(chat.right()), chat)
@@ -187,15 +232,38 @@ impl TogetherPage {
             (rect.with_max_y(split), rect.with_max_y(split), rect.with_min_y(split + space::S))
         };
         let photo = |n: usize| status.photos.get(n).and_then(Option::as_deref);
-        let guests: Vec<Person<'_>> =
-            status.members.iter().enumerate().map(|(n, name)| Person { name, photo: photo(n) }).collect();
-        let me = Person { name: &status.host_name, photo: status.host_photo.as_deref() };
+        let guests: Vec<Person<'_>> = status
+            .members
+            .iter()
+            .enumerate()
+            .map(|(n, name)| Person { name, photo: photo(n), says: self.just_said(name, false) })
+            .collect();
+        let me = Person {
+            name: &status.host_name,
+            photo: status.host_photo.as_deref(),
+            says: self.just_said(&status.host_name, true),
+        };
         let moving = cx.visible && !crate::custom::still();
         let beat = if moving { cx.now_ms / campfire::FRAME_MS } else { 0 };
         if moving {
             ui.ctx().request_repaint_after(Duration::from_millis(campfire::FRAME_MS));
         }
-        campfire::paint(ui, cx.art, scene, area, &me, &guests, beat);
+        let track = cx.player.current_track();
+        let artist = track.map(Track::artist_line).unwrap_or_default();
+        let song = track.map(|t| Song {
+            title: &t.title,
+            artist: &artist,
+            cover: &t.thumbnails,
+            progress: t.duration_ms.map_or(0.0, |d| cx.player.position(cx.now_ms) as f32 / d.max(1) as f32),
+        });
+        let sky = campfire::paint(ui, cx.art, scene, area, &me, &guests, song.as_ref(), beat);
+        if let Some(song) = &song {
+            let response = ui.interact(sky, ui.scope_id().with("room-song"), egui::Sense::click());
+            buttons::speak(&response, egui::Role::Button, song.title);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Now playing")).clicked() {
+                cx.navigate(crate::nav::Route::NowPlaying);
+            }
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(chat), |ui| self.chat(ui, cx, &status, host));
     }
 
@@ -221,7 +289,10 @@ impl TogetherPage {
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(8, 7, 16, 235));
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(space::M)), |ui| {
-            let lines = ui.available_height() - theme::CONTROL_HEIGHT - space::S;
+            let writes = status.can_chat && status.connected;
+            let gaps = 3.0 * ui.spacing().item_spacing.y;
+            let reactions = if writes { REACTION + space::S + gaps } else { 0.0 };
+            let lines = ui.available_height() - theme::CONTROL_HEIGHT - space::S - reactions;
             egui::ScrollArea::vertical()
                 .id_salt("room-chat")
                 .max_height(lines)
@@ -239,7 +310,9 @@ impl TogetherPage {
                     }
                 });
             ui.add_space(space::S);
-            if status.can_chat && status.connected {
+            if writes {
+                reactions_row(ui, cx);
+                ui.add_space(space::S);
                 self.write(ui, cx);
             }
         });
@@ -320,12 +393,49 @@ fn faint(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(text).wrap());
 }
 
+/// Side of the reaction buttons.
+const REACTION: f32 = 32.0;
+
+/// The quick answers.
+fn reactions_row(ui: &mut Ui, cx: &mut Cx<'_>) {
+    ui.horizontal(|ui| {
+        for reaction in Reaction::ALL {
+            let label = match reaction {
+                Reaction::Heart => tr("Send a heart"),
+                Reaction::Star => tr("Send a star"),
+                Reaction::Note => tr("Send a note"),
+            };
+            let (rect, response) = ui.allocate_exact_size(vec2(44.0, REACTION), egui::Sense::click());
+            let p = palette::current();
+            let fill = if response.hovered() { p.active } else { p.hover };
+            ui.painter().rect_filled(rect, theme::radius_control(), fill);
+            buttons::focus_ring(ui, &response, rect, theme::radius_control());
+            reaction.paint(ui.painter(), rect.center(), 16.0);
+            buttons::speak(&response, egui::Role::Button, label);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked() {
+                let request = RoomSayRequest { text: reaction.text().to_owned(), track: None };
+                cx.net.fetch(move |c| Msg::Room(c.room_say(&request)));
+            }
+        }
+    });
+}
+
 /// A message of the chat: words, and the song it proposes.
 fn line(ui: &mut Ui, cx: &mut Cx<'_>, message: &RoomMessage, can_play: bool) {
     let mut text = egui::text::LayoutJob::default();
     let mut add = |t: &str, font, color| text.append(t, 0.0, egui::TextFormat::simple(font, color));
     let name_color = if message.host { campfire::HOST } else { palette::accent() };
     add(&message.name, theme::strong(theme::size::LABEL), name_color);
+    if let Some(reaction) = Reaction::read(&message.text) {
+        ui.horizontal(|ui| {
+            ui.label(text);
+            let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
+            reaction.paint(ui.painter(), rect.center(), 16.0);
+        });
+        ui.add_space(space::S);
+        return;
+    }
+    let mut add = |t: &str, font, color| text.append(t, 0.0, egui::TextFormat::simple(font, color));
     let words = if message.text.is_empty() { tr("proposes a song") } else { &message.text };
     let color = if message.text.is_empty() { palette::text_dim() } else { palette::text() };
     add(&format!("  {words}"), theme::regular(theme::size::LABEL), color);
@@ -395,6 +505,27 @@ pub fn explain(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_messages_show_as_a_bubble_and_in_the_menu() {
+        let message =
+            |id, name: &str, text: &str| RoomMessage { id, name: name.into(), text: text.into(), ..Default::default() };
+        let room =
+            |chat| RoomStatus { role: Some(RoomRole::Host), host_name: "Ben".into(), chat, ..Default::default() };
+        let mut page = TogetherPage::default();
+        assert!(!page.unread());
+        // Said before we looked: no bubble.
+        page.apply(Ok(room(vec![message(1, "Lea", "old")])));
+        assert!(page.unread() && page.just_said("Lea", false).is_none());
+        page.seen = 1;
+        page.apply(Ok(room(vec![message(1, "Lea", "old"), message(2, "Lea", "♥")])));
+        assert!(page.unread());
+        assert!(matches!(page.just_said("Lea", false), Some(Says::Reaction(Reaction::Heart))));
+        assert!(page.just_said("Lea", true).is_none() && page.just_said("Nox", false).is_none());
+        // Out of the room, nothing is left to read.
+        page.apply(Ok(RoomStatus::default()));
+        assert!(!page.unread());
+    }
 
     #[test]
     fn links_and_codes_are_invitations() {

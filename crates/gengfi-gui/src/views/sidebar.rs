@@ -111,6 +111,10 @@ fn item(ui: &mut Ui, cx: &mut Cx<'_>, item: &Item, current: &Route, compact: boo
         let icon_color = if selected { palette::accent() } else { fg };
         let icon_center = if compact { rect.center() } else { pos2(rect.left() + ICON_X, rect.center().y) };
         common::paint_icon(ui, icon_center, icon, 16.0, icon_color);
+        if *route == Route::Together && cx.room_unread && !selected {
+            let at = if compact { icon_center + vec2(10.0, -8.0) } else { pos2(rect.right() - 14.0, rect.center().y) };
+            ui.painter().circle_filled(at, 4.0, palette::accent());
+        }
         if !compact {
             let font = if selected { theme::strong(theme::size::LABEL) } else { theme::regular(theme::size::LABEL) };
             let x = rect.left() + LABEL_X;

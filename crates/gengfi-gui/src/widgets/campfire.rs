@@ -13,6 +13,8 @@ const TREES: Color32 = Color32::from_rgb(0x14, 0x15, 0x26);
 const GROUND: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x2C);
 const STAR: Color32 = Color32::from_rgb(0x8A, 0x86, 0xA8);
 const MOON: Color32 = Color32::from_rgb(0xF2, 0xE6, 0xBC);
+const CLOUD: Color32 = Color32::from_rgb(0x34, 0x33, 0x52);
+const CLOUD_DARK: Color32 = Color32::from_rgb(0x25, 0x24, 0x3E);
 const LOG: Color32 = Color32::from_rgb(0x5A, 0x3A, 0x24);
 const LOG_LIGHT: Color32 = Color32::from_rgb(0x7A, 0x52, 0x33);
 const FLAME: [Color32; 3] =
@@ -28,6 +30,84 @@ pub const FRAME_MS: u64 = 140;
 pub struct Person<'a> {
     pub name: &'a str,
     pub photo: Option<&'a str>,
+    /// What this person just said.
+    pub says: Option<Says<'a>>,
+}
+
+/// What a bubble holds.
+#[derive(Clone, Copy)]
+pub enum Says<'a> {
+    Words(&'a str),
+    Reaction(Reaction),
+}
+
+/// A quick answer. It travels as one character of the chat, which every
+/// version shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    Heart,
+    Star,
+    Note,
+}
+
+impl Reaction {
+    pub const ALL: [Reaction; 3] = [Reaction::Heart, Reaction::Star, Reaction::Note];
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Reaction::Heart => "♥",
+            Reaction::Star => "★",
+            Reaction::Note => "♪",
+        }
+    }
+
+    pub fn read(text: &str) -> Option<Reaction> {
+        Reaction::ALL.into_iter().find(|r| r.text() == text)
+    }
+
+    /// Draws it centred on `at`, `size` high.
+    pub fn paint(self, painter: &egui::Painter, at: egui::Pos2, size: f32) {
+        let (rows, color): (&[&str], _) = match self {
+            Reaction::Heart => (&[".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."], FLAME[0]),
+            Reaction::Star => {
+                (&["...#...", "...#...", "#######", ".#####.", "..###..", ".##.##.", "#.....#"], FLAME[2])
+            }
+            Reaction::Note => (
+                &["..#####", "..#...#", "..#...#", "..#...#", ".##..##", "###.###", ".#...#."],
+                Color32::from_rgb(0xC4, 0xB5, 0xFD),
+            ),
+        };
+        let unit = size / 7.0;
+        let from = at - vec2(7.0, rows.len() as f32) * unit / 2.0;
+        sprite(painter, from, unit, rows, &[('#', color)]);
+    }
+}
+
+/// The song playing, written in the sky.
+pub struct Song<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub cover: &'a [Thumbnail],
+    /// How far it is, from 0 to 1.
+    pub progress: f32,
+}
+
+/// Draws `rows` of characters as squares of `unit`; `inks` gives the colour of
+/// each character, the others are see-through.
+fn sprite(p: &egui::Painter, from: egui::Pos2, unit: f32, rows: &[&str], inks: &[(char, Color32)]) {
+    for (y, row) in rows.iter().enumerate() {
+        let row = row.as_bytes();
+        let mut x = 0;
+        while x < row.len() {
+            // Neighbours of one colour make one rectangle.
+            let same = row[x..].iter().take_while(|c| **c == row[x]).count();
+            if let Some((_, color)) = inks.iter().find(|(c, _)| *c == char::from(row[x])) {
+                let at = from + vec2(x as f32, y as f32) * unit;
+                p.rect_filled(Rect::from_min_size(at, vec2(same as f32, 1.0) * unit), 0.0, *color);
+            }
+            x += same;
+        }
+    }
 }
 
 /// Where everybody sits: the host's photo, the guests', and their side.
@@ -40,11 +120,12 @@ struct Seats {
 /// A photo with the log under it and the name.
 fn tile(photo: Rect) -> Rect {
     let side = photo.width();
-    Rect::from_min_max(photo.min - vec2(12.0, 4.0), photo.max + vec2(12.0, if side > 60.0 { 40.0 } else { 28.0 }))
+    Rect::from_min_max(photo.min - vec2(12.0, 4.0), photo.max + vec2(12.0, if side > 60.0 { 44.0 } else { 32.0 }))
 }
 
 /// Seats `guests` people in `area` around the fire: as big as they fit.
-fn seats(area: Rect, guests: usize) -> Seats {
+/// Nobody sits in `sky`.
+fn seats(area: Rect, sky: Rect, guests: usize) -> Seats {
     let mut found = None;
     for side in [64.0f32, 56.0, 48.0, 42.0, 36.0, 30.0, 26.0, 22.0, 18.0] {
         let seats = seats_of(area, guests, side);
@@ -52,6 +133,7 @@ fn seats(area: Rect, guests: usize) -> Seats {
         let free = |i: usize| {
             area.contains_rect(tiles[i])
                 && !tiles[i].intersects(seats.fire)
+                && !tiles[i].intersects(sky)
                 && tiles[..i].iter().all(|t| !t.intersects(tiles[i]))
         };
         let fits = (0..tiles.len()).all(free);
@@ -68,10 +150,10 @@ fn seats_of(area: Rect, guests: usize, side: f32) -> Seats {
     let center = pos2(area.center().x, area.top() + area.height() * if guests > 8 { 0.58 } else { 0.66 });
     let fire = Rect::from_center_size(center, Vec2::splat((side * 1.1).max(48.0)));
     // The host behind the fire, facing everybody.
-    let host = Rect::from_center_size(pos2(center.x, fire.top() - 42.0 - big / 2.0), Vec2::splat(big));
+    let host = Rect::from_center_size(pos2(center.x, fire.top() - 46.0 - big / 2.0), Vec2::splat(big));
     let reach = vec2(
         (area.width() / 2.0 - side / 2.0 - 14.0).min(area.height() * 0.95),
-        (area.bottom() - center.y - side / 2.0 - 30.0).max(0.0),
+        (area.bottom() - center.y - side / 2.0 - 34.0).max(0.0),
     );
     // Clockwise from the host's side; nobody sits where the host is.
     let gap = if guests <= 2 { 90.0 } else { 62.0 };
@@ -100,7 +182,8 @@ fn seats_of(area: Rect, guests: usize, side: f32) -> Seats {
 }
 
 /// Draws the room in `rect`; people sit in `area`, the part nothing covers.
-/// `beat` moves the fire: a count of [`FRAME_MS`].
+/// `beat` moves the fire: a count of [`FRAME_MS`]. Returns where the song is.
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
     ui: &Ui,
     cache: &mut ArtworkCache,
@@ -108,15 +191,19 @@ pub fn paint(
     area: Rect,
     host: &Person<'_>,
     guests: &[Person<'_>],
+    song: Option<&Song<'_>>,
     beat: u64,
-) {
+) -> Rect {
+    let sky = song_place(area);
     if !ui.is_rect_visible(rect) {
-        return;
+        return sky;
     }
-    let seats = seats(area.shrink(6.0), guests.len());
+    let seats = seats(area.shrink(6.0), sky, guests.len());
     let px = (rect.height() / 150.0).round().clamp(2.0, 6.0);
-    scenery(ui, rect, px);
+    scenery(ui, rect, px, beat);
+    camp(ui, rect, area, px, beat);
     glow(ui, rect, seats.fire, px);
+    song_cloud(ui, cache, sky, song);
     // Those at the back first: a name may touch the seat behind.
     person(ui, cache, seats.host, host, true, px);
     let mut order: Vec<usize> = (0..guests.len()).collect();
@@ -132,9 +219,186 @@ pub fn paint(
     if !fire_drawn {
         fire(ui, seats.fire, beat);
     }
+    // Bubbles over everything else.
+    for (photo, person) in seats.guests.iter().zip(guests).chain([(&seats.host, host)]) {
+        if let Some(says) = person.says {
+            bubble(ui, area, *photo, says);
+        }
+    }
+    sky
 }
 
-fn scenery(ui: &Ui, rect: Rect, px: f32) {
+/// Where the song is written: the top of the sky, as big as there is room.
+fn song_place(area: Rect) -> Rect {
+    let high = if area.height() > 480.0 { 88.0 } else { 56.0 };
+    let wide = (area.width() - 110.0).clamp(180.0, if high > 60.0 { 340.0 } else { 250.0 });
+    let top = area.top() + if high > 60.0 { 22.0 } else { 12.0 };
+    Rect::from_min_size(pos2(area.center().x - wide / 2.0, top), vec2(wide, high))
+}
+
+/// A cloud with the cover, the title, the artist and how far the song is.
+fn song_cloud(ui: &Ui, cache: &mut ArtworkCache, rect: Rect, song: Option<&Song<'_>>) {
+    let p = ui.painter();
+    let step = 6.0;
+    // Bumps above and below, then the body, whose corners are cut in steps.
+    let part = |x: f32, y: f32, w: f32, h: f32, color| {
+        let from = rect.min + vec2(rect.width() * x, y);
+        p.rect_filled(Rect::from_min_size(from, vec2(rect.width() * w, h)), 0.0, color);
+    };
+    let high = rect.height();
+    part(0.10, high, 0.26, step, CLOUD_DARK);
+    part(0.48, high, 0.38, step, CLOUD_DARK);
+    part(0.16, -step, 0.30, step, CLOUD);
+    part(0.22, -2.0 * step, 0.15, step, CLOUD);
+    part(0.54, -step, 0.26, step, CLOUD);
+    p.rect_filled(rect.expand2(vec2(2.0 * step, -2.0 * step)), 0.0, CLOUD);
+    p.rect_filled(rect.expand2(vec2(step, -step)), 0.0, CLOUD);
+    p.rect_filled(rect, 0.0, CLOUD);
+    p.rect_filled(rect.with_min_y(rect.bottom() - step), 0.0, CLOUD_DARK);
+    let inside = rect.shrink2(vec2(8.0, 10.0));
+    let Some(song) = song else {
+        let font = theme::strong(theme::size::LABEL);
+        p.text(rect.center(), Align2::CENTER_CENTER, tr("Nothing is playing"), font, Color32::WHITE);
+        return;
+    };
+    let side = inside.height() - step;
+    let cover = Rect::from_min_size(inside.min, Vec2::splat(side));
+    art::paint(ui, cache, cover, song.cover, 0, song.title);
+    let (x, room) = (cover.right() + 12.0, inside.right() - cover.right() - 12.0);
+    let tall = high > 60.0;
+    let (big, small) =
+        if tall { (theme::size::SECTION, theme::size::SECONDARY) } else { (theme::size::LABEL, theme::size::CAPTION) };
+    let y = cover.top() + side * 0.24;
+    common::paint_elided(ui, pos2(x, y), song.title, theme::strong(big), Color32::WHITE, room);
+    let soft = Color32::from_rgb(0xC9, 0xC6, 0xDE);
+    let y = cover.top() + side * if tall { 0.60 } else { 0.72 };
+    common::paint_elided(ui, pos2(x, y), song.artist, theme::regular(small), soft, room);
+    if tall {
+        let line = Rect::from_min_size(pos2(x, cover.bottom() - 6.0), vec2(room, 4.0));
+        p.rect_filled(line, 0.0, CLOUD_DARK);
+        let done = (room * song.progress.clamp(0.0, 1.0) / 4.0).round() * 4.0;
+        p.rect_filled(line.with_max_x(x + done), 0.0, HOST);
+    }
+}
+
+/// What someone just said, above their photo.
+fn bubble(ui: &Ui, area: Rect, photo: Rect, says: Says<'_>) {
+    let p = ui.painter();
+    let ink = Color32::from_rgb(0x14, 0x12, 0x20);
+    let paper = Color32::from_rgb(0xF4, 0xF1, 0xFA);
+    let words = match says {
+        Says::Words(text) => Some(common::elided(ui, text, theme::strong(theme::size::SECONDARY), ink, 190.0)),
+        Says::Reaction(_) => None,
+    };
+    let size = words.as_ref().map_or(vec2(26.0, 24.0), |g| g.size()) + vec2(16.0, 10.0);
+    let mut rect = Rect::from_center_size(pos2(photo.center().x, photo.top() - 12.0 - size.y / 2.0), size);
+    let (left, right) = (area.left() + 6.0, area.right() - 6.0);
+    rect = rect.translate(vec2((left - rect.left()).max(0.0) - (rect.right() - right).max(0.0), 0.0));
+    p.rect_filled(rect.expand2(vec2(3.0, -3.0)), 0.0, paper);
+    p.rect_filled(rect, 0.0, paper);
+    let tip = pos2(photo.center().x, rect.bottom());
+    p.rect_filled(Rect::from_min_size(tip - vec2(6.0, 0.0), vec2(9.0, 3.0)), 0.0, paper);
+    p.rect_filled(Rect::from_min_size(tip - vec2(6.0, -3.0), vec2(4.0, 3.0)), 0.0, paper);
+    match (words, says) {
+        (Some(text), _) => {
+            p.galley(rect.center() - text.size() / 2.0, text, ink);
+        }
+        (None, Says::Reaction(reaction)) => reaction.paint(p, rect.center(), 22.0),
+        (None, Says::Words(_)) => {}
+    }
+}
+
+/// The camp: tents under a string of lights, and what lies around.
+fn camp(ui: &Ui, rect: Rect, area: Rect, px: f32, beat: u64) {
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let ground = rect.top() + rect.height() * HORIZON;
+    let across = |x: f32| area.left() + area.width() * x;
+    // Tents, their feet on the grass.
+    let tall = (area.width() / px * 0.13).clamp(14.0, 26.0).round();
+    let foot = ground + 7.0 * px;
+    tent(&p, pos2(across(0.21), foot), px, tall, [0x4F7A5A, 0x36573F, 0x24402D], true);
+    tent(&p, pos2(across(0.80), foot + 2.0 * px), px, tall - 2.0, [0xA85A3C, 0x7C3F2A, 0x4E2619], false);
+
+    // The string of lights hangs between two poles.
+    let (from, to) = (across(0.05), across(0.95));
+    let top = ground - (tall + 9.0) * px;
+    let cord = Color32::from_rgb(0x3A, 0x36, 0x52);
+    for x in [from, to] {
+        p.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + px, foot)), 0.0, LOG);
+    }
+    let count = ((to - from) / px) as i32;
+    for i in 0..count {
+        // Three sags from pole to pole.
+        let share = i as f32 / count as f32 * 3.0;
+        let sag = (share.fract() * std::f32::consts::PI).sin() * 7.0;
+        let at = pos2(from + i as f32 * px, top + sag.round() * px);
+        p.rect_filled(Rect::from_min_size(at, Vec2::splat(px)), 0.0, cord);
+        if i % 9 == 5 {
+            let lit = !(beat / 6 + (i / 9) as u64).is_multiple_of(5);
+            let color = if lit { FLAME[2] } else { FLAME[1].gamma_multiply(0.6) };
+            let lamp = Rect::from_min_size(at + vec2(0.0, px), vec2(px, px * 2.0));
+            p.rect_filled(lamp.expand(px * 1.5), 0.0, FLAME[1].gamma_multiply(0.10));
+            p.rect_filled(lamp, 0.0, color);
+        }
+    }
+
+    let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let floor = |y: f32| ground + (rect.bottom() - ground) * y;
+    // A guitar leaning on the first tent, a lantern by the other one.
+    let guitar = ["....#", "....o", "...o.", "...o.", "..o..", ".##..", "####.", "#k##.", "####.", ".##.."];
+    let inks = [('#', ink(0xB8733A)), ('o', ink(0x6B4427)), ('k', ink(0x2A1A10))];
+    sprite(&p, pos2(across(0.21) + (tall + 3.0) * px, foot - 9.0 * px), px, &guitar, &inks);
+    let lantern = [".kk.", "k..k", "kkkk", "kyyk", "kyyk", "kkkk"];
+    let at = pos2(across(0.80) - (tall + 7.0) * px, foot - 3.0 * px);
+    p.rect_filled(Rect::from_min_size(at, vec2(4.0, 6.0) * px).expand(px * 3.0), 0.0, FLAME[1].gamma_multiply(0.10));
+    sprite(&p, at, px, &lantern, &[('k', ink(0x4A4660)), ('y', FLAME[2])]);
+    // Bushes, stones and mushrooms, away from the seats.
+    let bush = ["...##...", ".######.", "##g###g#", "########"];
+    let stone = [".###.", "#####", "#ddd#"];
+    let mushroom = [".rr.", "rwrr", ".ss.", ".ss."];
+    let greens = [('#', ink(0x22392E)), ('g', ink(0x2F4E3D))];
+    let greys = [('#', ink(0x3C3C52)), ('d', ink(0x2C2C40))];
+    let reds = [('r', ink(0xB5483A)), ('w', ink(0xE8D9CC)), ('s', ink(0xBFAF9C))];
+    for (x, y) in [(0.02, 0.10), (0.43, 0.02), (0.60, 0.03), (0.93, 0.12)] {
+        sprite(&p, pos2(across(x), floor(y) - 2.0 * px), px, &bush, &greens);
+    }
+    for (x, y) in [(0.33, 0.93), (0.71, 0.90), (0.03, 0.66)] {
+        sprite(&p, pos2(across(x), floor(y) - 2.0 * px), px, &stone, &greys);
+    }
+    for (x, y) in [(0.05, 0.92), (0.09, 0.95), (0.95, 0.84)] {
+        sprite(&p, pos2(across(x), floor(y) - 4.0 * px), px, &mushroom, &reds);
+    }
+}
+
+/// A tent `tall` squares high standing on `foot`, open in front.
+fn tent(p: &egui::Painter, foot: egui::Pos2, px: f32, tall: f32, [light, dark, inside]: [u32; 3], lamp: bool) {
+    let ink = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let row = |y: f32, from: f32, to: f32, color| {
+        let at = pos2(foot.x + from * px, foot.y - (tall - y) * px);
+        p.rect_filled(Rect::from_min_size(at, vec2((to - from) * px, px)), 0.0, color);
+    };
+    for i in 0..tall as i32 {
+        let y = i as f32;
+        let half = (y * 0.95).round() + 1.0;
+        row(y, -half, 0.0, ink(light));
+        row(y, 0.0, half, ink(dark));
+        // The seams, and the opening.
+        row(y, -half, -half + 1.0, ink(dark));
+        let open = ((y - tall * 0.32) * 0.5).round();
+        if open > 0.0 {
+            row(y, -open, open, ink(inside));
+            if lamp && y > tall * 0.6 {
+                row(y, -open + 1.0, open - 1.0, FLAME[1].gamma_multiply(0.55));
+            }
+        }
+    }
+    // The pole's end, and the pegs.
+    row(-1.0, -0.5, 0.5, LOG_LIGHT);
+    row(tall - 1.0, -tall - 2.0, -tall, LOG_LIGHT);
+    row(tall - 1.0, tall, tall + 2.0, LOG_LIGHT);
+}
+
+fn scenery(ui: &Ui, rect: Rect, px: f32, beat: u64) {
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let block = |x: f32, y: f32, w: f32, h: f32, color| {
         p.rect_filled(Rect::from_min_size(rect.min + vec2(x, y) * px, vec2(w, h) * px), 0.0, color);
@@ -155,6 +419,14 @@ fn scenery(ui: &Ui, rect: Rect, px: f32) {
     let moon = [(3, 5), (1, 5), (0, 5), (0, 4), (0, 4), (0, 4), (0, 5), (1, 5), (3, 5)];
     for (row, (x, wide)) in moon.into_iter().enumerate() {
         block((w * 0.86).round() + x as f32, 8.0 + row as f32, wide as f32, 1.0, MOON);
+    }
+    // Clouds going by, slowly.
+    for (start, y, wide) in [(20.0, 0.10, 26.0), (150.0, 0.24, 18.0), (260.0, 0.05, 20.0)] {
+        let x = (start + (beat / 12) as f32) % (w + wide) - wide;
+        let y = (horizon * y).round();
+        let faint = CLOUD.gamma_multiply(0.45);
+        block(x + 5.0, y, wide - 12.0, 2.0, faint);
+        block(x, y + 2.0, wide, 2.0, faint);
     }
     // Pines of uneven heights.
     let mut x = -4.0;
@@ -229,9 +501,19 @@ fn fire(ui: &Ui, rect: Rect, beat: u64) {
 fn person(ui: &Ui, cache: &mut ArtworkCache, photo: Rect, person: &Person<'_>, host: bool, px: f32) {
     let p = ui.painter();
     let edge = px.min(4.0);
-    let log = Rect::from_min_max(photo.left_bottom() + vec2(-8.0, -edge), photo.right_bottom() + vec2(8.0, edge * 1.5));
+    // A log to sit on: bark, light on top, and its two cut ends.
+    let high = if photo.width() > 40.0 { 12.0 } else { 9.0 };
+    let log =
+        Rect::from_min_max(photo.left_bottom() + vec2(-11.0, -3.0), photo.right_bottom() + vec2(11.0, high - 3.0));
     p.rect_filled(log, 0.0, LOG);
-    p.rect_filled(log.with_max_y(log.top() + edge), 0.0, LOG_LIGHT);
+    p.rect_filled(log.with_max_y(log.top() + high / 4.0), 0.0, LOG_LIGHT);
+    let bark = Color32::from_rgb(0x43, 0x2A, 0x1A);
+    p.rect_filled(log.with_min_y(log.bottom() - high / 4.0), 0.0, bark);
+    for x in [log.left(), log.right() - 7.0] {
+        let end = Rect::from_min_size(pos2(x, log.top()), vec2(7.0, high));
+        p.rect_filled(end, 0.0, Color32::from_rgb(0xC0, 0x91, 0x5E));
+        p.rect_filled(end.shrink2(vec2(2.0, high / 4.0)), 0.0, LOG_LIGHT);
+    }
     // The frame leaves its corners out.
     let frame = if host { HOST } else { Color32::from_rgb(0xE8, 0xE4, 0xF2) };
     p.rect_filled(photo.expand2(vec2(edge, 0.0)), 0.0, frame);
@@ -280,16 +562,27 @@ mod tests {
         for (w, h) in [(900.0, 620.0), (640.0, 520.0), (560.0, 400.0)] {
             let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(w, h));
             for guests in 0..=12 {
-                let s = seats(area, guests);
+                let sky = song_place(area);
+                let s = seats(area, sky, guests);
                 assert_eq!(s.guests.len(), guests);
                 let tiles: Vec<Rect> = s.guests.iter().chain([&s.host]).map(|r| tile(*r)).collect();
                 for (i, t) in tiles.iter().enumerate() {
                     assert!(area.contains_rect(*t), "{guests} in {w}x{h}: {t:?}");
+                    assert!(!t.intersects(sky), "{guests} in {w}x{h}: in the sky");
                     assert!(!t.intersects(s.fire), "{guests} in {w}x{h}: in the fire");
                     assert!(tiles[..i].iter().all(|o| !o.intersects(*t)), "{guests} in {w}x{h}: on each other");
                 }
                 assert!(s.guests.iter().all(|g| g.width() < s.host.width()), "the host is bigger");
             }
         }
+    }
+
+    #[test]
+    fn a_reaction_is_one_character_of_the_chat() {
+        for r in Reaction::ALL {
+            assert_eq!(Reaction::read(r.text()), Some(r));
+            assert_eq!(r.text().chars().count(), 1);
+        }
+        assert_eq!(Reaction::read("♥♥"), None);
     }
 }
