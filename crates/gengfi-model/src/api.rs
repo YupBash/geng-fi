@@ -425,8 +425,8 @@ impl RoomStatus {
     }
 }
 
-/// Songs to come shown in a room.
-pub const ROOM_QUEUE: usize = 20;
+/// Songs to come shown in a room: all of them, but for endless queues.
+pub const ROOM_QUEUE: usize = 200;
 
 /// Longest message of a room's chat, in characters.
 pub const MAX_ROOM_TEXT: usize = 300;

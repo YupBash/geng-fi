@@ -6,11 +6,16 @@ use gengfi_model::{Track, VideoId};
 struct FakePlayer {
     snapshot: Mutex<PlayerSnapshot>,
     commands: Mutex<Vec<Command>>,
+    upcoming: Mutex<Vec<Track>>,
 }
 
 impl Player for FakePlayer {
     fn snapshot(&self) -> PlayerSnapshot {
         self.snapshot.lock().clone()
+    }
+    fn upcoming(&self) -> (Vec<Track>, usize) {
+        let all = self.upcoming.lock();
+        (all.iter().take(ROOM_QUEUE).cloned().collect(), all.len())
     }
     fn dispatch(&self, command: Command) -> Result<()> {
         self.commands.lock().push(command);
@@ -486,4 +491,28 @@ fn the_host_knows_who_hears_the_same_thing() {
     // Another song plays there: seen at once.
     *guest_player.snapshot.lock() = playing("aaaaaaaaaaa", 5_000);
     wait_for("the difference to be seen", || step(&room) == Some(RoomStep::CatchingUp));
+}
+
+#[test]
+fn guests_see_the_whole_queue_however_long() {
+    let (host_player, guest_player) = (Arc::new(FakePlayer::default()), Arc::new(FakePlayer::default()));
+    // The longest names there can be, far more than one message holds.
+    let long = |n: usize| Track {
+        video_id: VideoId::new(format!("{n:011}")),
+        title: "é".repeat(200),
+        artists: vec![gengfi_model::ArtistRef { name: "é".repeat(100), id: None }; 8],
+        ..Default::default()
+    };
+    *host_player.upcoming.lock() = (0..ROOM_QUEUE + 30).map(long).collect();
+    *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    let (room, port, key) = through_tunnel(host_player.clone());
+    let guest = Room::join_by(guest_player, Way::Loopback(port, key), "Alex", None).expect("joined");
+    wait_for("the queue", || guest.status().queue.len() == ROOM_QUEUE);
+    let (here, there) = (guest.status(), room.status());
+    assert_eq!((&here.queue, here.queue_len), (&there.queue, ROOM_QUEUE + 30), "in the same order");
+    // One is added, the others are gone.
+    *host_player.upcoming.lock() = vec![long(7)];
+    host_player.snapshot.lock().queue_version += 1;
+    wait_for("the new queue", || guest.status().queue_len == 1 && guest.status().queue.len() == 1);
+    assert!(guest.status().connected);
 }

@@ -38,8 +38,6 @@ pub struct TogetherPage {
     /// The last message each side of the picture knows: seen here, and when the
     /// new ones came (for the bubbles).
     seen: u64,
-    /// Where the songs to come are shown.
-    pub plan: room_queue::Plan,
     heard: Vec<(u64, Instant)>,
 }
 
@@ -240,18 +238,28 @@ impl TogetherPage {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
         // The chat lies on the picture, or under it when there is no room beside.
         let wide = rect.width() >= 760.0;
-        let (scene, area, chat) = if wide {
+        let (scene, area, chat, songs, planted) = if wide {
             let chat = Rect::from_min_max(
                 pos2(rect.left() + space::M, rect.top() + space::M),
                 pos2(rect.left() + space::M + CHAT_WIDTH, rect.bottom() - space::M),
             );
-            (rect, rect.with_min_x(chat.right()), chat)
+            let area = rect.with_min_x(chat.right());
+            let least = if status.members.len() > 6 { 600.0 } else { 330.0 };
+            if area.width() >= room_queue::WIDTH + least {
+                let songs = area.shrink(space::M).with_min_x(area.right() - space::M - room_queue::WIDTH);
+                (rect, area.with_max_x(songs.left()), chat, songs, true)
+            } else {
+                // The camp needs its width: the songs are above the chat.
+                let split = chat.top() + chat.height() * 0.4;
+                (rect, area, chat.with_min_y(split + space::M), chat.with_max_y(split), false)
+            }
         } else {
             let split = rect.top() + height * 0.6;
-            (rect.with_max_y(split), rect.with_max_y(split), rect.with_min_y(split + space::S))
+            let scene = rect.with_max_y(split);
+            let below = rect.with_min_y(split + space::S);
+            let songs = below.with_min_x(below.right() - (below.width() * 0.4).min(room_queue::WIDTH));
+            (scene, scene, below.with_max_x(songs.left() - space::M), songs.shrink2(vec2(4.0, 0.0)), false)
         };
-        let songs = if wide { self.plan.split(area) } else { None };
-        let area = songs.map_or(area, |(_, left)| left);
         let photo = |n: usize| status.photos.get(n).and_then(Option::as_deref);
         let guests: Vec<Person<'_>> = status
             .members
@@ -285,7 +293,7 @@ impl TogetherPage {
                 cx.navigate(crate::nav::Route::NowPlaying);
             }
         }
-        if let Some((rect, _)) = songs {
+        {
             let next: Vec<room_queue::Next<'_>> = status
                 .queue
                 .iter()
@@ -295,13 +303,8 @@ impl TogetherPage {
                     room_queue::Next { track, by }
                 })
                 .collect();
-            room_queue::paint(ui, cx.art, rect, self.plan, &next, status.queue_len);
-            if host {
-                let response = ui.interact(rect, ui.scope_id().with("room-queue"), egui::Sense::click());
-                buttons::speak(&response, egui::Role::Button, tr("Queue"));
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Queue")).clicked() {
-                    cx.navigate(crate::nav::Route::Queue);
-                }
+            if room_queue::show(ui, cx.art, songs, planted, &next, status.queue_len, host) {
+                cx.navigate(crate::nav::Route::Queue);
             }
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(chat), |ui| self.chat(ui, cx, &status, host));

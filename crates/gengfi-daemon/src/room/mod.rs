@@ -65,6 +65,8 @@ const MAX_IN_TEN_SECS: u32 = 40;
 const CHAT_KEPT: usize = 50;
 /// Chat messages a guest may send in ten seconds; the others are ignored.
 const MAX_SAID: u32 = 8;
+/// Songs of the queue in one message: far from [`conn::MAX_MESSAGE`].
+const QUEUE_PAGE: usize = 10;
 /// How soon the host's changes are noticed, with and without guests.
 const WATCH: Duration = Duration::from_millis(100);
 const WATCH_ALONE: Duration = Duration::from_millis(500);
@@ -155,8 +157,13 @@ enum Message {
     },
     /// How this guest follows the host.
     Sync(RoomSync),
-    /// The host's songs to come: the first ones, and how many in all.
+    /// The host's songs to come, a few per message: a long one is refused.
+    /// `from` is the rank of the first, `last` ends the list.
     Queue {
+        #[serde(default)]
+        from: usize,
+        #[serde(default)]
+        last: bool,
         tracks: Vec<Track>,
         #[serde(default)]
         total: usize,
@@ -732,8 +739,13 @@ fn attend(conn: &mut Conn, (id, name): (u64, &str), shared: &Shared, board: &Boa
         if board.queue.lock().0 != queue_sent {
             let (version, tracks, total) = board.queue.lock().clone();
             queue_sent = version;
-            if conn.send(&Message::Queue { tracks, total }).is_err() {
-                return;
+            let pages = tracks.len().div_ceil(QUEUE_PAGE).max(1);
+            for n in 0..pages {
+                let from = n * QUEUE_PAGE;
+                let tracks = tracks.iter().skip(from).take(QUEUE_PAGE).cloned().collect();
+                if conn.send(&Message::Queue { from, last: n + 1 == pages, tracks, total }).is_err() {
+                    return;
+                }
             }
         }
         let news: Vec<RoomMessage> = shared.status.lock().chat.iter().filter(|m| m.id > chat_sent).cloned().collect();
@@ -822,7 +834,7 @@ fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
             queue = Some(key);
             let (tracks, total) = player.upcoming();
             next = tracks.first().filter(|_| snapshot.repeat != RepeatMode::One).cloned();
-            let tracks: Vec<Track> = tracks.iter().filter_map(follow::shared).collect();
+            let tracks: Vec<Track> = tracks.iter().filter_map(follow::listed).collect();
             {
                 let mut status = shared.status.lock();
                 status.queue.clone_from(&tracks);
@@ -976,6 +988,7 @@ impl Visit {
         let mut heard = Instant::now();
         let mut ping_at = Instant::now();
         let mut told: Option<(RoomSync, Instant)> = None;
+        let mut queue: Vec<Track> = Vec::new();
         loop {
             if self.shared.stop.load(Ordering::Relaxed) {
                 conn.close();
@@ -1020,9 +1033,17 @@ impl Visit {
                                 keep(&mut status.chat, RoomMessage { name, text, track, ..said });
                             }
                         }
-                        Message::Queue { tracks, total } => {
+                        Message::Queue { from, last, tracks, total } => {
+                            if from == 0 {
+                                queue.clear();
+                            }
+                            let room = ROOM_QUEUE.saturating_sub(queue.len()).min(QUEUE_PAGE);
+                            queue.extend(tracks.iter().take(room).filter_map(follow::listed));
+                            if !last {
+                                continue;
+                            }
                             let mut status = self.shared.status.lock();
-                            status.queue = tracks.iter().take(ROOM_QUEUE).filter_map(follow::shared).collect();
+                            status.queue = std::mem::take(&mut queue);
                             status.queue_len = total.max(status.queue.len()).min(100_000);
                         }
                         Message::Pong { at, host } => clock.heard(at, host, now()),

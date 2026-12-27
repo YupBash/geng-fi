@@ -168,6 +168,17 @@ pub fn shared(track: &Track) -> Option<Track> {
     })
 }
 
+/// The same for a line of the queue: there may be many, so only what shows.
+pub fn listed(track: &Track) -> Option<Track> {
+    let mut track = shared(track)?;
+    // The smallest cover that is sharp at this size.
+    let best = track.thumbnails.iter().filter(|t| t.width >= 80).min_by_key(|t| t.width);
+    track.thumbnails = best.or(track.thumbnails.first()).cloned().into_iter().collect();
+    track.album = None;
+    track.artists.truncate(3);
+    Some(track)
+}
+
 pub fn from_youtube(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://").filter(|_| url.len() <= 1_000) else { return false };
     let host = rest.split('/').next().unwrap_or_default();

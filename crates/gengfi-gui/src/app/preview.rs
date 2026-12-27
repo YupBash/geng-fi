@@ -594,7 +594,7 @@ fn preview_room(p: &mut Preview, guests: u8) {
         .enumerate()
         .map(|(n, (title, artist))| song(&dir, if n == 0 { 2 } else { n as u8 + 10 }, title, artist))
         .collect(),
-        queue_len: 18,
+        queue_len: 12,
         tunnel: TunnelState::Ready,
         invite: gengfi_model::listen::RoomInvite::new("four-random-words", &"0a".repeat(16)),
         ..Default::default()
@@ -648,14 +648,6 @@ fn shots() -> Vec<Shot> {
         shot("stats", Route::Stats),
         shot("together", Route::Together),
         with("room", Route::Together, |p| preview_room(p, 3)),
-        with("room-plan-board", Route::Together, |p| {
-            preview_room(p, 3);
-            p.app.pages.together.plan = crate::widgets::room_queue::Plan::Board;
-        }),
-        with("room-plan-row", Route::Together, |p| {
-            preview_room(p, 3);
-            p.app.pages.together.plan = crate::widgets::room_queue::Plan::Row;
-        }),
         with("room-full", Route::Together, |p| preview_room(p, 12)),
         with("room-guest", Route::Together, |p| {
             preview_room(p, 3);
