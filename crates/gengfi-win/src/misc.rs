@@ -377,7 +377,10 @@ mod imp {
         std::process::Command::new(opener)
             .arg(url)
             .spawn()
-            .map(|_| ())
+            .map(|mut child| {
+                // Waited for, or it stays in the process list as a zombie.
+                let _ = std::thread::Builder::new().name("open-url".into()).spawn(move || child.wait());
+            })
             .map_err(|e| gengfi_model::GengfiError::io(format!("cannot run {opener}: {e}")))
     }
 }
