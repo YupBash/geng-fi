@@ -74,6 +74,12 @@ pub enum Msg {
     LocalTracks(Result<Vec<gengfi_model::Track>>),
     /// The song of a link that was shared or pasted.
     Shared(Result<Box<gengfi_model::Track>>),
+    /// The listening room (`turn`: which one it was asked about).
+    Room {
+        turn: u64,
+        asked: crate::views::together::Asked,
+        result: Result<Box<gengfi_model::api::RoomStatus>>,
+    },
     /// The songs and artists never to play.
     Blocked(Result<gengfi_model::Blocklist>),
     Scrobble(Result<crate::views::scrobble::ScrobbleDoc>),

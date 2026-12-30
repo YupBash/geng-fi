@@ -10,6 +10,7 @@ pub mod playlist_menu;
 pub mod scrobble;
 pub mod song_menu;
 pub mod stats;
+pub mod together;
 
 use crate::app::{DIM, MobileApp, Move, RAISED, SURFACE, Screen, Sheet, TEXT, accent, bg};
 use crate::i18n::tr;
@@ -517,6 +518,7 @@ pub fn page(ui: &mut Ui, app: &mut MobileApp, screen: &Screen) {
             Screen::Stats => stats::show(ui, app),
             Screen::More => more::show(ui, app),
             Screen::Detail(key) => pages::detail(ui, app, key),
+            Screen::Together => together::show(ui, app),
             Screen::Player => {}
         }
         // Room to scroll the last items above the mini player.

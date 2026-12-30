@@ -236,6 +236,8 @@ enum Message {
 struct Shared {
     status: Mutex<RoomStatus>,
     stop: AtomicBool,
+    /// This guest just paused for themselves.
+    hold: AtomicBool,
     /// What this guest still has to say.
     outbox: Mutex<Vec<Message>>,
 }
@@ -366,6 +368,16 @@ impl Room {
         }
         let settings = settings();
         self.shared.status.lock().refuses(command, &settings)
+    }
+
+    /// A guest pauses for themselves only: the host's music goes on, and `play`
+    /// catches up with it.
+    pub fn pause_here(&self) {
+        let mut status = self.shared.status.lock();
+        if status.managed_by().is_some() {
+            status.paused_here = true;
+            self.shared.hold.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Opens a room on this PC. Nobody can come in before [`Room::open_tunnel`]
@@ -1397,6 +1409,9 @@ impl Visit {
             let elapsed = clock
                 .host_time(now())
                 .map_or_else(|| remote_since.elapsed().as_millis() as u64, |host| host.saturating_sub(remote.at_ms));
+            if self.shared.hold.swap(false, Ordering::Relaxed) {
+                follower.hold(Instant::now());
+            }
             for command in follower.next(&local, remote, elapsed, Instant::now()) {
                 if let Err(e) = self.player.dispatch(command) {
                     tracing::warn!("room: {e}");

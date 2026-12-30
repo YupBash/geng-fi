@@ -17,6 +17,7 @@ pub fn error(e: &GengfiError) -> String {
         ErrorKind::Parse => {
             tr("YouTube Music sent something Geng-fi doesn't understand. Try again later, or update Geng-fi.")
         }
+        _ if e.message.contains("the room's host manages the music") => tr("The host chooses the music."),
         // YouTube's own words, in the user's language, or what the user typed.
         _ => return e.message.clone(),
     };

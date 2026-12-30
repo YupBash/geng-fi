@@ -220,6 +220,8 @@ pub struct Follower {
     in_step: bool,
     /// The user paused here: stay so until they press play.
     held: bool,
+    /// The pause was just asked for: the player may still say it plays.
+    holding: Option<Instant>,
 }
 
 impl Follower {
@@ -230,6 +232,19 @@ impl Follower {
 
     /// Paused here while the host plays.
     pub fn held(&self) -> bool {
+        self.held
+    }
+
+    /// The user pauses here, wherever the player is (a call comes in while a
+    /// song loads): not taken for a song to start again.
+    pub fn hold(&mut self, now: Instant) {
+        (self.held, self.in_step, self.holding) = (true, false, Some(now + REACTION));
+    }
+
+    /// Still paused here, `status` being what the player says.
+    fn stays_held(&mut self, status: PlaybackStatus, now: Instant) -> bool {
+        let asked = self.holding.is_some_and(|until| now < until);
+        self.held = self.held && (asked || status != PlaybackStatus::Playing);
         self.held
     }
 
@@ -318,12 +333,9 @@ impl Follower {
         now: Instant,
     ) -> Vec<Command> {
         let wanted = track.video_id.as_str();
-        if self.held {
-            // Paused here: the host's new song waits for the play button too.
-            if local.status != PlaybackStatus::Playing {
-                return Vec::new();
-            }
-            self.held = false;
+        // Paused here: the host's new song waits for the play button too.
+        if self.stays_held(local.status, now) {
+            return Vec::new();
         }
         let here = local.current.as_ref().map(|i| i.track.video_id.as_str());
         if let Some((_, at)) = self.loading.as_ref().filter(|(id, _)| id == wanted) {
@@ -396,7 +408,7 @@ impl Follower {
             out.push(Command::SetUpNext { tracks: remote.next.iter().cloned().collect(), added: 0 });
         }
         if self.held {
-            if local.status != PlaybackStatus::Playing && remote.playing {
+            if remote.playing && self.stays_held(local.status, now) {
                 return out;
             }
             self.held = false;
@@ -504,6 +516,23 @@ mod tests {
 
     fn seek_of(commands: &[Command]) -> Option<u64> {
         commands.iter().find_map(|c| if let Command::Seek { position_ms } = c { Some(*position_ms) } else { None })
+    }
+
+    #[test]
+    fn a_pause_asked_for_here_holds_even_while_a_song_loads() {
+        let mut f = Follower::default();
+        let now = Instant::now();
+        let r = remote(A, 42_000, true);
+        assert!(!f.next(&local(None, PlaybackStatus::Stopped, 0), &r, 0, now).is_empty(), "loading");
+        f.hold(now);
+        // The player hasn't heard of it yet, then has.
+        assert!(!f.next(&local(Some(A), PlaybackStatus::Playing, 42_000), &r, 0, now).contains(&Command::Play));
+        let later = now + SETTLE * 2;
+        assert!(!f.next(&local(Some(A), PlaybackStatus::Paused, 42_000), &r, 0, later).contains(&Command::Play));
+        assert!(f.held());
+        assert!(f.next(&local(Some(A), PlaybackStatus::Paused, 42_000), &remote(B, 0, true), 0, later).is_empty());
+        f.next(&local(Some(A), PlaybackStatus::Playing, 42_000), &r, 0, later);
+        assert!(!f.held(), "play was pressed");
     }
 
     #[test]

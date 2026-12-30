@@ -14,6 +14,9 @@ pub fn show(ui: &mut Ui, app: &mut MobileApp) {
     header(ui, app, tr("More"), false);
     super::pages::update_card(ui, app);
     account(ui, app);
+    section(ui, tr("Listen together"));
+    ui.add_space(4.0);
+    super::together::door(ui, app);
     if app.state.is_some() {
         playback(ui, app);
         sound(ui, app);

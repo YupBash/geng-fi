@@ -15,6 +15,8 @@ const LINE: f32 = 54.0;
 enum Entry {
     /// The song of a link: not in any list to be tapped in.
     Play,
+    /// To the host of the room this phone is in.
+    Propose,
     Next,
     Queue,
     Like,
@@ -32,14 +34,23 @@ enum Entry {
 /// What `track` offers. A file of the phone is not on YouTube Music: it can
 /// only go to the queue.
 fn entries(app: &MobileApp, track: &Track) -> Vec<Entry> {
-    let mut all = vec![Entry::Next, Entry::Queue];
-    if app.shared.as_ref() == Some(&track.video_id) {
+    // In a friend's room, what plays is theirs to choose.
+    let follows = app.follows_friend();
+    let mut all = if follows { Vec::new() } else { vec![Entry::Next, Entry::Queue] };
+    if app.room.can_propose() && !track.video_id.is_local() {
+        all.insert(0, Entry::Propose);
+    }
+    if !follows && app.shared.as_ref() == Some(&track.video_id) {
         all.insert(0, Entry::Play);
     }
     if track.video_id.is_local() {
         return all;
     }
-    all.extend([Entry::Like, Entry::Radio, Entry::AddTo]);
+    all.push(Entry::Like);
+    if !follows {
+        all.push(Entry::Radio);
+    }
+    all.push(Entry::AddTo);
     if let Screen::Detail(DetailKey::Playlist(id)) = app.screen()
         && let Some(set_video_id) = &track.set_video_id
         && app.can_edit(id)
@@ -54,6 +65,9 @@ fn entries(app: &MobileApp, track: &Track) -> Vec<Entry> {
     }
     all.extend(track.artists.iter().filter_map(|a| Some(Entry::Artist(a.id.clone()?, a.name.clone()))).take(3));
     all.push(Entry::Dislike);
+    if follows {
+        return all;
+    }
     all.push(Entry::Block(BlockTarget::Track {
         video_id: track.video_id.clone(),
         title: track.title.clone(),
@@ -93,6 +107,10 @@ pub fn body(ui: &mut Ui, app: &mut MobileApp, track: &Track) -> bool {
             Entry::Play => {
                 icon(Icon::Play, TEXT);
                 tr("Play").to_owned()
+            }
+            Entry::Propose => {
+                icon(Icon::Headphones, TEXT);
+                tr("Propose to the room").to_owned()
             }
             Entry::Next => {
                 icon(Icon::Next, TEXT);
@@ -162,6 +180,7 @@ fn act(app: &mut MobileApp, track: &Track, entry: Entry) {
         Entry::Play => {
             app.command(Command::PlayTracks { tracks: vec![track.clone()], start_index: 0, origin_title: None })
         }
+        Entry::Propose => app.propose(track),
         Entry::Next => {
             let playing = app.current().is_some();
             app.command(enqueue(EnqueuePosition::Next));

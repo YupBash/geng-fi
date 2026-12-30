@@ -609,6 +609,7 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
         Sheet::NamePlaylist(_) => 250.0,
         Sheet::DeletePlaylist(_) => 250.0,
         Sheet::AddTo(_) => screen.height() * 0.75,
+        Sheet::Listen(_) => 400.0_f32.min(screen.height() * 0.85),
     };
     let mut close = false;
     egui::Area::new(egui::Id::unique("sheet")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -657,6 +658,9 @@ pub fn sheet(ctx: &egui::Context, app: &mut MobileApp, screen: Rect) {
             Sheet::NamePlaylist(naming) => close |= super::playlist_menu::name_body(&mut child, app, &naming),
             Sheet::DeletePlaylist(target) => close |= super::playlist_menu::delete_body(&mut child, app, &target),
             Sheet::AddTo(track) => close |= super::playlist_menu::add_body(&mut child, app, &track),
+            Sheet::Listen(link) => {
+                close |= super::scrolled(&mut child, "listen", |ui| super::together::ask(ui, app, &link));
+            }
         }
         if veil.clicked() {
             close = true;

@@ -116,7 +116,7 @@ The app speaks English, French, Spanish, German, Portuguese, Italian and Russian
 <tr><td align="center">🎮</td><td><b>Game mode</b> for 40+ games or anything fullscreen; <b>match-aware volume</b> in CS2, Dota 2 and League of Legends</td></tr>
 <tr><td align="center">🎙️</td><td><b>Voice chat ducking</b>: only the music goes down while friends talk</td></tr>
 <tr><td align="center">🖼️</td><td><b>In-game overlay</b> with the cover and the lyrics line (<code>Ctrl+Shift+Alt+O</code>), and a remote page for the Steam overlay or your phone</td></tr>
-<tr><td align="center">👥</td><td><b>Listen together</b>: open a room, send its link, everyone hears the same song at the same moment (Windows, macOS, Linux)</td></tr>
+<tr><td align="center">👥</td><td><b>Listen together</b>: open a room, send its link, everyone hears the same song at the same moment (on Android: join a room)</td></tr>
 <tr><td align="center">💬</td><td><b>Discord</b> "Listening to Geng-fi" with a button that opens the song, <b>OBS</b> overlays, <b>Last.fm</b> and <b>ListenBrainz</b> scrobbling</td></tr>
 <tr><td align="center">⌨️</td><td>Media keys, Windows media flyout, global hotkeys that work in games, mini player (<code>Ctrl+M</code>), shortcuts list on <code>?</code></td></tr>
 <tr><td align="center">🛠️</td><td>Local HTTP API, Rhai scripts, hooks, extensions in Rust, and <code>geng-fi-cli.exe</code></td></tr>

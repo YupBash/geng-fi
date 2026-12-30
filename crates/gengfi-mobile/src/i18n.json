@@ -311,6 +311,14 @@
   "it": "Impossibile raggiungere YouTube Music. Controlla la connessione a Internet, poi riprova.",
   "ru": "Не удаётся связаться с YouTube Music. Проверьте подключение к интернету и повторите попытку."
  },
+ "Can't reach the host: the room may be closed, or not ready yet. Try again in a moment.": {
+  "fr": "Impossible de joindre l'hôte : le salon est peut-être fermé, ou pas encore prêt. Réessayez dans un instant.",
+  "es": "No se puede contactar con el anfitrión: puede que la sala esté cerrada o que aún no esté lista. Inténtalo de nuevo en un momento.",
+  "de": "Der Gastgeber ist nicht erreichbar: Der Raum ist vielleicht geschlossen oder noch nicht bereit. Versuche es gleich noch einmal.",
+  "pt": "Não foi possível contatar o anfitrião: a sala pode estar fechada ou ainda não estar pronta. Tente de novo daqui a pouco.",
+  "it": "Impossibile raggiungere l'host: la stanza potrebbe essere chiusa o non ancora pronta. Riprova tra un momento.",
+  "ru": "Не удаётся связаться с хозяином: комната закрыта или ещё не готова. Попробуйте ещё раз чуть позже."
+ },
  "Cancel": {
   "fr": "Annuler",
   "es": "Cancelar",
@@ -343,6 +351,14 @@
   "it": "Gatto",
   "ru": "Кот"
  },
+ "Catching up with {name}…": {
+  "fr": "Resynchronisation avec {name}…",
+  "es": "Sincronizando con {name}…",
+  "de": "Wird mit {name} synchronisiert…",
+  "pt": "Sincronizando com {name}…",
+  "it": "Sincronizzazione con {name}…",
+  "ru": "Синхронизация с {name}…"
+ },
  "Centered": {
   "fr": "Centrées",
   "es": "Centrada",
@@ -350,6 +366,14 @@
   "pt": "Centralizada",
   "it": "Centrato",
   "ru": "По центру"
+ },
+ "Chat": {
+  "fr": "Discussion",
+  "es": "Chat",
+  "de": "Chat",
+  "pt": "Conversa",
+  "it": "Chat",
+  "ru": "Чат"
  },
  "Check for new songs": {
   "fr": "Chercher de nouveaux titres",
@@ -399,6 +423,14 @@
   "it": "Cancella le ricerche",
   "ru": "Очистить запросы"
  },
+ "Close": {
+  "fr": "Fermer",
+  "es": "Cerrar",
+  "de": "Schließen",
+  "pt": "Fechar",
+  "it": "Chiudi",
+  "ru": "Закрыть"
+ },
  "Community playlists": {
   "fr": "Playlists de la communauté",
   "es": "Playlists de la comunidad",
@@ -447,6 +479,14 @@
   "it": "Collegato come {user}",
   "ru": "Подключено как {user}"
  },
+ "Connection lost: trying again…": {
+  "fr": "Connexion perdue : nouvel essai…",
+  "es": "Conexión perdida: reintentando…",
+  "de": "Verbindung verloren: neuer Versuch…",
+  "pt": "Conexão perdida: tentando de novo…",
+  "it": "Connessione persa: nuovo tentativo…",
+  "ru": "Связь потеряна: пробуем снова…"
+ },
  "Copy a YouTube or YouTube Music link first.": {
   "fr": "Copiez d'abord un lien YouTube ou YouTube Music.",
   "es": "Copia primero un enlace de YouTube o YouTube Music.",
@@ -454,6 +494,14 @@
   "pt": "Copie primeiro um link do YouTube ou do YouTube Music.",
   "it": "Copia prima un link di YouTube o YouTube Music.",
   "ru": "Сначала скопируйте ссылку на YouTube или YouTube Music."
+ },
+ "Copy the invitation link first.": {
+  "fr": "Copiez d'abord le lien d'invitation.",
+  "es": "Copia primero el enlace de invitación.",
+  "de": "Kopiere zuerst den Einladungslink.",
+  "pt": "Copie primeiro o link de convite.",
+  "it": "Copia prima il link d'invito.",
+  "ru": "Сначала скопируйте ссылку-приглашение."
  },
  "Cover of the playing song": {
   "fr": "Pochette du titre en cours",
@@ -695,6 +743,14 @@
   "it": "Neutro",
   "ru": "Ровный"
  },
+ "For now, a room is opened from Geng-fi on a computer.": {
+  "fr": "Pour l'instant, un salon s'ouvre depuis Geng-fi sur ordinateur.",
+  "es": "Por ahora, las salas se abren desde Geng-fi en un ordenador.",
+  "de": "Vorerst wird ein Raum in Geng-fi am Computer geöffnet.",
+  "pt": "Por enquanto, uma sala é aberta no Geng-fi do computador.",
+  "it": "Per ora, una stanza si apre da Geng-fi sul computer.",
+  "ru": "Пока комнату можно открыть только в Geng-fi на компьютере."
+ },
  "Fox": {
   "fr": "Renard",
   "es": "Zorro",
@@ -815,6 +871,14 @@
   "it": "Home",
   "ru": "Главная"
  },
+ "Host": {
+  "fr": "Hôte",
+  "es": "Anfitrión",
+  "de": "Gastgeber",
+  "pt": "Anfitrião",
+  "it": "Host",
+  "ru": "Хозяин"
+ },
  "Huge": {
   "fr": "Très grandes",
   "es": "Muy grande",
@@ -831,6 +895,22 @@
   "it": "Importato",
   "ru": "Импорт"
  },
+ "In sync with {name}": {
+  "fr": "Synchronisé avec {name}",
+  "es": "Sincronizado con {name}",
+  "de": "Synchron mit {name}",
+  "pt": "Sincronizado com {name}",
+  "it": "Sincronizzato con {name}",
+  "ru": "Синхронно с {name}"
+ },
+ "In the room": {
+  "fr": "Dans le salon",
+  "es": "En la sala",
+  "de": "Im Raum",
+  "pt": "Na sala",
+  "it": "Nella stanza",
+  "ru": "В комнате"
+ },
  "Install": {
   "fr": "Installer",
   "es": "Instalar",
@@ -838,6 +918,38 @@
   "pt": "Instalar",
   "it": "Installa",
   "ru": "Установить"
+ },
+ "Invitation link": {
+  "fr": "Lien d'invitation",
+  "es": "Enlace de invitación",
+  "de": "Einladungslink",
+  "pt": "Link de convite",
+  "it": "Link d'invito",
+  "ru": "Ссылка-приглашение"
+ },
+ "Join": {
+  "fr": "Rejoindre",
+  "es": "Unirse",
+  "de": "Beitreten",
+  "pt": "Entrar",
+  "it": "Entra",
+  "ru": "Войти"
+ },
+ "Join a friend and hear their music at the same moment.": {
+  "fr": "Rejoignez un ami et entendez sa musique au même moment.",
+  "es": "Únete a un amigo y escucha su música al mismo tiempo.",
+  "de": "Hör die Musik eines Freundes im selben Moment mit.",
+  "pt": "Entre na sala de um amigo e ouça a música dele ao mesmo tempo.",
+  "it": "Raggiungi un amico e ascolta la sua musica nello stesso momento.",
+  "ru": "Присоединитесь к другу и слушайте его музыку одновременно с ним."
+ },
+ "Just this song": {
+  "fr": "Juste cette chanson",
+  "es": "Solo esta canción",
+  "de": "Nur diesen Song",
+  "pt": "Só esta música",
+  "it": "Solo questo brano",
+  "ru": "Только эту песню"
  },
  "Keep offline": {
   "fr": "Garder hors ligne",
@@ -879,6 +991,22 @@
   "it": "Last.fm non è disponibile in questa versione.",
   "ru": "Last.fm недоступен в этой версии."
  },
+ "Leads the music": {
+  "fr": "Gère la musique",
+  "es": "Dirige la música",
+  "de": "Leitet die Musik",
+  "pt": "Comanda a música",
+  "it": "Guida la musica",
+  "ru": "Управляет музыкой"
+ },
+ "Leave the room": {
+  "fr": "Quitter le salon",
+  "es": "Salir de la sala",
+  "de": "Raum verlassen",
+  "pt": "Sair da sala",
+  "it": "Esci dalla stanza",
+  "ru": "Выйти из комнаты"
+ },
  "Library": {
   "fr": "Bibliothèque",
   "es": "Biblioteca",
@@ -902,6 +1030,30 @@
   "pt": "Músicas curtidas",
   "it": "Brani piaciuti",
   "ru": "Понравившиеся"
+ },
+ "Listen along": {
+  "fr": "Écouter ensemble",
+  "es": "Escuchar juntos",
+  "de": "Mithören",
+  "pt": "Ouvir em conjunto",
+  "it": "Ascolta insieme",
+  "ru": "Слушать вместе"
+ },
+ "Listen along with {host}": {
+  "fr": "Écouter avec {host}",
+  "es": "Escuchar con {host}",
+  "de": "Mit {host} mithören",
+  "pt": "Ouvir com {host}",
+  "it": "Ascolta con {host}",
+  "ru": "Слушать вместе с {host}"
+ },
+ "Listen together": {
+  "fr": "Écouter ensemble",
+  "es": "Escuchar juntos",
+  "de": "Gemeinsam hören",
+  "pt": "Ouvir juntos",
+  "it": "Ascolta insieme",
+  "ru": "Слушать вместе"
  },
  "Lo-fi": {
   "fr": "Lo-fi",
@@ -934,6 +1086,14 @@
   "pt": "Procurando arquivos de música…",
   "it": "Ricerca dei file musicali…",
   "ru": "Поиск музыкальных файлов…"
+ },
+ "Lost the connection to the host.": {
+  "fr": "Connexion avec l'hôte perdue.",
+  "es": "Se perdió la conexión con el anfitrión.",
+  "de": "Verbindung zum Gastgeber verloren.",
+  "pt": "A conexão com o anfitrião caiu.",
+  "it": "Connessione con l'host persa.",
+  "ru": "Связь с хозяином потеряна."
  },
  "Lyrics": {
   "fr": "Paroles",
@@ -998,6 +1158,14 @@
   "pt": "Nunca tocar {name}",
   "it": "Non riprodurre mai {name}",
   "ru": "Никогда не включать: {name}"
+ },
+ "New message": {
+  "fr": "Nouveau message",
+  "es": "Mensaje nuevo",
+  "de": "Neue Nachricht",
+  "pt": "Nova mensagem",
+  "it": "Nuovo messaggio",
+  "ru": "Новое сообщение"
  },
  "New playlist": {
   "fr": "Nouvelle playlist",
@@ -1255,6 +1423,22 @@
   "it": "Sul telefono",
   "ru": "На телефоне"
  },
+ "One moment…": {
+  "fr": "Un instant…",
+  "es": "Un momento…",
+  "de": "Einen Moment…",
+  "pt": "Um momento…",
+  "it": "Un momento…",
+  "ru": "Секунду…"
+ },
+ "Only songs from YouTube can be proposed.": {
+  "fr": "Seules les chansons de YouTube peuvent être proposées.",
+  "es": "Solo se pueden proponer canciones de YouTube.",
+  "de": "Nur Titel von YouTube können vorgeschlagen werden.",
+  "pt": "Só é possível propor músicas do YouTube.",
+  "it": "Si possono proporre solo brani di YouTube.",
+  "ru": "Предложить можно только песни с YouTube."
+ },
  "Open a playlist and press Keep offline: its songs are downloaded in the background, then play even without network.": {
   "fr": "Ouvrez une playlist et appuyez sur « Garder hors ligne » : ses titres se téléchargent en arrière-plan, puis se lisent même sans réseau.",
   "es": "Abre una playlist y pulsa «Guardar sin conexión»: sus canciones se descargan en segundo plano y luego suenan incluso sin red.",
@@ -1295,6 +1479,14 @@
   "it": "Panda",
   "ru": "Панда"
  },
+ "Paste": {
+  "fr": "Coller",
+  "es": "Pegar",
+  "de": "Einfügen",
+  "pt": "Colar",
+  "it": "Incolla",
+  "ru": "Вставить"
+ },
  "Paste a link": {
   "fr": "Coller un lien",
   "es": "Pegar un enlace",
@@ -1303,6 +1495,22 @@
   "it": "Incolla un link",
   "ru": "Вставить ссылку"
  },
+ "Paste the link": {
+  "fr": "Colle le lien",
+  "es": "Pega el enlace",
+  "de": "Link einfügen",
+  "pt": "Cole o link",
+  "it": "Incolla il link",
+  "ru": "Вставьте ссылку"
+ },
+ "Paste the link a friend sent you: their music plays here too, at the same moment.": {
+  "fr": "Collez le lien envoyé par un ami : sa musique se lance ici aussi, au même moment.",
+  "es": "Pega el enlace que te envió un amigo: su música suena aquí también, al mismo tiempo.",
+  "de": "Füge den Link eines Freundes ein: Seine Musik läuft dann auch hier, im selben Moment.",
+  "pt": "Cole o link que um amigo enviou: a música dele toca aqui também, ao mesmo tempo.",
+  "it": "Incolla il link inviato da un amico: la sua musica suona anche qui, nello stesso momento.",
+  "ru": "Вставьте ссылку от друга: его музыка зазвучит и здесь, в тот же момент."
+ },
  "Pause the music after a while.": {
   "fr": "Met la musique en pause au bout d'un moment.",
   "es": "Pausa la música después de un tiempo.",
@@ -1310,6 +1518,14 @@
   "pt": "Pausa a música depois de um tempo.",
   "it": "Mette in pausa la musica dopo un po'.",
   "ru": "Ставит музыку на паузу через некоторое время."
+ },
+ "Paused on this phone. Press play to catch up with {name}.": {
+  "fr": "En pause sur ce téléphone. Appuyez sur lecture pour rattraper {name}.",
+  "es": "En pausa en este teléfono. Pulsa reproducir para alcanzar a {name}.",
+  "de": "Auf diesem Handy pausiert. Drück auf Wiedergabe, um {name} einzuholen.",
+  "pt": "Em pausa neste telefone. Toque em reproduzir para alcançar {name}.",
+  "it": "In pausa su questo telefono. Premi play per raggiungere {name}.",
+  "ru": "Пауза на этом телефоне. Нажмите воспроизведение, чтобы догнать {name}."
  },
  "Penguin": {
   "fr": "Pingouin",
@@ -1471,6 +1687,22 @@
   "it": "Profili",
   "ru": "Профили"
  },
+ "Propose to the room": {
+  "fr": "Proposer au salon",
+  "es": "Proponer a la sala",
+  "de": "Dem Raum vorschlagen",
+  "pt": "Propor à sala",
+  "it": "Proponi alla stanza",
+  "ru": "Предложить в комнате"
+ },
+ "Proposed to the room": {
+  "fr": "Proposé au salon",
+  "es": "Propuesta a la sala",
+  "de": "Dem Raum vorgeschlagen",
+  "pt": "Proposta à sala",
+  "it": "Proposto alla stanza",
+  "ru": "Предложено в комнате"
+ },
  "Queue": {
   "fr": "File d'attente",
   "es": "Cola",
@@ -1623,6 +1855,14 @@
   "it": "Salvato.",
   "ru": "Сохранено."
  },
+ "Say something, or propose a song from its menu.": {
+  "fr": "Écrivez un message, ou proposez une chanson depuis son menu.",
+  "es": "Di algo o propón una canción desde su menú.",
+  "de": "Schreib etwas oder schlag einen Titel über sein Menü vor.",
+  "pt": "Diga algo ou proponha uma música pelo menu dela.",
+  "it": "Scrivi qualcosa o proponi un brano dal suo menu.",
+  "ru": "Напишите что-нибудь или предложите песню из её меню."
+ },
  "Scan again": {
   "fr": "Analyser à nouveau",
   "es": "Volver a analizar",
@@ -1662,6 +1902,14 @@
   "pt": "Companheiro da barra",
   "it": "Compagno della barra",
   "ru": "Спутник на полосе"
+ },
+ "Send": {
+  "fr": "Envoyer",
+  "es": "Enviar",
+  "de": "Senden",
+  "pt": "Enviar",
+  "it": "Invia",
+  "ru": "Отправить"
  },
  "Sends the songs you listen to to your Last.fm or ListenBrainz profile, once you've heard half of them (or 4 minutes).": {
   "fr": "Envoie les titres que vous écoutez sur votre profil Last.fm ou ListenBrainz, une fois que vous en avez entendu la moitié (ou 4 minutes).",
@@ -1847,6 +2095,14 @@
   "it": "Lumaca",
   "ru": "Улитка"
  },
+ "Someone is sharing their music: your Geng-fi can follow it.": {
+  "fr": "Quelqu'un partage sa musique : votre Geng-fi peut la suivre.",
+  "es": "Alguien comparte su música: tu Geng-fi puede seguirla.",
+  "de": "Jemand teilt gerade Musik: Dein Geng-fi kann mitlaufen.",
+  "pt": "Alguém está compartilhando a música: seu Geng-fi pode acompanhar.",
+  "it": "Qualcuno condivide la sua musica: il tuo Geng-fi può seguirla.",
+  "ru": "Кто-то делится музыкой: ваш Geng-fi может следовать за ней."
+ },
  "Songs": {
   "fr": "Titres",
   "es": "Canciones",
@@ -1991,6 +2247,46 @@
   "it": "Il download è incompleto",
   "ru": "Загрузка не завершена"
  },
+ "The host chooses the music.": {
+  "fr": "L'hôte choisit la musique.",
+  "es": "El anfitrión elige la música.",
+  "de": "Der Gastgeber wählt die Musik aus.",
+  "pt": "O anfitrião escolhe a música.",
+  "it": "L'host sceglie la musica.",
+  "ru": "Музыку выбирает хозяин комнаты."
+ },
+ "The host closed the room.": {
+  "fr": "L'hôte a fermé le salon.",
+  "es": "El anfitrión cerró la sala.",
+  "de": "Der Gastgeber hat den Raum geschlossen.",
+  "pt": "O anfitrião fechou a sala.",
+  "it": "L'host ha chiuso la stanza.",
+  "ru": "Хозяин закрыл комнату."
+ },
+ "The host didn't answer. Try again.": {
+  "fr": "L'hôte n'a pas répondu. Réessayez.",
+  "es": "El anfitrión no respondió. Vuelve a intentarlo.",
+  "de": "Der Gastgeber hat nicht geantwortet. Versuche es erneut.",
+  "pt": "O anfitrião não respondeu. Tente novamente.",
+  "it": "L'host non ha risposto. Riprova.",
+  "ru": "Хозяин не ответил. Попробуйте ещё раз."
+ },
+ "The host needs a newer Geng-fi for the chat.": {
+  "fr": "L'hôte doit mettre Geng-fi à jour pour le chat.",
+  "es": "El anfitrión necesita un Geng-fi más reciente para el chat.",
+  "de": "Der Gastgeber braucht für den Chat ein neueres Geng-fi.",
+  "pt": "O anfitrião precisa de um Geng-fi mais recente para o chat.",
+  "it": "L'host deve aggiornare Geng-fi per la chat.",
+  "ru": "Хозяину комнаты нужна более новая версия Geng-fi для чата."
+ },
+ "The host removed you from the room.": {
+  "fr": "L'hôte vous a exclu du salon.",
+  "es": "El anfitrión te ha expulsado de la sala.",
+  "de": "Der Gastgeber hat dich aus dem Raum entfernt.",
+  "pt": "O anfitrião removeu-o da sala.",
+  "it": "L'host ti ha rimosso dalla stanza.",
+  "ru": "Хозяин удалил вас из комнаты."
+ },
  "The notes couldn't be loaded. They are on the release page.": {
   "fr": "Les notes n'ont pas pu être chargées. Vous les trouverez sur la page de la version.",
   "es": "No se pudieron cargar las notas. Están en la página de la versión.",
@@ -2014,6 +2310,22 @@
   "pt": "A fila está vazia",
   "it": "La coda è vuota",
   "ru": "Очередь пуста"
+ },
+ "The room is closed.": {
+  "fr": "Le salon est fermé.",
+  "es": "La sala está cerrada.",
+  "de": "Der Raum ist geschlossen.",
+  "pt": "A sala está fechada.",
+  "it": "La stanza è chiusa.",
+  "ru": "Комната закрыта."
+ },
+ "The room is full.": {
+  "fr": "Le salon est plein.",
+  "es": "La sala está llena.",
+  "de": "Der Raum ist voll.",
+  "pt": "A sala está cheia.",
+  "it": "La stanza è piena.",
+  "ru": "Комната заполнена."
  },
  "The update could not be verified": {
   "fr": "La mise à jour n'a pas pu être vérifiée",
@@ -2055,6 +2367,22 @@
   "it": "Questo indirizzo e-mail non è valido",
   "ru": "Этот адрес e-mail недействителен"
  },
+ "This invitation no longer works: the room was closed.": {
+  "fr": "Cette invitation ne marche plus : le salon a été fermé.",
+  "es": "Esta invitación ya no funciona: la sala se cerró.",
+  "de": "Diese Einladung funktioniert nicht mehr: Der Raum wurde geschlossen.",
+  "pt": "Este convite não funciona mais: a sala foi fechada.",
+  "it": "Questo invito non funziona più: la stanza è stata chiusa.",
+  "ru": "Это приглашение больше не действует: комната закрыта."
+ },
+ "This isn't an invitation link or a room code.": {
+  "fr": "Ce n'est ni un lien d'invitation ni un code de salon.",
+  "es": "Esto no es un enlace de invitación ni un código de sala.",
+  "de": "Das ist weder ein Einladungslink noch ein Raumcode.",
+  "pt": "Isto não é um link de convite nem um código de sala.",
+  "it": "Non è un link d'invito né un codice di stanza.",
+  "ru": "Это не ссылка-приглашение и не код комнаты."
+ },
  "This phone": {
   "fr": "Ce téléphone",
   "es": "Este teléfono",
@@ -2078,6 +2406,14 @@
   "pt": "Esta música",
   "it": "Questo brano",
   "ru": "Этот трек"
+ },
+ "This song doesn't play on this device. The next one will follow.": {
+  "fr": "Cette chanson ne se lit pas sur cet appareil. La prochaine suivra.",
+  "es": "Esta canción no se reproduce en este dispositivo. La siguiente sí se seguirá.",
+  "de": "Dieser Titel lässt sich auf diesem Gerät nicht abspielen. Der nächste folgt.",
+  "pt": "Esta música não toca neste dispositivo. A próxima virá a seguir.",
+  "it": "Questo brano non si riproduce su questo dispositivo. Il prossimo seguirà.",
+  "ru": "Эта песня не воспроизводится на этом устройстве. Следующая включится."
  },
  "Title": {
   "fr": "Titre",
@@ -2207,6 +2543,14 @@
   "it": "Rimossa dai fissati",
   "ru": "Откреплён"
  },
+ "Up next": {
+  "fr": "À suivre",
+  "es": "A continuación",
+  "de": "Als Nächstes",
+  "pt": "A seguir",
+  "it": "Prossimi brani",
+  "ru": "Далее"
+ },
  "Update": {
   "fr": "Mettre à jour",
   "es": "Actualizar",
@@ -2287,6 +2631,22 @@
   "it": "Quando ascolti",
   "ru": "Когда вы слушаете"
  },
+ "Write to the room": {
+  "fr": "Écrire au salon",
+  "es": "Escribe a la sala",
+  "de": "In den Raum schreiben",
+  "pt": "Escrever à sala",
+  "it": "Scrivi alla stanza",
+  "ru": "Написать в комнату"
+ },
+ "You lead the music: everyone hears what you play.": {
+  "fr": "Vous avez le lead : tout le monde entend ce que vous lancez.",
+  "es": "Tú llevas la música: todos oyen lo que pones.",
+  "de": "Du steuerst die Musik: Alle hören, was du abspielst.",
+  "pt": "Controla a música: todos ouvem o que põe a tocar.",
+  "it": "Gestisci tu la musica: tutti sentono quello che metti.",
+  "ru": "Музыкой управляете вы: все слышат то, что вы включаете."
+ },
  "You're not signed in. Sign in from the More tab, then try again.": {
   "fr": "Vous n'êtes pas connecté. Connectez-vous depuis l'onglet Plus, puis réessayez.",
   "es": "No has iniciado sesión. Hazlo desde la pestaña Más y vuelve a intentarlo.",
@@ -2342,6 +2702,14 @@
   "pt": "Sua música, em todo lugar",
   "it": "La tua musica, ovunque",
   "ru": "Ваша музыка — везде"
+ },
+ "Your name": {
+  "fr": "Votre nom",
+  "es": "Su nombre",
+  "de": "Dein Name",
+  "pt": "Seu nome",
+  "it": "Il tuo nome",
+  "ru": "Ваше имя"
  },
  "Your settings and sign-in are kept.": {
   "fr": "Vos réglages et votre connexion sont conservés.",
@@ -2399,6 +2767,14 @@
   "it": "ascolti",
   "ru": "прослушиваний"
  },
+ "proposes a song": {
+  "fr": "propose un son",
+  "es": "propone una canción",
+  "de": "schlägt einen Titel vor",
+  "pt": "propõe uma música",
+  "it": "propone un brano",
+  "ru": "предлагает песню"
+ },
  "song": {
   "fr": "titre",
   "es": "canción",
@@ -2438,6 +2814,38 @@
   "pt": "{downloaded} de {tracks} músicas offline",
   "it": "{downloaded} di {tracks} brani offline",
   "ru": "Офлайн {downloaded} из {tracks} треков"
+ },
+ "{host} is sharing their music: your Geng-fi can follow it.": {
+  "fr": "{host} partage sa musique : votre Geng-fi peut la suivre.",
+  "es": "{host} comparte su música: tu Geng-fi puede seguirla.",
+  "de": "{host} teilt gerade Musik: Dein Geng-fi kann mitlaufen.",
+  "pt": "{host} está compartilhando a música: seu Geng-fi pode acompanhar.",
+  "it": "{host} condivide la sua musica: il tuo Geng-fi può seguirla.",
+  "ru": "{host} делится музыкой: ваш Geng-fi может следовать за ней."
+ },
+ "{name} chooses the music. To propose a song, open its menu.": {
+  "fr": "{name} choisit la musique. Pour proposer une chanson, ouvrez son menu.",
+  "es": "{name} elige la música. Para proponer una canción, abre su menú.",
+  "de": "{name} wählt die Musik aus. Öffne das Menü eines Titels, um ihn vorzuschlagen.",
+  "pt": "{name} escolhe a música. Para propor uma música, abra o menu dela.",
+  "it": "{name} sceglie la musica. Per proporre un brano, apri il suo menu.",
+  "ru": "{name} выбирает музыку. Чтобы предложить песню, откройте её меню."
+ },
+ "{name} leads the music.": {
+  "fr": "{name} gère la musique.",
+  "es": "{name} lleva la música.",
+  "de": "{name} steuert die Musik.",
+  "pt": "{name} controla a música.",
+  "it": "{name} gestisce la musica.",
+  "ru": "Музыкой управляет {name}."
+ },
+ "{name}'s room": {
+  "fr": "Salon de {name}",
+  "es": "Sala de {name}",
+  "de": "Raum von {name}",
+  "pt": "Sala de {name}",
+  "it": "Stanza di {name}",
+  "ru": "Комната {name}"
  },
  "{plays} plays": {
   "fr": "{plays} écoutes",

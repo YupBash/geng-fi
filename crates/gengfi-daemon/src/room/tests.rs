@@ -388,6 +388,28 @@ fn only_the_host_directs_the_music() {
     assert!(!refused(&guest, &Command::Next), "their own music again");
 }
 
+/// On a phone: a call comes in, and the music mustn't start again over it.
+#[test]
+fn a_guest_pauses_for_themselves_until_they_press_play() {
+    let (host_player, guest_player) = (Arc::new(FakePlayer::default()), Arc::new(FakePlayer::default()));
+    *host_player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    let (room, port, key) = through_tunnel(host_player);
+    room.pause_here();
+    assert!(!room.status().paused_here, "the host's music is everyone's");
+    let guest = Room::join_by(guest_player.clone(), Way::Loopback(port, key), "Alex", None, None).expect("joined");
+    guest.pause_here();
+    guest_player.snapshot.lock().status = PlaybackStatus::Paused;
+    std::thread::sleep(Duration::from_millis(1_500));
+    guest_player.commands.lock().clear();
+    std::thread::sleep(Duration::from_millis(3_000));
+    assert!(guest.status().paused_here);
+    let sent = guest_player.commands.lock().clone();
+    assert!(!sent.iter().any(|c| matches!(c, Command::Play | Command::PlayTracks { .. })), "{sent:?}");
+    assert!(!guest.refuses(&Command::Play, PlaybackSettings::default), "they can come back");
+    guest.leave();
+    room.leave();
+}
+
 /// The real thing, through Cloudflare: fetches cloudflared, opens a tunnel and
 /// joins through it. `GENGFI_TUNNEL_DIR` keeps the program between runs.
 #[test]

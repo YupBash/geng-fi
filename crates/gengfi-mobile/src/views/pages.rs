@@ -12,6 +12,9 @@ use gengfi_model::{Command, MediaItem, PlaylistId, SearchFilter, SearchSection, 
 pub fn home(ui: &mut Ui, app: &mut MobileApp) {
     header(ui, app, tr("Home"), false);
     update_card(ui, app);
+    if app.room.status.role.is_some() {
+        super::together::door(ui, app);
+    }
     let pins: Vec<MediaItem> = app.mine.pinned().iter().cloned().map(MediaItem::Playlist).collect();
     if !pins.is_empty() {
         section(ui, tr("Pinned"));

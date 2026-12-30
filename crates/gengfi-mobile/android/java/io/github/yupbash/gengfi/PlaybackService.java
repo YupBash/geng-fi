@@ -104,6 +104,11 @@ public class PlaybackService extends Service {
     private static final Object ART = new Object();
     private final Runnable poll = this::poll;
     private boolean pollFailed;
+    /** How long a friend's room whose music is paused keeps the phone awake: it starts again with them. */
+    private static final long ROOM_MS = 30 * 60_000;
+    /** In such a room now, and when music last played or the app was last seen (elapsedRealtime). */
+    private boolean roomWaits;
+    private long activeAt = -ROOM_MS;
     private Handler handler;
     private MediaSession session;
     private AudioManager audio;
@@ -347,9 +352,41 @@ public class PlaybackService extends Service {
                 android.util.Log.w("geng-fi", "state: " + e);
             }
         }
-        boolean often = playing || MainActivity.onScreen
+        waitInRoom();
+        boolean often = playing || roomWaits || MainActivity.onScreen
                 || android.os.SystemClock.elapsedRealtime() - commandAt < AWAKE_MS;
         pollIn(often ? POLL_MS : IDLE_POLL_MS);
+    }
+
+    /** A friend's listening room whose music is paused: the phone stays awake a while to follow them. */
+    private void waitInRoom() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (playing || MainActivity.onScreen) {
+            activeAt = now;
+        }
+        boolean waits = false;
+        if (base != null && !playing && now - activeAt < ROOM_MS) {
+            try {
+                JSONObject room = new JSONObject(request("GET", "room", null));
+                waits = room.optString("role").equals("guest") && !room.optBoolean("paused_here")
+                        && (room.optBoolean("connected") || room.optBoolean("reconnecting"));
+            } catch (Exception e) {
+                waits = roomWaits;
+            }
+        }
+        if (waits) {
+            // Renewed at each look, as while playing.
+            wake.acquire(WAKE_MS);
+            wifi.acquire();
+        } else if (roomWaits && !playing) {
+            if (wake.isHeld()) wake.release();
+            if (wifi.isHeld()) wifi.release();
+        }
+        roomWaits = waits;
+        // Android only lets the music start behind a locked screen from the foreground.
+        if (waits && !foreground && !dismissed && !title.isEmpty()) {
+            show();
+        }
     }
 
     private void apply(JSONObject s) throws Exception {
@@ -570,7 +607,7 @@ public class PlaybackService extends Service {
                         .setMediaSession(session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));
         Notification n = b.build();
-        if (!foreground && playing) {
+        if (!foreground && (playing || roomWaits)) {
             try {
                 if (Build.VERSION.SDK_INT >= 29) {
                     startForeground(NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);

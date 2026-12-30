@@ -153,6 +153,8 @@ pub enum Screen {
     Stats,
     More,
     Detail(DetailKey),
+    /// A friend's listening room.
+    Together,
     Player,
 }
 
@@ -179,6 +181,8 @@ pub enum Sheet {
     DeletePlaylist(Target),
     /// The playlists a song can go to.
     AddTo(Box<Track>),
+    /// An invitation to a friend's room.
+    Listen(Box<gengfi_model::listen::ListenLink>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -315,6 +319,7 @@ pub struct MobileApp {
     /// What is never played, as listed in the settings (of that many entries).
     pub blocked: (usize, Loadable<gengfi_model::Blocklist>),
     pub scrobble: views::scrobble::Scrobble,
+    pub room: views::together::Together,
     /// When the sign-in page was opened, and since when the app is in front.
     login_opened: Option<Instant>,
     in_front: Option<Instant>,
@@ -392,6 +397,7 @@ impl MobileApp {
             find: None,
             blocked: Default::default(),
             scrobble: Default::default(),
+            room: Default::default(),
             login_opened: None,
             in_front: None,
             net: Net::new(ctx.clone()),
@@ -810,6 +816,7 @@ impl MobileApp {
                 self.net.fetch(move |c| Msg::Shared(c.track(&id).map(Box::new)));
             }
             Link::Playlist(id) => self.go(Screen::Detail(DetailKey::Playlist(id))),
+            Link::Room(link) => self.open_sheet(Sheet::Listen(link)),
         }
     }
 
@@ -841,7 +848,7 @@ impl MobileApp {
 
     /// Moves a song of the queue; shown at once, before the engine answers.
     pub fn move_queued(&mut self, item_id: u64, from: usize, to: usize) {
-        if from == to {
+        if from == to || self.refused(&Command::MoveInQueue { item_id, to_index: to }) {
             return;
         }
         if let Loadable::Ready(queue) = &mut self.queue
@@ -941,11 +948,17 @@ impl MobileApp {
     }
 
     pub fn command(&mut self, command: Command) {
+        if self.refused(&command) {
+            return;
+        }
         self.net.command(command);
     }
 
     /// Goes to `position_ms` in the song; shown at once, before the engine answers.
     pub fn seek(&mut self, position_ms: u64) {
+        if self.refused(&Command::Seek { position_ms }) {
+            return;
+        }
         if let Some(state) = self.state.as_mut() {
             state.position_ms = position_ms;
             self.state_at = Instant::now();
@@ -955,9 +968,13 @@ impl MobileApp {
 
     /// Changes one playback setting.
     pub fn set_settings(&mut self, change: impl FnOnce(&mut gengfi_model::settings::PlaybackSettings)) {
-        let Some(state) = self.state.as_mut() else { return };
+        let Some(state) = self.state.as_ref() else { return };
         let mut settings = state.settings.clone();
         change(&mut settings);
+        if self.refused(&Command::SetPlaybackSettings { settings: settings.clone() }) {
+            return;
+        }
+        let Some(state) = self.state.as_mut() else { return };
         if settings != state.settings {
             // Shown at once, before the engine answers.
             state.settings = settings.clone();
@@ -983,6 +1000,12 @@ impl MobileApp {
     /// Plays or pauses; shown at once, before the engine answers.
     pub fn toggle_play(&mut self) {
         let position = self.position_ms();
+        // In a friend's room: for this phone only.
+        let command = match (self.follows_friend(), self.playing()) {
+            (false, _) => Command::TogglePlay,
+            (true, true) => Command::Pause,
+            (true, false) => Command::Play,
+        };
         if let Some(state) = self.state.as_mut() {
             state.position_ms = position;
             state.status = match state.status {
@@ -991,11 +1014,14 @@ impl MobileApp {
             };
             self.state_at = Instant::now();
         }
-        self.command(Command::TogglePlay);
+        self.command(command);
     }
 
     /// Shuffle and repeat, shown at once too.
     pub fn toggle_shuffle(&mut self) {
+        if self.refused(&Command::ToggleShuffle) {
+            return;
+        }
         if let Some(state) = self.state.as_mut() {
             state.shuffle = !state.shuffle;
         }
@@ -1003,6 +1029,9 @@ impl MobileApp {
     }
 
     pub fn cycle_repeat(&mut self) {
+        if self.refused(&Command::CycleRepeat) {
+            return;
+        }
         if let Some(state) = self.state.as_mut() {
             state.repeat = state.repeat.cycle();
         }
@@ -1261,6 +1290,7 @@ impl MobileApp {
             Msg::Detail { result: Ok(v), .. } => f(ctx, v),
             Msg::Shared(Ok(v)) => f(ctx, v),
             Msg::Blocked(Ok(v)) => f(ctx, v),
+            Msg::Room { result: Ok(v), .. } => f(ctx, v),
             _ => {}
         }
     }
@@ -1311,6 +1341,7 @@ impl MobileApp {
                 }
                 Msg::Shared(Err(e)) => self.toast(messages::error(&e)),
                 Msg::Blocked(r) => self.blocked.1 = Loadable::from(r),
+                Msg::Room { turn, asked, result } => self.room_answered(turn, asked, result),
                 Msg::Scrobble(r) => self.scrobble.doc = Loadable::from(r),
                 Msg::Playlists(r) => {
                     if let Ok(list) = &r {
@@ -1459,6 +1490,7 @@ impl eframe::App for MobileApp {
         self.handle(&ctx);
         self.check_login();
         self.check_shared();
+        self.follow_room(&ctx);
         self.net.drawn();
         // Redrawn only for what moves: the position while playing (often in
         // the player, where the time shows), else now and then.

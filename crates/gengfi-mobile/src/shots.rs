@@ -305,6 +305,17 @@ fn shots() {
     phone.app.sheet = None;
     phone.app.go(Screen::More);
     save(&mut phone, "settings");
+    phone.app.go(Screen::Together);
+    save(&mut phone, "room-join");
+    phone.app.room.status = crate::views::together::tests::in_room();
+    phone.size.y = 1200.0;
+    save(&mut phone, "room");
+    phone.size.y = crate::testing::SIZE.y;
+    phone.app.room.status = Default::default();
+    let link = format!("gengfi://listen?v=dQw4w9WgXcQ&r=a-b.{}&n=Ben", "0".repeat(32));
+    phone.app.open_link(crate::links::find(&link).expect("a room"));
+    save(&mut phone, "room-invitation");
+    phone.app.sheet = None;
     phone.app.go(Screen::Player);
     save(&mut phone, "player");
     phone.app.sheet = Some(Sheet::Queue);
