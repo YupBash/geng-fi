@@ -12,11 +12,11 @@ use crate::state::Loadable;
 use crate::theme::{self, Icon, palette};
 use crate::views::{Cx, Intent, PlayContext, open_media};
 use crate::widgets::card::{self, CardData};
-use crate::widgets::tracks::{TrackListOpts, track_list};
+use crate::widgets::tracks::{TrackListOpts, track_list, track_menu};
 use crate::widgets::{art, buttons, common};
 use egui::{
     Align, Area, CornerRadius, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Order, Rect, RichText, Sense,
-    Stroke, Ui, vec2,
+    Stroke, Ui, UiBuilder, vec2,
 };
 use gengfi_model::{GengfiError, MediaItem, SearchFilter, SearchResults, SearchSection, SearchSuggestion, Track};
 use std::time::{Duration, Instant};
@@ -665,40 +665,60 @@ impl SearchPage {
     }
 }
 
-/// The large "top result" tile.
+/// The large "top result" tile. All of it can be clicked, like a card: a song
+/// plays, anything else opens. A right click shows the same menu as elsewhere.
 fn top_result(ui: &mut Ui, cx: &mut Cx<'_>, item: &MediaItem) {
     let data = CardData::from_item(item);
-    common::card_frame().show(ui, |ui| {
-        ui.set_max_width(560.0);
-        ui.horizontal(|ui| {
-            let round = matches!(item, MediaItem::Artist(_));
-            art::square(
-                ui,
-                cx.art,
-                item.thumbnails(),
-                112.0,
-                if round { 56 } else { theme::radius_art() },
-                item.title(),
-                Sense::hover(),
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.add_space(10.0);
-                ui.add(egui::Label::new(theme::title(item.title(), theme::size::SECTION)).truncate());
-                ui.add(egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate());
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if buttons::pill_button(ui, Some(Icon::Play), tr("Play"), true).clicked() {
-                        crate::views::play_media(cx, item, false);
-                    }
-                    if !matches!(item, MediaItem::Track(_))
-                        && buttons::pill_button(ui, None, tr("Open"), false).clicked()
-                    {
-                        open_media(cx, item);
-                    }
+    // Senses clicks below its buttons, which keep theirs.
+    let tile = ui.scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
+        let mut frame = common::card_frame();
+        if ui.response().contains_pointer() {
+            frame = frame.fill(palette::current().hover);
+        }
+        frame.show(ui, |ui| {
+            ui.set_max_width(560.0);
+            ui.horizontal(|ui| {
+                let round = matches!(item, MediaItem::Artist(_));
+                art::square(
+                    ui,
+                    cx.art,
+                    item.thumbnails(),
+                    112.0,
+                    if round { 56 } else { theme::radius_art() },
+                    item.title(),
+                    Sense::hover(),
+                );
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.add_space(10.0);
+                    ui.add(egui::Label::new(theme::title(item.title(), theme::size::SECTION)).truncate());
+                    ui.add(
+                        egui::Label::new(RichText::new(data.subtitle.as_ref()).color(palette::text_dim())).truncate(),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if buttons::pill_button(ui, Some(Icon::Play), tr("Play"), true).clicked() {
+                            crate::views::play_media(cx, item, false);
+                        }
+                        if !matches!(item, MediaItem::Track(_))
+                            && buttons::pill_button(ui, None, tr("Open"), false).clicked()
+                        {
+                            open_media(cx, item);
+                        }
+                    });
                 });
             });
         });
+    });
+    let response = tile.response;
+    buttons::focus_ring(ui, &response, response.rect, CornerRadius::same(theme::radius_card()));
+    buttons::speak(&response, egui::Role::Button, item.title());
+    if response.clicked() {
+        open_media(cx, item);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| match item {
+        MediaItem::Track(track) => track_menu(ui, cx, std::slice::from_ref(track), 0, PlayContext::Single),
+        _ => card::card_menu(ui, cx, &data),
     });
     ui.add_space(8.0);
 }
@@ -721,6 +741,46 @@ mod tests {
         let many: Vec<String> = (0..30).map(|i| format!("song {i}")).collect();
         let kept = many.iter().fold(Vec::new(), |list, q| remember(&list, q));
         assert_eq!((kept.len(), kept[0].as_str()), (MAX_RECENT, "song 29"));
+    }
+
+    #[test]
+    fn the_whole_top_result_can_be_clicked() {
+        let stage = || {
+            let mut stage = crate::testing::Stage::new(vec2(900.0, 700.0));
+            stage.my_playlists = Loadable::Ready(Vec::new());
+            stage
+        };
+        let plays = |intents: &[Intent]| match intents {
+            [Intent::Command(c)] => matches!(c, gengfi_model::Command::PlayTracks { .. }),
+            _ => false,
+        };
+        let song = MediaItem::Track(crate::testing::song("dQw4w9WgXcQ", "One More Time"));
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| top_result(ui, cx, &song);
+        // Its cover, its title, then its button, which plays it only once.
+        for at in [None, Some("One More Time"), Some("Play")] {
+            let mut stage = stage();
+            stage.frame(vec![], &mut draw);
+            let pos = at.map_or(egui::pos2(70.0, 70.0), |text| stage.place(text).center());
+            stage.click_at(pos, &mut draw);
+            assert!(plays(&stage.intents), "{at:?}: {:?}", stage.intents);
+        }
+        let mut menu = stage();
+        menu.frame(vec![], &mut draw);
+        menu.right_click("One More Time", &mut draw);
+        for entry in ["Play next", "Add to queue", "Add to playlist"] {
+            assert!(menu.items.iter().any(|i| i.label.starts_with(entry)), "{entry}: {:?}", menu.texts);
+        }
+        assert!(menu.intents.is_empty(), "a right click plays nothing");
+
+        let album =
+            MediaItem::Album(AlbumSummary { id: "MPREb_1".into(), title: "Discovery".into(), ..Default::default() });
+        let mut draw = |ui: &mut Ui, cx: &mut Cx<'_>| top_result(ui, cx, &album);
+        let mut stage = stage();
+        stage.frame(vec![], &mut draw);
+        stage.click_at(stage.place("Discovery").center(), &mut draw);
+        assert!(matches!(&stage.intents[..], [Intent::Navigate(Route::Album(_))]), "{:?}", stage.intents);
+        stage.right_click("Discovery", &mut draw);
+        assert!(stage.shows("Shuffle play"));
     }
 
     /// A window with its search box, after two searches.

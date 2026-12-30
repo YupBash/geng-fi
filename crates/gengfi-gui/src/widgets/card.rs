@@ -134,6 +134,11 @@ fn play(cx: &mut Cx<'_>, target: CardTarget<'_>, shuffle: bool) -> Option<()> {
     Some(())
 }
 
+/// The menu of a card (right click on it).
+pub fn card_menu(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>) {
+    context_menu(ui, cx, data.target, data.title, data.place().as_ref());
+}
+
 fn context_menu(ui: &mut Ui, cx: &mut Cx<'_>, target: CardTarget<'_>, title: &str, place: Option<&Place>) {
     if ui.button(tr("Play")).clicked() {
         play_card(cx, target, place, false);
@@ -270,9 +275,7 @@ pub fn card(ui: &mut Ui, cx: &mut Cx<'_>, data: &CardData<'_>, width: f32) {
     }
     buttons::speak(&response, egui::Role::Button, data.title);
     buttons::speak(&play_response, egui::Role::Button, &format!("{}: {}", tr("Play"), data.title));
-    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| {
-        context_menu(ui, cx, data.target, data.title, data.place().as_ref());
-    });
+    response.on_hover_cursor(CursorIcon::PointingHand).context_menu(|ui| card_menu(ui, cx, data));
     play_response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tr("Play"));
 }
 
