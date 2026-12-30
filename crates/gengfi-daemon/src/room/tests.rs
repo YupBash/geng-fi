@@ -481,7 +481,10 @@ fn without_the_relay_another_way_is_tried() {
     let server = relay::Server { host: "127.0.0.1".into(), port, tls: false };
     let since = Instant::now();
     assert!(relay::keep_open(&server, &room.shared, &room.board().unwrap()).is_err());
-    assert!(since.elapsed() < Duration::from_secs(8) && room.status().invite.is_none());
+    assert!(room.status().invite.is_none());
+    // Three tries and the waits between them. Windows takes 2 s to see that a
+    // port is closed.
+    assert!(since.elapsed() < Duration::from_secs(20), "{:?}", since.elapsed());
 }
 
 #[test]
