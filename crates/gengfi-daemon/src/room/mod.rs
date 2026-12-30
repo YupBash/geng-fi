@@ -2,9 +2,10 @@
 //! Geng-fi connect to it and follow its music (each plays the songs from
 //! YouTube on its own: only "which song, where, playing or not" travels).
 //!
-//! Friends come in through a Cloudflare tunnel ([`tunnel`]), which works behind
-//! any router and shows nobody this PC's address, or directly ([`router`]) on
-//! the same network and wherever the router opens a port. Both only speak this
+//! Friends come in through Geng-fi's relay on Cloudflare ([`relay`]) or, when it
+//! can't be used, a Cloudflare tunnel ([`tunnel`]): both work behind any router
+//! and show nobody this PC's address. Or they come directly ([`router`]) on
+//! the same network and wherever the router opens a port. All only speak this
 //! protocol ([`conn`]), to guests holding the room's secret key; the local API
 //! is another server, never reachable from here.
 //!
@@ -26,6 +27,7 @@ mod clock;
 mod code;
 mod conn;
 mod follow;
+mod relay;
 mod router;
 mod tunnel;
 
@@ -78,7 +80,7 @@ const WATCH_ALONE: Duration = Duration::from_millis(500);
 const TURN: Duration = Duration::from_millis(50);
 /// A guest that lost the host tries again for this long.
 const RETRY_FOR: Duration = Duration::from_secs(120);
-/// A new tunnel may take a moment to be known everywhere.
+/// The host may be coming back, or its tunnel be new.
 const JOIN_TRIES: u32 = 4;
 const STACK: usize = 512 * 1024;
 
@@ -464,14 +466,19 @@ impl Room {
         self.board.clone().ok_or_else(|| GengfiError::invalid("only the host can do this"))
     }
 
-    /// Lets guests in through a Cloudflare tunnel, in the background: see the
-    /// status. Cloudflare's program is kept in `dir`.
+    /// Lets guests in through Cloudflare (the relay, else a tunnel), in the
+    /// background: see the status. Cloudflare's program for tunnels is kept in
+    /// `dir`.
     pub fn open_tunnel(&mut self, dir: &Path) -> Result<()> {
+        self.open_through(relay::Server::ours(), dir)
+    }
+
+    fn open_through(&mut self, relay: Option<relay::Server>, dir: &Path) -> Result<()> {
         if self.tunnel.is_some() {
             return Ok(());
         }
         let port = self.listen_loopback()?;
-        self.tunnel = Some(tunnel::Tunnel::open(dir, port, self.shared.clone(), self.board()?));
+        self.tunnel = Some(tunnel::Tunnel::open(relay, dir, port, self.shared.clone(), self.board()?));
         Ok(())
     }
 
@@ -599,7 +606,7 @@ impl Room {
             tries += 1;
             match enter(&way, &hello) {
                 Ok(done) => break done,
-                Err(e) if e.is_transient() && matches!(way, Way::Tunnel(_)) && tries < JOIN_TRIES => {
+                Err(e) if e.is_transient() && matches!(way, Way::Tunnel(_) | Way::Relay(..)) && tries < JOIN_TRIES => {
                     tracing::debug!("room: {e}; trying again");
                     std::thread::sleep(Duration::from_millis(1500));
                 }
@@ -1147,6 +1154,7 @@ fn watch_loop(player: Arc<dyn Player>, shared: Arc<Shared>, board: Arc<Board>) {
 enum Way {
     Tunnel(RoomInvite),
     Direct(RoomCode),
+    Relay(relay::Server, RoomInvite),
     /// The tunnel's end on this PC, without Cloudflare.
     #[cfg(test)]
     Loopback(u16, String),
@@ -1155,14 +1163,19 @@ enum Way {
 impl Way {
     fn read(code: &str) -> Option<Way> {
         if let Some(link) = ListenLink::parse(code) {
-            return link.room.map(Way::Tunnel);
+            let room = link.room?;
+            return if room.relayed() {
+                relay::Server::ours().map(|server| Way::Relay(server, room))
+            } else {
+                Some(Way::Tunnel(room))
+            };
         }
         decode(code).map(Way::Direct)
     }
 
     fn key(&self) -> &str {
         match self {
-            Way::Tunnel(invite) => &invite.key,
+            Way::Tunnel(invite) | Way::Relay(_, invite) => &invite.key,
             Way::Direct(code) => &code.key,
             #[cfg(test)]
             Way::Loopback(_, key) => key,
@@ -1172,6 +1185,9 @@ impl Way {
     fn connect(&self) -> Result<Conn> {
         let code = match self {
             Way::Tunnel(invite) => return Conn::connect_tunnel(invite),
+            Way::Relay(server, invite) => {
+                return Conn::connect_relay(server, &format!("{}/{}", conn::PATH, invite.tunnel), None);
+            }
             Way::Direct(code) => code,
             #[cfg(test)]
             Way::Loopback(port, _) => {

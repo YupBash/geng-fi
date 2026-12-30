@@ -1,4 +1,5 @@
-//! The way into a room through Cloudflare: a "quick tunnel", free and without
+//! The way into a room when the [`relay`] can't be used: a "quick tunnel" of
+//! Cloudflare's, free and without
 //! an account. Cloudflare's own program, cloudflared, connects out to
 //! Cloudflare (so no router has to open anything) and passes what arrives at
 //! `https://<random words>.trycloudflare.com` on to one port of this PC, on
@@ -11,9 +12,12 @@
 //!
 //! Limits of quick tunnels (Cloudflare's documentation, December 2026): 200
 //! requests at once, no Server-Sent Events, no promise of availability, and
-//! another name each time. A room is one WebSocket per guest.
+//! another name each time. That name may take many minutes to work
+//! (cloudflared issue 1835): the invitation is only shown once it does. A room
+//! is one WebSocket per guest.
 
-use super::{Board, Shared, sleep_unless};
+use super::conn::Conn;
+use super::{Board, Shared, relay, sleep_unless};
 use gengfi_model::api::TunnelState;
 use gengfi_model::listen::{RoomInvite, TUNNEL_DOMAIN};
 use gengfi_model::{GengfiError, Result};
@@ -22,7 +26,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long Cloudflare has to give a name and accept the connection.
@@ -31,6 +35,8 @@ const OPENING: Duration = Duration::from_secs(45);
 const RETRIES: [u64; 5] = [5, 20, 60, 180, 600];
 /// A tunnel that lasted this long was fine: start again from the first wait.
 const LASTED: Duration = Duration::from_secs(300);
+/// Between two looks at whether the tunnel's name works.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// Longest line of cloudflared's log read.
 const MAX_LINE: u64 = 16 * 1024;
 
@@ -40,15 +46,29 @@ pub struct Tunnel {
 }
 
 impl Tunnel {
-    /// Opens a tunnel to `port` of this PC in the background; the room's status
-    /// says how it goes.
-    pub(super) fn open(dir: &Path, port: u16, shared: Arc<Shared>, board: Arc<Board>) -> Tunnel {
+    /// Opens the room at the relay or, if that fails, a tunnel to `port` of this
+    /// PC, in the background; the room's status says how it goes.
+    pub(super) fn open(
+        relay: Option<relay::Server>,
+        dir: &Path,
+        port: u16,
+        shared: Arc<Shared>,
+        board: Arc<Board>,
+    ) -> Tunnel {
         shared.status.lock().tunnel = TunnelState::Starting;
         let (dir, state) = (dir.to_owned(), shared.clone());
         let thread = std::thread::Builder::new()
             .name("gengfi-room-tunnel".into())
             .stack_size(super::STACK)
-            .spawn(move || keep_open(&dir, port, &state, &board))
+            .spawn(move || {
+                if let Some(server) = relay {
+                    match relay::keep_open(&server, &state, &board) {
+                        Ok(()) => return,
+                        Err(e) => tracing::warn!("room: no relay ({e}); opening a tunnel"),
+                    }
+                }
+                keep_open(&dir, port, &state, &board);
+            })
             .map_err(|e| {
                 let mut status = shared.status.lock();
                 status.tunnel = TunnelState::Failed;
@@ -68,7 +88,7 @@ impl Tunnel {
 }
 
 /// Keeps a tunnel open until the room closes.
-fn keep_open(dir: &Path, port: u16, shared: &Shared, board: &Board) {
+fn keep_open(dir: &Path, port: u16, shared: &Arc<Shared>, board: &Board) {
     let mut failures = 0;
     while !shared.stop.load(Ordering::Relaxed) {
         let since = Instant::now();
@@ -107,7 +127,7 @@ fn keep_open(dir: &Path, port: u16, shared: &Shared, board: &Board) {
 }
 
 /// Runs cloudflared until it ends or the room closes.
-fn run(exe: &Path, dir: &Path, port: u16, shared: &Shared, board: &Board) -> Result<()> {
+fn run(exe: &Path, dir: &Path, port: u16, shared: &Arc<Shared>, board: &Board) -> Result<()> {
     // Its own, empty settings: the user's (a tunnel of theirs) would be used
     // otherwise, and make a quick tunnel impossible.
     let config = dir.join("empty.yml");
@@ -137,6 +157,9 @@ fn run(exe: &Path, dir: &Path, port: u16, shared: &Shared, board: &Board) -> Res
     let mut name = None;
     let mut connected = false;
     let mut last_error = None;
+    // Says that the tunnel's name works; dropped with this cloudflared.
+    let works = Arc::new(AtomicBool::new(false));
+    let mut looking = false;
     loop {
         if shared.stop.load(Ordering::Relaxed) {
             child.stop();
@@ -149,6 +172,9 @@ fn run(exe: &Path, dir: &Path, port: u16, shared: &Shared, board: &Board) -> Res
                     return Err(GengfiError::network(
                         last_error.unwrap_or_else(|| "Cloudflare can't be reached from this network".into()),
                     ));
+                }
+                if works.load(Ordering::Relaxed) {
+                    show(name.as_deref(), started, shared, board);
                 }
                 continue;
             }
@@ -166,15 +192,38 @@ fn run(exe: &Path, dir: &Path, port: u16, shared: &Shared, board: &Board) -> Res
         if line.contains(" ERR ") {
             last_error = Some(brief(&line));
         }
-        if connected && let Some(name) = name.as_deref() {
-            let mut status = shared.status.lock();
-            if status.invite.is_none() {
-                tracing::info!("room: open through Cloudflare after {} ms", started.elapsed().as_millis());
-                status.invite = RoomInvite::new(name, &board.tunnel_key.lock());
-                status.tunnel = TunnelState::Ready;
-                status.tunnel_error = None;
-            }
+        if connected
+            && !looking
+            && let Some(invite) = name.as_deref().and_then(|n| RoomInvite::new(n, &board.tunnel_key.lock()))
+        {
+            looking = true;
+            let (works, shared) = (Arc::downgrade(&works), shared.clone());
+            super::spawn("gengfi-room-tunnel-look", move || {
+                while !shared.stop.load(Ordering::Relaxed)
+                    && let Some(works) = works.upgrade()
+                {
+                    match Conn::try_tunnel(&invite) {
+                        Ok(()) => return works.store(true, Ordering::Relaxed),
+                        Err(e) => tracing::debug!("room: the tunnel doesn't work yet ({e})"),
+                    }
+                    drop(works);
+                    sleep_unless(&shared.stop, LOOK_EVERY);
+                }
+            });
         }
+    }
+}
+
+/// The tunnel works: friends can be invited.
+fn show(name: Option<&str>, started: Instant, shared: &Shared, board: &Board) {
+    let mut status = shared.status.lock();
+    if status.invite.is_none()
+        && let Some(name) = name
+    {
+        tracing::info!("room: open through Cloudflare after {} ms", started.elapsed().as_millis());
+        status.invite = RoomInvite::new(name, &board.tunnel_key.lock());
+        status.tunnel = TunnelState::Ready;
+        status.tunnel_error = None;
     }
 }
 
@@ -217,7 +266,6 @@ pub(super) mod program {
     use gengfi_model::paths::write_atomic;
     use serde::{Deserialize, Serialize};
     use sha2::{Digest, Sha256};
-    use std::sync::atomic::AtomicBool;
 
     const LATEST: &str = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
     /// Where the files of a release are, and nowhere else.

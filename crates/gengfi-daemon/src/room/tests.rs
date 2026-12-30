@@ -413,6 +413,77 @@ fn live_tunnel() {
     });
 }
 
+/// The relay, on this PC (`npx wrangler dev --port 8787` in `relay/`) or the
+/// real one: `GENGFI_RELAY` is its `host:port`.
+fn at_the_relay(player: Arc<FakePlayer>) -> (Room, relay::Server, RoomInvite) {
+    let address = std::env::var("GENGFI_RELAY").unwrap_or_else(|_| "127.0.0.1:8787".into());
+    let (name, port) = address.rsplit_once(':').expect("host:port");
+    let server = relay::Server { host: name.into(), port: port.parse().expect("port"), tls: port == "443" };
+    let mut room = host(player);
+    let since = Instant::now();
+    room.open_through(Some(server.clone()), Path::new("/nonexistent")).unwrap();
+    wait_for("the relay", || room.status().invite.is_some());
+    println!("open after {} ms", since.elapsed().as_millis());
+    let invite = room.status().invite.unwrap();
+    assert!(invite.relayed() && room.status().tunnel == gengfi_model::api::TunnelState::Ready);
+    (room, server, invite)
+}
+
+fn by_relay(player: Arc<FakePlayer>, server: &relay::Server, invite: &RoomInvite, name: &str) -> Result<Room> {
+    Room::join_by(player, Way::Relay(server.clone(), invite.clone()), name, None, None)
+}
+
+#[test]
+#[ignore = "needs the relay"]
+fn relay_a_guest_follows_the_host() {
+    let player = Arc::new(FakePlayer::default());
+    *player.snapshot.lock() = playing("dQw4w9WgXcQ", 61_000);
+    let (room, server, invite) = at_the_relay(player.clone());
+    let since = Instant::now();
+    follows(player, room, |p| {
+        let guest = by_relay(p, &server, &invite, "Alex").expect("joined");
+        println!("joined after {} ms", since.elapsed().as_millis());
+        guest
+    });
+    assert!(by_relay(Arc::default(), &server, &invite, "Late").is_err(), "closed for good");
+}
+
+#[test]
+#[ignore = "needs the relay"]
+fn relay_guests_are_kept_apart_and_need_the_key() {
+    let (room, server, invite) = at_the_relay(Arc::default());
+    let wrong = RoomInvite::new(&invite.tunnel, &"0".repeat(32)).unwrap();
+    assert_eq!(by_relay(Arc::default(), &server, &wrong, "Eve").unwrap_err().message, WRONG_KEY);
+    // Nobody takes the host's place without its secret.
+    let path = format!("/host/{}", invite.tunnel);
+    assert!(Conn::connect_relay(&server, &path, Some("guess")).is_err());
+    assert!(Conn::connect_relay(&server, &path, None).is_err());
+
+    let (other, _, elsewhere) = at_the_relay(Arc::default());
+    let alex = by_relay(Arc::default(), &server, &invite, "Alex").unwrap();
+    let lea = by_relay(Arc::default(), &server, &invite, "Lea").unwrap();
+    let nox = by_relay(Arc::default(), &server, &elsewhere, "Nox").unwrap();
+    wait_for("both guests", || room.status().members.len() == 2);
+    wait_for("the other room's", || other.status().members == ["Nox"]);
+    alex.say("hi", None).unwrap();
+    wait_for("the chat", || lea.status().chat.len() == 1);
+    assert!(nox.status().chat.is_empty() && other.status().chat.is_empty());
+    alex.leave();
+    wait_for("Alex to be gone", || room.status().members == ["Lea"]);
+    assert!(lea.status().connected);
+}
+
+#[test]
+fn without_the_relay_another_way_is_tried() {
+    // A port nobody listens on.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let room = host(Arc::default());
+    let server = relay::Server { host: "127.0.0.1".into(), port, tls: false };
+    let since = Instant::now();
+    assert!(relay::keep_open(&server, &room.shared, &room.board().unwrap()).is_err());
+    assert!(since.elapsed() < Duration::from_secs(8) && room.status().invite.is_none());
+}
+
 #[test]
 fn the_room_talks_and_proposes_songs() {
     let (room, port, key) = through_tunnel(Arc::new(FakePlayer::default()));

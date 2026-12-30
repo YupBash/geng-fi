@@ -1689,7 +1689,7 @@ impl ExtensionsPage {
                 draft.listen_along,
                 tr("Friends can listen along from Discord"),
                 tr(
-                    "Anyone who sees your profile can join and follow what you play, whenever music is playing. It goes through Cloudflare, so your address stays hidden. The first time, Geng-fi downloads Cloudflare's program (20 to 55 MB).",
+                    "Anyone who sees your profile can join and follow what you play, whenever music is playing. It goes through Cloudflare, so your address stays hidden.",
                 ),
             )
         {

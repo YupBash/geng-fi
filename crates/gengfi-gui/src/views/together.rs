@@ -171,20 +171,11 @@ impl TogetherPage {
                 self.open(cx);
             }
             ui.add_space(space::S);
-            faint(
-                ui,
-                tr(
-                    "It goes through Cloudflare, so it works behind any router and your address stays hidden. The first time, Geng-fi downloads Cloudflare's program (20 to 55 MB); it only runs while a room is open.",
-                ),
-            );
+            faint(ui, tr("It goes through Cloudflare, so it works behind any router and your address stays hidden."));
             ui.add_space(space::XXL);
             ui.label(theme::title(tr("Join a friend"), theme::size::SECTION));
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.code)
-                        .hint_text(tr("Paste the link"))
-                        .desired_width(360.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut self.code).hint_text(tr("Paste the link")).desired_width(360.0));
                 let ok = !self.busy && is_invitation(self.code.trim());
                 if ui.add_enabled_ui(ok, |ui| buttons::pill_button(ui, None, tr("Join"), false)).inner.clicked() {
                     self.busy = true;
@@ -627,7 +618,7 @@ pub fn explain(e: &str) -> String {
         ("this is your own room", tr("This is your own room.")),
         (
             "can't reach the room's host",
-            tr("Can't reach the host: the room may be closed, or their router keeps friends out."),
+            tr("Can't reach the host: the room may be closed, or not ready yet. Try again in a moment."),
         ),
         ("the room's host didn't answer", tr("The host didn't answer. Try again.")),
     ];
@@ -703,7 +694,7 @@ mod tests {
     fn reasons_are_translated() {
         assert_eq!(
             explain("can't reach the room's host (timed out)"),
-            tr("Can't reach the host: the room may be closed, or their router keeps friends out.")
+            tr("Can't reach the host: the room may be closed, or not ready yet. Try again in a moment.")
         );
         assert_eq!(explain("something else"), "something else");
     }

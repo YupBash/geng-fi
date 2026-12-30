@@ -13,12 +13,12 @@
 //! |-------|---------|
 //! | `v`   | YouTube video id (11 characters) |
 //! | `t`   | where to start, in seconds (left out: from the beginning) |
-//! | `r`   | the room: its Cloudflare tunnel's name, a dot, its key |
+//! | `r`   | the room: its name at the relay or its Cloudflare tunnel's, a dot, its key |
 //! | `n`   | name of the room's host, only to be shown |
 //!
 //! A link is written by a stranger: [`ListenLink::parse`] accepts nothing it
 //! doesn't fully understand. In particular the room can only be a
-//! `trycloudflare.com` tunnel, never an address (of this network or another),
+//! place at Geng-fi's relay or a `trycloudflare.com` tunnel, never an address (of this network or another),
 //! and opening a link must only ever *ask* the user what to do.
 
 use crate::ids::VideoId;
@@ -26,8 +26,14 @@ use serde::{Deserialize, Serialize};
 
 /// The scheme the apps register.
 pub const SCHEME: &str = "gengfi";
-/// Domain of Cloudflare's quick tunnels, the only one rooms are joined on.
+/// Domain of Cloudflare's quick tunnels, for when the relay can't be used.
 pub const TUNNEL_DOMAIN: &str = "trycloudflare.com";
+/// Where Geng-fi's own relay answers (`relay/` in the repository), which rooms
+/// use first; `None` in a build without one.
+pub const RELAY_DOMAIN: Option<&str> = Some("geng-fi-rooms.yupbash.workers.dev");
+/// How the name of a room at the relay starts; 32 hex digits follow. Quick
+/// tunnels are never named so.
+pub const RELAYED: &str = "relay-";
 /// Longest address Discord accepts for a button.
 pub const MAX_BUTTON_URL: usize = 512;
 /// Longest link read.
@@ -42,7 +48,8 @@ const MAX_START_SECS: u32 = 86_400;
 /// Where a shared room is, and the key that opens it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomInvite {
-    /// Name of the tunnel: `<tunnel>.trycloudflare.com`.
+    /// Name of the room at the relay ([`RELAYED`]), or of the tunnel:
+    /// `<tunnel>.trycloudflare.com`.
     pub tunnel: String,
     pub key: String,
 }
@@ -61,7 +68,13 @@ impl RoomInvite {
         (label && hex).then(|| RoomInvite { tunnel: tunnel.to_owned(), key: key.to_owned() })
     }
 
-    /// Host name to connect to (always below [`TUNNEL_DOMAIN`]).
+    /// Whether the room is at the relay, rather than behind a tunnel.
+    pub fn relayed(&self) -> bool {
+        let id = self.tunnel.strip_prefix(RELAYED);
+        id.is_some_and(|id| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    }
+
+    /// Host name of the tunnel to connect to (always below [`TUNNEL_DOMAIN`]).
     pub fn host(&self) -> String {
         format!("{}.{TUNNEL_DOMAIN}", self.tunnel)
     }
@@ -300,6 +313,14 @@ mod tests {
         ] {
             assert_eq!(ListenLink::parse(&bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn rooms_at_the_relay_are_told_from_tunnels() {
+        let relayed = |name: &str| RoomInvite::new(name, KEY).unwrap().relayed();
+        assert!(relayed(&format!("{RELAYED}{KEY}")));
+        assert!(!relayed("four-random-words-here") && !relayed("relay-race-words-here"));
+        assert!(!relayed(&format!("{RELAYED}{KEY}0")));
     }
 
     #[test]

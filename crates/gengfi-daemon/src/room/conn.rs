@@ -1,6 +1,7 @@
-//! The two ways the room's messages travel, behind one type.
+//! The ways the room's messages travel, behind one type.
 //!
-//! * Through Cloudflare: a WebSocket. The host's end listens on 127.0.0.1 and
+//! * Through Geng-fi's relay: a WebSocket, both ends connecting out to it.
+//! * Through a Cloudflare tunnel: a WebSocket. The host's end listens on 127.0.0.1 and
 //!   only cloudflared talks to it; guests connect to
 //!   `wss://<tunnel>.trycloudflare.com/room`.
 //! * Directly (same network, or a port opened on the router): one JSON object
@@ -11,12 +12,15 @@
 //! block.
 
 use super::Message;
+use super::relay::Server;
 use gengfi_model::listen::{RoomInvite, TUNNEL_DOMAIN};
 use gengfi_model::{GengfiError, Result};
+use serde::de::DeserializeOwned;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{WebSocket, http};
@@ -36,13 +40,16 @@ pub const PATH: &str = "/room";
 /// What [`Conn::receive`] found.
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)] // read and used at once, never stored
-pub enum Received {
-    Message(Message),
+pub enum Heard<T> {
+    Message(T),
     /// Nothing in the time given.
     Nothing,
     /// The other end closed the connection.
     End,
 }
+
+/// What the other end of a room says.
+pub type Received = Heard<Message>;
 
 /// A TCP stream whose reads stop at a set moment, however slowly the bytes
 /// come (a plain read timeout starts again with every byte).
@@ -86,6 +93,8 @@ pub struct Conn {
     until: Arc<parking_lot::Mutex<Instant>>,
     /// The connection underneath, to close it from another thread.
     socket: TcpStream,
+    /// When something last came.
+    heard: Instant,
 }
 
 fn config() -> WebSocketConfig {
@@ -113,7 +122,7 @@ impl Conn {
     /// A direct connection, at either end.
     pub fn direct(stream: TcpStream) -> io::Result<Conn> {
         let (timed, socket) = timed(stream, HANDSHAKE)?;
-        Ok(Conn { until: timed.until.clone(), wire: Wire::Lines(timed, Vec::new()), socket })
+        Ok(Conn { until: timed.until.clone(), wire: Wire::Lines(timed, Vec::new()), socket, heard: Instant::now() })
     }
 
     /// The host's end of a WebSocket: answers the request cloudflared passes on.
@@ -132,7 +141,7 @@ impl Conn {
         let stream: Box<dyn ReadWrite> = Box::new(timed);
         let socket_end = tungstenite::accept_hdr_with_config(stream, check, Some(config()))
             .map_err(|e| io::Error::other(e.to_string()))?;
-        Ok(Conn { wire: Wire::Socket(Box::new(socket_end)), until, socket })
+        Ok(Conn { wire: Wire::Socket(Box::new(socket_end)), until, socket, heard: Instant::now() })
     }
 
     /// Connects to a direct address of the host.
@@ -142,30 +151,61 @@ impl Conn {
 
     /// Connects to a room through its tunnel.
     pub fn connect_tunnel(invite: &RoomInvite) -> Result<Conn> {
-        let host = invite.host();
+        Conn::connect_socket(&invite.host(), 443, true, PATH, None, &[&invite.host(), TUNNEL_DOMAIN])
+    }
+
+    /// The same for a tunnel of ours, to know whether it works yet. Its name is
+    /// not looked up: this PC would remember for minutes that it doesn't exist.
+    pub fn try_tunnel(invite: &RoomInvite) -> Result<()> {
+        Conn::connect_socket(&invite.host(), 443, true, PATH, None, &[TUNNEL_DOMAIN]).map(Conn::close)
+    }
+
+    /// Connects to the relay; `secret` for the host's ends.
+    pub fn connect_relay(server: &Server, path: &str, secret: Option<&str>) -> Result<Conn> {
+        Conn::connect_socket(&server.host, server.port, server.tls, path, secret, &[&server.host])
+    }
+
+    /// Opens a WebSocket to `host`, found at one of `names`.
+    fn connect_socket(
+        host: &str,
+        port: u16,
+        tls: bool,
+        path: &str,
+        secret: Option<&str>,
+        names: &[&str],
+    ) -> Result<Conn> {
         let network = |e: String| GengfiError::network(format!("can't reach the room's host ({e})"));
-        let stream = reach(&host).map_err(|e| network(e.to_string()))?;
+        let stream = reach(names, port).map_err(|e| network(e.to_string()))?;
         let (timed, socket) = timed(stream, GUEST_HANDSHAKE).map_err(|e| network(e.to_string()))?;
         let until = timed.until.clone();
         // Checked against the system's certificates, for this very name.
-        let tls = native_tls::TlsConnector::new().map_err(|e| network(e.to_string()))?;
-        let secure = tls.connect(&host, timed).map_err(|e| match e {
-            native_tls::HandshakeError::Failure(e) => network(e.to_string()),
-            native_tls::HandshakeError::WouldBlock(_) => network("timed out".into()),
-        })?;
-        let stream: Box<dyn ReadWrite> = Box::new(secure);
+        let stream: Box<dyn ReadWrite> = if tls {
+            let tls = native_tls::TlsConnector::new().map_err(|e| network(e.to_string()))?;
+            Box::new(tls.connect(host, timed).map_err(|e| match e {
+                native_tls::HandshakeError::Failure(e) => network(e.to_string()),
+                native_tls::HandshakeError::WouldBlock(_) => network("timed out".into()),
+            })?)
+        } else {
+            Box::new(timed)
+        };
+        let scheme = if tls { "wss" } else { "ws" };
+        let mut request = format!("{scheme}://{host}:{port}{path}")
+            .into_client_request()
+            .map_err(|e| GengfiError::internal(e.to_string()))?;
+        if let Some(secret) = secret {
+            let secret = http::HeaderValue::from_str(secret).map_err(|e| GengfiError::internal(e.to_string()))?;
+            request.headers_mut().insert("X-Room-Secret", secret);
+        }
         let (socket_end, _) =
-            tungstenite::client::client_with_config(format!("wss://{host}{PATH}"), stream, Some(config())).map_err(
-                |e| match e {
-                    // Cloudflare answers for a tunnel that is gone.
-                    tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => {
-                        network(format!("Cloudflare says {}", r.status().as_u16()))
-                    }
-                    tungstenite::HandshakeError::Failure(e) => network(e.to_string()),
-                    tungstenite::HandshakeError::Interrupted(_) => network("timed out".into()),
-                },
-            )?;
-        Ok(Conn { wire: Wire::Socket(Box::new(socket_end)), until, socket })
+            tungstenite::client::client_with_config(request, stream, Some(config())).map_err(|e| match e {
+                // Cloudflare answers for a tunnel that is gone, or isn't there yet.
+                tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => {
+                    network(format!("Cloudflare says {}", r.status().as_u16()))
+                }
+                tungstenite::HandshakeError::Failure(e) => network(e.to_string()),
+                tungstenite::HandshakeError::Interrupted(_) => network("timed out".into()),
+            })?;
+        Ok(Conn { wire: Wire::Socket(Box::new(socket_end)), until, socket, heard: Instant::now() })
     }
 
     /// A WebSocket guest of a host on this PC, without Cloudflare (tests).
@@ -177,7 +217,7 @@ impl Conn {
         let url = format!("ws://127.0.0.1:{port}{path}");
         let (end, _) = tungstenite::client::client_with_config(url, stream, Some(config()))
             .map_err(|e| io::Error::other(e.to_string()))?;
-        Ok(Conn { wire: Wire::Socket(Box::new(end)), until, socket })
+        Ok(Conn { wire: Wire::Socket(Box::new(end)), until, socket, heard: Instant::now() })
     }
 
     /// The connection underneath, to end it from another thread.
@@ -196,8 +236,28 @@ impl Conn {
         }
     }
 
+    /// Asks the other end for a sign of life; see [`Conn::silent_for`].
+    pub fn ping(&mut self) -> io::Result<()> {
+        match &mut self.wire {
+            Wire::Lines(..) => Ok(()),
+            Wire::Socket(ws) => {
+                ws.send(tungstenite::Message::Ping(Vec::new().into())).map_err(|e| io::Error::other(e.to_string()))
+            }
+        }
+    }
+
+    /// For how long nothing came, answers to [`Conn::ping`] included.
+    pub fn silent_for(&self) -> Duration {
+        self.heard.elapsed()
+    }
+
     /// The next message, waiting for it at most `wait`.
     pub fn receive(&mut self, wait: Duration) -> io::Result<Received> {
+        self.receive_as(wait)
+    }
+
+    /// The same, for another kind of message.
+    pub fn receive_as<T: DeserializeOwned>(&mut self, wait: Duration) -> io::Result<Heard<T>> {
         *self.until.lock() = Instant::now() + wait;
         match &mut self.wire {
             Wire::Lines(stream, pending) => loop {
@@ -210,26 +270,30 @@ impl Conn {
                 }
                 let mut buf = [0u8; 4096];
                 match stream.read(&mut buf) {
-                    Ok(0) => return Ok(Received::End),
+                    Ok(0) => return Ok(Heard::End),
                     Ok(n) => pending.extend_from_slice(&buf[..n]),
-                    Err(e) if would_block(&e) => return Ok(Received::Nothing),
+                    Err(e) if would_block(&e) => return Ok(Heard::Nothing),
                     Err(e) => return Err(e),
                 }
             },
             Wire::Socket(ws) => loop {
                 match ws.read() {
-                    Ok(tungstenite::Message::Text(text)) => return parse(text.as_bytes()),
+                    Ok(tungstenite::Message::Text(text)) => {
+                        self.heard = Instant::now();
+                        return parse(text.as_bytes());
+                    }
                     // Answered by the library.
                     Ok(tungstenite::Message::Ping(_) | tungstenite::Message::Pong(_)) => {
+                        self.heard = Instant::now();
                         if self.until.lock().saturating_duration_since(Instant::now()).is_zero() {
-                            return Ok(Received::Nothing);
+                            return Ok(Heard::Nothing);
                         }
                     }
-                    Ok(tungstenite::Message::Close(_)) => return Ok(Received::End),
+                    Ok(tungstenite::Message::Close(_)) => return Ok(Heard::End),
                     Ok(_) => return Err(io::Error::other("unexpected kind of message")),
-                    Err(tungstenite::Error::Io(e)) if would_block(&e) => return Ok(Received::Nothing),
+                    Err(tungstenite::Error::Io(e)) if would_block(&e) => return Ok(Heard::Nothing),
                     Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                        return Ok(Received::End);
+                        return Ok(Heard::End);
                     }
                     Err(e) => return Err(io::Error::other(e.to_string())),
                 }
@@ -247,18 +311,18 @@ impl Conn {
     }
 }
 
-fn parse(text: &[u8]) -> io::Result<Received> {
-    serde_json::from_slice(text).map(Received::Message).map_err(io::Error::other)
+fn parse<T: DeserializeOwned>(text: &[u8]) -> io::Result<Heard<T>> {
+    serde_json::from_slice(text).map(Heard::Message).map_err(io::Error::other)
 }
 
-/// Connects to Cloudflare for `host`. A tunnel's name is a few seconds old when
+/// Connects to the first of `names` that answers. A tunnel's name is a few seconds old when
 /// a friend first asks for it: a name server that doesn't know it yet may
 /// repeat so for minutes. Every tunnel is behind the same addresses, so those
 /// of the domain itself do as well (TLS then checks who answers).
-fn reach(host: &str) -> io::Result<TcpStream> {
+fn reach(names: &[&str], port: u16) -> io::Result<TcpStream> {
     let mut last = io::Error::new(ErrorKind::NotFound, "no address");
-    for name in [host, TUNNEL_DOMAIN] {
-        match (name, 443).to_socket_addrs() {
+    for name in names {
+        match (*name, port).to_socket_addrs() {
             Ok(addrs) => {
                 for addr in addrs.take(4) {
                     match TcpStream::connect_timeout(&addr, CONNECT) {
