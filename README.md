@@ -238,5 +238,6 @@ To publish a release, raise `version` in `Cargo.toml`, commit, then run `scripts
 ---
 
 <p align="center">
+  <sub>Made by <a href="https://yupbash.vip">BASH</a>.</sub><br>
   <sub>Geng-fi is an unofficial YouTube Music client. It is not affiliated with, endorsed by or connected to Google or YouTube. YouTube Music is a trademark of Google LLC.</sub>
 </p>
